@@ -461,7 +461,7 @@
           "additionalProperties": false
         },
         "ready_target": {
-          "description": "for a github.update_pull_request that passed the local checks, only from a runner that announced ready.hub and only to a hub with limits.api >= 9 (WP-29b of ADR-1932, ADR-1939, check H3e): whether the update takes a draft out of draft, in plaintext because the hub never sees the parameters - wanted false for every other update, else wanted true with repo (owner/name), number and head_sha as the device's pre-check read the pull request at GitHub and the pull request's link tag (pull: crypto.pr_link_tag of repository and number under the workgroup key of epoch, as merge_target of ADR-1905 names it). The hub decides Ready from its own facts - a link of the session's own task (the tag and the hub's own hub.core_pull_task), the trusted .github/pr-guard.json not giving Ready to the A38 guard, a person's draft hold read as exactly none, Review 1 and a clean Review 2 of exactly the head - and its own writer marks the draft ready; it refuses with rights_denied and its reason (ready_target.refused of the answer). A registration without ready_target is refused with params_invalid only from a device that announced ready.hub; an older runner's passes as before (it still decides Ready itself)",
+          "description": "for a github.update_pull_request that passed the local checks, only from a runner that announced ready.hub and only to a hub with limits.api >= 9 (WP-29b of ADR-1932, ADR-1939, check H3e): whether the update takes a draft out of draft, in plaintext because the hub never sees the parameters - wanted false for every other update, else wanted true with repo (owner/name), number and head_sha as the device's pre-check read the pull request at GitHub and the pull request's link tag (pull: crypto.pr_link_tag of repository and number under the workgroup key of epoch, as merge_target of ADR-1905 names it). Optional actor (only with wanted true): the GitHub account the operation acts as - its user ID and login, a fact the runner names where it knows it, never a decision - whose draft events hold nothing (ADR-1905 section 1). The hub decides Ready from its own facts - a pull request the session's task works on by the hub's own records (hub.core_pull_task, as H3d of ADR-1905 reads it under every key epoch; the tag decides nothing), no person's draft hold (only a person's Ready ends it; the actor's, bots' and apps' draft events hold nothing), Review 1 and a clean Review 2 of exactly the head - and its own writer marks the draft ready; it refuses with rights_denied and its reason (ready_target.refused of the answer). A registration without ready_target is refused with params_invalid only from a device that announced ready.hub; an older runner's passes as before (it still decides Ready itself)",
           "oneOf": [
             {
               "type": "object",
@@ -484,9 +484,29 @@
                   "type": "string",
                   "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
                 },
+                "actor": {
+                  "type": "object",
+                  "description": "the GitHub account the operation acts as (the token's user ID and login): its draft events hold nothing at the hub (ADR-1905 section 1); absent where the runner knows none (a company App's installation token acts as its bot, whose events hold nothing anyway)",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740992
+                    },
+                    "login": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}(\\[bot\\])?$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "login"
+                  ],
+                  "additionalProperties": false
+                },
                 "pull": {
                   "type": "object",
-                  "description": "the pull request as its link tag (as a link row names it); the hub matches it with its links of the session's task (hub.pr_link)",
+                  "description": "the pull request as its link tag under the current epoch (as a link row names it); kept for the record, the hub finds the task's pull request by its own records under every epoch",
                   "properties": {
                     "epoch": {
                       "$ref": "../common.json#/$defs/epoch"

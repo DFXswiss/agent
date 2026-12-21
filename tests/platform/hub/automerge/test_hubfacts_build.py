@@ -141,7 +141,7 @@ class Rules:
     migrations: Any = "success"
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
-    ready_hold: str = "none"
+    ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -232,7 +232,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
-    "ready_hold": "none",
+    "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
 }
 
@@ -657,11 +657,18 @@ def test_the_rule_modules_are_the_interfaces_names() -> None:
     assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")
 
 
-@pytest.mark.parametrize("hold", ["none", "held", "unavailable"])
-def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: str) -> None:
+@pytest.mark.parametrize(
+    "hold",
+    [
+        {"state": "none", "holder": None, "else": "none"},
+        {"state": "held", "holder": 4242, "else": "none"},
+        {"state": "unavailable", "holder": None, "else": "unavailable"},
+    ],
+)
+def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: dict[str, Any]) -> None:
     """WP-29b after ADR-1905: the hub keeps a person's hold as the Ready rule reads it (`rules.guard.guarded`,
-    `draft_hold.ready_hold`), whatever the trusted guard file's `lifecycle.auto_ready` says - no fact of the guard's
-    ownership of Ready is built any more."""
+    `draft_hold.ready_hold`, with the account that decided it), whatever the trusted guard file's lifecycle says - no
+    fact of the withdrawn rule is built any more."""
     rules.ready_hold = hold
     rules.config = {**CONFIG, "lifecycle": {**CONFIG["lifecycle"], "enabled": True, "auto_ready": True}}
     built = build(world()).facts

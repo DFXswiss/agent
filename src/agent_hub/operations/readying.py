@@ -5,8 +5,10 @@ The owner's rule of 2026-12-21 (ADR-1932): "sowas hat nichts auf einem runner so
 runner, sie lassen eine lim vm laufen". A runner decides nothing about Ready and writes no Ready: when a session asks
 for `github.update_pull_request` with `draft` false on a pull request that is a draft, its runner names the target in
 plaintext (`ready_target`, `contracts/api/device-operations.request.json`), because the hub never sees the parameters:
-`wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag
-(`crypto.pr_link_tag` under the workgroup's epoch, as `merge_target` of ADR-1905 names it). Every other
+`wanted` true with the repository, the number, the head its pre-check read, the pull request's link tag
+(`crypto.pr_link_tag` under the workgroup's epoch, as `merge_target` of ADR-1905 names it) and - a fact, never a
+decision - the GitHub account the operation acts as (`actor`, its user ID and login, where the runner knows it). Every
+other
 `github.update_pull_request` names `wanted` false and passes this check. Such a runner announces the feature
 `ready.hub` (`READY_HUB`, `agent_hub.device.features`).
 
@@ -18,22 +20,22 @@ change - is decided as before, never refused for it. For a runner that announced
 
 - registered without `ready_target`: `MISSING` (`params_invalid`, the check's own code, as for `review_once`), fail
   closed - such a runner writes no Ready, and none could be decided;
-- the tag is no link of the session's own task in its workgroup under that epoch (`hub.pr_link`): `not_own`;
-- the hub's own tie of exactly that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, `TIE`) is missing: the
-  hub ties pull requests only in coordinated repositories, so `not_coordinated` when the runner's plaintext repository
-  is no listed, coordinated repository of the task's organization (`COORDINATED`) - the hub has no facts of it, so it
-  never marks it ready -, else `not_own`;
-- the tied pull request names another repository, number or organization than the runner's plaintext: `not_own`,
-  before any fact of it is read; its repository is no longer listed or coordinated (`hub.core_repo`,
-  `hub.core_pull`): `not_coordinated`;
+- the pull request the runner names in plaintext is no pull request of a listed, coordinated repository of the task's
+  organization that the session's task works on by the hub's own records (`OWN`, as H3d reads it,
+  `agent_hub.merging.requests.OWN`: a row of `hub.core_pull_task` of the task by its title or in a working role, under
+  whatever key epoch its links were tagged - a key rotation never refuses a pull request linked before): the hub ties
+  pull requests only in coordinated repositories, so `not_coordinated` when the repository is no listed, coordinated
+  repository of the organization (`COORDINATED`) - the hub has no facts of it, so it never marks it ready -, else
+  `not_own`, before any fact of it is read; the link tag the runner names decides nothing;
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
   `facts_unavailable`;
 - the refusal of the facts (`refusal_of`, the rule of ADR-1298 as ADR-1905 left it: who asks is no condition, so the
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
-  a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it; a
-  timeline that did not read: `facts_unavailable`), Review 1 not clean `review1_missing`,
+  a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
+  the draft events of the account the session acts as - `actor` - hold nothing, so a session takes its own pull
+  request out of draft again; a timeline that did not read: `facts_unavailable`), Review 1 not clean `review1_missing`,
   Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
   with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the merge executor's writer is not handed over for it,
@@ -60,6 +62,7 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
+from agent_hub.automerge.rules import draft_hold
 from agent_hub.device.features import READY_HUB
 from agent_hub.merging import policy
 from agent_hub.prflow import plan
@@ -93,17 +96,29 @@ REASONS = (
 )
 """Every reason of a refusal (module docstring), in the order they are checked; `replayed` only for a repetition."""
 REPLAYED = "replayed"
-PROBE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s AND task_id = %s"
-"""The tag is a link of the task (one probe of `pr_link_pkey`: `wg_id`, `epoch`, `tag`)."""
-TIE = (
-    "SELECT ct.repo_id, ct.number FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
-    " WHERE i.wg_id = %s AND i.epoch = %s AND i.tag = %s ORDER BY i.at DESC, i.id DESC LIMIT 1"
+OWNING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts", "asked")
+"""The roles by which a task works on a pull request, as H3d takes them (`agent_hub.merging.requests.OWNING_ROLES`;
+`tests/platform/hub/operations/test_readying.py` keeps both equal)."""
+_OWNING = ", ".join(f"'{role}'" for role in OWNING_ROLES)
+OWN = (
+    "SELECT r.id FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = r.id AND ct.number = p.number"
+    f" AND ct.task_id = %(task)s AND (ct.source = 'title' OR ct.role IN ({_OWNING})))"
 )
-"""The pull request the hub itself ties to exactly the tag (`hub.pr_involvement` joined to `hub.core_pull_task`, as
-auto-merge reads a link's pull request, `hubfacts._KEPT_MANY`; index `pr_involvement_pull` on `wg_id`, `epoch`, `tag`,
-`at`, `id`): the repository and number are the hub's own, never the runner's plaintext pairing."""
-MARK = "UPDATE hub.auto_merge_state SET readied = %s WHERE wg_id = %s AND epoch = %s AND tag = %s"
-"""The link's auto-merge state names the head readied (its primary key), as auto-merge's own Ready marks it."""
+"""The repository of the pull request the runner names when it is the session's task's own (H3d's
+`agent_hub.merging.requests.OWN`): the organization's listed, coordinated repository of that name
+(`core_repo_listed_name`) with the pull request (`core_pull`) and a row of the task by its title or in a working role
+(`core_pull_task_pull`). It reads no link tag, so a key rotation (a new epoch) never refuses a pull request linked
+before (Review 2 of #1939)."""
+MARK = (
+    "UPDATE hub.auto_merge_state s SET readied = %(head)s FROM hub.core_pull_task ct"
+    " JOIN hub.pr_involvement i ON i.id = ct.id"
+    " WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s AND ct.task_id = %(task)s"
+    " AND s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag"
+)
+"""The auto-merge state of every link of the task's pull request names the head readied, under whatever epoch each was
+tagged (`core_pull_task_pull`, the involvement's primary key and the state's), as auto-merge's own Ready marks it."""
 COUNT = (
     "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND kind = 'ready' AND mode = 'hub'"
@@ -139,10 +154,11 @@ MAX_ATTEMPTS = 3
 """The most hub Ready intents auto-merge records for one head (as `automerge.store.MAX_REFUSALS` bounds merges): after
 that many ended without the write, it wants no further one for the head and tells the task once
 (`automerge.store._ready_failed`); a session may still ask with H3e."""
-RECORDED, NO_WRITER, NOT_NOW, EXHAUSTED = "recorded", "no_writer", "not_now", "exhausted"
+RECORDED, NO_WRITER, NOT_NOW, EXHAUSTED, HELD = "recorded", "no_writer", "not_now", "exhausted", "held"
 """The outcomes of `ordered`: the intent recorded; nothing recorded because the hub cannot write for the organization
 now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now; nothing recorded
-because `MAX_ATTEMPTS` hub Ready intents of the head exist already."""
+because `MAX_ATTEMPTS` hub Ready intents of the head exist already; nothing recorded because a person's draft hold
+stands, which only a person's Ready ends (auto-merge tells the task once per head, `automerge.store._readied`)."""
 
 
 class ReadyPull(Strict):
@@ -152,10 +168,18 @@ class ReadyPull(Strict):
     tag: B64u32
 
 
+class ReadyActor(Strict):
+    """The GitHub account the operation acts as (module docstring): a fact the runner names, never a decision."""
+
+    id: Annotated[int, Field(ge=1, le=2**53)]
+    login: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")]
+
+
 class ReadyFacts(Strict):
     """`ready_target` of a registration (module docstring)."""
 
     wanted: bool
+    actor: ReadyActor | None = None
     repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")] | None = None
     number: Annotated[int, Field(ge=1, le=2**31 - 1)] | None = None
     head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
@@ -164,7 +188,13 @@ class ReadyFacts(Strict):
     def complete(self) -> bool:
         """`wanted` names every field of the target; `wanted` false names none."""
         named = (self.repo, self.number, self.head_sha, self.pull)
-        return all(part is not None for part in named) if self.wanted else all(part is None for part in named)
+        if not self.wanted:
+            return self.actor is None and all(part is None for part in named)
+        return all(part is not None for part in named)
+
+    def own(self) -> int | None:
+        """The account the session acts as, whose draft events hold nothing (ADR-1905 section 1); None unnamed."""
+        return None if self.actor is None else self.actor.id
 
 
 @dataclass(frozen=True)
@@ -176,23 +206,28 @@ class Decision:
     reason: str | None = None
     pull: pull_store.Pull | None = None
     head_sha: str | None = None
-    link: tuple[UUID, int, str] | None = None
-    """The link of the tag (workgroup, epoch, tag): `record` marks its auto-merge state `readied` for the head, so a
-    Ready that ends without the write is told and wanted again like auto-merge's own (`failed`)."""
+    task: UUID | None = None
+    """The session's task: `record` marks the auto-merge state of its links of the pull request `readied` for the head
+    (`MARK`), so a Ready that ends without the write is told and wanted again like auto-merge's own (`failed`)."""
+    own: int | None = None
+    """The account the session acts as (`ReadyFacts.actor`), kept with the intent for the job's revalidation."""
 
 
-def refusal_of(assessment: plan.Assessment) -> str | None:  # noqa: PLR0911 - one rule, its codes in their order
+def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
+    assessment: plan.Assessment, own: int | None = None
+) -> str | None:
     """The reason the hub's facts of exactly the head refuse Ready (module docstring), None when they allow it: only
-    the rule of ADR-1298 as ADR-1905 left it on the device (who asks is no condition: `lifecycle.auto_ready` of the
-    trusted guard file refuses nothing since ADR-1905 withdrew `guard_owns_ready`) -, no person's hold as ADR-1905
-    reads it (`ready_hold` exactly `none`: a person's `convert_to_draft` newer than a person's Ready is `draft_hold`,
-    and only a person's Ready ends it, never a review comment; a timeline that did not read, or kept facts that do not
-    name it yet, `facts_unavailable`), a Review 2 model the
+    the rule of ADR-1298 as ADR-1905 left it on the device (who asks is no condition) -, no person's hold as ADR-1905
+    reads it (`ready_hold` exactly `none` for the account `own` the session acts as, whose draft events hold nothing:
+    a person's `convert_to_draft` newer than a person's Ready is `draft_hold`, and only a person's Ready ends it, never
+    a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`), a
+    Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition."""
-    if assessment.holds or assessment.ready_hold == "held":
-        return "draft_hold"  # auto-merge's person's hold (`holds`) refuses as well: never less strict than auto-merge
-    if assessment.ready_hold != "none":
+    hold = draft_hold.hold_for(assessment.ready_hold, own)
+    if hold == "held":
+        return "draft_hold"
+    if hold != "none":
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.review2_model_read is not True:
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
@@ -213,7 +248,7 @@ def writes_for(org: UUID) -> bool:
     return found is None or str(org).lower() in found
 
 
-def decide(  # noqa: PLR0911 - one check, its refusals in their order (module docstring)
+def decide(
     connection: Connection,
     operation_type: str,
     facts: ReadyFacts | None,
@@ -230,34 +265,30 @@ def decide(  # noqa: PLR0911 - one check, its refusals in their order (module do
     if facts is None or not facts.complete():
         # a runner without the feature still decides Ready on the device, as before WP-29b: never refused here
         return Decision(code=MISSING) if announced() else None
-    target = (facts.repo, facts.number, facts.head_sha, facts.pull)
-    repo, number, head_sha, tag = cast(tuple[str, int, str, ReadyPull], target)  # `complete` checked them
-    if connection.execute(PROBE, (wg_id, tag.epoch, tag.tag, task_id)).fetchone() is None:
-        return Decision(code=CODE, reason="not_own")
-    tie = connection.execute(TIE, (wg_id, tag.epoch, tag.tag)).fetchone()
-    if tie is None:
-        # the hub ties pull requests to tasks only in coordinated repositories (`hub.core_pull_task`): a link of the
-        # own task in a repository the hub does not keep is `not_coordinated`, one in a coordinated repository `not_own`
+    del wg_id  # the pull request is the task's own by the hub's records, under whatever epoch it was linked
+    repo, number, head_sha = cast(tuple[str, int, str], (facts.repo, facts.number, facts.head_sha))
+    owned = connection.execute(OWN, {"org": org, "repo": repo, "number": number, "task": task_id}).fetchone()
+    if owned is None:
+        # the hub ties pull requests to tasks only in coordinated repositories (`hub.core_pull_task`): a pull request
+        # in a repository the hub does not keep is `not_coordinated`, one in a coordinated repository `not_own`
         coordinated = connection.execute(COORDINATED, (org, repo)).fetchone() is not None
         return Decision(code=CODE, reason="not_own" if coordinated else "not_coordinated")
-    pull = pull_store.read_pull(connection, tie[0], int(tie[1]))
+    pull = pull_store.read_pull(connection, owned[0], number)
     if pull is not None and not _same(pull, org, repo, number):
-        # the tag ties another pull request, or one of another organization, than the plaintext: refused before any
-        # fact of the pull request is read (the assessor never runs for a target that is not the tie)
+        # refused before any fact of the pull request is read (the assessor never runs for a target not the task's)
         return Decision(code=CODE, reason="not_own")
-    reason = _reason(connection, pull, head_sha)
+    reason = _reason(connection, pull, head_sha, facts.own())
     if reason is not None or pull is None:
         return Decision(code=CODE, reason=reason or "not_coordinated")
-    return Decision(pull=pull, head_sha=head_sha, link=(wg_id, tag.epoch, tag.tag))
+    return Decision(pull=pull, head_sha=head_sha, task=task_id, own=facts.own())
 
 
 def _same(pull: pull_store.Pull, org: UUID, repo: str, number: int) -> bool:
-    """The pull request the hub ties to the tag is exactly the plaintext one of the runner, in the task's
-    organization."""
+    """The reader's row is exactly the plaintext pull request of the runner, in the task's organization."""
     return pull.org_id == org and pull.full_name.lower() == repo.lower() and pull.view.number == number
 
 
-def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str) -> str | None:
+def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str, own: int | None) -> str | None:
     """The reason of a refusal of the pull request at `head_sha` (module docstring), None when Ready passes. The
     runner read a draft: a reader's row that names no draft disagrees with it, so nothing is decided on it
     (`facts_unavailable`) - an accepted answer always comes with a recorded intent."""
@@ -269,7 +300,7 @@ def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str)
     assessment = FactsAssessor().assess(connection, pull)
     if assessment is None or assessment.head_sha != head_sha:
         return "facts_unavailable"
-    found = refusal_of(assessment)
+    found = refusal_of(assessment, own)
     return "hub_writer_unavailable" if found is None and not writes_for(pull.org_id) else found
 
 
@@ -285,12 +316,16 @@ def record(connection: Connection, decision: Decision | None, operation: UUID, n
         return False
     pull = decision.pull
     key = plan.intent_key(pull.full_name, pull.view.number, decision.head_sha, KIND, f"operation:{operation}")
-    intent = plan.Intent(KIND, key, decision.head_sha, {"origin": "session"})
+    detail: dict[str, Any] = {"origin": "session"}
+    if decision.own is not None:
+        detail["actor"] = decision.own  # the job's revalidation reads the hold for the same account
+    intent = plan.Intent(KIND, key, decision.head_sha, detail)
     if not pull_store.record_new(connection, pull, [intent], now, mode=MODE):
         return False
-    if decision.link is not None:
+    if decision.task is not None:
         head = hubfacts.head_key(pull.repo_id, pull.view.number, decision.head_sha)
-        connection.execute(MARK, (head, *decision.link))
+        values = {"head": head, "repo": pull.repo_id, "number": pull.view.number, "task": decision.task}
+        connection.execute(MARK, values)
     return True
 
 
@@ -299,9 +334,11 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     intent of the mode `hub` for exactly `head_sha` - once per head key -, which its writer carries out
     (`agent_hub.prflow.ready`), and orders no device: `RECORDED`. `NO_WRITER` when the hub cannot write for the
     organization now (`writes_for`): auto-merge then keeps the device's order for a runner that does not announce
-    `READY_HUB`. `NOT_NOW` when the reader keeps no open draft at that head, or the hub's facts of exactly it refuse
-    Ready by the same rule as H3e (`refusal_of`: the guard's ownership of Ready, a person's hold, the reviews) or are
-    not fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
+    `READY_HUB`. `HELD` when a person's draft hold stands (`refusal_of` without a session's account: bots and apps, the
+    merge account's App among them, hold nothing): only a person's Ready ends it, so auto-merge tells the task once
+    per head instead of waiting silently. `NOT_NOW` when the reader keeps no open draft at that head, or the hub's facts
+    of exactly it refuse Ready otherwise by the same rule as H3e (`refusal_of`: the reviews, an unread hold) or are not
+    fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
     Ready intents of the head exist already: nothing recorded, the task was told once (`failed`)."""
     pull = pull_store.read_pull(connection, repo_id, number)
     if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
@@ -309,8 +346,11 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     if not writes_for(pull.org_id):
         return NO_WRITER
     assessment = FactsAssessor().assess(connection, pull)
-    if assessment is None or assessment.head_sha != head_sha or refusal_of(assessment) is not None:
+    if assessment is None or assessment.head_sha != head_sha:
         return NOT_NOW
+    refused = refusal_of(assessment)
+    if refused is not None:
+        return HELD if refused == "draft_hold" else NOT_NOW
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
     # `MAX_ATTEMPTS` per head
     attempt = attempts(connection, repo_id, number, head_sha)

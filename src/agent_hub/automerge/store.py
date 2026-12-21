@@ -1631,6 +1631,9 @@ WRITER_UNAVAILABLE = "ready_writer_unavailable"
 """The reason of the `not_ready` tell of a finished draft whose watching device announced `ready.hub` while the hub
 has no writer for the organization: told once per head, a person marks it ready, and the hub writes it itself once it
 can (`_readied`, `readying.ORPHANED`)."""
+READY_HELD = "draft_hold"
+"""The reason of the `not_ready` tell of a finished draft a person's draft hold keeps a draft (ADR-1905: only a
+person's Ready ends it; the hub reads the hold without bots and apps, `readying.HELD`): told once per head."""
 
 
 def _ready_failed(
@@ -1715,6 +1718,15 @@ def _readied(
         # head without a hub Ready is wanted again (`readying.ORPHANED`, `_ready_failed`)
         decision.events = [event for event in decision.events if event[0] != READIED]
         decision.events.append((NOT_READY, None, WRITER_UNAVAILABLE, None))
+        decision.ready = None
+        return
+    if outcome == readying.HELD:
+        # a person's draft hold stands (ADR-1905: only a person's Ready ends it; bots and apps hold nothing): the mark
+        # stays and the task is told once per head that a person marks it ready (`READY_HELD`), never a silent stall;
+        # a head marked before (wanted again as orphaned) is told nothing more
+        decision.events = [event for event in decision.events if event[0] != READIED]
+        if before is None or before.readied != state.head_key:
+            decision.events.append((NOT_READY, None, READY_HELD, None))
         decision.ready = None
         return
     decision.state = replace(state, readied=None if before is None else before.readied)

@@ -1092,6 +1092,11 @@ TELL_TEXTS: Mapping[str, str] = {
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
 NOT_READY_TEXTS: Mapping[str, str] = {
+    "draft_hold": (
+        "Pull request {repo}#{number} is finished at head {head}, but a person set it to draft after its newest Ready"
+        " by a person, so the hub does not mark it ready (ADR-1905): only a person's Ready ends that hold. Ask that"
+        " person to mark it ready."
+    ),
     "stopped": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
         " review did not happen three times ({code}), so it is still a draft and the hub does not ask for it again for"

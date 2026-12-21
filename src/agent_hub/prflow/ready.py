@@ -26,8 +26,9 @@ as
 1. In a first transaction, under the advisory lock of the key taken without waiting, the intent is revalidated against
    the reader's newest row (`store.read_pull`): another organization than the intent's is `refused:foreign_org`; a pull
    request that is no longer open at exactly the intent's head, or no draft any more, is `stale`; the hub's facts of
-   exactly that head (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: the
-   guard does not own Ready, no person's hold, Review 1 and a clean Review 2) - a refusal is `stale`; no fresh facts or
+   exactly that head (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: no
+   person's hold - for a session's intent read for the account the session acts as, `detail.actor` -, Review 1 and a
+   clean Review 2) - a refusal is `stale`; no fresh facts or
    a hold that did not read yet leave it for the next pass. The
    organization must have the hub's writer now (`readying.writes_for`), else it waits as well. Then it is claimed.
 2. Outside every transaction the merge executor's writer (`merging.policy.writer`, the one App of DFX Agent through
@@ -80,7 +81,14 @@ _PENDING = (
 """The next page of pending intents after a position (`recorded_at`, `id`) of the pass (as `live._PENDING`)."""
 
 
-def _refusal_of(connection: Any, pull: store.Pull) -> str | None:
+def _own(row: Sequence[Any]) -> int | None:
+    """The account a session's intent acts as (`detail.actor`, `readying.record`); None for auto-merge's own."""
+    detail = row[6]
+    found = detail.get("actor") if isinstance(detail, dict) else None
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
+def _refusal_of(connection: Any, pull: store.Pull, own: int | None = None) -> str | None:
     """`readying.refusal_of` of the facts of exactly the head; `deferred` without them (step 1)."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
@@ -92,7 +100,7 @@ def _refusal_of(connection: Any, pull: store.Pull) -> str | None:
         return live.DEFERRED
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return live.DEFERRED
-    found = readying.refusal_of(assessment)
+    found = readying.refusal_of(assessment, own)
     if found == "facts_unavailable":
         return live.DEFERRED  # a person's hold that did not read yet (`pending`, `unavailable`): read again next pass
     if found is not None:
@@ -139,7 +147,7 @@ def _prepared(pool: Any, row: Sequence[Any], writer: Any) -> str | policy.Writte
         pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
         if pull is None or not _allowed_now(pull, row):
             return None
-        found = _refusal_of(connection, pull)
+        found = _refusal_of(connection, pull, _own(row))
     if found == live.DEFERRED:
         return live.DEFERRED
     if found is not None:
@@ -171,7 +179,7 @@ def _claim(
     elif not _allowed_now(pull, row):
         found = "stale"
     else:
-        found = _refusal_of(connection, pull)
+        found = _refusal_of(connection, pull, _own(row))
     if found is None and isinstance(prepared, policy.Written):
         found = _refused(prepared.code or prepared.outcome)  # the scope or the pull request will not change
     elif found is None and not isinstance(prepared, str):

@@ -161,12 +161,11 @@ def test_the_hubs_facts_refuse_with_their_reason(ops: Ops, facts: Any, change: d
     assert intents(ops) == []
 
 
-def test_another_tasks_link_and_a_moved_head_are_refused(ops: Ops, facts: Any) -> None:
-    """The tag is another task's link: `not_own`; the own tag at a head the pull request left: `stale_head`."""
-    task, session = ops.session()
+def test_another_tasks_pull_request_is_refused(ops: Ops, facts: Any) -> None:
+    """The pull request is another task's by the hub's records: `not_own`, whatever tag the runner names."""
+    _task, session = ops.session()
     other_task, other_session = ops.session()
-    link(ops, other_task, other_session)
-    seed(ops, task, session)
+    seed(ops, other_task, other_session)
     refused = ops.register(ops.request(session, TYPE, ready_target=target())).json()
     assert refused["ready_target"] == {"refused": "not_own"}
     assert intents(ops) == []
@@ -239,27 +238,67 @@ def test_a_runner_with_the_feature_must_name_the_target(ops: Ops, facts: Any) ->
     assert intents(ops) == []
 
 
-def test_the_pull_request_is_the_hubs_own_tie_of_exactly_the_tag(ops: Ops, facts: Any) -> None:
-    """Review 2 of #1939: the repository and number come from the hub's own tie of exactly the tag
-    (`hub.pr_involvement` and `hub.core_pull_task`), never from the runner's pairing: the task's own tag with the number
-    of another pull request, or a tag the hub ties to nothing, is refused `not_own`."""
+def test_the_pull_request_is_the_tasks_own_by_the_hubs_records(ops: Ops, facts: Any) -> None:
+    """Review 2 of #1939: the pull request is the task's own by the hub's records (`readying.OWN`, as H3d), never by
+    the runner's pairing: another pull request's number, or another repository, is refused."""
     task, session = ops.session()
     link(ops, task, session)
     seed(ops, task, session)
-    foreign = {**target(), "number": 8}  # the own tag, another pull request's number
+    foreign = {**target(), "number": 8}  # a pull request the task does not work on
     assert ops.register(ops.request(session, TYPE, ready_target=foreign)).json()["ready_target"] == {
         "refused": "not_own"
     }
-    other = {**target(), "repo": "invented-org/elsewhere"}  # the own tag, another repository
-    assert ops.register(ops.request(session, TYPE, ready_target=other)).json()["ready_target"] == {"refused": "not_own"}
-    untied = tag("pull-9")
-    link(ops, task, session, untied)  # a link of the task the hub ties to no pull request
-    assert ops.register(ops.request(session, TYPE, ready_target=target(untied))).json()["ready_target"] == {
-        "refused": "not_own"
+    other = {**target(), "repo": "invented-org/elsewhere"}  # a repository the hub does not keep
+    assert ops.register(ops.request(session, TYPE, ready_target=other)).json()["ready_target"] == {
+        "refused": "not_coordinated"
     }
     assert intents(ops) == []
-    # the tie of exactly the tag, the plaintext the same: accepted
     assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["ready_target"] == {"accepted": True}
+
+
+def test_a_key_rotation_refuses_no_pull_request_linked_before(ops: Ops, facts: Any) -> None:
+    """Review 2 of #1939: after a rotation of the workgroup key the runner tags the target under the new epoch, while
+    the hub's links of the pull request keep the old one; H3e reads the task's pull request under every epoch (as H3d),
+    so the Ready is accepted and the auto-merge state of the link tagged before is marked readied."""
+    task, session = ops.session()
+    link(ops, task, session)
+    repo = seed(ops, task, session)  # linked and tied under epoch 1
+    ops.desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
+        " VALUES (%s, 1, %s, 'waiting', 0, now())",
+        ops.desk.wg,
+        LINKED,
+    )
+    rotated = {**target(), "pull": {"epoch": 2, "tag": tag("pull-7-epoch-2")}}
+    assert ops.register(ops.request(session, TYPE, ready_target=rotated)).json()["ready_target"] == {"accepted": True}
+    assert ops.desk.rows("SELECT readied FROM hub.auto_merge_state") == [(hubfacts.head_key(repo, 7, HEAD),)]
+
+
+@pytest.mark.parametrize(
+    ("actor", "reason"),
+    [
+        ({"id": 4242, "login": "agent-account"}, None),  # the session's own account set it back to draft
+        ({"id": 77, "login": "other-account"}, "draft_hold"),  # a person's hold for another account's request
+        (None, "draft_hold"),  # no account named: every person's event holds
+    ],
+)
+def test_a_session_takes_its_own_pull_request_out_of_draft_again(
+    ops: Ops, facts: Any, actor: dict[str, Any] | None, reason: str | None
+) -> None:
+    """ADR-1905 section 1, restored by Review 2 of #1939: the draft events of the account the operation acts as hold
+    nothing; the runner names that account in `ready_target` (`actor`), and the hub reads the kept hold for it. The
+    intent keeps the account for the job's revalidation."""
+    Fixed.found = dataclasses.replace(CLEAN, ready_hold={"state": "held", "holder": 4242, "else": "none"})
+    task, session = ops.session()
+    seed(ops, task, session)
+    named = target() if actor is None else {**target(), "actor": actor}
+    answer = ops.register(ops.request(session, TYPE, ready_target=named)).json()
+    if reason is None:
+        assert answer["ready_target"] == {"accepted": True}
+        assert ops.desk.rows("SELECT detail->>'actor' FROM hub.core_pull_intent") == [("4242",)]
+    else:
+        assert answer["ready_target"] == {"refused": reason}
+        assert intents(ops) == []
 
 
 def test_a_link_of_the_own_task_in_a_repository_the_hub_does_not_coordinate_is_not_coordinated(
@@ -346,7 +385,7 @@ def test_a_ready_that_ended_without_the_write_is_found(
     ("change", "outcome"),
     [
         ({}, readying.RECORDED),
-        ({"found": dataclasses.replace(CLEAN, ready_hold="held")}, readying.NOT_NOW),
+        ({"found": dataclasses.replace(CLEAN, ready_hold="held")}, readying.HELD),
         ({"found": dataclasses.replace(CLEAN, ready_hold="unavailable")}, readying.NOT_NOW),
         ({"found": dataclasses.replace(CLEAN, review2_model_read=False)}, readying.NOT_NOW),
         ({"found": None}, readying.NOT_NOW),
@@ -357,9 +396,9 @@ def test_a_ready_that_ended_without_the_write_is_found(
 def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
     ops: Ops, facts: Any, change: dict[str, Any], outcome: str
 ) -> None:
-    """`readying.ordered` (auto-merge's Ready): the same rule as H3e - the guard's ownership of Ready, a person's hold
-    exactly `none`, fresh facts, an open draft at the head - and `NO_WRITER` where the hub cannot write (auto-merge then
-    keeps the order of an older runner)."""
+    """`readying.ordered` (auto-merge's Ready): the same rule as H3e - a person's hold exactly `none` (`HELD` when one
+    stands, so auto-merge tells the task), fresh facts, an open draft at the head - and `NO_WRITER` where the hub cannot
+    write (auto-merge then keeps the order of an older runner)."""
     task, session = ops.session()
     repo = seed(ops, task, session, draft=change.get("draft", True))
     Fixed.found = change.get("found", CLEAN)

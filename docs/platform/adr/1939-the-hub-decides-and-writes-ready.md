@@ -19,10 +19,9 @@ A change of that rule needed a runner release (ADR-1882, ADR-1932 item RG-01).
 The hub keeps almost every fact the rule needs: its reader's facts of each head (`hub.core_pull_facts`, `prflow.facts.FactsAssessor`), the Review 2 model it decided (`automerge.rules.policy.decide`), a person's draft hold, the links of each task (`hub.pr_link`, `hub.core_pull_task`), and one writer of the one App of DFX Agent (`merging.github_writer.AppWriter`, ADR-1660 section 7).
 Its draft hold (`draft_hold`) is auto-merge's: a first-run review comment newer than a person's hold releases it.
 ADR-1905 reads a person's hold for Ready more strictly - only a person's Ready ends it -, so this change adds that reading to the kept facts (`hubfacts.READY_HOLD`, from the same timeline, no further read).
-One difference to ADR-1905 stays: the hub does not know the GitHub user account a session acts as, so a
-`convert_to_draft` of that user account holds like a person's (ADR-1905 let such a session take its own pull request
-out of draft again); a bot's or an app's event, the platform's App included, holds nothing, and a person's Ready ends
-the hold.
+ADR-1905 section 1 also leaves the draft events of the account the operation acts as out of the hold, so a session takes its own pull request out of draft again.
+The runner knows that account and names it as a fact of `ready_target` (`actor`: the token's user ID and login, `ready_target.actor_of`); the kept fact keeps the reading with every person's event (`state`), the account of the event that decided it (`holder`) and the reading without that account's events (`else`), and the hub reads it for the request's account (`draft_hold.hold_for`).
+A bot's or an app's event, the platform's App included, holds nothing; a person's Ready ends the hold.
 ADR-1905 withdrew the refusal where the trusted `.github/pr-guard.json` gives Ready to the A38 guard (`guard_owns_ready`): who asks is no condition, and the hub keeps no fact of it.
 
 ## Decision
@@ -33,18 +32,19 @@ A runner of this change announces the feature `ready.hub` (`agent_hub.device.fea
 For every `github.update_pull_request` that passed its local checks it names `ready_target` in its registration
 (`agent_runner.github.ready_target`), only to a hub with `limits.api` 9: `wanted` false, or - for `draft` false on a
 pull request that is a draft at GitHub - `wanted` true with the repository, the number, the head its pre-check read
-and the pull request's link tag (as `merge_target` of #1905 names it).
+the pull request's link tag (as `merge_target` of #1905 names it) and, as a fact, the GitHub account the operation
+acts as (`actor`, user ID and login, where the runner knows it).
 The hub decides in the registration's transaction (`agent_hub.operations.readying.decide`, a few indexed statements, no GitHub call, ADR-1191):
-the tag is a link of the session's own task (`not_own`), the pull request is the one the hub itself ties to exactly
-that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, as auto-merge reads a link) and the runner's plaintext
-repository and number name exactly it in the task's organization (`not_own` otherwise), the repository is one whose
-pull requests the hub's reader keeps (`not_coordinated`; the hub ties pull requests only there, so a link of the own
-task without a tie is `not_coordinated` when the plaintext repository is no coordinated one of the organization, else
-`not_own`), the pull request is open (`not_open`) at exactly that head
+the runner's plaintext repository and number name a pull request the session's task works on by the hub's own records
+(`readying.OWN`, as H3d of ADR-1905 reads it: a row of `hub.core_pull_task` of the task by its title or in a working
+role, under whatever key epoch its links were tagged, so a key rotation refuses no pull request linked before; the tag
+decides nothing), in a repository whose pull requests the hub's reader keeps (`not_coordinated` when the repository is
+no listed, coordinated one of the organization, else `not_own`), the pull request is open (`not_open`) at exactly that head
 (`stale_head`) and a draft in the reader's row as the runner read it (`facts_unavailable`), the hub has fresh facts of
 exactly that head and base (`facts_unavailable`; a trusted guard file that does not read built no facts), no person's
-draft hold as ADR-1905 reads it (`hubfacts.READY_HOLD` exactly `none`: a person's `convert_to_draft` newer than a
-person's Ready is `draft_hold`, a review comment never ends it, a bot's or an app's event holds nothing; a timeline
+draft hold as ADR-1905 reads it (`hubfacts.READY_HOLD` read for the request's `actor`, exactly `none`: a person's
+`convert_to_draft` newer than a person's Ready is `draft_hold`, a review comment never ends it, the events of the
+account the operation acts as and of a bot or an app hold nothing; a timeline
 that did not read, or kept facts built before the fact, `facts_unavailable`), the approval policy loaded when the facts were built, so the Review 2 model of the base was
 decided (`review_unreadable` otherwise, as develop's rule; kept fact `hubfacts.REVIEW2_MODEL_READ`), Review 1 clean
 (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's
@@ -86,7 +86,8 @@ meanwhile), `readying.failed` finds no failure.
 ### 3. Auto-merge's Ready is the hub's write as well
 
 When auto-merge wants a finished draft ready (`conditions.ready_wanted`), the hub records the same `hub` intent for exactly the head (`automerge.store._readied`, `readying.ordered`) instead of ordering a device; the answer's `ready` stays null.
-`readying.ordered` applies the same rule as H3e (no person's hold as ADR-1905 reads it, fresh facts, the reviews).
+`readying.ordered` applies the same rule as H3e (no person's hold as ADR-1905 reads it, fresh facts, the reviews); no session's account is named there, so bots and apps - the merge account's App among them - hold nothing and every person's event holds.
+Where a person's hold stands (`readying.HELD`), the head stays marked readied and the task is told once per head (`not_ready` with the reason `draft_hold`, audited) that only a person's Ready ends it, never a silent stall.
 Where the hub cannot write for the organization, a runner that did not announce `ready.hub` gets the `ready` order of
 before WP-29b, which it judges with its own rule.
 A runner that announced `ready.hub` writes no Ready: there the head stays marked readied and the task is told once per
@@ -131,7 +132,7 @@ There is no feature switch for the removal.
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - A failed Ready is told through auto-merge's answer to the device that watches the link; a pull request no link of auto-merge watches is not told (its session reads the pull request).
 - ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures
-  in the pull request): every new statement - the task's link, the tie of the tag, the mark of the link, the newest
+  in the pull request): every new statement - the task's own pull request, the mark of its links, the newest
   Ready of a head, the count of its attempts, the device's features (read once per registration) - in fractions of a
   millisecond; the job's page of pending intents on the partial index `core_pull_intent_hub_ready` grows with the run
   hub Ready intents of its window.

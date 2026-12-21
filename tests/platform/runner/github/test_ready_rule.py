@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -107,7 +108,10 @@ def test_the_pre_check_names_the_target_and_refuses_nothing(store_dsn: str, gith
 
     async def body(env: Env) -> None:
         found = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
-        assert found.data[ready_target.DATA] == {"wanted": True, "repo": REPO, "number": 1, "head_sha": head}
+        # with the account the operation acts as, from the connected token (ADR-1905 section 1, Review 2 of #1939)
+        actor = {"id": 101, "login": "octo-user"}
+        expected = {"wanted": True, "repo": REPO, "number": 1, "head_sha": head, "actor": actor}
+        assert found.data[ready_target.DATA] == expected
         assert not any("/comments" in line for line in github.paths())
         for params in ({"repo": REPO, "number": 1, "draft": True}, {"repo": REPO, "number": 1, "title": "T - x"}):
             other = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, params))
@@ -169,11 +173,32 @@ def test_the_target_and_the_hubs_answer() -> None:
         with pytest.raises(ValueError, match="decision"):
             ready_target.parse(bad)
     assert ready_target.parse_refused({"refused": "review2_missing"}) == "review2_missing"
-    with pytest.raises(ValueError, match="decision"):
-        ready_target.parse_refused({"refused": "review_head_mismatch"})
+    # Review 2 of #1939: a reason of a later hub this runner does not know is taken and worded generically - a hub
+    # release never needs a runner release (ADR-1932); only an answer out of form is no decision
+    assert ready_target.parse_refused({"refused": "a_later_reason"}) == "a_later_reason"
+    assert ready_target.message("a_later_reason") == f"ready_rule=a_later_reason: {ready_target.UNKNOWN_SENTENCE}"
+    for bad in ({"refused": "Not-A-Reason"}, {"refused": ""}, {"refused": 5}, {"refused": "x", "y": 1}, "x"):
+        with pytest.raises(ValueError, match="decision"):
+            ready_target.parse_refused(bad)
     for reason in ready_target.REFUSED_SENTENCES:
         assert ready_target.message(reason).startswith(f"ready_rule={reason}: ")
     assert ready_target.message(None).startswith("ready_rule=replayed: ")
+    # the account the operation acts as goes with the target as a fact (ADR-1905 section 1)
+    actor = {"id": 4242, "login": "agent-account"}
+    named = ready_target.registration(
+        {"wanted": True, "repo": REPO, "number": 1, "head_sha": "a" * 40, "actor": actor}, workgroup_key=key, epoch=3
+    )
+    assert named is not None
+    assert named["actor"] == actor
+    client = SimpleNamespace(account=4242, login="agent-account")
+    assert ready_target.actor_of(client) == actor
+    assert ready_target.actor_of(SimpleNamespace(account=None, login="x")) is None  # an App's installation token
+    assert ready_target.actor_of(SimpleNamespace(account=4242, login="not a login")) is None
+    pull = {"draft": True, "head": {"sha": "a" * 40}}
+    params = {"repo": REPO, "number": 1, "draft": False}
+    assert ready_target.facts_of(params, pull, client)["actor"] == actor
+    assert "actor" not in ready_target.facts_of(params, pull)
+    assert ready_target.facts_of({**params, "draft": True}, pull, client) == {"wanted": False}
     assert ready_target.hub_takes({"limits": {"api": 9}})
     assert not ready_target.hub_takes({"limits": {"api": 8}})
     assert not ready_target.hub_takes(None)

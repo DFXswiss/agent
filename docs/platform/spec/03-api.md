@@ -5650,14 +5650,15 @@ A refusal with `rights_denied` answers its reason (`dispatch_pull:{refused}`: `w
 H3e, Ready of a pull request (WP-29b of ADR-1932, ADR-1939, `agent_hub.operations.readying`): a runner that announces
 `ready.hub` names `ready_target` in every `github.update_pull_request` that passed, sent only to a hub with
 `limits.api` 9 (the device state's `limits.api` is 9 since this change; 8 is ADR-1905's `merge_target`):
-`{wanted:false}`, or for `draft` false on a draft `{wanted:true,repo,number,head_sha,pull:{epoch,tag}}`.
+`{wanted:false}`, or for `draft` false on a draft `{wanted:true,repo,number,head_sha,pull:{epoch,tag},actor?:{id,login}}` (`actor`: the GitHub account the operation acts as, a fact the runner names where it knows it).
 No `ready_target` ⇒ `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other device (runner versions 6 and 7) the registration is decided as before - the runner keeps its own Ready rule, and hub and runners are released in any order.
 With `wanted` true the hub decides from its own records and facts, in indexed statements of one pull request
-(ADR-1191): the tag is a link of the task (`hub.pr_link`), the hub's own tie of exactly that tag (`hub.pr_involvement`
-and `hub.core_pull_task`) names the plaintext repository and number in the task's organization (else `not_own`), the
-repository is coordinated, the pull request is open at that head and a draft in the reader's row, and its facts of
-exactly that head pass the Ready rule (the guard's ownership of Ready, a hold read as exactly `none`, a decided Review
-2 model, Review 1 and a clean Review 2) and the hub's writer can write for the organization.
+(ADR-1191): the plaintext repository and number name a pull request the task works on by the hub's own records
+(`hub.core_pull_task` by title or in a working role, as H3d reads it, under every key epoch: the tag decides nothing,
+else `not_own`), the repository is coordinated (else `not_coordinated`), the pull request is open at that head and a
+draft in the reader's row, and its facts of exactly that head pass the Ready rule (no person's draft hold as ADR-1905
+reads it - the `actor`'s, bots' and apps' draft events hold nothing -, a decided Review 2 model, Review 1 and a clean
+Review 2) and the hub's writer can write for the organization.
 A refusal is `rejected` with `rights_denied` and answers `ready_target:{refused}` (also on a repetition, `replayed` when the facts would pass now); an accepted one records the hub's `ready` intent (mode `hub`, carried out by `agent_hub.prflow.ready`) and answers `ready_target:{accepted:true}`, only with a recorded intent.
 The decision is one statement per registration, reused for the refusal and the answer (ADR-1191): per given tag one probe of the primary key of `hub.pr_link` with workgroup, epoch and tag in the index condition, so it does not grow with the links of the workgroup.
 The runner carries out only a dispatch whose answer names one of its tags and fails it `upstream_error` (`decision_missing`) otherwise.
@@ -5996,13 +5997,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     Markdown-only is read from `GET /repos/{r}/pulls/{n}/files` (at most five pages; a list past them is cut) checked against the pull request's `changed_files` (a shorter list may be cut: not Markdown-only);
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
-    `false` on a draft is decided by the hub, never by the runner (WP-29b of ADR-1932, ADR-1939): a runner that announces `ready.hub` reads the pull request in the pre-check (`text_gate.ready_checked`, a read that fails `upstream_error`) and names it in the registration as `ready_target` (`{wanted, repo, number, head_sha, pull: {epoch, tag}}`, only to a hub with `limits.api` 9);
-    the hub's check H3e (`agent_hub.operations.readying`) takes the pull request from its own tie of exactly that tag
-    (`hub.pr_involvement` and `hub.core_pull_task`) and decides from its own facts of exactly the head, whoever asks
-    and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905): a link of the session's
-    own task, an open draft at that head, no person's draft hold as ADR-1905 reads it (only a person's Ready ends a
-    person's `convert_to_draft`, `hubfacts.READY_HOLD`), a Review 2 model it could decide, Review 1 and a clean
-    Review 2 of the head with that model;
+    `false` on a draft is decided by the hub, never by the runner (WP-29b of ADR-1932, ADR-1939): a runner that announces `ready.hub` reads the pull request in the pre-check (`text_gate.ready_checked`, a read that fails `upstream_error`)
+    and names it in the registration as `ready_target` (`{wanted, repo, number, head_sha, pull: {epoch, tag}, actor?: {id, login}}`, only to a hub with `limits.api` 9; `actor` the GitHub account the operation acts as);
+    the hub's check H3e (`agent_hub.operations.readying`) takes the pull request from its own records of the task
+    (`hub.core_pull_task`, as H3d reads it, under every key epoch) and decides from its own facts of exactly the head,
+    whoever asks (ADR-1905): a pull request the session's task works on, an open draft at that head, no person's
+    draft hold as ADR-1905 reads it (only a person's Ready ends a person's `convert_to_draft`; the `actor`'s, bots'
+    and apps' draft events hold nothing, `hubfacts.READY_HOLD`), a Review 2 model it could decide, Review 1 and a
+    clean Review 2 of the head with that model;
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
     `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,

@@ -8,6 +8,7 @@ for an intent of another mode."""
 from __future__ import annotations
 
 import dataclasses
+import json
 from typing import Any, cast
 
 import psycopg
@@ -208,3 +209,21 @@ def test_a_write_whose_answer_did_not_come_is_recorded_after_its_claim(
     writer = Writer("unclear", "timeout")
     assert ready.run_pass(hub_pool, clock(), writer) == {"refused:timeout": 1}
     assert (_runs(owner), _claims(owner)) == ({key: "refused:timeout"}, {key})
+
+
+@pytest.mark.parametrize(("actor", "outcome"), [(4242, "done"), (77, "stale"), (None, "stale")])
+def test_the_job_reads_the_hold_for_the_account_the_session_acts_as(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, actor: int | None, outcome: str
+) -> None:
+    """ADR-1905 section 1, restored by Review 2 of #1939: the job revalidates a session's intent for the account the
+    session acts as (`detail.actor`, `readying.record`), whose own draft events hold nothing; for another account, or
+    an intent without one, a person's hold refuses (`stale`)."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    detail = {"origin": "session"} if actor is None else {"origin": "session", "actor": actor}
+    owner.execute("UPDATE hub.core_pull_intent SET detail = %s WHERE key = %s", (json.dumps(detail), key))
+    Fixed.found = dataclasses.replace(CLEAN, ready_hold={"state": "held", "holder": 4242, "else": "none"})
+    writer = Writer()
+    assert ready.run_pass(hub_pool, clock(), writer) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+    assert len(writer.written) == (1 if outcome == "done" else 0)

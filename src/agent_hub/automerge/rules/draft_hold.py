@@ -117,34 +117,69 @@ def hold_state(
 READY_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
 
 
-def ready_hold(events: Iterable[Any] | None) -> str:  # noqa: PLR0911 - one walk, its outcomes in their order
+HOLD_STATES = frozenset({"none", "held", "unavailable"})
+UNREAD: dict[str, Any] = {"state": "unavailable", "holder": None, "else": "unavailable"}
+
+
+def _walk(events: list[Any], skip: int | None) -> tuple[str, int | None]:
+    """The hold of `events` (newest first) as ADR-1905 reads it, the events of the account `skip` left out (they hold
+    nothing and end nothing), with the account of the event that decided it (None when none did)."""
+    for event in events:
+        if not isinstance(event, Mapping) or not isinstance(event.get("event"), str):
+            return "unavailable", None
+        if event["event"] not in READY_KINDS:
+            continue
+        actor = event.get("actor")
+        if not isinstance(actor, Mapping) or not isinstance(actor.get("type"), str):
+            return "unavailable", None
+        if actor["type"] != "User":
+            continue  # a bot's or an app's event - the platform's App among them - holds nothing
+        found = actor.get("id")
+        account = found if isinstance(found, int) and not isinstance(found, bool) else None
+        if skip is not None and account == skip:
+            continue
+        if event["event"] == "ready_for_review":
+            return "none", account
+        if account is None or not isinstance(actor.get("login"), str) or not isinstance(event.get("created_at"), str):
+            return "unavailable", None
+        return "held", account
+    return "none", None
+
+
+def ready_hold(events: Iterable[Any] | None) -> dict[str, Any]:
     """A person's draft hold as the Ready rule of ADR-1905 reads it (the device's `ready_rule.hold_of` before WP-29b,
-    which the hub's Ready rule keeps, ADR-1939): `events` the issue timeline newest first (None: it does not read). A
-    person's `ready_for_review` ends every older hold (`none`), a person's `convert_to_draft` newer than it holds
-    (`held`); a bot's or an app's draft or ready event holds nothing; unlike `draft_hold`, a review comment never ends a
-    person's hold - only a person's Ready does. An entry that does not read where it could hide a hold, or a timeline
-    that does not read, is `unavailable`."""
+    which the hub's Ready rule keeps, ADR-1939), the kept fact `hubfacts.READY_HOLD`: `events` the issue timeline newest
+    first (None: it does not read). A person's `ready_for_review` ends every older hold (`none`), a person's
+    `convert_to_draft` newer than it holds (`held`); a bot's or an app's draft or ready event holds nothing; unlike
+    `draft_hold`, a review comment never ends a person's hold - only a person's Ready does. An entry that does not read
+    where it could hide a hold, or a timeline that does not read, is `unavailable`.
+
+    ADR-1905 section 1: the account a session acts as is the platform's own, so its draft events hold nothing either -
+    a session that set its own pull request back to draft takes it out again. The hub learns that account only with
+    the session's request (`readying.ReadyFacts.actor`), so the fact keeps both readings: `state` with every person's
+    event, `holder` the account of the event that decided it, and `else` the reading without that account's events
+    (`hold_for`)."""
     if events is None:
-        return "unavailable"
+        return dict(UNREAD)
     try:
-        for event in events:
-            if not isinstance(event, Mapping) or not isinstance(event.get("event"), str):
-                return "unavailable"
-            if event["event"] not in READY_KINDS:
-                continue
-            actor = event.get("actor")
-            if not isinstance(actor, Mapping) or not isinstance(actor.get("type"), str):
-                return "unavailable"
-            if actor["type"] != "User":
-                continue
-            if event["event"] == "ready_for_review":
-                return "none"
-            if not isinstance(actor.get("login"), str) or not isinstance(event.get("created_at"), str):
-                return "unavailable"
-            return "held"
+        found = list(events)
     except TimelineUnavailable:
-        return "unavailable"
-    return "none"
+        return dict(UNREAD)
+    state, holder = _walk(found, None)
+    other = _walk(found, holder)[0] if holder is not None else state
+    return {"state": state, "holder": holder, "else": other}
+
+
+def hold_for(fact: object, own: int | None = None) -> str | None:
+    """A person's hold of the kept fact `ready_hold` for a request that acts as the GitHub account `own` (its events
+    hold nothing; None: no session's account, auto-merge's own Ready): `none`, `held` or `unavailable`; None for a fact
+    that does not read (built before it). A bare state is taken as it is (no account decided it)."""
+    if isinstance(fact, str):
+        return fact if fact in HOLD_STATES else None
+    if not isinstance(fact, Mapping):
+        return None
+    state = fact.get("else") if own is not None and fact.get("holder") == own else fact.get("state")
+    return state if isinstance(state, str) and state in HOLD_STATES else None
 
 
 def draft_hold(

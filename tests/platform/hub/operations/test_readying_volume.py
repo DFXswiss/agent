@@ -12,8 +12,9 @@ for the measured pull request's head, every `HUB_EVERY`-th one a `ready` of mode
 `live` statuses -, six in seven of them run (`hub.core_pull_intent_run`).
 Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percentile:
 
-- the statements of H3e: the task's link (`readying.PROBE`), the hub's tie of the tag (`readying.TIE`), the mark of the
-  link's auto-merge state (`readying.MARK`), and the one read of the device's features (`features_of`);
+- the statements of H3e: the task's own pull request by the hub's records (`readying.OWN`, as H3d reads it, under every
+  key epoch), the mark of its links' auto-merge states (`readying.MARK`), and the one read of the device's features
+  (`features_of`);
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
   (`ordered`);
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor).
@@ -44,7 +45,7 @@ from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
-from tests.platform.hub.operations.test_readying_register import HEAD, LINKED, REPO, TYPE, link, seed, target
+from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, link, seed, target
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.statement_budget import fixture_setup
 
@@ -144,11 +145,9 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
     policy.set_hand_over(True)
     task, session, repo, wg = seeded
     try:
-        tag = (UUID(wg), 1, LINKED)
-        statements: dict[str, tuple[str, tuple[Any, ...]]] = {
-            "PROBE": (readying.PROBE, (*tag, UUID(task))),
-            "TIE": (readying.TIE, tag),
-            "MARK": (readying.MARK, ("h" * 43, *tag)),
+        statements: dict[str, tuple[str, Any]] = {
+            "OWN": (readying.OWN, {"org": UUID(ops.desk.org), "repo": REPO, "number": 7, "task": UUID(task)}),
+            "MARK": (readying.MARK, {"head": "h" * 43, "repo": repo, "number": 7, "task": UUID(task)}),
             "NEWEST": (readying.NEWEST, (repo, 7, HEAD)),
             "COUNT": (readying.COUNT, (repo, 7, HEAD)),
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),

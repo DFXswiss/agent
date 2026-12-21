@@ -534,6 +534,9 @@ class GitHubClient:
         self.account: int | None = None
         """The GitHub account ID of the token (the credential body's `user_id`, confirmed by the identity check of
         ADR-078 section 4), set by `ops.client_of`; None when the body names none."""
+        self.login: str | None = None
+        """The login of that account (the credential body's `login`), set by `ops.client_of`; None when the body names
+        none. `ready_target` names both to the hub as the account the operation acts as (WP-29b, ADR-1939)."""
         self.oauth_client_id: str | None = None
         self.app_slug: str | None = None
         """The OAuth App's client ID and the GitHub App's URL name of the settings (`GitHubSettings.client`), for the

@@ -103,9 +103,8 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
         holds=holds,
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
-        draft_hold=str(facts.draft_hold),
         review2_model_read=model_read if isinstance(model_read, bool) else None,
-        ready_hold=ready_hold if ready_hold in ("none", "held", "unavailable") else None,
+        ready_hold=ready_hold if isinstance(ready_hold, Mapping) and isinstance(ready_hold.get("state"), str) else None,
     )
 
 

@@ -46,8 +46,10 @@ def test_the_hubs_rule_is_the_rule_of_adr_1298_only() -> None:
     """A person's hold first, then Review 1, then a clean Review 2 of exactly the head; nothing of the merge (light
     checks, `ready_allowed`) decides Ready."""
     assert readying.refusal_of(assessment()) is None
-    assert readying.refusal_of(assessment(holds=("draft_hold:held",))) == "draft_hold"
-    assert readying.refusal_of(assessment(review1="missing", holds=("draft_hold:held",))) == "draft_hold"
+    assert readying.refusal_of(assessment(ready_hold="held")) == "draft_hold"
+    assert readying.refusal_of(assessment(review1="missing", ready_hold="held")) == "draft_hold"
+    # auto-merge's own hold (`holds`, a review comment may end it, the session's account holds) decides no Ready
+    assert readying.refusal_of(assessment(holds=("draft_hold:held",))) is None
     assert readying.refusal_of(assessment(review1="missing")) == "review1_missing"
     assert readying.refusal_of(assessment(review1="defects")) == "review1_missing"
     assert readying.refusal_of(assessment(review2="defects")) == "review2_defects"
@@ -191,18 +193,20 @@ def test_the_jobs_outcome_codes_fit_the_run_table() -> None:
 
 
 def test_a_persons_hold_as_adr_1905_reads_it_and_an_unread_hold_never_pass() -> None:
-    """ADR-1905 as merged into WP-29b: who asks is no condition (no `guard_owns_ready`), a person's hold refuses
-    `draft_hold` as ADR-1905 reads it (`ready_hold`), and a hold that did not read - or kept facts built before the
-    fact - never passes. Auto-merge's own `draft_hold` (a review comment may release it) does not decide Ready."""
+    """ADR-1905 as merged into WP-29b: who asks is no condition, a person's hold refuses `draft_hold` as ADR-1905
+    reads it (`ready_hold`), and a hold that did not read - or kept facts built before the fact - never passes. The
+    draft events of the account the session acts as hold nothing (ADR-1905 section 1)."""
     assert readying.refusal_of(assessment(ready_hold="held")) == "draft_hold"
     assert readying.refusal_of(assessment(ready_hold="held", review1="missing")) == "draft_hold"  # the hold first
-    for unread in ("unavailable", None, "anything"):
+    for unread in ("unavailable", None, "anything", {"state": "pending"}):
         assert readying.refusal_of(assessment(ready_hold=unread)) == "facts_unavailable"
-    # a review comment released auto-merge's hold, a person's hold still stands: refused
-    assert readying.refusal_of(assessment(draft_hold="none", ready_hold="held")) == "draft_hold"
-    assert readying.refusal_of(assessment(draft_hold="pending", ready_hold="none")) is None
-    assert "guard_owns_ready" not in readying.REASONS
-    assert "guard_unreadable" not in readying.REASONS
+    own = {"state": "held", "holder": 4242, "else": "none"}  # the session's account set its pull request to draft
+    assert readying.refusal_of(assessment(ready_hold=own), 4242) is None
+    assert readying.refusal_of(assessment(ready_hold=own), 77) == "draft_hold"  # another account: a person's hold
+    assert readying.refusal_of(assessment(ready_hold=own)) == "draft_hold"  # no account named (auto-merge's Ready)
+    behind = {"state": "held", "holder": 4242, "else": "held"}  # a person's hold behind the session's own event
+    assert readying.refusal_of(assessment(ready_hold=behind), 4242) == "draft_hold"
+    assert set(readying.REASONS) >= {"draft_hold", "facts_unavailable"}
     # Review 2 of #1939: no Review 2 model decided (the approval policy did not load) refuses, as develop's rule
     assert readying.refusal_of(assessment(review2_model_read=False)) == "review_unreadable"
     assert readying.refusal_of(assessment(review2_model_read=None)) == "review_unreadable"
@@ -219,16 +223,34 @@ def test_the_hold_of_the_ready_rule_reads_the_timeline_as_adr_1905() -> None:
     it could hide a hold - or a timeline that does not read - is `unavailable`."""
     from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415
 
+    def state(events: Any, own: int | None = None) -> str | None:
+        return draft_hold.hold_for(draft_hold.ready_hold(events), own)
+
     held, ready = _event("convert_to_draft"), _event("ready_for_review")
-    assert draft_hold.ready_hold([]) == "none"
-    assert draft_hold.ready_hold([held]) == "held"
-    assert draft_hold.ready_hold([ready, held]) == "none"
-    assert draft_hold.ready_hold([held, ready]) == "held"
-    assert draft_hold.ready_hold([_event("convert_to_draft", "Bot"), ready, held]) == "none"
-    assert draft_hold.ready_hold([{"event": "commented"}, held]) == "held"
-    assert draft_hold.ready_hold([{"event": "convert_to_draft", "actor": None}]) == "unavailable"
-    assert draft_hold.ready_hold(["x"]) == "unavailable"
-    assert draft_hold.ready_hold(None) == "unavailable"
+    assert state([]) == "none"
+    assert state([held]) == "held"
+    assert state([ready, held]) == "none"
+    assert state([held, ready]) == "held"
+    assert state([_event("convert_to_draft", "Bot"), ready, held]) == "none"
+    assert state([{"event": "commented"}, held]) == "held"
+    assert state([{"event": "convert_to_draft", "actor": None}]) == "unavailable"
+    assert state(["x"]) == "unavailable"
+    assert state(None) == "unavailable"
+    # ADR-1905 section 1: the account the operation acts as is the platform's own, its draft events hold nothing
+    own = _event("convert_to_draft", actor_id=4242)
+    assert draft_hold.ready_hold([own, ready]) == {"state": "held", "holder": 4242, "else": "none"}
+    assert state([own, ready], 4242) == "none"  # the session set its own pull request back to draft
+    assert state([own, held], 4242) == "held"  # a person's hold behind it still holds
+    assert state([own, ready], 7) == "held"  # another account's request: a person's hold
+    assert state([held, own], 4242) == "held"  # a person's hold newer than the session's own event
+    assert state([_event("ready_for_review", actor_id=4242), held], 4242) == "held"  # its own Ready ends nothing
+
+
+def test_the_owning_roles_are_h3ds() -> None:
+    """Review 2 of #1939: H3e reads the task's pull request as H3d does (`merging.requests.OWN`)."""
+    from agent_hub.merging import requests  # noqa: PLC0415
+
+    assert readying.OWNING_ROLES == requests.OWNING_ROLES
 
 
 def test_every_reason_has_its_sentence_on_the_device_and_its_value_in_the_contract() -> None:

@@ -322,11 +322,13 @@ async def ready_checked(request: PrecheckRequest) -> dict[str, Any]:
     try:
         async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
             pull = await _pull_of(client, request)
+            actor = ready_target.actor_of(client)
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError:
         raise CheckFailed("upstream_error", message=READY_UNREADABLE) from None
-    return {ready_target.DATA: ready_target.facts_of(request.params, pull)}
+    found = ready_target.facts_of(request.params, pull)
+    return {ready_target.DATA: found if actor is None or not found["wanted"] else {**found, "actor": actor}}
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:

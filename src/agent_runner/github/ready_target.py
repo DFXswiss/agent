@@ -9,15 +9,19 @@ the hub decided - and the hub's own writer marks it ready (`agent_hub.prflow.rea
 Ready and writes no Ready: the GitHub client refuses every write that would take a pull request out of draft
 (`ready_shapes`, no permit is ever set for it).
 
-- `read(request)`: the pre-check of `github.update_pull_request` names the target in its data (`DATA`): `wanted`
-  false for an update without `draft` false or of a pull request that is no draft now (GitHub's answer), else `wanted`
-  true with the repository, the number and the head GitHub answered. It refuses nothing.
+- `facts_of(params, pull, client)`: the pre-check of `github.update_pull_request` (`text_gate.ready_checked`) names the
+  target in its data (`DATA`): `wanted` false for an update without `draft` false or of a pull request that is no
+  draft now (GitHub's answer), else `wanted` true with the repository, the number, the head GitHub answered and - a
+  fact, never a decision - the GitHub account the operation acts as (`actor`: the token's user ID and login,
+  `actor_of`), whose own draft events hold nothing at the hub (ADR-1905 section 1). It refuses nothing.
 - `registration(found, workgroup_key, epoch)`: `ready_target` of the registration, only towards a hub that takes it
   (`hub_takes`, `limits.api` `HUB_API`): with `wanted` true also the pull request's link tag (`pull`,
   `crypto.context.pr_link_tag` under the workgroup's current epoch, as `merge_target` of ADR-1905 names it).
 - `parse(value)` / `parse_refused(value)`: the hub's answer `ready_target` - `{accepted: true}` or, with a rejection,
-  `{refused: <reason>}` -; `message(reason)` is the session's sentence of a refusal, `ready_rule=<reason>: ...`.
-- `carried_out(ctx, current)`: the executor's check for `draft` false on a draft: the hub accepted this Ready (its
+  `{refused: <reason>}`, any reason of the form `REASON_RE` (a later hub may name one this runner does not know, and a
+  hub release never needs a runner release, ADR-1932) -; `message(reason)` is the session's sentence of a refusal,
+  `ready_rule=<reason>: ...`, with a generic sentence for a reason it does not know.
+- `carried_out(checked)`: the executor's check for `draft` false on a draft: the hub accepted this Ready (its
   answer kept with the checks under `DATA`), then the device writes nothing - the hub marks it ready; without that
   answer (a hub older than `HUB_API`, which decided nothing) `rights_denied` with `ready_rule=hub_outdated`, and
   nothing is written either. The device never falls back on a rule of its own.
@@ -25,6 +29,7 @@ Ready and writes no Ready: the GitHub client refuses every write that would take
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -39,6 +44,8 @@ DATA = "ready_target"
 HUB_API = 9
 """`limits.api` of a hub that takes `ready_target` (ADR-1905's `merge_target` is 8)."""
 POINTER = "/params/draft"
+REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+"""The form of a reason of the hub's refusal (`parse_refused`)."""
 
 
 def hub_takes(desired: Mapping[str, Any] | None) -> bool:
@@ -48,15 +55,34 @@ def hub_takes(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
 
 
-def facts_of(params: Mapping[str, Any], pull: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The target of the pre-check data (module docstring, `read`) from the parameters and GitHub's answer of the pull
-    request (None: GitHub knows none, the update fails there)."""
+def actor_of(client: object) -> dict[str, Any] | None:
+    """The GitHub account a client acts as (module docstring, `facts_of`): the token's user ID and login (`account`,
+    `login`, `ops.client_of`); None for a client without both - a company App's installation token acts as its bot,
+    whose events hold nothing at the hub anyway."""
+    account, login = getattr(client, "account", None), getattr(client, "login", None)
+    if not isinstance(account, int) or isinstance(account, bool) or account < 1:
+        return None
+    if not isinstance(login, str) or not ops.LOGIN_RE.fullmatch(login):
+        return None
+    return {"id": account, "login": login}
+
+
+def facts_of(params: Mapping[str, Any], pull: Mapping[str, Any] | None, client: object = None) -> dict[str, Any]:
+    """The target of the pre-check data (module docstring) from the parameters, GitHub's answer of the pull request
+    (None: GitHub knows none, the update fails there) and the client the pre-check read it with (`actor_of`)."""
     if params.get("draft") is not False or pull is None or pull.get("draft") is not True:
         return {"wanted": False}
     head = ops.obj(pull.get("head")).get("sha")
     if not isinstance(head, str) or not ops.SHA_RE.fullmatch(head):
         return {"wanted": False}
-    return {"wanted": True, "repo": str(params["repo"]), "number": int(str(params["number"])), "head_sha": head.lower()}
+    found = {
+        "wanted": True,
+        "repo": str(params["repo"]),
+        "number": int(str(params["number"])),
+        "head_sha": head.lower(),
+    }
+    actor = actor_of(client)
+    return found if actor is None else {**found, "actor": actor}
 
 
 def registration(found: object, *, workgroup_key: bytes, epoch: int) -> dict[str, Any] | None:
@@ -67,13 +93,17 @@ def registration(found: object, *, workgroup_key: bytes, epoch: int) -> dict[str
         return {"wanted": False}
     repo, number = str(found["repo"]), int(found["number"])
     tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), repo, number)
-    return {
+    target: dict[str, Any] = {
         "wanted": True,
         "repo": repo,
         "number": number,
         "head_sha": str(found["head_sha"]),
         "pull": {"epoch": epoch, "tag": tag},
     }
+    actor = found.get("actor")
+    if isinstance(actor, Mapping):
+        target["actor"] = {"id": int(actor["id"]), "login": str(actor["login"])}
+    return target
 
 
 REFUSED_SENTENCES: Mapping[str, str] = {
@@ -88,8 +118,9 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " person's draft hold and of the draft state), so it marks nothing ready; ask again in a minute."
     ),
     "draft_hold": (
-        "A person set this pull request to draft after its newest Ready by a person: the hold keeps it a draft until a"
-        " person marks it ready; the platform does not take it out of draft (ADR-1905)."
+        "A person set this pull request to draft after its newest Ready by a person (ADR-1905): only a person's Ready"
+        " ends that hold, so it stays a draft; draft changes of the account this operation acts as, and of bots and"
+        " apps, hold nothing."
     ),
     "review_unreadable": (
         "The approval policy did not load when the hub read this head, so the model Review 2 must name is not decided;"
@@ -115,11 +146,16 @@ REFUSED_SENTENCES: Mapping[str, str] = {
 sentences."""
 
 
+UNKNOWN_SENTENCE = "The hub refused to mark this pull request ready for review; it stays a draft."
+"""The sentence of a reason this runner does not know (a later hub's, `parse_refused`)."""
+
+
 def message(reason: str | None) -> str:
-    """`ready_rule=<reason>: <sentence>` of a refusal (module docstring); `replayed` for an answer without a known
-    reason."""
-    found = reason if reason is not None and reason in REFUSED_SENTENCES else "replayed"
-    return f"{ready_rule.PREFIX}{found}: {REFUSED_SENTENCES[found]}"
+    """`ready_rule=<reason>: <sentence>` of a refusal (module docstring); `replayed` for an answer without a reason, the
+    generic `UNKNOWN_SENTENCE` for a reason of the form this runner does not know."""
+    if reason is None or not REASON_RE.fullmatch(reason):
+        return f"{ready_rule.PREFIX}replayed: {REFUSED_SENTENCES['replayed']}"
+    return f"{ready_rule.PREFIX}{reason}: {REFUSED_SENTENCES.get(reason, UNKNOWN_SENTENCE)}"
 
 
 def parse(value: object) -> bool:
@@ -136,7 +172,7 @@ def parse_refused(value: object) -> str | None:
     if value is None:
         return None
     reason = value.get("refused") if isinstance(value, Mapping) and set(value) == {"refused"} else None
-    if not isinstance(reason, str) or reason not in REFUSED_SENTENCES:
+    if not isinstance(reason, str) or not REASON_RE.fullmatch(reason):
         raise ValueError("decision")
     return reason
 

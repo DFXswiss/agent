@@ -68,7 +68,7 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from agent_hub.coordinator import light
 
@@ -135,13 +135,11 @@ class Assessment:
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
     guard configuration enables `workflow_approval`, the local report gate holds and the review rule of Ready holds, as
     the A38 guard approves them; false whenever the engine cannot decide one of them (fail closed)."""
-    draft_hold: str = "none"
-    """The fact `draft_hold` of the head as the hub's facts name it (`none`, `held`, `pending`, `unavailable`): the
-    Ready rule of WP-29b passes only `none` (`agent_hub.operations.readying.refusal_of`)."""
-    ready_hold: str | None = "none"
-    """A person's draft hold as the Ready rule reads it (`hubfacts.READY_HOLD`, ADR-1905: only a person's Ready ends it,
-    a review comment never does; `none`, `held`, `unavailable`); None when the kept facts do not name it yet. The Ready
-    rule passes only `none` (`agent_hub.operations.readying.refusal_of`)."""
+    ready_hold: Any = "none"
+    """A person's draft hold as the Ready rule reads it: the kept fact `hubfacts.READY_HOLD` as built (ADR-1905: only a
+    person's Ready ends it, a review comment never does, the account a session acts as holds nothing), read for a
+    request with `rules.draft_hold.hold_for` (a bare `none`, `held` or `unavailable` is taken as it is); None when the
+    kept facts do not name it yet. The Ready rule passes only `none` (`agent_hub.operations.readying.refusal_of`)."""
     review2_model_read: bool | None = True
     """The approval policy loaded when the facts were built, so the Review 2 model of the base was decided
     (`hubfacts.REVIEW2_MODEL_READ`); False or None refuses Ready (`review_unreadable`, fail closed)."""

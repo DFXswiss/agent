@@ -576,8 +576,9 @@ Review 2 of any model. Kept facts built before it lack the key, read as not deci
 or decision (`facts_of`)."""
 READY_HOLD = "ready_hold"
 """The kept fact of the Ready rule (ADR-1905, ADR-1939): a person's draft hold as the Ready rule reads it
-(`rules.draft_hold.ready_hold`: `none`, `held`, `unavailable`) - only a person's Ready ends a person's hold, a review
-comment never does, unlike auto-merge's `draft_hold`. Kept facts built before it lack the key, read as not read yet.
+(`rules.draft_hold.ready_hold`: `{state, holder, else}`, read for a request with `rules.draft_hold.hold_for`) - only a
+person's Ready ends a person's hold, a review comment never does, unlike auto-merge's `draft_hold`, and the account a
+session acts as holds nothing. Kept facts built before it lack the key, read as not read yet.
 No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
@@ -685,7 +686,7 @@ async def build(
     guarded = await rules["guard"].guarded(read, repo, number, pull, head)
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
-    facts[READY_HOLD] = getattr(guarded, "ready_hold", "unavailable")
+    facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))

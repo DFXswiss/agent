@@ -2526,6 +2526,35 @@ def test_a_device_of_wp29b_without_a_hub_writer_is_told_once_per_head(
     assert written["tell"]["event"] == "readied"
 
 
+def test_a_persons_hold_on_a_finished_draft_is_told_once_per_head(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1939 (ADR-1905): auto-merge's Ready names no session's account, so every person's draft event holds
+    (bots and apps, the merge account's App among them, hold nothing). Where a person's hold stands
+    (`readying.HELD`), the task is told once per head (`not_ready` with the reason `draft_hold`, audited) that only a
+    person's Ready ends it - never a silent stall -, nothing is recorded, and later reports tell nothing more."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.HELD)
+    found: list[str | None] = [None]
+    monkeypatch.setattr(readying, "failed", lambda *_args: found[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] is None
+    assert first["tell"] == {"event": "not_ready", "reason": "draft_hold", "code": None, "head_key": HEAD}
+    assert ("not_ready", "draft_hold", None) in events_with_codes(checkpoints)
+    assert ("readied", "draft", None) not in events_with_codes(checkpoints)
+    found[0] = readying.ORPHANED  # no hub Ready of the head: wanted again at each report, still held
+    for _ in range(3):
+        [again] = full(checkpoints, merge_item(draft))
+        assert (again["ready"], again["tell"]) == (None, None)
+    assert [row for row in events_with_codes(checkpoints) if row[0] == "not_ready"] == [
+        ("not_ready", "draft_hold", None)
+    ]
+
+
 def events_with_codes(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
     return [(row[3]["event"], row[3]["reason"], row[3].get("code")) for row in rows]
