@@ -1,18 +1,19 @@
 """U-HUB-operations-timing (rule E-87, ADR-1191 sections 2 and 6): `remote_children` of `GET /v1/device/state`
-(`agent_hub.operations.remote.listing`, ADR-631 section 7) answers within 100 ms, every single call, for a device that
-ran `ENDED` sessions before (most of them main sessions, every third a child its parent placed on another device, all
-ended hours ago), while `LIVE_ELSEWHERE` children of other devices' parents run and as many ended within the hour on the
-whole hub. The device itself lists its one live child placed elsewhere and `OWN_RECENT` children that ended within the
-hour (`remote.RECENT`).
+(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within 100 ms each, every single
+call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions, every
+third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
+devices' parents run and as many ended within the hour on the whole hub. The device itself lists its one live child
+placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`).
 
 The statement is measured on one connection of the hub's pool, so psycopg prepares it after its first runs, and once
 more on a connection with `plan_cache_mode = force_generic_plan`: the generic plan a prepared statement may keep. Its
-plan reads `session_remote_child`, no table scan of `hub.session` and no parallel workers. The answer is held to the
-join the statement ran before (`FORMER`): the same children, in the same order, with the same parents and states.
+plan reads `session_remote_child`, no table scan of `hub.session` and no parallel workers. The request is measured at
+the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2). The answer is held to the join the statement
+ran before (`FORMER`): the same children, in the same order, with the same parents and states.
 
-The whole request is not timed here: its other statements, above all the device's session list
-(`agent_hub.sessions.device_state.provide`), keep it over 100 ms on a small machine without this read (V1 of
-`docs/platform/hub-call-inventory.md`); the route stays a recorded violation, measured by the volume test.
+The test stays red while the device's session list of the device state (`agent_hub.sessions.device_state.provide`,
+`device_state.py:378`, V1 of `docs/platform/hub-call-inventory.md`) exceeds 100 ms: that statement is on `develop`
+without this read and keeps the whole request over the bound on a small machine. Nothing here hides it.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
@@ -20,6 +21,7 @@ there. CI never sets the variable. The figures are printed (`pytest -s`)."""
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import time
@@ -31,6 +33,7 @@ import pytest
 
 from agent_hub.operations import remote
 from tests.platform.hub import statement_budget
+from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.operations.support import Ops
@@ -152,7 +155,9 @@ def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_remote_children_answer_within_100_ms_beside_a_long_history(seeded: tuple[Ops, str]) -> None:
+def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     ops, child = seeded
     device, now = UUID(ops.device.id), ops.hub.clock()
     [(sessions,)] = ops.desk.rows("SELECT count(*) FROM hub.session")
@@ -194,10 +199,22 @@ def test_remote_children_answer_within_100_ms_beside_a_long_history(seeded: tupl
         generic.execute("RESET plan_cache_mode")
     for answer in found:
         assert [(item["session_id"], item["parent_session_id"], item["state"]) for item in answer] == expected
-    # the route serves the same children (one call, not timed: module docstring)
-    response = ops.fleet.client(ops.device).get("/v1/device/state")
-    assert response.status_code == 200, response.text
-    assert [item["session_id"] for item in response.json()["remote_children"]] == [row[0] for row in expected]
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    client = ops.fleet.client(ops.device)
+    listed: list[Any] = []
+
+    def state() -> None:
+        response = client.get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        listed.append(response.json()["remote_children"])
+
+    gc.collect()
+    for _ in range(TRIES):
+        state()
+    figures["GET /v1/device/state"] = list(timer.seen)
+    assert len(figures["GET /v1/device/state"]) == TRIES, figures  # every call, the cold first one included
+    assert all([item["session_id"] for item in answer] == [row[0] for row in expected] for answer in listed)
     print(
         f"\nV1 remote_children: {sessions} sessions, {on_device} of them on the device or children of its sessions,"
         f" {len(expected)} listed"
