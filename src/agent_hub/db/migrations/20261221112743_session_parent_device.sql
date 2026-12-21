@@ -18,7 +18,9 @@
 -- The fill below runs under the lock of `ADD COLUMN`, so it writes only the children the listing can still return:
 -- those without an end and those that ended within the listing's window (`agent_hub.operations.remote.RECENT`, one
 -- hour), with one more hour for a clock of the hub behind the database's. A child that ended before keeps
--- `parent_device_id` NULL: it is outside the window for good, and its parent's later move writes it anyway.
+-- `parent_device_id` NULL: it is outside the window for good, and its parent's later move writes it anyway. At
+-- 308,102 sessions with 104,051 children the fill wrote 4,070 rows in 118 and 180 ms; the fill of every child took
+-- 2,337 and 2,781 ms (1 CPU, 2 GiB, PostgreSQL 16, 2026-12-21; 02-data-model.md).
 
 ALTER TABLE hub.session ADD COLUMN parent_device_id uuid NULL;
 
