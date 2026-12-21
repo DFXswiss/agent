@@ -4,7 +4,7 @@ Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-s
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
 Amended 2026-12-21 (addendum "fewer GitHub reads and no turn that only holds a job back"): a brief `github.get_pull_request` of a core pull request comes from the hub's state, and the hub sends the turn rules of this mode, so neither the turn-end guard of ADR-497 nor a quiet wake starts a turn that only waits for the next job.
 
-- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A person switches the working mode `coordinator` on for a pull-request task.
   From then on the hub, not the model, decides every step of the task's pull request: it reads the head, the conflict state, both review runs and the checks from its own pull request state (ADR-1137), decides the next step with a fixed state machine and gives the task's session one bounded job at a time.
@@ -183,7 +183,7 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
   - A brief `github.get_pull_request` of the session takes that answer and makes no request to GitHub (`agent_runner.github.hubpull`); `hub_read_at` names the age of the state (only for a guest with the contract change `HUB-PULL-STATE`, HOT-23), and `mergeable_state`, which the contract marks as display only, is the hub's word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
   - Only the hub's `kept` false, and the `404` of a hub of before this route, send the read to GitHub as before.
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable`, which the pipeline retries (as `loki.query` does); another refusal or an answer outside the contract fails it `upstream_error` - never a silent read of GitHub (ADR-820 section 4).
-  - Rule E-93 (only the central synchronizer reads GitHub): a session's own GitHub reads are a gap KONZEPT part D already lists; for `kept` false they stay as they are, so this change only narrows that gap.
+  - Rule [E-93](../KONZEPT.md#e-93) (only the central synchronizer reads GitHub): a session's own GitHub reads are a gap [KONZEPT part D](../KONZEPT.md#d-offen) already lists; for `kept` false they stay as they are, so this change only narrows that gap.
   - Not taken from the hub, and why:
     `github.list_reviews` answers GitHub's review objects and the platform's verdicts, which the hub does not keep (`hub.core_review` holds the A38 comments only; task T2 changes that operation).
     `github.get_checks` names every run and status, and with `wait_seconds` it already waits on the hub's webhook feed with a ten-minute fresh window (ADR-798).

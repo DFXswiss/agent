@@ -3802,7 +3802,8 @@
    "/$defs/board_wip/maximum": "integer",
    "/$defs/estimate_seconds/maximum": "integer",
    "/$defs/work_seconds/maximum": "time",
-   "/$defs/story_points/maximum": "integer"
+   "/$defs/story_points/maximum": "integer",
+   "/$defs/device_task_mode/properties/turns/anyOf/0/properties/quiet_operations/maxItems": "answer"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -4962,6 +4963,9 @@
   "contracts/audit/pr.release_approval.json": {
    "/properties/count/maximum": "integer",
    "/properties/pull/maximum": "integer"
+  },
+  "contracts/api/device-core-pull.response.json": {
+   "/$defs/pull/properties/number/maximum": "integer"
   }
  }
 }
