@@ -220,9 +220,11 @@ def require_admin(connection: Connection, user: UUID) -> None:
 
 
 def _devices(
-    connection: Connection, now: datetime, online_seconds: int, hidden: list[str]
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
-    """The listed devices; `hidden` the central executors' hosts (`central_hosts`), which the list leaves out."""
+    """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
+    which the list leaves out."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     rows, more = paging.cut(
         connection.execute(
             "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"

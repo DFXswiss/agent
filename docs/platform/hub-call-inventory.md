@@ -1322,6 +1322,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Cut answer: warm request 60.9, 57.9, 120.8 and 56.7, 56.9, 60.9; 8 clients at once 77.4, 67.3, 139.9 and 77.7, 69.5, 93.4.
   Cut answer, the changed statements: the summary's read of the VMs 77.7, 111.6, 207.2 and 113.1, 53.2, 87.4; its device count 0.2 to 0.3 on both.
   The new read of the central hosts: at most 1.2 ms; the slowest statement of the normal answer is the unchanged read of the work VMs (101.3, 109.9, 121.0 and 71.4, 77.0, 82.1).
+  That unchanged read was faster on the head in all three rounds; the change does not explain it, and base and head ran from two checkouts on the same work VM, so the runs differ in something besides the change, which this measurement does not isolate.
   The changed statements stay within the base's spread, and the new read adds at most 1.2 ms.
   The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the cut answer's warm request of the base: 57.9 to 120.8 ms), so they show no difference beyond that scatter.
   Overruns this measurement saw on the head: the normal answer's warm request at 107.7 ms (the base stayed at most 84.8 ms there), 8 clients at once up to 116.7 ms (base 107.0 ms) and the summary's read of the VMs at 113.1 ms (base up to 207.2 ms).
