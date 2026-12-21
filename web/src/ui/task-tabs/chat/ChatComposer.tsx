@@ -48,6 +48,8 @@ export interface Composer {
   readonly work: boolean;
   /** What the hub answered the mentions of the last prompt, null for none. */
   readonly mentions: MentionOutcome | null;
+  /** The newest failure of an earlier prompt with its "Try again" (then its answer), null for none. */
+  readonly earlier: MentionOutcome | null;
   /** Names the people of a failed mention to the hub again (the same prompt event); settles with the hub's answer. */
   readonly tellAgain: (failed: FailedMention) => Promise<void>;
 }
@@ -67,14 +69,17 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
   // the hub has work management on - off, a prompt is sent exactly as before and nothing more is sent
   const work = useStore(workManagementOn, app.store);
   const [mentions, setMentions] = useState<MentionOutcome | null>(null);
+  // the newest failure of an earlier prompt, kept with its "Try again" beside the notice of a later prompt that named
+  // people (and then that failure's answer); a newer failure takes its place, so at most two notices stand
+  const [earlier, setEarlier] = useState<MentionOutcome | null>(null);
   // the prompt event whose mentions the notice shows: an answer for an earlier prompt never replaces the later notice
   const latest = useRef<string | null>(null);
   /** Names `users` of the prompt `eventId` to the hub; `failed` is the code of the failure "Try again" answers, whose
    *  notice keeps its place (and the focus on its button) while the hub has not answered. */
   const tell = async (eventId: string, users: readonly string[], failed: string | null) => {
-    latest.current = eventId;
     const shown = (outcome: MentionOutcome) => {
       if (latest.current === eventId) setMentions(outcome);
+      setEarlier((was) => (was !== null && was.eventId === eventId ? outcome : was));
     };
     shown(
       failed === null
@@ -94,9 +99,11 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     setSending(true);
     setFailure(null);
     // the notice of the mentions belongs to the last prompt that mentioned someone: a prompt that names nobody keeps it
-    // (and its "Try again"); one that names people replaces it
+    // (and its "Try again"); one that names people replaces it, and the newest failure - the last prompt's own, else
+    // the one kept before - stays beside it with its "Try again"
     const users = work ? mentionedIn(text) : [];
     if (users.length > 0) {
+      setEarlier(mentions?.status === 'failed' ? mentions : earlier?.status === 'failed' ? earlier : null);
       latest.current = null;
       setMentions(null);
     }
@@ -106,7 +113,10 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
       const sent = await sendPromptEvent(app.tasks, task, text, refs);
       attachments.clear();
       setText('');
-      if (users.length > 0) void tell(sent.eventId, users, null);
+      if (users.length > 0) {
+        latest.current = sent.eventId;
+        void tell(sent.eventId, users, null);
+      }
     } catch (thrown) {
       setFailure({ key: 'task.chat.send.failed', code: sendErrorCode(thrown) });
     }
@@ -138,6 +148,7 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     control,
     work,
     mentions,
+    earlier,
     tellAgain: (failed: FailedMention) => tell(failed.eventId, failed.users, failed.code),
   };
 }
@@ -247,8 +258,9 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
 /**
  * The notice of the mentions of the last prompt of a prompt input (`MentionNotice`): whom the hub mentioned and skipped,
  * or the failure with "Try again". Both inputs show it - the chat's and the terminal tab's (`ClaudeInput`) - since both
- * send through `useComposer`. The notice's button goes once the hub answered: the prompt (`prompt`) takes the focus,
- * never the body; after another failure the button stays and keeps it.
+ * send through `useComposer`. The newest failure of an earlier prompt stands above the last prompt's notice, with its
+ * own "Try again" (`useComposer`'s `earlier`). A notice's button goes once the hub answered: the prompt (`prompt`)
+ * takes the focus, never the body; after another failure the button stays and keeps it.
  */
 export function ComposerMentions({
   task,
@@ -259,14 +271,52 @@ export function ComposerMentions({
   readonly composer: Composer;
   readonly prompt: () => HTMLElement | null;
 }) {
+  if (composer.mentions === null && composer.earlier === null) return null;
+  return (
+    <>
+      {composer.earlier !== null && (
+        <OneNotice
+          task={task}
+          composer={composer}
+          outcome={composer.earlier}
+          prompt={prompt}
+          testId="chat.mention.notice.earlier"
+        />
+      )}
+      {composer.mentions !== null && (
+        <OneNotice
+          task={task}
+          composer={composer}
+          outcome={composer.mentions}
+          prompt={prompt}
+          testId="chat.mention.notice"
+        />
+      )}
+    </>
+  );
+}
+
+/** One notice of `ComposerMentions`, its "Try again" keeping the focus in its own box. */
+function OneNotice({
+  task,
+  composer,
+  outcome,
+  prompt,
+  testId,
+}: {
+  readonly task: TaskRow;
+  readonly composer: Composer;
+  readonly outcome: MentionOutcome;
+  readonly prompt: () => HTMLElement | null;
+  readonly testId: string;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter();
-  if (composer.mentions === null) return null;
   return (
-    <div ref={box} data-testid="chat.mention.notice">
+    <div ref={box} data-testid={testId} data-event={outcome.eventId}>
       <MentionNotice
         task={task}
-        outcome={composer.mentions}
+        outcome={outcome}
         retry={(failed) => {
           focusAfter(() => {
             const button = box.current?.querySelector<HTMLElement>('[data-testid="chat.mention.retry"]') ?? null;
