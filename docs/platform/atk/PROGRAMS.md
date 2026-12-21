@@ -50,9 +50,11 @@ program only after a `passed` gate of its pinned binary.
 
 `images/atk-gate.json` holds, per program (the attestation key of `build.json`), the gate of exactly one pinned
 binary: `{capability, sha256, passed, run}` - `capability` and `sha256` as `images/versions.json` pins them
-(`<program>-<version>`, the archive digest), `passed` true only after a passed acceptance run, `run` the path of that
-run's report.
-Today both programs are recorded `passed: false`.
+(`<program>-<version>`, the archive digest), `passed` true only after a passed acceptance run, `run` that run's record
+without a file: `{commit, date, decision}`, the commit the person ran it on, the UTC day of the record and the ADR that
+records the decision to pass it (owner decision of 2026-12-21,
+[ADR-1911](../adr/1911-the-gate-record-needs-no-committed-run-report.md)); `run` is null while `passed` is false.
+`codex-app-server-0.166.0` is recorded `passed: true` (ADR-1911); `antigravity-cli-1.5.30` is recorded `passed: false`.
 
 - The golden build (`agent_runner/vm/golden.py`, `gate_passed`) writes `atk_passed` into the attested `build.json`
   and the host receipt: only the programs whose record is `passed: true` for exactly the probed capability and archive
@@ -137,12 +139,15 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    own unit (`python3 -m agent_guest.sandbox.selftest --agent codex`) while they run (`agent_doubles.atk.program_run`).
 5. Collect the evidence keys (`os:`, `surface:`, `acceptance:` from the run, `program_run.gate_evidence`; the
    hermetic keys from step 2) and compute `programs.gate(program, evidence)`; the command writes the report with the
-   run's date, golden and commit, the pins and `programs.markdown(...)` as `<out>/report.md`: commit it as
-   `docs/platform/atk/runs/<program>-<version>.md`.
-6. Only when the verdict is `passed`: set the program's entry of `images/atk-gate.json` to `passed: true` and `run` to
-   that report, in a pull request of its own that names the report; review and merge as every change.
-   A `failed` or
-   `pending` verdict leaves `passed: false`; the report is committed either way.
+   run's date, golden and commit, the pins and `programs.markdown(...)` as `<out>/report.md`, beside `results.json`,
+   for the person who ran it.
+   The report is not committed: the gate record needs no report file (owner decision of 2026-12-21, ADR-1911).
+6. Only when the verdict is `passed` and the test plan's maintainers accepted the counterparts the run used: set the
+   program's entry of `images/atk-gate.json` to `passed: true` and `run` to the run's record (`commit`, `date`,
+   `decision`), regenerate `src/agent_hub/agents/acceptance.json` with `scripts/acceptance_record.py` in the same
+   change, and state in the pull request that a person ran the complete acceptance on that commit and that it passed;
+   review and merge as every change.
+   A `failed` or `pending` verdict leaves `passed: false` and `run: null`.
 
 The next golden built from the merged release carries the program in `atk_passed`; devices announce it from then on.
 

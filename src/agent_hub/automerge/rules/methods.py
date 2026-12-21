@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 METHODS = ("merge", "squash", "rebase")
-"""GitHub's merge methods in `github.merge`'s order (`merge.METHODS`)."""
+"""GitHub's merge methods in the order of `github.merge`'s former device writer (retired by ADR-1905)."""
 SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
 QUEUE_RULE = "merge_queue"
 """The type of the rule that requires the merge queue on the base (module docstring)."""

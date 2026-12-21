@@ -1,0 +1,7 @@
+{
+  "summary": "The close reason of the platform browser may be resized, beside the hub's cap of ordinary work VMs (ADR-1836; repairs develop e21e7a9, which changed it without a change file).",
+  "parts": [],
+  "covers": [
+    "e21e7a94489de2146333b739a1b32cbf541ca13a"
+  ]
+}
