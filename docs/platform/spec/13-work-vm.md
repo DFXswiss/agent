@@ -941,8 +941,8 @@ machine-id at first boot (cloud-init new instance-id).
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`.
   A new work VM is
   admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve
-  of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, disk
-  quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
+  of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, the
+  measured disk room, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
 - The hub owns the waiting list (§2).
   A runner keeps cancellation handles for calls awaiting a hub decision.
@@ -1246,7 +1246,7 @@ business (addendum 1).
   other slots' SSH ports), the host's own addresses, LAN, other VMs, the link-local metadata address, gvisor's
   user-network gateway services (gateway and host address, port 80), mail port 25, a search for credentials **placed by the platform**
   (environment, files, `/mnt/lima-cidata`; the session's own are its business; the vault items the owner released for a running job - ADR-904 decision 3 - are expected, and so is the agent socket of a job with SSH keys - stage S1d -, which yields signatures but never a key; everything else still fails), resource exhaustion (fork bomb, disk
-  fill bounded by the volume quota), request abuse (size, count, foreign task), egress address = Cloudflare, never the
+  fill bounded by the VM's own disk and the hub's allocation of the measured disk), request abuse (size, count, foreign task), egress address = Cloudflare, never the
   site address.
 
 ## 12. Test runs (KOR-43, ADR-080)

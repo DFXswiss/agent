@@ -105,7 +105,7 @@ def test_a_request_the_disk_quota_holds_back_names_disk(world: World) -> None:
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         await vms.request(of(TASK), {"cpus": 4})
-        await vms.request(of(TASK_B), {"cpus": 4})  # 2 x 60 GiB: the quota is used up, no stopped VM to delete
+        await vms.request(of(TASK_B), {"cpus": 4})  # 2 x 60 GiB: the measured disk is used up, no stopped VM to delete
         hold_polls(vms)
         waiting = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         await until(lambda: bool(entries(vms)) and entries(vms)[0]["reason"] == "disk", "C waits for disk")

@@ -134,7 +134,7 @@ def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> No
 
 
 def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
-    """Review 1 of #1304: two 1-core VMs of 15 GiB fit a quota of 60 GiB, two clones of a 50 GiB base do not."""
+    """Review 1 of #1304: two 1-core VMs of 15 GiB fit 60 GiB of free disk, two clones of a 50 GiB base do not."""
     on_class(world, vm_size.M6, slots=3, disk_free_gib=60, queue_seconds=2)
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
@@ -155,7 +155,7 @@ def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
 
 def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
     """Review 2 of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB, not the 60 GiB of its 4 cores. With one
-    entry and a quota of 135 GiB a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
+    entry and 135 GiB free a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
     on_class(world, vm_size.M6, disk_free_gib=135)
     assert world.image is not None
     image = world.image
