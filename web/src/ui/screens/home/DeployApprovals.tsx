@@ -38,10 +38,7 @@ export function DeployApprovals({ org, wgName, testId = 'home.deploys' }: Deploy
       live = false;
     };
   }, [app, org, notices]);
-  const format = useMemo(
-    () => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }),
-    [locale],
-  );
+  const format = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }), [locale]);
   if (records.length === 0) return null;
   const titleId = `${testId.replace(/\./g, '-')}-title`;
   return (
