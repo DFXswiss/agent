@@ -49,8 +49,10 @@ than of the hour), a session that spent more than its even part of the window (`
 write reserve, split between the sessions of every daemon that spent a request of their own in it - background work
 done for a session is not counted) waits, so one busy session cannot use up what the others need, and nobody waits
 while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair
-share: until the budget is on pace again), counts as a hold of its lane (`Budget.waited`) and writes them into the
-step's note: the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
+share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that named the floor
+runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with the time left),
+counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the
+step and goes on by itself at that time - the scheduler admits it then or holds it again -, the keeper skips its round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
@@ -108,6 +110,8 @@ WINDOW_S = 3600.0
 DEFAULT_WAIT_S = 60.0
 """The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
+RECHECK_MIN_S = 5.0
+"""The shortest wait of a request held below a floor of the hub (`Budget.recheck`)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
@@ -442,11 +446,25 @@ class Budget:
         sessions = max(len(self.spent), 0 if found is None else found.sessions)
         return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)
 
+    def recheck(self, wait: float, now: float) -> float:
+        """The wait of a request held below a floor (`hold`): the time to the reset while the floors are this daemon's
+        own, but at most until the hub's view that named them runs out (`Shared.until`) while they are the hub's.
+        The hub's floors fall with the time left in the window and with the measured rates, and the hub decides them
+        anew every `NEXT_S` (ADR-1051 section 2); a hold to the reset on one view of them kept a read waiting up to
+        a quarter of an hour after the budget had room for it again (incident of 2026-12-21). The daemon's own floors
+        are fixed shares of the limit while the remaining only falls in a window, so their hold ends at the reset. At
+        least `RECHECK_MIN_S`, so a view about to run out makes no busy loop."""
+        found = self.shared
+        if found is None or found.until <= now:
+            return wait
+        return min(wait, max(found.until - now, RECHECK_MIN_S))
+
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
         scheduler"): a write never; background work below its floor; a read below its floor (`floors`), and below
         `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
-        The wait ends at the reset; the fair share's wait ends earlier, once the window has passed as far as the
+        A floor's wait ends at the reset, or once the hub's view that named the floor runs out (`recheck`): then the
+        next view decides again. The fair share's wait ends earlier as well, once the window has passed as far as the
         budget (it is no longer `behind` then, whatever the session spent). A budget that is used up is the rate
         gate's (`blocked_until`: it waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
@@ -455,7 +473,7 @@ class Budget:
         if found is None:
             return None
         limit, remaining, reset = found
-        wait = DEFAULT_WAIT_S if reset is None else reset - now
+        wait = self.recheck(DEFAULT_WAIT_S if reset is None else reset - now, now)
         floors = self.floors(limit, now)
         if lane == "background":
             return wait if remaining < floors["background"] else None

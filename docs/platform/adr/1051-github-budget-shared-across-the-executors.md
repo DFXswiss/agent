@@ -272,6 +272,21 @@ Section 3's list of background work, section 4's replay table and its sentences,
 Summary's line on the controller, the Consequences' "Reads wait only while ..." and the share of the background work
 in Follow-up 3 are amended by this.
 
+### Addendum of 2026-12-21: a hold below a floor of the hub ends with the view that named the floor
+
+Observed on 2026-12-21 in one task of the DFX organization: at least four waits of up to about 15 minutes, each ending at the reset of the DFX App installation's `core` window (09:56, 11:56 and 12:56:49 UTC).
+A checkout for a Review 1 subagent waited from 12:42 to 12:56:49 UTC, and the subagent polled the operation for 14 minutes.
+The operations acted through the App installation (`dfx-agent[bot]`, the organization's default identity); the task owner's personal token, which had 4 978 of 5 000 left, was not used by them and is not the budget that ran low.
+In the minutes before that reset, checkouts that cost no counted request (a commit already kept, a fresh answer) went on in seconds, while those that needed one were held: the scheduler held them below the hub's read floor, GitHub had not refused them.
+The cause is in `quota.Budget.hold`: a read below a floor waited until GitHub's reset, and the pipeline parked its operation for exactly that time.
+The hub's floors, however, hold for `view.VALID_FOR_S` only, are decided anew every `view.NEXT_S`, and fall with the time left in the window (the margin from 15 % to 5 % of the limit, the write lane's need until the reset), so the budget had room for held reads long before the reset.
+The held reads then all went at once at the reset, into the floors of the following window.
+Decision: a request held below a floor of the hub waits at most until the hub's view that named the floor runs out (`quota.Budget.recheck`, at least `quota.RECHECK_MIN_S`); then the scheduler admits it under the next view or holds it again.
+A floor of the daemon's own (no view of the hub) still holds to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window; GitHub's own 0 (the rate gate) still holds to the reset.
+No floor, lane, rate or write rule changes: the hub decides the floors as before, and the daemon only stops holding a request past the decision that held it (E-76).
+The replay of section 4 measures the longest wait of a read before and after this addendum (`tests/platform/runner/github/test_adr1051_replay.py`).
+What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
+
 ## Rejected alternatives
 
 - **Leases of requests per executor** (the hub hands each executor a number of requests per lane): a burst on one
