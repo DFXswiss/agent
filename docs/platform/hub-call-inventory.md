@@ -2201,7 +2201,8 @@ A statement whose plan passed the JIT thresholds at volume, found by #1907 and r
 - Before #1930 it walked the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, and probed the membership table by an index scan for each element.
 - Its plan's estimate was 846,803, past the JIT thresholds, and JIT compiled with inlining and optimization (112.6 to 131.8 ms of JIT in `EXPLAIN ANALYZE`); the slowest of 20 calls took 91.5 to 136.1 ms (`FORMER` of `tests/platform/hub/usage/test_subscription_one_rule.py`, measured in the test's setup).
 - Since #1930 it walks the asked organizations instead, with the same rows in the same order: estimate 42,490, no JIT, the slowest of 20 calls 3.6 to 4.2 ms.
-- In the same runs `released_in` took 4.2 to 5.0 ms, `store.shared_for` 8.1 to 9.7 ms and `usable_by` 4.9 to 5.5 ms, each the slowest of 20 calls.- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
+- In the same runs `released_in` took 4.2 to 5.0 ms, `store.shared_for` 8.1 to 9.7 ms and `usable_by` 4.9 to 5.5 ms, each the slowest of 20 calls.
+- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
 
 ## Candidates the owner must decide
 
