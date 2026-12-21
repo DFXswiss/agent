@@ -24,10 +24,11 @@ request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
    undecided; every open one out of draft: `ready` (finished work). Else the answer names the open ones.
 4. **The bound** (`MAX_ANSWERS` in a row, the runner's before P9b): the answer of the session's previous case counts
    when it was delivered, this turn is a platform prompt's (its `working` transition has the reason
-   `platform_prompt`) that began after the previous case's turn ended, and no prompt of a person began a turn between
-   the two turn ends - all on the guest's clock, since the device reports a delivery only after the session took the
-   prompt; past the bound `final` `exhausted` with the count - the case stays in the audit (the device's
-   `session.target_moved`) for the people of the workgroup.
+   `platform_prompt`) and it is the first turn after the previous case's turn end - any other turn between them (a
+   person's prompt, typed text, a turn that ended without a case) starts the row anew, as the runner's rule did - all on
+   the guest's clock, since the device reports a delivery only after the session took the prompt; past the bound
+   `final` `exhausted` with the count - the case stays in the audit (the device's `session.target_moved`) for the
+   people of the workgroup.
 5. **The answer**: `ordered` with the rows of the open pull requests (`heads`) and the count, listed to the session's
    device by the notices of kind `moved_target` (`agent_hub.notices.moved_target`), which name them by repository and
    number; the device gets the hint `notice_now` after the commit.
@@ -141,6 +142,12 @@ _TURN_START = (
     " ORDER BY seq DESC LIMIT 1"
 )
 """The `working` transition that began the reported turn: the newest one not after its end."""
+_TURN_BEFORE = (
+    "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND at < %s"
+    " ORDER BY seq DESC LIMIT 1"
+)
+"""The session's `working` transition right before the start of the reported turn (step 4): read backwards from the
+newest by the primary key, so it stops at the turn before."""
 _NEWEST_TURN = (
     "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' ORDER BY seq DESC LIMIT 1"
 )
@@ -339,8 +346,11 @@ def pulls_of(connection: Connection, task_id: UUID) -> tuple[str, list[dict[str,
 def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str | None] | None) -> int:
     """Step 4: how many answers in a row this one would be. The previous answer counts when it was delivered (whenever
     the device reported it: it reports after the session took the prompt), this turn is a platform prompt's that began
-    after the previous case's turn ended, and no prompt of a person began a turn between the two cases' turn ends. Every
-    time compared is the guest's (the session's transitions and the cases' `turn_at`), never the hub's."""
+    after the previous case's turn ended, and this turn is the first one after that turn end: the session's `working`
+    transition right before this turn's start is not later than the previous case's turn end. Any other turn between
+    the two cases - a person's prompt, text typed into the pane, a turn that ended without a case - starts the row anew,
+    as the runner's rule before P9b did (reset by a turn end that is not such a case). Every time compared is the
+    guest's (the session's transitions and the cases' `turn_at`), never the hub's."""
     previous = connection.execute(_PREVIOUS, (case.session_id, case.id)).fetchone()
     if previous is None or turn is None:
         return 1
@@ -348,9 +358,9 @@ def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str
     started, reason = turn
     if not delivered or reason != PLATFORM_TURN or started <= previous_end:
         return 1
-    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_at)).fetchone()
-    if person is not None and person[0] > previous_end:
-        return 1  # a person's prompt came between: the row starts anew
+    before = connection.execute(_TURN_BEFORE, (case.session_id, started)).fetchone()
+    if before is None or before[0] > previous_end:
+        return 1  # another turn came between the two cases: the row starts anew
     return int(answers) + 1
 
 

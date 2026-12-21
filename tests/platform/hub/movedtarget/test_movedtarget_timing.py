@@ -162,6 +162,25 @@ def _order(ops: Ops, session: str, task: str, now: Any) -> str:
     return case
 
 
+def _turn_before(ops: Ops, session: str, now: Any) -> list[float]:
+    """The durations of step 4's read of the turn right before a turn's start (`store._TURN_BEFORE`), which the timed
+    decisions do not reach (their turn is a person's): on the measured session's 20,000 transitions, from its newest
+    backwards by the primary key (its plan names `session_transition_pkey`), for a start in the middle of its history
+    and one after it."""
+    durations: list[float] = []
+    with transaction(ops.hub.pool) as connection:
+        plan = "\n".join(
+            row[0] for row in connection.execute("EXPLAIN " + store._TURN_BEFORE, (session, now)).fetchall()
+        )
+        assert "session_transition_pkey" in plan, plan
+        for index in range(WARM + CALLS):
+            start = now - (timedelta(days=2) if index % 2 else timedelta(seconds=1))
+            began = time.perf_counter()
+            connection.execute(store._TURN_BEFORE, (session, start)).fetchone()
+            durations.append(time.perf_counter() - began)
+    return durations
+
+
 @pytest.mark.timing
 def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -246,6 +265,7 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
         timed["decide"].append(time.perf_counter() - started)
         # every step ran: the session, the legitimate reasons, the pull requests, the bound and the answer's write
         assert decided.event == store.ORDERED, decided
+    timed["turn_before"] = _turn_before(ops, session, now)
     for name, durations in timed.items():
         measured = durations[WARM:]
         print("ms max/p99/median", name, [round(value, 1) for value in figures(measured)])

@@ -434,8 +434,8 @@ def test_a_person_s_prompt_resets_the_count(ops: Ops) -> None:
 
 
 def test_a_persons_prompt_between_two_cases_resets_the_count(ops: Ops) -> None:
-    """The answer was delivered and the case's turn is a platform prompt's, but a person's prompt began a turn between
-    the two cases: the row starts anew."""
+    """The answer was delivered and the case's turn is a platform prompt's, but the answered turn ended without a case
+    and a person's prompt began a turn between the two cases: the row starts anew."""
     _runner(ops)
     now = _now(ops)
     task, session = ops.session()
@@ -446,6 +446,27 @@ def test_a_persons_prompt_between_two_cases_resets_the_count(ops: Ops) -> None:
     _answered(ops, session, now + timedelta(minutes=1))  # that turn ends without a case
     _turn(ops, session, now + timedelta(minutes=3))  # a person's turn
     _turn(ops, session, now + timedelta(minutes=5), "platform_prompt")  # another platform prompt's turn
+    _report(ops, session, now + timedelta(minutes=6))
+    assert _decide(ops, now + timedelta(minutes=10)) == {"ordered": 1}
+    assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
+
+
+@pytest.mark.parametrize("between", [None, "typed_prompt"], ids=["no-turn-between", "typed-turn-between"])
+def test_a_turn_end_without_a_case_resets_the_count(ops: Ops, between: str | None) -> None:
+    """Review 1 of #1970 at 1221e83: answered and delivered, the answered turn ends without a case, a later platform
+    prompt's turn ends for the same reason - the row starts anew (the runner's rule: reset by a turn end that is not
+    such a case). Text typed into the pane between them resets it as well."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    _report(ops, session, now - timedelta(minutes=9))
+    assert _decide(ops, now) == {"ordered": 1}
+    _answered(ops, session, now + timedelta(minutes=1))  # the answered turn ends without a case
+    if between is not None:
+        _turn(ops, session, now + timedelta(minutes=3), between)
+    _turn(ops, session, now + timedelta(minutes=5), "platform_prompt")  # a later platform prompt's turn
     _report(ops, session, now + timedelta(minutes=6))
     assert _decide(ops, now + timedelta(minutes=10)) == {"ordered": 1}
     assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]

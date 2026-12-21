@@ -255,5 +255,6 @@ How the patterns combine (`agent_guest.moved_target.reason`) is guest code under
 The hub decides items 1, 3 and 4 from its own state (`agent_hub.movedtarget.store`): the session, the task's operations and subagents, and the task's own pull requests in its pull request state (ADR-1137) instead of a GitHub read.
 Every passing `review.verdict` of item 3 is now every succeeded one, since the hub keeps no verdict's outcome in the clear; a pull request outside the core repositories is not checked.
 The answer goes to the session through the hub's notices (kind `moved_target`) with the same sender line, without the quote of the session's sentence; at most two answers in a row stay the bound.
+An answer counts toward the row only when it was delivered and the next case's turn is the first turn after it, started by the platform's prompt; any other turn between the two cases - a person's prompt, typed text or a turn that ended without a case - starts the row anew, as before.
 Each case and its outcome are in the session's audit (`session.target_moved`, `session.moved_target`) instead of `runner.alert` `target_moved_idle` and the metric `agent_runner_device_target_moved_idle_total`, which are gone.
 A runner before version 8 keeps its own check and is listed no such answer, so no session is answered twice.
