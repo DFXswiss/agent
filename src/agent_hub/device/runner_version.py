@@ -19,8 +19,9 @@ release. So the hub raises `MINIMUM` only when a device that ignores a new order
 (ADR-1932). The incident that set the rule: ADR-1882 raised the
 minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
-went back to 6. Since WP-29c (ADR-1932, amendment of 2026-12-21) no runner of this release judges reviews, a Review 2
-model or light checks for a merge, so the hub's decision of a base may differ from the base's `review2_model` (the
+went back to 6. Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner of this
+release judges no reviews, no Review 2 model and no light checks (the device's auto-merge attempt still does until
+#1938, WP-29a), so the hub's decision of a base may differ from the base's `review2_model` (the
 acceptance of the preferred program): a runner of version 6, or of version 7 before WP-29c (the version is not
 raised, so the hub cannot tell them apart), keeps its own gates and fails closed, and the same test
 fails when a runner module reads the Review 2 model outside its shrinking allow-list.

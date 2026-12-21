@@ -59,5 +59,6 @@ Instead the gates leave the runner (section 3), and the pin is replaced.
 3. A runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), keeps its own code unchanged under this hub and fails closed.
    Its merge pre-check, Ready rule and auto-merge re-check take the Review 2 model from its own policy (version 6: `claude-fable-5-2`) or from `review2_models` (version 7 before WP-29c) and refuse with `review_rule=<code>` or `checks_rule=<code>`.
    So a session on a runner of version 6 cannot have a pull request whose Review 2 ran with the hub's model marked ready or merged through that runner.
-   A runner of this release - also of version 7 - refuses no merge for reviews, a Review 2 model or light checks; the hub's executor refuses with its reason.
+   The pre-check of `github.merge` on a runner of this release - also of version 7 - refuses no merge for reviews, a Review 2 model or light checks; the hub's executor refuses with its reason.
+   Only the device's auto-merge attempt still re-checks them until #1938 (WP-29a, RG-04) removes it.
    `RUNNER_VERSION` stays 7 and no runner version is raised for this, and none needs to be.
