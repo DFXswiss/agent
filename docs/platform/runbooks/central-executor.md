@@ -168,7 +168,7 @@ From this moment, once the executor's runner is connected:
 ## 5. Verify
 
 - What: The certificate is valid
-  - Where: `agent-runner doctor` on the executor; `GET /v1/device/state` of any runner device
+  - Where: `agent-runner doctor` on the executor (on the hub host: the hub host's doctor of §13.4); `GET /v1/device/state` of any runner device
   - Expected: `hardware_only` ok `central_executor` on the executor; `central.functions` is not empty
 - What: The flag
   - Where: log of any runner device after its next reconcile; `GET /v1/device/state`
@@ -575,7 +575,7 @@ Until that entry exists, an operator runs the steps below by hand with every rel
    `adopt` refuses an installation that does not run from a clean checkout (`adopt_source`, `adopt_dirty`) and changes nothing: then install the runner of `<commit>` from a clean checkout as in §2 and run step 2 again.
 3. Green is `release.green phase=all`; the exit codes are those of platform-release.md §2 (1: nothing changed, 2: the previous release runs again, 3: look at the host, 4: the new runner runs and a host part failed); the log is `/var/log/agent-runner-release.log`.
 
-- Check: as the service account, `agent-runner doctor` of `<base>/current` shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
+- Check: the hub host's doctor of §13.4 (the unit's environment and interpreter, `<base>/current`) shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
 - Check (read-only, the hub's owner connection): `SELECT runner_version FROM hub.device WHERE id = '<executor id>'` names the release's runner version, the one the hub expects (`agent_hub.device.runner_version`).
 - Check: the platform's device list shows no central executor (pull request #1945): a runner of a release with #1945 announces `host.central_executor`, and such a device - or one a central certificate names - is in no list and no total there.
 - Way back by hand: platform-release.md §2.3, with `sudo systemctl restart agent-runner.service` instead of `launchctl kickstart`.
@@ -607,7 +607,7 @@ Only a subscription whose refresh token the provider refuses then needs a new lo
 1. **Before step 13.5 - V20** of the hub-call inventory is repaired and confirmed on GitHub's runners (§11).
    The executor calls those routes on every reconcile.
 2. **Before step 13.5 - the hub host's runner is at the current production release and in container mode.**
-   The check of step 13.4 is green: `agent-runner doctor`, run with the unit's environment as 13.4 says, shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
+   The check of step 13.4 is green: the hub host's doctor (13.4) shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
    `hub.device.runner_version` of the host is the version the hub expects.
 3. **Before step 13.7 - the code of the order is in production** (hub, runners and the admin's `agent-platform`), in three parts:
    - the election: only central executors for an organization's subscriptions, and once an executor measures no device but a central executor for any owner, platform runner device or device of an organization (`agent_hub.usage.polling`, `agent_hub.credentials.renewal`);
@@ -655,11 +655,14 @@ The runner admits a Linux host only with `LOGIN_SANDBOX=container` and answers e
 The operator confirms that no session, work, test or CI VM was ever placed on `01a29803-a493-7e70-9b24-4d669a6228a8` (its rows in the hub's placement and the platform's device list) and reports any finding before step 13.5.
 A daemon that runs and is online on Linux runs with `AGENT_RUNNER_LOGIN_SANDBOX=container` in its unit already: the runner refuses Linux without it at its start (`agent_runner.config`).
 `agent-runner doctor` reads the settings from the environment of the shell that calls it, not from the unit, so from a plain shell of `agentrun` it fails `os` `unsupported` whatever the unit says.
-Read the unit's real settings first, and run every doctor of this section with them:
+The unit does not start an `agent-runner` program either: it starts its interpreter with `-m agent_runner run` (after the adopt of §12 `<base>/current/.venv/bin/python`).
+**The hub host's doctor**: every doctor on the hub host in this runbook (§5, §12, §13) runs with the unit's environment and the unit's own interpreter:
 
 ```sh
-systemctl show agent-runner.service -p Environment --value
-sudo -u agentrun env $(systemctl show agent-runner.service -p Environment --value) agent-runner doctor
+systemctl show agent-runner.service -p Environment --value      # the unit's settings
+ENV=$(systemctl show agent-runner.service -p Environment --value)
+PY=$(systemctl show agent-runner.service -p ExecStart --value | sed -n 's/.*path=\([^ ;]*\).*/\1/p')
+sudo -u agentrun env $ENV "$PY" -m agent_runner doctor
 ```
 
 Missing (what that read shows; as found, at least the cgroup drop-in and the login image), done in this step in this order:
@@ -671,7 +674,7 @@ Missing (what that read shows; as found, at least the cgroup drop-in and the log
 3. The runner of the current release with that image in the unit: §12 by hand, `runner_update.py … all --commit <commit> --set LOGIN_CONTAINER_IMAGE=<image ID>` (Linux support of the script: #1946), which writes `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` into the unit.
    Only if the read above shows no `AGENT_RUNNER_LOGIN_SANDBOX=container`: add it with `sudo systemctl edit --full agent-runner.service` in the quoting §12 names for `Environment=`, then `sudo systemctl daemon-reload` and a restart.
 
-Check: the doctor with the unit's environment (the command above) shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
+Check: the hub host's doctor (above) shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
 
 ### 13.5 Name it (owner's root key, run by the operator)
 
@@ -686,7 +689,7 @@ It prints `central certificate of 01a29803-a493-7e70-9b24-4d669a6228a8 at seq <n
 Check (read-only): `SELECT device_id, seq FROM hub.central_certificate WHERE device_id = '01a29803-a493-7e70-9b24-4d669a6228a8'` names the row; whether it is valid shows in the checks below (`central.functions`).
 The owner's order of 2026-12-21 is the approval of this step; the orchestrator holds the root key and runs it as the operator.
 With `LOGIN_SANDBOX=container` the host runs no VM and reports no VM capacity (§2), so it takes no session before or after the certificate.
-Check: `agent-runner doctor` shows `hub` ok and `hardware_only` ok `central_executor`; the log shows `runner.platform_key`; `GET /v1/device/state` of any runner device names `measurement` and `requests` in `central.functions`.
+Check: the hub host's doctor (13.4) shows `hub` ok and `hardware_only` ok `central_executor`; the log shows `runner.platform_key`; `GET /v1/device/state` of any runner device names `measurement` and `requests` in `central.functions`.
 On DEV and STG, where no executor is enrolled yet, the invitation, `agent-runner enroll --platform` and `agent-hub platform certify-pending --device <id>` of §3 come first.
 
 ### 13.6 DFX's workgroups (operator with the root key, only if needed)
