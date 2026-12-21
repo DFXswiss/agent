@@ -33,7 +33,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
-- Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M65](#m65) (two rows more held and two fewer not measured than the counts above say); the figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), rows that were violations already.
+- Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M65](#m65) (two rows more held and two fewer not measured than the counts above say).
+  The figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), and the figures of the `usage` item it changes to [V2](#v2), before and after - rows that were violations already.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -266,6 +267,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1504 gives both an index (hub migration `20261217172331_quota_push_indexes`) and the election of one owner a statement of its own; 20 pushes each on one 4-core work VM with PostgreSQL 16, base 250e7d1: slowest 35.3 → 18.1 ms, median about 25 → 11 ms; a push that shows the subscription used up slowest 43.0 → 24.8 ms.
 - Changed by #1384 (open on 2026-12-16): the new item `central_channel {url, at}` of a central executor, appended to `hub.central_channel` after the role check `agent_hub.central.store.is_executor`; no other item changes.
 - Its figures with #1384, from the timing test named in V1 (200 pushes of the item `central_channel` per run, 10,000 addresses seeded, three runs): median 7.5 to 10.7 ms, p99 15.8 to 19.4 ms, slowest 40.8 ms, 0 over 100 ms; measured as in V1.
+- Changed by #1907 (behind the switch `admin_private_accesses`, ADR-1907): a `usage` item that names a record, of a session of an admin's private organization, makes the handler read the rule once (`agent_hub.subscriptions.shared.ADMIN_ORGS`, without the device conditions) and keep the use with `UPSERT_SERVED` and `tokens.RECORD_SERVED` (`agent_hub.subscriptions.outbox.record_usage`).
+- With the switch off the handler runs exactly the former statements with the former parameters (`UPSERT`, `tokens.RECORD`) and no further statement.
+- Its figures by `tests/platform/hub/models/test_admin_private_access_timing.py` (3 admin organizations of 60 released subscriptions each among 40,000 other organizations, the slowest of 20 single pushes of such an item per run, a work VM with 1 core and PostgreSQL 16, head 69dc2c9): with the switch on 14.6, 16.6, 18.3, 19.8, 16.2 and 15.9 ms in six runs.
+- Before, measured the same way on the same head with the switch read as off for the route (its former statements): 16.5, 15.4 and 21.4 ms in three runs; the merge base ea4135d itself cannot run that test, whose scene needs the code of #1907.
+- None of these pushes took 100 ms or more; the route stays the violation V2 for its other cells and stays an open call of ADR-1191 section 5 for its body.
 
 ### V3
 
