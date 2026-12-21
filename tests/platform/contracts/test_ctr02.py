@@ -847,7 +847,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
         "kind command cwd timeout_seconds cpus vault",
-        "run_id state exit_code duration_ms ready_ms summary log tail reason resources",
+        "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime",
         "",
         None,
     ),

@@ -1841,6 +1841,9 @@
   "src/agent_runner/workvm/full_suite.py": {
    "MESSAGE_LIMIT": "size"
   },
+  "src/agent_runner/workvm/lifetime.py": {
+   "limit": "time"
+  },
   "src/agent_runner/workvm/resources.py": {
    "MAX_DEPTH": "structure",
    "MAX_SOURCES": "answer",
@@ -2842,6 +2845,7 @@
    "/properties/events/maxItems": "answer"
   },
   "contracts/api/device-state.response.json": {
+   "/oneOf/1/properties/run_vm_lifetime_seconds/anyOf/0/maximum": "time",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/timeout_seconds/maximum": "setting",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/version/maximum": "integer",
@@ -3994,6 +3998,7 @@
    "/properties/models/additionalProperties/properties/max_output/maximum": "integer"
   },
   "contracts/ops/objects.json": {
+   "/$defs/test_run_lifetime/properties/limit_seconds/maximum": "time",
    "/$defs/params_github_workflow_dispatch/properties/inputs/maxProperties": "external",
    "/$defs/result_milestone_list/properties/milestones/items/properties/reasons/maxItems": "answer",
    "/$defs/result_milestone_list/properties/milestones/maxItems": "page",
