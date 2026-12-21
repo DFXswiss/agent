@@ -190,14 +190,14 @@ class _HandOver:
 
 
 def hands_over() -> bool:
-    """Whether auto-merge hands an attempt it orders to the hub's merge executor instead of the device
-    (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on, has the
-    shared provider of DFX Agent's one App (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints
-    (`mergepolicy.engine.keeps_criteria`; without them the executor refuses every request, ADR-1316 D-7, ADR-1660
-    section 5), which every process of the hub knows alike, whether it runs the executor's job or not. These are the
-    global conditions; per link, auto-merge hands over only for an organization the merge writer can write for now
-    (`hand_over_orgs`, read once per report from memory) and a judged workgroup (`automerge.store._writable`,
-    `_judged`)."""
+    """Whether auto-merge hands an attempt it orders to the hub's merge executor (`agent_hub.automerge.store.decide`;
+    without it the link waits `executor_unavailable`, no device merges since WP-29a): the hub runs with
+    `merge_executor` and `merge_criteria_hub` on, has the shared provider of DFX Agent's one App
+    (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints (`mergepolicy.engine.keeps_criteria`;
+    without them the executor refuses every request, ADR-1316 D-7, ADR-1660 section 5), which every process of the
+    hub knows alike, whether it runs the executor's job or not. These are the global conditions; per link, auto-merge
+    hands over only for an organization the merge writer can write for now (`hand_over_orgs`, read once per report
+    from memory) and a judged workgroup (`automerge.store._writable`, `_judged`)."""
     return _HandOver.on
 
 
@@ -214,8 +214,8 @@ def hand_over_orgs() -> frozenset[str] | None:
     shared provider of the hub's start can give a writer's token for (`set_hand_over`), else those of the writer in
     use (`writable_orgs`, as the executor claims only their requests, `executor._BASES`); None only for a writer
     without such a limit (a test double). Empty while the provider is not ready (no key yet, a failed delivery, a
-    refusal): a request of any other organization would never be claimed, so its link keeps the device's way
-    (ADR-1660 section 3)."""
+    refusal): a request of any other organization would never be claimed, so its link waits
+    `executor_unavailable` (ADR-1660 section 3, WP-29a)."""
     if _HandOver.writable is not None:
         return frozenset(str(org).lower() for org in _HandOver.writable())
     found = writable_orgs(writer())

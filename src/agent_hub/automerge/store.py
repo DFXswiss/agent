@@ -652,7 +652,8 @@ def assignment(link: Link) -> dict[str, Any] | None:
     if link.outcome_pending and not link.handed:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
     if link.by_class:
-        found["by_class"] = True  # the order of the link names its class (module docstring, "Classes")
+        # the link is decided by its class alone (module docstring, "Classes"); no order to a device names it any more
+        found["by_class"] = True
     return found
 
 
@@ -1258,8 +1259,9 @@ def _judged(connection: Connection, link: Link, memo: Prefetched) -> bool:
 def _writable(link: Link, memo: Prefetched) -> bool:
     """Whether the hub's merge writer can write for the link's organization now (`merging_policy.hand_over_orgs`, the
     organizations of the shared provider while it is ready): the executor claims only their requests
-    (`executor._BASES`), so a link of any other organization, or every link while the set is empty, keeps the device's
-    way. Read once per report from memory (`Prefetched.writable`), no statement (ADR-1191)."""
+    (`executor._BASES`), so a link of any other organization, or every link while the set is empty, waits
+    `executor_unavailable` (`_not_handed`, WP-29a). Read once per report from memory (`Prefetched.writable`), no
+    statement (ADR-1191)."""
     if not memo.writable:
         memo.writable.append(merging_policy.hand_over_orgs())
     orgs = memo.writable[0]

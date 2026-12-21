@@ -428,8 +428,8 @@ SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = AN
 
 
 async def unbegun(env: SessionEnv, target: Target, attempt_id: str) -> bool:
-    """A pending attempt this device has no row for was never begun here: its row is written `outdated` (module
-    docstring, "Pending attempt"), so `begin` refuses the ID ever after; True when it was written, False when the
+    """An attempt this device has no row for - pending, or ordered by an older hub - was never begun here: its row is
+    written `outdated` (module docstring, "Pending attempt" and "Attempt"); True when it was written, False when the
     device has a row for it (kept as it is)."""
     async with env.transaction() as conn:
         cur = await conn.execute(UNBEGUN, (attempt_id, target.task_id, target.wg_id, target.epoch, target.tag))
@@ -522,21 +522,16 @@ async def merged_now(env: SessionEnv, target: Target, order: Order, head_sha: st
     return ops.obj(pull.get("head")).get("sha") == head_sha
 
 
-async def outcome_of(
-    env: SessionEnv, target: Target, order: Order | None, *, unsettled: str | None = None
-) -> dict[str, Any] | None:
-    """The oldest outcome of the link the hub has not taken yet, as the report carries it; a row without an outcome (the
-    daemon stopped during its merge call, or the call's answer was lost) is settled first by the pull request
-    (`merged_now`) - None while that cannot be read, and None for the attempt `unsettled`, whose answer was lost in this
-    very round: GitHub may still complete its merge, so the round after, on the hub's next order, settles it."""
+async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> dict[str, Any] | None:
+    """The oldest outcome of the link the hub has not taken yet, as the report carries it; a row without an outcome (a
+    device before WP-29a stopped during its merge call, or the call's answer was lost) is settled first by the pull
+    request (`merged_now`) - None while that cannot be read."""
     async with env.transaction() as conn:
         cur = await conn.execute(UNREPORTED, target.key)
         row = await cur.fetchone()
     if row is None:
         return None
     ident, outcome, code, recorded = str(row[0]), row[1], row[2], row[3]
-    if outcome is None and ident == unsettled:
-        return None
     if outcome is None:
         # the head of the attempt - the order's when it still names it, else the one its row recorded (an attempt the
         # order names only by its ID) - so only a merge of exactly that head is its outcome

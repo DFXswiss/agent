@@ -4578,25 +4578,26 @@ An item
 may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
 item carries, like any link.
 
-**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
-the watching device measures and carries out (ADR-820).
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge
+and only its merge executor merges (ADR-1660); the watching device merges nothing (WP-29a, RG-04, ADR-1932) and carries
+out only the answer's `ready` and `dispatch` (ADR-820).
 An assignment item with `auto_merge` is a link the hub made a
 candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link a
 person's setting restarted, a link nothing wants any more, with the workgroup switch off or without a valid merge
-account, ADR-695 §10 point 2): for such a link that may not carry the attempt out (no candidate, or restarted by a
-person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
-while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
-ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
-being carried out) and reports that; an item without it is read and reported exactly as before.
+account, ADR-695 §10 point 2): a hub of WP-29a always sends `attempt` null, and for an attempt a hub before it ordered
+the attempt's ID in `pending_attempt` (and `identity_id` null while the workgroup holds it): the device carries nothing
+out and reads nothing, reports the outcome it stored for that ID, and writes an ID it has no row for as `outdated` (it
+never began it) and reports that; an item without it is read and reported exactly as before.
 A link whose attempt the hub's merge executor carries out (ADR-1660 section 3) comes with `attempt` null and no
 `pending_attempt`: the device carries nothing out and reports no outcome for it; the hub takes the executor's.
 A link the device
 cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
 carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
 pending one, with facts null (`unopened_item`).
-A row without an outcome (the daemon stopped during its merge call) is
-settled from the pull request with the merge account (`outcome_of`): while `identity_id` is null, or while the device
-cannot open the link, it is not reported, and nothing merges meanwhile.
+A row without an outcome (a device before WP-29a stopped during its merge call) is
+settled from the pull request with the merge account (`outcome_of`, `merged` only at exactly the head the row
+recorded, else `outdated` with `upstream_error`): while `identity_id` is null, or while the device cannot open the
+link, it is not reported.
 After each round the device names its
 unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
 without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
@@ -4608,32 +4609,15 @@ Its report item carries `auto_merge {attempt}`: the device reads no facts (ADR-1
 The hub builds the facts of a candidate's head itself (`agent_hub.automerge.hubfacts`, with its reader's read-only App,
 kept in `hub.core_pull_facts`) and decides on them only while they are fresh (03-api.md, `POST /v1/device/pr-watch`).
 The round's reads of a link (an outcome settled from the pull request, the dispatch, the Ready marking) are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
-An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
+There is no type of work of an attempt any more (`auto_merge_attempt` and `automerge.ATTEMPT_KIND` are removed with
+`carry_out`, WP-29a); `quota.UNFRESH_KINDS` holds only `github.merge`.
 An `auto_merge` that misses a field or names no merge account (ADR-820 §4) is no order; the oldest outcome the hub has
 not taken is reported also then.
-An `attempt` the assignment or the answer of a report orders (`{id, head_key, facts_key, merge_method, head_sha}`, and
-`change_class` for a classed link) is carried out once per ID (`runner.auto_merge_attempt`, written before anything
-else with the ordered head, so a restart never repeats it), with the merge account the hub names (`identity_id`, an
-organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
-the owner still writes in the workgroup.
-The device reads the pull request's base and takes `github.merge`'s lock of the repository and base; under the lock it
-reads the pull request again (`still`: open, at exactly `head_sha`, on the locked base, mergeable without a conflict),
-then decision D4 (`duties_hold`): the merge account is none of the people of the head - its author, the posters of the
-Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), an approver of that head,
-the authors and committers of its commits; a breach, or one of them GitHub refuses (a `GitHubError` that is not
-`retryable`) or that does not read in its form, is `refused` `rights_denied`; a transient failure of GitHub (a
-`retryable` `GitHubError`: its rate limit, a `5xx`, a network error) ends the attempt `outdated` without a code, which
-the hub does not count against the head.
-Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
-the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
-migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with
-`sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
-`merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
-request that changed is `outdated` and nothing is called.
-The
-outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
-longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
-(`merged` when GitHub reports it merged, else `outdated`).
+An `attempt` an older hub still orders in the assignment or in the answer of a report (`{id, head_key, facts_key,
+merge_method, head_sha}`) is never carried out: the device records it `outdated` when it has no row for it
+(`unbegun`), with no GitHub read or write, and reports it; an assignment without an order in its form records nothing.
+The outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt.
 
 **Auto-fix: the hub's orders "fix merge conflicts"** (`github.autofix`, ADR-1088 section 6): the hub decides from its
 central pull request state; the device reads nothing of GitHub for it and only hands over (ADR-820).

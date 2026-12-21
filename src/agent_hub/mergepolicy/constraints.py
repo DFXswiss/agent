@@ -52,7 +52,7 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
 - **Judged** (`judged`): the workgroups among a set whose merges the check can pass at all - kept, current, undisputed
   constraints without passed verdicts and without separate duties -, in one statement for all of them
   (`JUDGED`). Auto-merge hands an ordered attempt to the hub's executor only for a link of such a workgroup
-  (`agent_hub.automerge.store._hand_over`); every other link keeps the device's way.
+  (`agent_hub.automerge.store._hand_over`); every other link waits `constraints_unjudged` (WP-29a).
 
 Scope: the constraints are a workgroup's and its organization's (`hub.wg_merge_constraints` by workgroup with its
 organization, the check by the request's workgroup and organization, the facts by the organization's own kept
