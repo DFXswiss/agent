@@ -605,7 +605,8 @@ ACCEPTED = (
     " WHERE id = %(id)s RETURNING work_start)"
     " UPDATE hub.work_start w SET target = NULL FROM a WHERE w.seq = a.work_start AND w.closed_at IS NULL"
 )
-"""The attempt becomes `accepted` and its ticket gives its grant back, in one statement by primary keys (`_accepted`)."""
+"""The attempt becomes `accepted` and its ticket gives its grant back, in one statement by primary keys
+(`_accepted`)."""
 
 
 def _accepted(connection: Connection, found: Attempt, now: datetime, lease: datetime) -> dict[str, Any]:

@@ -18,6 +18,8 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
   open);
 - `run report alive, meeting a poll`: the target's report while the source's poll of the same ticket runs;
 - `run cancel`: the source's cancel of a live attempt;
+- `run report refused`, `run close, live attempt`, `run poll, closed ticket`: the paths that end an attempt before
+  its start (`_ending`);
 - `run admission, every target booked full`: every other device books a move that leaves it no room, so every one is
   weighed with its bookings (no cut after `starts.WEIGHED`) and the ticket waits `busy`;
 - `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`;
@@ -75,9 +77,10 @@ ENDED = 200_000
 """Ended attempts added for the occupancy (the history a production hub keeps, E-66)."""
 _BRANCH = (
     " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
-    " AND p.state = 'running' AND p.expires_at > transaction_timestamp()"
+    " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
 )
-"""The branch of `occupancy.COUNTS` that counts running placed runs; the statement without it is the base's."""
+"""The branch of `occupancy.COUNTS` that counts accepted and running placed runs; the statement without it is the
+base's."""
 _ATTEMPTS = """
 WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device),
   w AS (SELECT w.seq, w.session_id, s.task_id, row_number() OVER (ORDER BY w.seq) AS i
@@ -336,6 +339,18 @@ def _measure(
         operations=operations,
         poll=poll,
     )
+    _ending(
+        desk,
+        fleet=fleet,
+        caller=caller,
+        hub_time=hub_time,
+        devices=devices,
+        figures=figures,
+        answers=answers,
+        mains=mains,
+        operations=operations,
+        poll=poll,
+    )
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_PLATFORM)
 
@@ -451,6 +466,74 @@ def _gone_reports(
         with hub.pool.connection() as connection, connection.transaction():
             connection.execute(undo, {**params, "was": was[0]})
     assert set(answers[name]) == {"cancelled"}, answers[name]
+
+
+def _ending(
+    desk: Desk,
+    *,
+    fleet: Fleet,
+    caller: Any,
+    hub_time: HubTime,
+    devices: dict[str, Any],
+    figures: dict[str, list[float]],
+    answers: dict[str, list[str]],
+    mains: list[str],
+    operations: dict[str, str],
+    poll: Callable[[str, int], dict[str, Any]],
+) -> None:
+    """The paths that end an attempt before its start, each measured whole at the hub `TRIES` times (Review 2 of
+    #1776): `run report refused` (the attempt's end and its ticket's grant given back, `store._refused`), `run close,
+    live attempt` (the source closes its ticket and ends the live attempt with it, `starts._close`) and `run poll,
+    closed ticket` (the poll of that closed ticket, answered by the attempt's end, `starts._placed_run`). The
+    admission's sessions take part again under new tickets; a refused ticket is closed afterwards, unmeasured, so it
+    holds no later ticket of its session back."""
+    hub = desk.hub
+    names = ("run report refused", "run close, live attempt", "run poll, closed ticket")
+    for name in names:
+        figures[name], answers[name] = [], []
+
+    def measured(name: str, call: Callable[[], Any]) -> Any:
+        before = len(hub_time.seconds)
+        response = call()
+        assert response.status_code == 200, response.text
+        assert len(hub_time.seconds) == before + 1
+        figures[name].append(hub_time.seconds[-1])
+        found = response.json()
+        answers[name].append(str(found.get("placement_state") or found.get("state")))
+        return found
+
+    def ticket_body(main: str, ticket: int, action: str) -> dict[str, Any]:
+        return {
+            "session_id": main,
+            "ticket": f"{ticket:016x}",
+            "cpus": 2,
+            "kind": "run",
+            "action": action,
+            "operation_id": operations[main],
+            "declared": None,
+        }
+
+    for index in range(TRIES):
+        hub.clock.advance(4)
+        for device in devices.values():
+            desk.online(device, ROOMY)
+        main = mains[index]
+        answer = poll(main, 8000 + index)
+        assert answer["state"] == "placed", answer
+        target = fleet.client(devices[answer["device_id"]])
+        body = {"placement_id": answer["placement_id"], "event": "refused", "reason": "disk"}
+        measured("run report refused", lambda body=body, target=target: target.post(REPORT, json=body))
+        caller.post(PATH, json=ticket_body(main, 8000 + index, "close"))
+        hub.clock.advance(4)
+        for device in devices.values():
+            desk.online(device, ROOMY)
+        answer = poll(main, 9000 + index)
+        assert answer["state"] == "placed", answer
+        close = ticket_body(main, 9000 + index, "close")
+        measured("run close, live attempt", lambda close=close: caller.post(PATH, json=close))
+        again = ticket_body(main, 9000 + index, "poll")
+        measured("run poll, closed ticket", lambda again=again: caller.post(PATH, json=again))
+    assert set(answers["run report refused"]) == {"refused"}, answers["run report refused"]
 
 
 def _meeting(
