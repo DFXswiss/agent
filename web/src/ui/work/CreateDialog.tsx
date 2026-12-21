@@ -162,12 +162,17 @@ export default function CreateDialog({
         ) : (
           <>
             {note !== null && (
-              <p className="text-sm" role="status" data-testid="work.create.settled" data-outcome={note.outcome}>
+              <p
+                className="flex flex-wrap items-center gap-x-2 text-sm"
+                role="status"
+                data-testid="work.create.settled"
+                data-outcome={note.outcome}
+              >
                 {note.outcome === 'captured' ? (
                   <>
-                    {t('worknav.create.settled-captured')}{' '}
+                    <span>{t('worknav.create.settled-captured')}</span>
                     <Link
-                      className="underline"
+                      className="flex min-h-11 items-center text-blue-800 underline"
                       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(note.task)}`}
                       onClick={onClose}
                       data-testid="work.create.settled.show"

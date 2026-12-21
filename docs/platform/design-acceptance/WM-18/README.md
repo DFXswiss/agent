@@ -46,3 +46,13 @@ Each picture is the viewport with the named part in it.
   ("Accessibility": "focus is visible").
 - `09-create-subtask` - a sub-task: the parent is required, the topic is the parent's and cannot change (section 2: "a
   sub-task always has a parent ... a sub-task always has its parent's topic").
+
+The dialog of "Create" opened again after it went (the person went to another organization and came back) while its
+capture was still on its way, by the test `"Create" keeps a capture whose dialog went` (requests held in the browser
+until the test answers them; section 10, item 9, the state machine of the draft):
+
+- `10-create-sending` - the capture is still being sent: no form, no retry, no "Start a new task", only "Close".
+- `11-create-writing` - the task is captured and its type is still being written.
+- `12-create-captured` - every write is in: a blank form below how the last capture ended, with the link to its task.
+- `13-create-resume` - the answer was lost: the request is offered to finish as the same task, or "Start a new task".
+- `14-create-refused` - the hub refused the capture: said with its reason above a blank form, nothing kept.

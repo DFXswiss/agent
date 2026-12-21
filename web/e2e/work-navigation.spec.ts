@@ -5,13 +5,15 @@
 //   with its page bar (phone);
 // - the header search: a key opens its task, a title leads to the title search of the task overview, by keyboard;
 // - "Create": the one capture form preset with the topic of the page, a story under the epic, written as one task with
-//   its type and parent; the focus is never on the body.
+//   its type and parent; the focus is never on the body;
+// - "Create" keeps a capture whose dialog went (another organization): opened again it says the capture is still being
+//   sent or its type still being written, then how it ended (captured, refused), or offers a lost answer.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
 // work-management-work-packages.md) in the light and the dark theme into that directory.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, Route, TestInfo } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
@@ -245,4 +247,103 @@ test('"Create" captures a story under the epic in the topic of the page, with it
   await expect(page.getByTestId('task.type.name')).toHaveText('Story');
   await expect(page.getByTestId('task.parent.link')).toHaveText('PAY-1 Payments revamp');
   await expect(page.getByTestId('task.title')).toHaveText(/^PAY-\d+ Pay by card$/);
+});
+
+test('"Create" keeps a capture whose dialog went: still being sent, being written, how it ended, a lost answer', async ({
+  page,
+  baseURL,
+}, info) => {
+  const seed = await setUp(page, baseURL!);
+  // a second organization: going there closes the dialog while its request is on its way
+  await page.getByTestId('org-switcher.current').click();
+  await page.getByTestId('org-switcher.create.open').click();
+  await page.getByTestId('org-switcher.create.name').fill('Acme AG');
+  await page.getByTestId('org-switcher.create.confirm').click();
+  await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
+  const acme = /\/o\/([0-9a-f-]{36})/.exec(page.url())![1]!;
+  const home = `/o/${seed.org}/topics/${seed.topic}`;
+  // the next request of a kind waits here until the test answers it
+  const waiting: Record<string, Route | null> = { post: null, fields: null };
+  const holding = { post: false, fields: false };
+  await page.route('**/v1/tasks', async (route) => {
+    if (route.request().method() !== 'POST' || !holding.post) return route.fallback();
+    holding.post = false;
+    waiting.post = route;
+  });
+  await page.route('**/v1/tasks/*/fields', async (route) => {
+    if (route.request().method() !== 'PUT' || !holding.fields) return route.fallback();
+    holding.fields = false;
+    waiting.fields = route;
+  });
+  const held = async (kind: 'post' | 'fields'): Promise<Route> => {
+    await expect.poll(() => waiting[kind] !== null).toBe(true);
+    const route = waiting[kind]!;
+    waiting[kind] = null;
+    return route;
+  };
+  const dialog = page.getByTestId('work.create.dialog');
+  /** Away to the other organization (the dialog goes) and back, "Create" opened again. */
+  const awayAndBack = async (): Promise<void> => {
+    await navigateInApp(page, `/o/${acme}/tasks`);
+    await expect(dialog).toHaveCount(0);
+    await navigateInApp(page, home);
+    await expect(page.getByTestId('topic.summary')).toBeVisible();
+    await page.getByTestId('work.create').click();
+  };
+  await navigateInApp(page, home);
+  await expect(page.getByTestId('topic.summary')).toBeVisible();
+
+  // a story: its POST waits, the dialog goes and is opened again - still being sent
+  await page.getByTestId('work.create').click();
+  await dialog.getByTestId('tickets.capture.title').fill('Pay by invoice');
+  await dialog.getByTestId('tickets.capture.type').selectOption('story ');
+  holding.post = true;
+  holding.fields = true;
+  await dialog.getByTestId('tickets.capture.submit').click();
+  const post = await held('post');
+  await awayAndBack();
+  await expect(dialog.getByTestId('work.create.sending')).toHaveAttribute('data-state', 'sending');
+  await expect(dialog.getByTestId('tickets.capture')).toHaveCount(0);
+  await checks(page);
+  await picture(page, info, '10-create-sending', dialog);
+  // the capture lands, its type is being written
+  await post.continue();
+  const put = await held('fields');
+  await expect(dialog.getByTestId('work.create.sending')).toHaveAttribute('data-state', 'writing');
+  await checks(page);
+  await picture(page, info, '11-create-writing', dialog);
+  // every write is in: a blank form below how it ended, with the link to the task
+  await put.continue();
+  await expect(dialog.getByTestId('work.create.settled')).toHaveAttribute('data-outcome', 'captured');
+  await expect(dialog.getByTestId('tickets.capture.title')).toHaveValue('');
+  await checks(page);
+  await picture(page, info, '12-create-captured', dialog.getByTestId('work.create.settled'));
+
+  // a task whose answer is lost after the dialog went: offered as the same request, or "Start a new task"
+  await dialog.getByTestId('tickets.capture.title').fill('Refund by card');
+  holding.post = true;
+  await dialog.getByTestId('tickets.capture.submit').click();
+  const lost = await held('post');
+  await awayAndBack();
+  await expect(dialog.getByTestId('work.create.sending')).toBeVisible();
+  await lost.abort('failed');
+  await expect(dialog.getByTestId('work.create.resume')).toBeVisible();
+  await expect(dialog.getByTestId('work.create.fresh')).toBeEnabled();
+  await expect(dialog.getByTestId('tickets.capture.title')).toHaveValue('Refund by card');
+  await checks(page);
+  await picture(page, info, '13-create-resume', dialog.getByTestId('work.create.resume'));
+  await dialog.getByTestId('work.create.fresh').click();
+
+  // a capture the hub refuses after the dialog went: said above a blank form, nothing kept
+  await dialog.getByTestId('tickets.capture.title').fill('Pay twice');
+  holding.post = true;
+  await dialog.getByTestId('tickets.capture.submit').click();
+  const refused = await held('post');
+  await awayAndBack();
+  await expect(dialog.getByTestId('work.create.sending')).toBeVisible();
+  await refused.fulfill({ status: 400, json: { error: 'request_invalid' } });
+  await expect(dialog.getByTestId('work.create.settled')).toHaveAttribute('data-outcome', 'refused');
+  await expect(dialog.getByTestId('tickets.capture.title')).toHaveValue('');
+  await checks(page);
+  await picture(page, info, '14-create-refused', dialog.getByTestId('work.create.settled'));
 });
