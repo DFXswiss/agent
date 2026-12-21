@@ -76,8 +76,9 @@ waits for its answer instead of asking again; the meter counts it as `coalesced`
 callers that joined it: each asks itself.
 
 **Notes** (`NOTE`): the pipeline sets a fresh `Note` around a pre-check and an executor; the client writes into it how
-long the account's quota stays used up whenever it refuses or GitHub refuses a request for the rate limit (`noted`).
-The pipeline then holds the operation until the reset instead of failing it (`operations.pipeline`). A request that
+long a request waits whenever it refuses or GitHub refuses a request for the rate limit (`noted`): until the reset, or
+below a floor of the hub until its view runs out (`Budget.recheck`). The pipeline then holds the operation for that
+long instead of failing it and checks it again (`operations.pipeline`). A request that
 found GitHub unreachable or answering with a server error marks the note `transient` (`unavailable`): a pre-check that
 failed on it is held and checked again shortly instead of being rejected.
 """
@@ -448,14 +449,16 @@ class Budget:
 
     def recheck(self, wait: float, now: float) -> float:
         """The wait of a request held below a floor (`hold`): the time to the reset while the floors are this daemon's
-        own, but at most until the hub's view that named them runs out (`Shared.until`) while they are the hub's.
-        The hub's floors fall with the time left in the window and with the measured rates, and the hub decides them
-        anew every `NEXT_S` (ADR-1051 section 2); a hold to the reset on one view of them kept a read waiting up to
-        a quarter of an hour after the budget had room for it again (incident of 2026-12-21). The daemon's own floors
-        are fixed shares of the limit while the remaining only falls in a window, so their hold ends at the reset. At
-        least `RECHECK_MIN_S`, so a view about to run out makes no busy loop."""
+        own, but at most until the hub's view that named them runs out (`Shared.until`) while they are the hub's -
+        the same condition as `floors`: a view that has not run out, and either its window has not ended or it names
+        the floors of the following one. The hub's floors fall with the time left in the window (the margin from 15 %
+        to 5 % of the limit, the write lane's need until the reset), and the hub decides them anew every `NEXT_S`
+        (ADR-1051 section 2), so a hold to the reset on one view of them could outlast them (incident of
+        2026-12-21). The daemon's own floors are fixed shares of the limit while the remaining only falls in a
+        window, so their hold ends at the reset. At least `RECHECK_MIN_S`, so a view about to run out makes no busy
+        loop."""
         found = self.shared
-        if found is None or found.until <= now:
+        if found is None or found.until <= now or (found.reset <= now and not found.following):
             return wait
         return min(wait, max(found.until - now, RECHECK_MIN_S))
 

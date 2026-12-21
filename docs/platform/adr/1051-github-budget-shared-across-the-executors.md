@@ -274,18 +274,29 @@ in Follow-up 3 are amended by this.
 
 ### Addendum of 2026-12-21: a hold below a floor of the hub ends with the view that named the floor
 
-Observed on 2026-12-21 in one task of the DFX organization: at least four waits of up to about 15 minutes, each ending at the reset of the DFX App installation's `core` window (09:56, 11:56 and 12:56:49 UTC).
+Observed on 2026-12-21 in one task of the DFX organization: waits of up to about 15 minutes, each ending at the reset of the DFX App installation's `core` window (09:56, 11:56 and 12:56:49 UTC), and later ones to 13:56:51 UTC.
 A checkout for a Review 1 subagent waited from 12:42 to 12:56:49 UTC, and the subagent polled the operation for 14 minutes.
 The operations acted through the App installation (`dfx-agent[bot]`, the organization's default identity); the task owner's personal token, which had 4 978 of 5 000 left, was not used by them and is not the budget that ran low.
-In the minutes before that reset, checkouts that cost no counted request (a commit already kept, a fresh answer) went on in seconds, while those that needed one were held: the scheduler held them below the hub's read floor, GitHub had not refused them.
-The cause is in `quota.Budget.hold`: a read below a floor waited until GitHub's reset, and the pipeline parked its operation for exactly that time.
-The hub's floors, however, hold for `view.VALID_FOR_S` only, are decided anew every `view.NEXT_S`, and fall with the time left in the window (the margin from 15 % to 5 % of the limit, the write lane's need until the reset), so the budget had room for held reads long before the reset.
+In the minutes before that reset, checkouts that cost no counted request (a commit already kept, a fresh answer) went on in seconds, while those that needed one were held; the journal does not show whether the scheduler or GitHub's own 0 held them, and the hub's figures of that day were not read.
+The mechanism this addendum changes is in `quota.Budget.hold`: a read below a floor waited until GitHub's reset, and the pipeline parked its operation for exactly that time.
+The hub's floors hold for `view.VALID_FOR_S` only, are decided anew every `view.NEXT_S`, and fall with the time left in the window (the margin from 15 % to 5 % of the limit, the write lane's need until the reset), so a hold to the reset on one view of them could outlast them.
 The held reads then all went at once at the reset, into the floors of the following window.
 Decision: a request held below a floor of the hub waits at most until the hub's view that named the floor runs out (`quota.Budget.recheck`, at least `quota.RECHECK_MIN_S`); then the scheduler admits it under the next view or holds it again.
-A floor of the daemon's own (no view of the hub) still holds to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window; GitHub's own 0 (the rate gate) still holds to the reset.
+The floors are the hub's under the condition of `quota.Budget.floors`: a view that has not run out, and either its window has not ended or it names the floors of the following window.
+A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still holds to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window; GitHub's own 0 (the rate gate) still holds to the reset.
 No floor, lane, rate or write rule changes: the hub decides the floors as before, and the daemon only stops holding a request past the decision that held it (E-76).
-The replay of section 4 measures the longest wait of a read before and after this addendum (`tests/platform/runner/github/test_adr1051_replay.py`).
+The replay of section 4, run once with every floor hold to the reset and once with this addendum, gives for the read operations of the measured hour (reads that waited, mean, median of those that waited, longest):
+
+| Case | Before | With this addendum |
+|---|---|---|
+| #1052's cut, twice today's load | 410 of 1 710, 118 s, 488 s, 997 s | 444 of 1 710, 100 s, 330 s, 948 s |
+| #1052's cut, 2.5 times | 1 947 of 2 138, 1 653 s, 1 833 s, 3 600 s | 2 118 of 2 138, 1 567 s, 1 460 s, 3 600 s |
+| Calibrated hour, today's load | 796 of 855, 1 683 s, 1 822 s, 3 600 s | 854 of 855, 1 579 s, 1 478 s, 3 598 s |
+
+So the waits of reads are 15 to 30 % shorter, and none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit.
+Section 4's table and the Consequences keep the figures before this addendum; with it, the row of #1052's measured cut at twice today's load reads 948 s instead of 997 s.
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
+The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
 
 ## Rejected alternatives
 

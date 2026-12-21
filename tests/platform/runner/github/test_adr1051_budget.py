@@ -194,8 +194,8 @@ def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> Non
 
 def test_a_read_below_the_hub_s_floor_is_asked_again_with_the_next_view_not_at_the_reset() -> None:
     """On 2026-12-21 a Review 1 subagent's checkout waited from 12:42 to 12:56:49 UTC, the reset of the DFX App
-    installation, while the hub's floors - decided anew every ten seconds and falling with the time left - had room for
-    it again long before. Red on the old state: the hold was the reset, 840 s away."""
+    installation, on one view of the hub's floors, which are decided anew every ten seconds and fall with the time left
+    in the window. Red on the old state: the hold was the reset, 840 s away."""
     now = 2760.0  # 12:42 in a window that ends at 12:56 (3600)
     budget = local(1000, reset=3600.0)
     budget.shared = shared(1000, reset=3600.0, until=now + 60.0, floors={"read": 1100, "background": 3000})
@@ -224,6 +224,17 @@ def test_a_view_about_to_run_out_makes_no_busy_loop_and_never_waits_past_the_res
     budget.shared = shared(100, reset=3600.0, until=now + 60.0, floors={"read": 500, "background": 3000})
     assert budget.hold("read", "s", now) == 10.0  # the reset is nearer than the view's end
     assert budget.recheck(3.0, now) == 3.0  # never longer than the wait it caps
+
+
+def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_holds_to_the_local_reset() -> None:
+    """The floors are then the daemon's own (`Budget.floors`), so the recheck of the hub's floors does not apply."""
+    now = 3610.0
+    budget = local(1000, reset=7200.0)
+    budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={})
+    assert budget.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert budget.hold("read", "s", now) == 7200.0 - now
+    budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={"read": 2000, "background": 4000})
+    assert budget.hold("read", "s", now) == 40.0  # the hub's floors of the following window: the next view decides
 
 
 def test_without_the_hub_reads_keep_the_write_reserve_of_15_percent_background_40() -> None:
