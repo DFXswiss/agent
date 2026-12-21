@@ -40,6 +40,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.sessions.derive import STOPPING, WORKING
 from agent_hub.stream import presence
 
@@ -74,7 +75,9 @@ def pending_interrupts(connection: Connection, session_ids: Sequence[str]) -> di
     if not session_ids:
         return {}
     interruptible = list(INTERRUPTIBLE)
-    rows = connection.execute(INTERRUPTS_SQL, (interruptible, sorted(set(session_ids)), interruptible)).fetchall()
+    rows = connection.execute(
+        INTERRUPTS_SQL, (interruptible, uuid_array(sorted(set(session_ids))), interruptible)
+    ).fetchall()
     return {str(row[0]): row[1] for row in rows}
 
 

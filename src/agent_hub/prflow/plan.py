@@ -63,6 +63,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
+from agent_hub.coordinator import light
+
 from . import routes
 from .events import View
 
@@ -312,7 +314,7 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     if done.dispatched_at is None:
         want("ci_dispatch", attempt=cycle, cycle=str(view.cycle))
     elif now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
-        if not done.recovered:
+        if not done.recovered and not light.manual_retry(view.repo):
             want("ci_recover", attempt=cycle, cycle=str(view.cycle))
         else:
             want("ask", attempt=f"ci_lost{cycle}", reason="ci_lost", cycle=str(view.cycle))
@@ -320,6 +322,9 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
     """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2)."""
+    if light.manual_retry(view.repo):
+        want("fix_checks")
+        return
     rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
     if rerun not in done.keys:
         want("ci_rerun" if assessment.light_rerunnable else "fix_checks")

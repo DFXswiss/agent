@@ -31,6 +31,7 @@
     "vm-idle": "execution:VM",
     "vm-pool": "execution:VM",
     "workvm": "execution:VM",
+    "workvm_disk": "execution:VM",
     "workvm_health": "execution:VM",
     "ws": "execution:support"
   },

@@ -27,11 +27,11 @@ def test_the_catalogue_has_the_size_table_of_each_class() -> None:
         12: (12, 24576, 180),
     }
     assert dict(vm_size.catalogue(vm_size.M5)) == {
-        1: (1, 2048, 25),
-        2: (2, 4096, 25),
-        4: (4, 8192, 50),
-        8: (8, 16384, 100),
-        16: (16, 49152, 200),
+        1: (1, 2048, 15),
+        2: (2, 4096, 30),
+        4: (4, 8192, 60),
+        8: (8, 16384, 120),
+        16: (16, 49152, 240),
     }
     assert vm_size.catalogue() == vm_size.CATALOGUE
     assert vm_size.SENTENCE == SENTENCE
@@ -80,10 +80,13 @@ def test_the_classes_of_the_devices() -> None:
     # a declaration names exactly the RAM and disk of the size in the class's table
     assert vm_size.memory_of(4, 8192) == 8192
     assert vm_size.memory_of(16, 49152, vm_class=vm_size.M5) == 49152
-    assert vm_size.disk_of(4, 50, vm_class=vm_size.M5) == 50
-    with pytest.raises(VmSizeInvalid):
-        vm_size.disk_of(4, 50)  # M6: 60
-    assert vm_size.disk_of(4, 50, vm_class=None) == 50  # some class offers it: the device's class decides later
+    # 15 GiB per core on every class (#1858): the former M5 disk of 4 cores (50 GiB) follows from no class any more
+    assert vm_size.disk_of(4, 60, vm_class=vm_size.M5) == 60
+    assert vm_size.disk_of(16, 240, vm_class=vm_size.M5) == 240
+    for vm_class in (vm_size.M5, vm_size.M6, None):
+        with pytest.raises(VmSizeInvalid):
+            vm_size.disk_of(4, 50, vm_class=vm_class)
+    assert vm_size.disk_of(16, 240, vm_class=None) == 240  # some class offers it: the device's class decides later
     with pytest.raises(VmSizeInvalid):
         vm_size.memory_of(4, 24576)
 
@@ -104,10 +107,11 @@ def test_each_class_offers_its_own_sizes() -> None:
     assert vm_size.requested({"cpus": 16}, vm_class=vm_size.M5) == 16
 
 
-def test_the_former_disks_for_a_class_handed_out_several_times() -> None:
-    """A device of a class that is handed out several times over (M5) counts the former disks in today's checks: 50
-    GiB up to 4 cores, 100 up to 8, 200 above (the former standard, large and xlarge)."""
-    assert [vm_size.former_disk_gib(n) for n in (1, 4, 5, 8, 9, 12, 16)] == [50, 50, 100, 100, 200, 200, 200]
+def test_no_former_disk_quota_is_left_on_the_device() -> None:
+    """#1855: the work VMs' own disk quota of a class handed out several times over, which counted the former disks
+    (50, 100, 200 GiB), is gone with every other disk model of the device's own: the measured disk decides."""
+    assert not hasattr(vm_size, "former_disk_gib")
+    assert not hasattr(vm_size, "FORMER_DISK_GIB")
 
 
 def test_the_largest_size_of_m6_takes_the_device_budget() -> None:
@@ -185,7 +189,7 @@ def test_the_disk_must_follow_from_the_cores() -> None:
 def test_derived_values() -> None:
     assert [vm_size.memory_mib(n) for n in (1, 4, 12)] == [2048, 8192, 24576]
     assert [vm_size.disk_gib(n) for n in (1, 4, 8, 12)] == [15, 60, 120, 180]
-    assert [vm_size.disk_gib(n, vm_size.M5) for n in (1, 2, 4, 8, 16)] == [25, 25, 50, 100, 200]
+    assert [vm_size.disk_gib(n, vm_size.M5) for n in (1, 2, 4, 8, 16)] == [15, 30, 60, 120, 240]
     assert vm_size.disk_gib(5) == 75  # a size no table holds (history): 15 GiB per core
     assert vm_size.label(16, 32768) == "16 CPU / 32 GiB"
     assert vm_size.label(1, 1536) == "1 CPU / 1.5 GiB"
