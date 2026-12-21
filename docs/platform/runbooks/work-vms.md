@@ -274,6 +274,9 @@ its content moves to a volume without one, with supported commands only (`agent_
    volume's UUID; then start the runner.
 5. Back, while the old volume is kept, and after `restore_failed`: `agent-runner workvm unquota --rollback` (no work VM
    running).
+   It refuses with `busy` before any rename while a slot account runs anything but its per-user services, or while
+   any process holds a file open on either volume: such a file would refuse an unmount half-way.
+   For idle per-user services that hold a file, end them as in step 1 (`launchctl bootout`), then roll back again.
    It reads the journal and takes each step only where the volumes differ from the state before the swap, so it works
    from any step in between: the copy as `AgentWorkVMOpen` at `/var/agent-workvm.open`, the old volume as
    `AgentWorkVM` at `/var/agent-workvm`, the `fstab` entry naming it.

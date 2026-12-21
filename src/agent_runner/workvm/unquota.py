@@ -62,8 +62,9 @@ removes or changes the quota of an existing volume. So its content moves, and th
    `STAGE` first when it hangs nowhere) and moved to `STAGE`; then the source renamed `accounts.VOLUME_NAME` where it
    hangs (mounted at `HOME_ROOT` first when it hangs nowhere) and moved to `HOME_ROOT`; the `fstab` entry names it
    again. Every mount names its mount point (`-mountPoint`), so nothing is ever mounted where macOS would choose. It
-   refuses while a slot account runs a process other than its per-user services (`running`). Data a work VM wrote
-   after the swap stays on the copy.
+   refuses (`busy`, before any rename) while a slot account runs a process other than its per-user services
+   (`running`) or while any process holds a file open on either volume where it hangs (`holders`): that file would
+   refuse an unmount half-way. Data a work VM wrote after the swap stays on the copy.
 
 Nothing here deletes, erases or reformats a volume. The source stays as `OLD_NAME` until a person removes it with
 `diskutil apfs deleteVolume` after checking the copy (runbook work-vms.md). After `run` and `rollback`, `workvm install`
@@ -855,5 +856,9 @@ def rollback(host: Host, slot_accounts: Sequence[str]) -> str:
     old_uuid, new_uuid = journal(host)
     if running(host, slot_accounts):
         raise RunnerError("workvm_unquota", "busy")
+    for uuid in (old_uuid, new_uuid):  # an open file refuses the unmount of `restore` after its first rename
+        mount = info(host, uuid)[1]
+        if mount is not None and holders(host, mount):
+            raise RunnerError("workvm_unquota", "busy")
     restore(host, old_uuid, new_uuid)
     return old_uuid

@@ -90,6 +90,10 @@ class Fake:
     """An answer of pgrep other than 0 or 1 (an error)."""
     lsof: tuple[int, str, str] = (1, "", "")
     """Exit code, stdout and stderr of lsof: by default no open file below the homes."""
+    lsof_at: dict[str, tuple[int, str, str]] = field(default_factory=dict)
+    """The answer of lsof for one mount point, instead of `lsof`."""
+    lsof_mounts: list[str] = field(default_factory=list)
+    """The mount points lsof was asked about, in order."""
     unrunnable: set[str] = field(default_factory=set)
     """Programs the runner could not start or that ran out of time (`run_command`: exit 1, no output)."""
     fail: set[tuple[str, ...]] = field(default_factory=set)
@@ -145,8 +149,10 @@ class Fake:
                 out = "".join(line + "\n" for line in lines)
             return (0 if out.strip() else 1), out, ""
         if args[0] == unquota.LSOF:
-            assert args[-2:] == ("--", accounts.HOME_ROOT)  # the mount point diskutil names
-            return self.lsof
+            assert args[-2] == "--"
+            assert args[-1] in {v.mount for v in self.volumes}  # a mount point diskutil names
+            self.lsof_mounts.append(args[-1])
+            return self.lsof_at.get(args[-1], self.lsof)
         raise AssertionError(args)
 
     def run(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:  # noqa: PLR0911, PLR0912
@@ -372,6 +378,7 @@ def test_an_idle_slot_with_only_its_per_user_services_is_not_busy() -> None:
     assert fake.services == set(SLOTS)
     assert unquota.plan(fake.host(), SLOTS).action == "ready"
     assert (unquota.PGREP, "-l", "-u", "wvm00") in fake.calls  # the kernel's names, never the argument list (`-f`)
+    assert fake.lsof_mounts == [accounts.HOME_ROOT]  # the mount point `source` checked
     _, uuid = unquota.migrate(fake.host(), SLOTS)
     assert serving(fake).uuid == uuid
 
@@ -807,6 +814,32 @@ def test_a_rollback_needs_the_journal_and_idle_slots() -> None:
     fake.running = set()
     assert unquota.rollback(fake.host(), SLOTS) == "OLD"
     assert unquota.plan(fake.host(), SLOTS).reasons == ("leftover",)  # a person decides about the copy
+
+
+@pytest.mark.parametrize("mount", [accounts.HOME_ROOT, unquota.KEPT])
+def test_a_rollback_refuses_before_any_rename_while_a_file_is_open_on_either_volume(mount: str) -> None:
+    """Review 2 of 06644ff: an idle slot's secd that holds its keychain on the serving copy (or anything on the kept
+    source) would refuse the unmount of `restore` after its first rename, leaving no volume `AgentWorkVM` at the
+    home root. The rollback refuses before it renames anything."""
+    fake = device()
+    unquota.migrate(fake.host(), SLOTS)
+    fake.lsof_at[mount] = _lsof(("secd", [f"{mount}/wvm00/Library/Keychains/k/keychain-2.db"]))
+    fake.calls.clear()
+    with pytest.raises(RunnerError) as caught:
+        unquota.rollback(fake.host(), SLOTS)
+    assert caught.value.name == "busy"
+    assert not any(call[:2] in ((D, "rename"), (D, "unmount"), (D, "mount")) for call in fake.calls)
+    del fake.lsof_at[mount]
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+
+
+def test_a_rollback_asks_lsof_only_about_a_volume_that_hangs_somewhere() -> None:
+    fake = device()
+    fake.volumes[0].name, fake.volumes[0].mount = unquota.OLD_NAME, None  # the source unmounted after its rename
+    fake.volumes.append(Vol(unquota.NEW_NAME, "NEW", 0, unquota.STAGE, tree=dict(TREE)))
+    fake.files[unquota.JOURNAL] = '{"old": "OLD", "new": "NEW"}'
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+    assert fake.lsof_mounts == [unquota.STAGE]
 
 
 def _listing(*containers: list[dict[str, object]], reference: object = "disk3", free: object = 500) -> str:
