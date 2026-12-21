@@ -92,7 +92,8 @@ For `artifact image` the approvers confirm that a digest built by CI belongs to 
 The page shows the digest, the label `org.opencontainers.image.revision` the device read and a warning that the signature confirms both; it refuses nothing, because the owner decided that front-api and wallet-api are approved by the CI digest (DFXServer/server, owner decision of 2026-12-12).
 
 **This platform's own production.**
-Since the correction of 2026-12-14 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys), production of this platform is released only after exactly two valid approvals from whitelisted keys.
+Since the correction of 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key), production of this platform is released only after one valid approval from an allowlisted key (from 2026-12-14 to 2026-12-21: exactly two).
+The two keys of the gate this decision designs stay its design; they are not the rule of today's manual release of this platform.
 This decision does not change that text; whether that gate also lists approval passkeys is a change of those texts for the owner, named as a follow-up in the pull request of this rework.
 
 ### 3. The mailbox in the hub and the device API (wire format, version 1)

@@ -99,7 +99,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - The release chain of a repository is its listed branches in their order (`routes.Chain`): `develop`, `staging`, `main`; `develop`, `main` for a repository without `staging`; `main` alone for the repository that works on its default branch.
 - A release step is a pull request of the repository from one branch of the chain to the next.
 - The hub never merges a release step on its own: its merge request carries `needs_person`, and only a person's approval or an explicit policy of the executor releases it.
-- Production stays under the two approvals of ADR-758, and every stricter release rule of ADR-1065 stays.
+- Production stays under the approval of ADR-758 (one valid approval from an allowlisted key since 2026-12-21), and every stricter release rule of ADR-1065 stays.
 - A repository whose trusted lifecycle names no light check for a base is assessed `not_required` by part 1; the planner then dispatches nothing and waits for nothing, so `main` without CI keeps working.
 - Every other pull request into a later branch of the chain, a back-merge of a chain branch and a stacked pull request into a feature branch are no route: the hub plans only their explanation.
 
