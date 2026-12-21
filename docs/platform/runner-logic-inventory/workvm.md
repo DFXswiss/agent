@@ -163,10 +163,10 @@
 
 ### WV-10  Local admission of a new or resumed VM
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
-- names: `agent_runner.workvm.manager:WorkVms._fits`, `agent_runner.workvm.manager:WorkVms._disk_fits`, `agent_runner.workvm.manager:WorkVms.can_start`, `agent_runner.workvm.manager:Settings.disk_quota_gib`, `agent_runner.config:Config.workvm_disk_quota_gib`, `agent_runner.workvm.service:workvms_for`
+- names: `agent_runner.workvm.manager:WorkVms._fits`, `agent_runner.workvm.manager:WorkVms._disk_fits`, `agent_runner.workvm.manager:WorkVms.can_start`, `agent_runner.workvm.service:workvms_for`
 - kind: admit, measure-decide, threshold
-- decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the disk quota, a free slot.
-- inputs: measured host memory and CPU, local rows, `MEMORY_RESERVE_MIB`, `WORKVM_DISK_QUOTA_GIB`, the admission (other group).
+- decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
+- inputs: measured host memory and CPU, local rows, `MEMORY_RESERVE_MIB`, the measured disk figures, the admission (other group).
 - hub knows today: the inputs (the `device.capacity` heartbeat) and it decides the same thing for session placement in `src/agent_hub/scheduler/core.py` (`Capacity.host_free_mib`, `cpu_short`), but not for work, run, browser and CI VMs.
 - two devices differ: other reserves or quotas admit or hold the same order, and the hub's view and the device's verdict can disagree.
 - verdict: moves
