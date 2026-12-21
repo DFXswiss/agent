@@ -154,8 +154,10 @@ _QUEUES = """
 INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries)
 SELECT d.id, %(now)s - interval '5 seconds', '{"session": 1, "work": 50, "ci": 49}'::jsonb,
   (SELECT jsonb_agg(jsonb_build_object('kind', CASE WHEN k %% 2 = 0 THEN 'work' ELSE 'ci' END, 'task_id', null,
-    'memory_mib', 4096, 'cpus', 2, 'since', to_char(%(now)s - make_interval(secs => k), 'YYYY-MM-DD"T"HH24:MI:SS.000"Z"'),
-    'reason', (ARRAY['cpu', 'memory', 'disk', 'turn'])[1 + k %% 4], 'hold', false)) FROM generate_series(1, 100) k)
+    'memory_mib', 4096, 'cpus', 2,
+    'since', to_char(%(now)s - make_interval(secs => k), 'YYYY-MM-DD"T"HH24:MI:SS.000"Z"'),
+    'reason', (ARRAY['cpu', 'memory', 'disk', 'turn'])[1 + k %% 4], 'hold', false))
+   FROM generate_series(1, 100) k)
 FROM hub.device d
 """
 """A full queue (100 entries, the bound of VM-QUEUE) on every device."""
@@ -321,7 +323,8 @@ def _complete(answer: dict[str, Any]) -> None:
     # FLEET-ASSIGNMENT: every listed work and CI VM names what it carries; the CI checks their open pull requests
     # (three in four of the heads are open: the merged ones stay unnamed); every device its full queue
     carried = [vm["assignment"] for vm in answer["vms"] if vm["kind"] in ("work", "ci")]
-    assert len(carried) == WORK_VMS + CI_VMS and all(given["activity"] == "executing" for given in carried)
+    assert len(carried) == WORK_VMS + CI_VMS
+    assert all(given["activity"] == "executing" for given in carried)
     named = [given["ci"] for given in carried if given["ci"] is not None and given["ci"]["repo"] is not None]
     assert 0 < len(named) < CI_VMS
     assert answer["work_state"]["vms"]["ci"]["executing"] == CI_VMS

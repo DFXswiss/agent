@@ -738,7 +738,14 @@ describe('platform overview: one device', () => {
           test_run: { ...counts, executing: 1 },
         },
       },
-      hardware_total: { devices: 1, cpus: 24, cpus_devices: 1, memory_total_mib: 8192, memory_devices: 1, pool_ready: 2 },
+      hardware_total: {
+        devices: 1,
+        cpus: 24,
+        cpus_devices: 1,
+        memory_total_mib: 8192,
+        memory_devices: 1,
+        pool_ready: 2,
+      },
     });
     w.client.on(GET, () => body);
     // the overview: queued at the hub, waiting for a VM, executing work and the tests apart, the warm pool

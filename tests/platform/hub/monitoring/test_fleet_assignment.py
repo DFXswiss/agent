@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin, read, refused
@@ -53,7 +54,6 @@ def tested(watch: Watch, vm: str, session: str, purpose: str) -> None:
     )
 
 
-
 def pull(watch: Watch, org: str, number: int, sha: str, name: str = "dfxswiss/agent") -> None:
     """An open pull request with the head `sha` as the hub keeps it for the core repositories of `org` (ADR-1137)."""
     repo = uuid7()
@@ -93,7 +93,15 @@ def queue(watch: Watch, device: str, *, age: int, counts: dict[str, int], entrie
 
 
 def entry(kind: str, reason: str | None, since: str) -> dict[str, Any]:
-    return {"kind": kind, "task_id": None, "memory_mib": 4096, "cpus": 2, "since": since, "reason": reason, "hold": False}
+    return {
+        "kind": kind,
+        "task_id": None,
+        "memory_mib": 4096,
+        "cpus": 2,
+        "since": since,
+        "reason": reason,
+        "hold": False,
+    }
 
 
 def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
@@ -107,7 +115,7 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
     assign(watch, RUN_VM, session, "run", executing=True)
     assign(watch, WORK_VM, session, "task", executing=False)
-    assign(watch, SILENT_VM, session, "task", executing=True, age=fleet.STALE_SECONDS + 30)
+    assign(watch, SILENT_VM, session, "task", executing=True, age=STALE_SECONDS + 30)
     assign(watch, START_VM, session, "session", executing=False)
     pull(watch, watch.mine.id, 1888, SHA)
     found = read(reader, extensions={"contract": True})
@@ -140,7 +148,9 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     assert vms[SILENT_VM]["assignment"]["activity"] == "unknown"
     assert vms[START_VM]["assignment"]["activity"] == "starting"
     # agent and pool VMs carry no assignment and no task
-    assert all(item["assignment"] is None and item["task_id"] is None for item in found["vms"] if item["kind"] == "agent")
+    assert all(
+        item["assignment"] is None and item["task_id"] is None for item in found["vms"] if item["kind"] == "agent"
+    )
     # a test never counts as work: each kind apart
     state = found["work_state"]["vms"]
     assert state["work"] == {"starting": 1, "executing": 0, "idle": 1, "unknown": 2}
@@ -196,7 +206,7 @@ def test_the_starts_that_wait_for_a_vm_and_why(watch: Watch) -> None:
         counts={"session": 0, "work": 2, "ci": 1},
         entries=[entry("work", "memory", since), entry("work", "cpu", later), entry("ci", None, later)],
     )
-    queue(watch, watch.shared.id, age=fleet.STALE_SECONDS + 5, counts={"session": 1, "work": 0, "ci": 0}, entries=[])
+    queue(watch, watch.shared.id, age=STALE_SECONDS + 5, counts={"session": 1, "work": 0, "ci": 0}, entries=[])
     found = read(reader, extensions={"contract": True})
     devices = {item["device_id"]: item for item in found["devices"]}
     own = devices[watch.own.id]["vm_queue"]
@@ -234,14 +244,16 @@ def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch:
     refused(watch.member)
     found = read(admin(watch))
     assert found["hardware_total"]["pool_ready"] == 3
-    assert found["work_state"]["queued"] == sum((item["work_starts"] or {}).get("waiting", 0) for item in found["devices"])
+    assert found["work_state"]["queued"] == sum(
+        (item["work_starts"] or {}).get("waiting", 0) for item in found["devices"]
+    )
 
 
 def test_the_activity_of_a_vm() -> None:
     """`starting` while it starts, `executing` or `idle` only from a fresh report of a running VM, else `unknown` -
     never guessed from a size or a sample."""
     now = datetime(2026, 12, 21, 9, tzinfo=UTC)
-    fresh, stale = now - timedelta(seconds=5), now - timedelta(seconds=fleet.STALE_SECONDS + 1)
+    fresh, stale = now - timedelta(seconds=5), now - timedelta(seconds=STALE_SECONDS + 1)
     assert fleet.activity_of("starting", None, None, now) == "starting"
     assert fleet.activity_of("running", True, fresh, now) == "executing"
     assert fleet.activity_of("running", False, fresh, now) == "idle"

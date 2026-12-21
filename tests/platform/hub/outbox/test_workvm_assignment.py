@@ -85,7 +85,9 @@ def test_an_assignment_of_a_foreign_vm_records_nothing(outbox: Outbox) -> None:
     taken = sample("workvm", WVM, outbox.now(1), session_id=second, assignment={"role": "ci", "executing": True})
     assert outbox.statuses(item(2, "metrics", {"samples": [taken]})) == [(2, "ok", None)]
     assert outbox.desk.rows("SELECT count(*) FROM hub.workvm_assignment") == [(0,)]
-    unknown = sample("workvm", "wvm-00000002", outbox.now(), session_id=new_id(), assignment={"role": "task", "executing": True})
+    unknown = sample(
+        "workvm", "wvm-00000002", outbox.now(), session_id=new_id(), assignment={"role": "task", "executing": True}
+    )
     assert outbox.statuses(item(3, "metrics", {"samples": [unknown]})) == [(3, "rejected", "not_found")]
     assert outbox.desk.rows("SELECT count(*) FROM hub.workvm_assignment") == [(0,)]
 
@@ -100,7 +102,9 @@ def test_only_a_work_vm_sample_names_a_well_formed_assignment(outbox: Outbox) ->
         sample("workvm", WVM, ts, session_id=session, assignment={"role": "other", "executing": True}),
         sample("workvm", WVM, ts, session_id=session, assignment={"role": "task"}),
         sample("workvm", WVM, ts, session_id=session, assignment={**task, "ci": check()}),  # a check on no CI VM
-        sample("workvm", WVM, ts, session_id=session, assignment={"role": "ci", "executing": True, "ci": check(sha="x")}),
+        sample(
+            "workvm", WVM, ts, session_id=session, assignment={"role": "ci", "executing": True, "ci": check(sha="x")}
+        ),
         sample("workvm", WVM, ts, session_id=session, assignment={**task, "image": "-bad image"}),
         sample("workvm", WVM, ts, session_id=session, assignment={**task, "repo": "dfxswiss/agent"}),
     ]

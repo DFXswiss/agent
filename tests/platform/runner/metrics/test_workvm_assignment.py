@@ -64,9 +64,13 @@ def test_each_work_vm_names_its_assignment_while_the_hub_takes_it(world: World) 
         True,
         {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA},
     )
-    assert found[work] is not None and "ci" not in found[work] and found[work]["executing"] is False
+    assert found[work] is not None
+    assert "ci" not in found[work]
+    assert found[work]["executing"] is False
     after = {entry.workvm_id: entry.assignment for entry in ended}
-    assert after[check] is not None and "ci" not in after[check] and after[check]["executing"] is False
+    assert after[check] is not None
+    assert "ci" not in after[check]
+    assert after[check]["executing"] is False
 
 
 def test_a_role_outside_the_contract_names_no_assignment() -> None:
@@ -102,9 +106,16 @@ def test_the_hub_names_the_assignment_in_its_device_state() -> None:
 
 def test_the_assignment_matches_the_outbox_contract() -> None:
     def entry(vm: str, given: dict[str, Any] | None) -> WorkvmEntry:
-        return WorkvmEntry(vm, SESSION, "running", None, None, 2 * GIB, None, 15 * GIB, 60, None, None, assignment=given)
+        return WorkvmEntry(
+            vm, SESSION, "running", None, None, 2 * GIB, None, 15 * GIB, 60, None, None, assignment=given
+        )
 
-    ci = {"role": "ci", "executing": True, "image": "work-2026.12.20", "ci": {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA}}
+    ci = {
+        "role": "ci",
+        "executing": True,
+        "image": "work-2026.12.20",
+        "ci": {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA},
+    }
     task = {"role": "task", "executing": False}
     samples = outbox.samples_of(
         snapshot(workvms=(entry("wvm-0a1b2c3d", ci), entry("wvm-0a1b2c3e", task), entry("wvm-0a1b2c3f", None))),
