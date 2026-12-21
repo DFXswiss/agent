@@ -296,6 +296,39 @@ describe('the mentions of a sent prompt', () => {
     expect(screen.getByTestId('chat.mention.notice')).toBeInTheDocument();
   });
 
+  it('keeps an earlier failure while later prompts that name people are answered', async () => {
+    const { t, row, admin } = await world();
+    // prompt 1 fails, prompts 2 and 3 are answered
+    let calls = 0;
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => {
+      calls += 1;
+      if (calls === 1) throw new HubError('unavailable', 503);
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    const first = async (text: string) => {
+      fireEvent.change(prompt(), { target: { value: `${text} ${mentionText('Ada', admin)}` } });
+      fireEvent.click(screen.getByTestId('chat.composer.send'));
+      await waitFor(() => expect(prompt().value).toBe(''));
+    };
+    await first('first');
+    await screen.findByTestId('chat.mention.failed');
+    await first('second');
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('chat.mention.notice')).getByTestId('chat.mention.answered'),
+      ).toBeInTheDocument(),
+    );
+    const earlier = screen.getByTestId('chat.mention.notice.earlier').dataset.event;
+    // prompt 3 names people while the last notice is an answer: prompt 1's failure stays with its Try again
+    await first('third');
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(3));
+    expect(screen.getByTestId('chat.mention.notice.earlier')).toHaveAttribute('data-event', earlier!);
+    expect(
+      within(screen.getByTestId('chat.mention.notice.earlier')).getByTestId('chat.mention.retry'),
+    ).toBeInTheDocument();
+  });
+
   it('never shows the answer for an earlier prompt over the notice of a later one', async () => {
     const { t, row, admin } = await world();
     const first = held<unknown>();
