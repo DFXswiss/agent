@@ -261,7 +261,8 @@ threshold the figure reaches, and always with `urgent`."""
 CREDIT_EMPTY: Outcome = (NEEDS_DECISION, "credit_empty")
 """Rule 2a a: a held task whose organization's credit is used up shows the credit first (ADR-081 section 4 point 6)."""
 GITHUB_WAIT: Outcome = (WORKING, "github_wait")
-"""An operation of the task waits for the GitHub account's quota and goes on by itself at `wait_until` (HOT-52)."""
+"""An operation of the task waits for the GitHub account's quota and is checked again at `wait_until`, when it goes on
+by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21)."""
 MODEL_RETRY: Outcome = (WORKING, "model_retry")
 """The platform continues by itself at `wait_until` a turn a model error ended (FIX-02 amendment 2026-12-11)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")

@@ -60,7 +60,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
   ],
-  // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52);
+  // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
+  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53)
