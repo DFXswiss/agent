@@ -16,9 +16,10 @@
 
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
-organization holds them. The `PUT` of the setting writes the reader's list of the core organization in the same
-transaction (`agent_hub.pulls.sync.sync_in`) and sends the frame `pulls` after the commit, so the page and the reader
-follow the setting without a deploy.
+organization holds them. The `PUT` of the setting sends the frame `pulls` after the commit, and the job
+`pulls.sync_overview` writes the reader's list of the core organization within a second
+(`agent_hub.pulls.sync.sync_overview`), so the page and the reader follow the setting without a deploy and the save
+waits for no lock of that list (ADR-1191 V51).
 
 A member of any organization reads that organization's rows; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has
 any (the job `pulls.sync_repos`), every other one answers empty. A malformed query value is `400 request_invalid` with
@@ -52,7 +53,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, ignores, overview, read, sync
+from agent_hub.pulls import frames, ignores, overview, read
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -313,8 +314,6 @@ async def put_overview(
         with transaction(context.pool) as connection:
             rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
             changed = overview.put(connection, org_id, user, body.repos, now=now)
-            if changed:
-                sync.sync_in(connection, context.config, org_id, now)
             return overview.answer(connection, org_id), changed
 
     answer, changed = await asyncio.to_thread(run)

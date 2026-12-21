@@ -29,8 +29,9 @@ that no entry of the file takes (a named entry or a mapped alias, compared in lo
 A38 takes it. Every pair of the file is `coordinated`; a repository that moves between the file and the setting keeps
 its row and only changes `coordinated`. A repository the setting no longer names is unlisted like one the file drops.
 The setting of any other organization lists nothing: the reader reads with the App of the core organization only.
-`sync_in` writes the list inside a caller's transaction, so an admin's change of the setting reaches the reader at once,
-without waiting for the next pass.
+The job `pulls.sync_overview` (`sync_overview`, every second) writes the list once it lags the setting, so an admin's
+change of the setting reaches the reader within a second without waiting for the next pass of `sync_repos`, and the
+save itself writes no list and waits for no lock of it (ADR-1191 V51).
 """
 
 from __future__ import annotations
@@ -236,21 +237,54 @@ def _locked_setting(connection: Any, org_id: UUID | str) -> list[str]:
     return overview.setting(connection, org_id)
 
 
-def sync_in(connection: Any, config: Any, org_id: UUID, now: datetime) -> SyncResult | None:
-    """Write the list of the core organization inside the caller's transaction after a change of its overview
-    setting (module docstring); None for every other organization and without `AGENT_HUB_CORE_REPOS_ORG`."""
-    if config.core_repos_org is None or str(org_id) != str(config.core_repos_org):
+_PENDING = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+    " WHERE o.org_id = %(org)s AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = o.org_id"
+    " AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)))"
+    " OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND NOT r.coordinated"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+    " WHERE o.org_id = r.org_id AND lower(s.name) = r.full_name))"
+)
+"""Whether the reader's list lags the overview setting of the organization: a repository of the setting without a
+listed row of its name, or a listed row the list holds only for the setting (`coordinated` false) whose name the setting
+no longer names. Read by the unique index `core_repo_listed_name` and the organization's few listed rows; one
+statement whatever the setting holds (at most `overview.MAX_REPOS` names)."""
+
+
+def sync_overview(context: Any) -> SyncResult | None:
+    """One pass of the job `pulls.sync_overview` (ADR-1191 V51): writes the reader's list of the core organization
+    when it lags the overview setting (`_PENDING`), as `sync_repos` writes it; None without `AGENT_HUB_CORE_REPOS_ORG`
+    and while the list follows the setting. So a save of the setting (`PUT /v1/orgs/{org}/pull-overview`) writes no
+    list and waits for no lock of it: the list follows within a pass, also after a save whose process stopped before
+    any pass, and a change of `core_repos.json` stays with `sync_repos`. The question is asked again under the lock of
+    the list, so a pass that waited for another one's commit writes nothing that one wrote already. The pass waits for
+    that lock in the background only; no request takes it."""
+    org_id = context.config.core_repos_org
+    if org_id is None:
         return None
-    result = write_list(
-        connection,
-        str(org_id),
-        core_repos.load(),
-        config.core_repo_aliases,
-        now,
-        overview_names=_locked_setting(connection, org_id),
-    )
+    with transaction(context.pool) as connection:
+        if not _lags(connection, org_id):
+            return None
+        names = _locked_setting(connection, org_id)
+        if not _lags(connection, org_id):
+            return None
+        result = write_list(
+            connection,
+            org_id,
+            core_repos.load(),
+            context.config.core_repo_aliases,
+            context.clock(),
+            overview_names=names,
+        )
     _log(result)
     return result
+
+
+def _lags(connection: Any, org_id: UUID | str) -> bool:
+    """`_PENDING` of the organization."""
+    found = connection.execute(_PENDING, {"org": org_id}).fetchone()
+    assert found is not None
+    return bool(found[0])
 
 
 def _log(result: SyncResult) -> None:

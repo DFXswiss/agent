@@ -13,7 +13,8 @@ Phases, each measured with its own figures:
    generic row `request.write` is written and not only counted.
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
-   waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run.
+   waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
+   statements stay within 100 ms as well.
 
 Afterwards the background work runs once more without a holder: every audit row of a save is in the chain in the
 order of the saves, the chain verifies, no row waits any more, and the reader's list holds the setting's repositories.
@@ -26,7 +27,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import psycopg
@@ -50,6 +51,8 @@ CALLS = 20
 """Saves per kind and phase."""
 ROUTE = "/v1/orgs/{org}/pull-overview"
 OWNER = f"PUT {ROUTE}"
+BACKGROUND = ("job pulls.sync_overview", "task read_log")
+"""The owners of the background work's statements in phase 3."""
 EIGHT = [f"example-org/repo-{index}" for index in range(1, 9)]
 NINE = [*EIGHT, "example-org/repo-9"]
 
@@ -88,26 +91,34 @@ class Holder:
             self.thread.join(30)
 
 
-def _figures(found: timing.Timings, title: str, saves: int) -> tuple[list[str], int, float]:
-    """The lines of the route's figures and of each statement shape of its requests, the number over the bound and the
-    slowest request or statement in ms."""
-    snapshot = found.snapshot()
-    routes = [item for item in snapshot.routes if item.method == "PUT" and item.route == ROUTE]
-    assert len(routes) == 1, routes
-    route = routes[0]
-    assert route.count == saves, (route.count, saves)
-    lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms"]
-    over, slowest = route.over, route.largest
-    for item in sorted(snapshot.statements, key=lambda statement: -statement.largest):
-        if item.owner == OWNER:
-            lines.append(
-                f"{title}: statement {item.shape.text[:70]!r} x{item.count}, slowest {item.largest * 1000:.1f} ms,"
-                f" {item.over} over"
-            )
-            over += item.over
-            slowest = max(slowest, item.largest)
-    print("\n".join(lines))
-    return lines, over, slowest * 1000
+@dataclass
+class Report:
+    """The lines of every phase, the requests and statements over the bound and the slowest of them in ms."""
+
+    lines: list[str] = field(default_factory=list)
+    over: int = 0
+    slowest: float = 0.0
+
+    def add(self, found: timing.Timings, title: str, owners: tuple[str, ...] = (OWNER,), saves: int = CALLS) -> None:
+        """The route's figures of `found` (exactly `saves` requests) and every statement shape of `owners`."""
+        snapshot = found.snapshot()
+        routes = [item for item in snapshot.routes if item.method == "PUT" and item.route == ROUTE]
+        assert len(routes) == 1, routes
+        route = routes[0]
+        assert route.count == saves, (route.count, saves)
+        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms"]
+        self.over += route.over
+        self.slowest = max(self.slowest, route.largest * 1000)
+        for item in sorted(snapshot.statements, key=lambda statement: -statement.largest):
+            if item.owner in owners:
+                lines.append(
+                    f"{title}: {item.owner} {item.shape.text[:70]!r} x{item.count}, slowest"
+                    f" {item.largest * 1000:.1f} ms, {item.over} over"
+                )
+                self.over += item.over
+                self.slowest = max(self.slowest, item.largest * 1000)
+        print("\n".join(lines))
+        self.lines += lines
 
 
 def _measured(monkeypatch: pytest.MonkeyPatch) -> timing.Timings:
@@ -129,6 +140,93 @@ def _changing(index: int) -> list[str]:
     return NINE if index % 2 == 0 else EIGHT
 
 
+def _audit_lock_held(desk: Desk, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, report: Report) -> None:
+    """Phase 1 (module docstring)."""
+    hub: Any = desk.hub.app.state.hub
+    holder = Holder(database, AUDIT_LOCK)
+    with holder.holds_running():
+        found = _measured(monkeypatch)
+        _saves(desk, _changing)
+        report.add(found, "audit lock held, changing")
+        found = _measured(monkeypatch)
+        _saves(desk, lambda _index: EIGHT, before=lambda: hub.read_log.flush(all_windows=True))
+        report.add(found, "audit lock held, unchanged")
+    report.lines.append(f"audit lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms")
+
+
+def _list_lock_held(desk: Desk, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, report: Report) -> None:
+    """Phase 2 (module docstring)."""
+    holder = Holder(database, sync.LOCK_KEY)
+    with holder.holds_running():
+        found = _measured(monkeypatch)
+        _saves(desk, _changing)
+        report.add(found, "list lock held, changing")
+    report.lines.append(f"list lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms")
+
+
+def _beside_the_background(desk: Desk, monkeypatch: pytest.MonkeyPatch, report: Report) -> None:
+    """Phase 3 (module docstring)."""
+    hub: Any = desk.hub.app.state.hub
+    found = _measured(monkeypatch)
+    done = threading.Event()
+    failures: list[BaseException] = []
+    passes = [0]
+
+    def background() -> None:
+        while not done.is_set():
+            try:
+                with timing.attributed("pulls.sync_overview", "job"):
+                    sync.sync_overview(hub)
+                with timing.attributed("read_log", "task"):
+                    readwait.chain_all(desk.hub.pool)
+            except Exception as exc:  # reported below
+                failures.append(exc)
+                return
+            passes[0] += 1
+
+    worker = threading.Thread(target=background, name="overview-background")
+    worker.start()
+    try:
+        _saves(desk, _changing)
+    finally:
+        done.set()
+        worker.join(60)
+    assert not failures, failures
+    report.add(found, "beside the background work, changing", (OWNER, *BACKGROUND))
+    report.lines.append(f"background: {passes[0]} passes")
+    assert passes[0] >= 1, "the background work did not run beside the saves"
+
+
+def _head(desk: Desk) -> int:
+    with desk.hub.pool.connection() as connection:
+        found = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchone()
+    assert found is not None
+    return int(found[0])
+
+
+def _caught_up(desk: Desk, start: int) -> None:
+    """The background work once more without a holder: every waiting row is in the chain, which verifies, the audit
+    rows of the saves are in their order, and the reader's list follows the setting."""
+    pool = desk.hub.pool
+    sync.sync_overview(desk.hub.app.state.hub)
+    readwait.chain_all(pool)
+    with pool.connection() as connection:
+        assert readwait.status(connection)["waiting"] == 0
+        assert verify_chain(connection, from_seq=start + 1).ok
+        rows = connection.execute(
+            "SELECT detail->>'before_count', detail->>'count' FROM hub.audit WHERE seq > %s AND action = %s"
+            " ORDER BY seq",
+            (start, "org.pull_overview"),
+        ).fetchall()
+        listed = connection.execute(
+            "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND NOT coordinated",
+            (desk.scene.org,),
+        ).fetchall()
+    # three phases of `CALLS` changing saves; the chain holds them in the order of the saves (8 -> 9 -> 8 ...)
+    assert [(row[0], row[1]) for row in rows] == [("8", "9"), ("9", "8")] * (3 * CALLS // 2)
+    assert sorted(row[0] for row in listed) == sorted(EIGHT)
+
+
 @pytest.mark.timing
 def test_a_save_of_the_overview_waits_for_no_lock_of_another_transaction(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -137,92 +235,17 @@ def test_a_save_of_the_overview_waits_for_no_lock_of_another_transaction(
     state = desk.hub.app.state
     original = state.hub
     state.hub = replace(original, config=replace(original.config, core_repos_org=str(desk.scene.org)))
-    pool, org = desk.hub.pool, desk.scene.org
-    admin = desk.scene.admin.browser
+    report = Report()
     try:
-        assert admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT}).status_code == 200
-        with pool.connection() as connection:
-            start = int(connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchone()[0])  # type: ignore[index]
-        lines: list[str] = []
-        results: list[tuple[int, float]] = []
-
-        found = _measured(monkeypatch)
-        audit = Holder(migrated_db, AUDIT_LOCK)
-        with audit.holds_running():
-            _saves(desk, _changing)
-            changed = _figures(found, "audit lock held, changing", CALLS)
-            found = _measured(monkeypatch)
-            _saves(desk, lambda _index: EIGHT, before=lambda: state.hub.read_log.flush(all_windows=True))
-            unchanged = _figures(found, "audit lock held, unchanged", CALLS)
-        lines += [*changed[0], *unchanged[0], f"audit lock: {audit.holds} holds of {HOLD_SECONDS * 1000:.0f} ms"]
-        results += [changed[1:], unchanged[1:]]
-
-        found = _measured(monkeypatch)
-        listing = Holder(migrated_db, sync.LOCK_KEY)
-        with listing.holds_running():
-            _saves(desk, _changing)
-            held_list = _figures(found, "list lock held, changing", CALLS)
-        lines += [*held_list[0], f"list lock: {listing.holds} holds of {HOLD_SECONDS * 1000:.0f} ms"]
-        results.append(held_list[1:])
-
-        found = _measured(monkeypatch)
-        done = threading.Event()
-        failures: list[BaseException] = []
-        passes = [0]
-
-        def background() -> None:
-            while not done.is_set():
-                try:
-                    with timing.attributed("pulls.sync_overview", "job"):
-                        sync.sync_overview(state.hub)
-                    with timing.attributed("read_log", "task"):
-                        readwait.chain_all(pool)
-                except Exception as exc:  # reported below
-                    failures.append(exc)
-                    return
-                passes[0] += 1
-
-        worker = threading.Thread(target=background, name="overview-background")
-        worker.start()
-        try:
-            _saves(desk, _changing)
-        finally:
-            done.set()
-            worker.join(60)
-        assert not failures, failures
-        beside = _figures(found, "beside the background work, changing", CALLS)
-        jobs = [
-            item for item in found.snapshot().statements if item.owner in ("job pulls.sync_overview", "task read_log")
-        ]
-        job_over = sum(item.over for item in jobs)
-        job_slowest = max((item.largest for item in jobs), default=0.0) * 1000
-        lines += [*beside[0], f"background: {passes[0]} passes, statements slowest {job_slowest:.1f} ms, {job_over} over"]
-        results.append(beside[1:])
-        job_summary("`routes/test_pull_overview_lock_timing.py`: " + "; ".join(lines))
-
-        assert all(over == 0 for over, _slowest in results), lines
-        assert all(slowest <= BOUND * 1000 for _over, slowest in results), lines
-        assert job_over == 0, lines
-        assert passes[0] >= 1, "the background work did not run beside the saves"
-
-        # the background work after the holders: everything waiting reaches the chain, the list follows the setting
-        sync.sync_overview(state.hub)
-        readwait.chain_all(pool)
-        with pool.connection() as connection:
-            assert readwait.status(connection)["waiting"] == 0
-            assert verify_chain(connection, from_seq=start + 1).ok
-            rows = connection.execute(
-                "SELECT detail->>'before_count', detail->>'count' FROM hub.audit WHERE seq > %s AND action = %s"
-                " ORDER BY seq",
-                (start, "org.pull_overview"),
-            ).fetchall()
-            listed = connection.execute(
-                "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND NOT coordinated",
-                (org,),
-            ).fetchall()
-        # three phases of `CALLS` changing saves; the chain holds them in the order of the saves (8 -> 9 -> 8 ...)
-        assert [(row[0], row[1]) for row in rows] == [("8", "9"), ("9", "8")] * (3 * CALLS // 2)
-        assert {row[0] for row in listed} >= set(EIGHT)
-        assert "example-org/repo-9" not in {row[0] for row in listed}
+        admin = desk.scene.admin.browser
+        assert admin.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": EIGHT}).status_code == 200
+        start = _head(desk)
+        _audit_lock_held(desk, migrated_db, monkeypatch, report)
+        _list_lock_held(desk, migrated_db, monkeypatch, report)
+        _beside_the_background(desk, monkeypatch, report)
+        job_summary("`routes/test_pull_overview_lock_timing.py`: " + "; ".join(report.lines))
+        assert report.over == 0, report.lines
+        assert report.slowest <= BOUND * 1000, report.lines
+        _caught_up(desk, start)
     finally:
         state.hub = original
