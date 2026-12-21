@@ -4256,7 +4256,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt [E-93](#e-93): Eine Meldung ist keine Lesung bei GitHub; die gespeicherten Meldungen sind der Eingang, aus dem die Agent-Datenbank nachgeführt wird, und die Hintergrundsynchronisierung holt nur nach, was als Meldung fehlt.
   Erweitert die Ereignisse von [ADR-798](adr/798-github-limit-never-holds-up-work.md) Abschnitt 6 (acht) und A1.1 (elf) auf alle und ändert A1.1 (1 MiB, Prüfung des Besitzers für einen App-Hook), A1.2 (ein Hook gehört einem Besitzer) und A1.7 (einzeln gewählte Ereignisse; der Organisations-Webhook wird nicht mehr gelöscht).
   [E-66](#e-66) und [E-87](#e-87) bleiben unverändert.
-- **Umsetzung:** offen – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
+- **Umsetzung:** teils – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); gebaut ist das Paket W1 (#1964).
+  Der Hub nimmt jede Meldung jedes Ereignisses an, die ein aktiver Hook signiert hat, und speichert sie vollständig und im Klartext mit ihren Kopfzeilen in `hub.github_delivery_raw`.
+  Die Leser von heute bekommen sie erst nach dem Speichern, außerhalb der Anfrage.
+  Die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
 
 <a id="e-95"></a>
 
@@ -4612,6 +4615,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
   - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
+  - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).
+    Der Feed der Plattform-Geräte, der Pull-Leser und der Hinweis an die Geräte bekommen eine Meldung erst nach dem Speichern, außerhalb der Anfrage (Job `webhooks.relay`); ein Fehler dort verliert keine Meldung.
+    Offen (W2): Eine Meldung für einen GitHub-Besitzer ohne eigenen Hook lehnt der Hub weiter ab (Grund `owner`), auch die des App-Webhooks; die Abonnements bei GitHub sind noch nicht auf alle Ereignisse gestellt (Handlungen des Auftraggebers, ADR-1937 Abschnitt 6).
+    Offen (Abschnitt 4.6): Eine Meldung über 1 MiB lehnt er weiter ab (`413`); die Grenze steigt erst nach den Messungen von W1 ([measurements/github-webhooks.md](measurements/github-webhooks.md)), und eine größere Meldung braucht das Schreiben in Teilen.
+    Offen (W3): Was GitHub nicht zustellen konnte, holt nichts nach.
+    Offen (W4): Die Bytes je Tag und der Platz auf der Platte sind nicht gemessen und lösen keinen Alarm aus.
+  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W2 bis W4 und die Grenze von Abschnitt 4.6
   - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
     Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
