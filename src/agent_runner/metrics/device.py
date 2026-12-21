@@ -5,7 +5,7 @@ paragraph: in Prometheus these come from the existing node_exporter, so the text
 |---|---|
 | CPU (`cpu_ratio`, 1.0 = one core) | `top -l 2 -n 0 -s 1`: busy `(100 - idle) / 100` of sample 2, times `hw.ncpu` |
 | memory used / total | `vm_stat` (anonymous - purgeable + wired + compressor, ADR-953) / `hw.memsize` |
-| disk used / total | `df -k` of the volume holding `$LIMA_HOME` (default `~/.lima`): total less available / total |
+| disk used / total | `statvfs` of the volume holding `$LIMA_HOME` (default `~/.lima`): total less available / total |
 | network received / transmitted | `netstat -ib` (counters) |
 | uptime | now - `kern.boottime` |
 
@@ -49,15 +49,19 @@ class Volume:
 
 
 def volume(tools: Tools, path: str) -> Volume | None:
-    """The file system holding `path` (#1865): total, used (total less free blocks) and what can still be written by a
-    process without root's reserve (`f_bavail`); None when it cannot be read. On macOS an APFS volume reports its
-    container's size and free space (or its quota), on Linux the file system's own."""
+    """The file system holding `path` (#1865): total, used and what can still be written by a process without root's
+    reserve (`f_bavail`); None when it cannot be read. Used is the total less that available space, never the total
+    less the free blocks (df's column `Used`, #1909): on APFS the free blocks count one volume, while the available
+    space is the whole container's, which the volume shares with the system and other volumes - total less available
+    is what really limits the device, so used and free fit together (never below zero). On macOS an APFS volume reports
+    its container's size and free space (or its quota), on Linux the file system's own."""
     try:
         found = tools.statvfs(path)
     except OSError:
         return None
     size = found.f_frsize or found.f_bsize
-    return Volume(found.f_blocks * size, (found.f_blocks - found.f_bfree) * size, found.f_bavail * size)
+    total, avail = found.f_blocks * size, found.f_bavail * size
+    return Volume(total, max(total - avail, 0), avail)
 
 
 def work_volume(tools: Tools) -> Volume | None:

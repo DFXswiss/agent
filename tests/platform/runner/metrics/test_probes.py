@@ -90,7 +90,7 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
         cpu_ratio=round((100 - 78.83) / 100 * 10, 4),
         mem_used_bytes=(983563 - 838 + 163533 + 343534) * 16384,  # app memory + wired + compressor (ADR-953)
         mem_total_bytes=34359738368,
-        disk_used_bytes=838309272 * 1024,
+        disk_used_bytes=(971298980 - 120000000) * 1024,  # total less available (#1909), not df's `Used`
         disk_total_bytes=971298980 * 1024,
         net_rx_bytes=6733903200 + 1028934,
         net_tx_bytes=111747567845 + 844937,
@@ -102,6 +102,18 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
     assert sorted(fake_run.calls) == sorted(
         [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), list(device.NETSTAT_ARGV)]
     )
+
+
+def test_used_is_total_less_available_never_total_less_free() -> None:
+    """#1909 kept through the merge into #1865: on APFS the free blocks count one volume and the available space the
+    whole container, so used is the total less the available space (never df's `Used`, total less free), used and
+    available add up to the total, and a volume that reports more available than its total is never below zero."""
+    apfs = device.volume(tools(FakeRun(), statvfs=lambda _p: VOLUME), "/")
+    assert apfs == device.Volume(971298980 * 1024, (971298980 - 120000000) * 1024, 120000000 * 1024)
+    assert apfs.used_bytes != (VOLUME.f_blocks - VOLUME.f_bfree) * 1024
+    assert apfs.used_bytes + apfs.avail_bytes == apfs.total_bytes
+    over = SimpleNamespace(f_frsize=4096, f_bsize=4096, f_blocks=10, f_bfree=12, f_bavail=12)
+    assert device.volume(tools(FakeRun(), statvfs=lambda _p: over), "/") == device.Volume(40960, 0, 49152)
 
 
 def test_a_work_volume_with_a_limit_of_its_own_is_reported_apart(fake_run: FakeRun) -> None:
