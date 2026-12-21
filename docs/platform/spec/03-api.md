@@ -1300,7 +1300,7 @@ the record depends on the chosen device since rule E-78).
 Task rows of a `scheduling` task carry
 `waiting_action` (`assign` for `no_device`, `automatic` for `placement_full` and `placement_offline` - no longer
 given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4).
-`wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself at that time), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
+`wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative).
@@ -3322,6 +3322,8 @@ row a reader does not see.
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
     `summary.paused` counts the devices whose `pause` is set, online or not.
     `hardware_total` sums the hardware of the listed devices, after the cap (`agent_hub.platform.fleet.hardware_total`): `devices` the listed devices, `cpus` the logical CPUs (`capacity.cpus`) of the `cpus_devices` that reported a count above zero, `memory_total_mib` the installed RAM (`capacity.memory_total_mib`) of the `memory_devices` that reported it.
+    `hardware_total` also sums the disk (contracts/changes/FLEET-HARDWARE.md): `disk_total_bytes`, the volume sizes (`disk_limit_bytes` of the newest sample), and `disk_free_bytes`, the free space, both over the `disk_devices`, the listed devices that are online, whose newest sample is not stale and whose `disk_free_bytes` is not null; an offline device or an old sample adds nothing to them.
+    Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample's `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
     A sum of `hardware_total` is null while no listed device reported its figure, and it is never a share.
     These counts show what the devices run now; they are not the scheduler's occupancy, which also counts work reserved on a device before it has a VM.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).
@@ -5515,7 +5517,7 @@ Integers reject booleans.
 - Tool: `request_operation`
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
-  - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform goes on by itself at `until`;
+  - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
     a guest with the change `HOT-52-waiting` gets it at once)
 - Tool: `get_operation`
   - Arguments: `{operation_id,wait_seconds?≤30}`
@@ -5631,7 +5633,9 @@ for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clear
 a second run of another model is no repetition only when both models are known and differ, an unknown model on either side stays one (ADR-1145 as amended 2026-12-19),
 and a claim whose model was never recorded (`model_read` false) stops holding a second run of a known model once its operation succeeded `reviews.SETTLED` (15 minutes) ago; H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
 `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`) when its registration names no `merge_release` (`{base_release,head_release}`, sent only
-to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H3d sessions never merge (ADR-1433): every other `github.merge` is `denied` with `rights_denied`, whatever the session's profile; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`;
+H3d a session's merge is the hub's merge request (ADR-1905): a `github.merge` without `merge_target` (`{repo,number,head_sha}`, sent only to a hub with `limits.api` 8) is `rejected` with `runner_outdated`, an accepted one answers the hub's merge request of the task owner as `merge_request`;
+H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is
@@ -5994,16 +5998,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft is decided by the hub, never by the runner (WP-29b of ADR-1932, ADR-1939): a runner that announces `ready.hub` reads the pull request in the pre-check (`text_gate.ready_checked`, a read that fails `upstream_error`) and names it in the registration as `ready_target` (`{wanted, repo, number, head_sha, pull: {epoch, tag}}`, only to a hub with `limits.api` 9);
     the hub's check H3e (`agent_hub.operations.readying`) takes the pull request from its own tie of exactly that tag
-    (`hub.pr_involvement` and `hub.core_pull_task`) and decides from its own facts of exactly the head: a link of the
-    session's own task, an open draft at that head, the trusted `.github/pr-guard.json` not giving Ready to the A38
-    guard (`lifecycle.enabled` and `lifecycle.auto_ready`, as develop's rule), a person's draft hold read as exactly
-    `none`, a Review 2 model it could decide, Review 1 and a clean Review 2 of the head with that model;
+    (`hub.pr_involvement` and `hub.core_pull_task`) and decides from its own facts of exactly the head, whoever asks
+    and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905): a link of the session's
+    own task, an open draft at that head, no person's draft hold as ADR-1905 reads it (only a person's Ready ends a
+    person's `convert_to_draft`, `hubfacts.READY_HOLD`), a Review 2 model it could decide, Review 1 and a clean
+    Review 2 of the head with that model;
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
-    `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`,
-    `guard_unreadable`, `guard_owns_ready`, `draft_hold`, `review_unreadable`, `review1_missing`, `review2_defects`,
-    `review2_missing`, `hub_writer_unavailable`, `replayed`); an accepted one records the hub's Ready intent, which
-    the hub's writer carries out (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows
-    the draft;
+    `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
+    `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
+    `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
+    (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
     a registration without `ready_target` is refused `params_invalid` only from a runner that announced `ready.hub`; an older runner's passes as before and keeps its own Ready rule on the device; towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
@@ -6153,13 +6157,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
     A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
-    Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
-  - Hub check H3d (ADR-1433): sessions never merge; every `github.merge` that passes H3c is `denied` with `rights_denied`, whatever the session's profile (also `merge` and the orchestrator session's), before anything reaches a device.
-    The hub merges a finished pull request itself (auto-merge, under a person's merge order or by its class), else a person merges it; the formal checks and the result below describe the executor for a registration an older hub accepted.
+  - Hub check H3d (ADR-1905, superseding the session refusal of ADR-1433): a `github.merge` is the hub's merge request of the person the session acts for, the task owner.
+    The registration names `merge_target` (`{repo, number, head_sha, pull: {epoch, tag}}`, to a hub with `limits.api` 8); one without it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`).
+    An accepted one asks `agent_hub.merging.requests.for_task` for a pull request of the session's own task under the owner's merge grant, with the operation's ID as idempotency key, pins its answer (`hub.merge_operation`) and answers it as `merge_request`.
+    That is the request, or `{error, reason?}`: `not_found`, `rights_denied` with `no_grant`, `release_pull`, `opt_out` or `switch_off`, `merge_outdated` with `not_open`, `base_mismatch`, `stale_head`, `frozen` or `duplicate`.
+    A repetition of the registration answers the pinned answer and asks nothing; one with another target is `409 id_conflict`.
+    The rights profile still decides (H2b): a profile without the class `merge` is denied.
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
-  - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);
-    GitHub's `405` ⇒ `rights_denied` with GitHub's own message, the method and, read after the refusal from the base's rulesets and the repository's settings, the methods the base allows and the approvals it requires, `409` ⇒ `merge_outdated`
+  - Result: `{requested:true,request_id,number,base,head_sha,state,reason,merge_sha}` (`result_github_merge_requested`): the device's executor returns the hub's answer and calls no GitHub; the hub's executor merges exactly the pinned head after it revalidated everything (ADR-1660 section 4); a refusal fails the operation with the hub's code and sentence.
+    A guest of an older golden gets the request as a failed answer (`upstream_error`) that names it; `{merged:true,sha,number}` is the form of the merges a device carried out before ADR-1905.
 - Type: `task.set_title`
   - Params: `{title}`
   - Formal checks (runner): 1–120 chars, single line

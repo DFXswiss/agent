@@ -30,10 +30,10 @@ change - is decided as before, never refused for it. For a runner that announced
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
   `facts_unavailable`;
-- the refusal of the facts (`refusal_of`): the trusted `.github/pr-guard.json` gives Ready to the A38 guard
-  (`guard_owns_ready`, ADR-1298 point 1 as develop keeps it; kept facts that do not name it `guard_unreadable`, and a
-  file that does not read built no facts: `facts_unavailable`), a person's draft hold `draft_hold` (a hold that did not
-  read, `pending` or `unavailable`: `facts_unavailable`), Review 1 not clean `review1_missing`,
+- the refusal of the facts (`refusal_of`, the rule of ADR-1298 as ADR-1905 left it: who asks is no condition, so the
+  trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
+  a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it; a
+  timeline that did not read: `facts_unavailable`), Review 1 not clean `review1_missing`,
   Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
   with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the merge executor's writer is not handed over for it,
@@ -83,8 +83,6 @@ REASONS = (
     "not_open",
     "stale_head",
     "facts_unavailable",
-    "guard_unreadable",
-    "guard_owns_ready",
     "draft_hold",
     "review_unreadable",
     "review1_missing",
@@ -185,19 +183,17 @@ class Decision:
 
 def refusal_of(assessment: plan.Assessment) -> str | None:  # noqa: PLR0911 - one rule, its codes in their order
     """The reason the hub's facts of exactly the head refuse Ready (module docstring), None when they allow it: only
-    the rule of ADR-1298 as develop's device rule had it - the trusted guard file does not give Ready to the A38 guard
-    (`guard_owns_ready`; a kept fact that does not name it `guard_unreadable`, fail closed), no person's hold (exactly
-    `none`: `held` is `draft_hold`, an unread `pending` or `unavailable` hold `facts_unavailable`), a Review 2 model the
+    the rule of ADR-1298 as ADR-1905 left it on the device (who asks is no condition: `lifecycle.auto_ready` of the
+    trusted guard file refuses nothing since ADR-1905 withdrew `guard_owns_ready`) -, no person's hold as ADR-1905
+    reads it (`ready_hold` exactly `none`: a person's `convert_to_draft` newer than a person's Ready is `draft_hold`,
+    and only a person's Ready ends it, never a review comment; a timeline that did not read, or kept facts that do not
+    name it yet, `facts_unavailable`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition."""
-    if assessment.guard_owns_ready is None:
-        return "guard_unreadable"
-    if assessment.guard_owns_ready:
-        return "guard_owns_ready"
-    if assessment.holds or assessment.draft_hold == "held":
+    if assessment.ready_hold == "held":
         return "draft_hold"
-    if assessment.draft_hold != "none":
-        return "facts_unavailable"
+    if assessment.ready_hold != "none":
+        return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.review2_model_read is not True:
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":

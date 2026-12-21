@@ -138,12 +138,13 @@ class Assessment:
     draft_hold: str = "none"
     """The fact `draft_hold` of the head as the hub's facts name it (`none`, `held`, `pending`, `unavailable`): the
     Ready rule of WP-29b passes only `none` (`agent_hub.operations.readying.refusal_of`)."""
+    ready_hold: str | None = "none"
+    """A person's draft hold as the Ready rule reads it (`hubfacts.READY_HOLD`, ADR-1905: only a person's Ready ends it,
+    a review comment never does; `none`, `held`, `unavailable`); None when the kept facts do not name it yet. The Ready
+    rule passes only `none` (`agent_hub.operations.readying.refusal_of`)."""
     review2_model_read: bool | None = True
     """The approval policy loaded when the facts were built, so the Review 2 model of the base was decided
     (`hubfacts.REVIEW2_MODEL_READ`); False or None refuses Ready (`review_unreadable`, fail closed)."""
-    guard_owns_ready: bool | None = False
-    """The trusted guard file gives Ready to the A38 guard (`hubfacts.GUARD_OWNS_READY`); None when the kept facts do
-    not name it (the Ready rule refuses `guard_unreadable`, fail closed)."""
 
 
 @dataclass(frozen=True)

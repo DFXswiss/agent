@@ -114,6 +114,39 @@ def hold_state(
     return "none" if released else "held"
 
 
+READY_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
+
+
+def ready_hold(events: Iterable[Any] | None) -> str:  # noqa: PLR0911 - one walk, its outcomes in their order
+    """A person's draft hold as the Ready rule of ADR-1905 reads it (the device's `ready_rule.hold_of` before WP-29b,
+    which the hub's Ready rule keeps, ADR-1939): `events` the issue timeline newest first (None: it does not read). A
+    person's `ready_for_review` ends every older hold (`none`), a person's `convert_to_draft` newer than it holds
+    (`held`); a bot's or an app's draft or ready event holds nothing; unlike `draft_hold`, a review comment never ends a
+    person's hold - only a person's Ready does. An entry that does not read where it could hide a hold, or a timeline
+    that does not read, is `unavailable`."""
+    if events is None:
+        return "unavailable"
+    try:
+        for event in events:
+            if not isinstance(event, Mapping) or not isinstance(event.get("event"), str):
+                return "unavailable"
+            if event["event"] not in READY_KINDS:
+                continue
+            actor = event.get("actor")
+            if not isinstance(actor, Mapping) or not isinstance(actor.get("type"), str):
+                return "unavailable"
+            if actor["type"] != "User":
+                continue
+            if event["event"] == "ready_for_review":
+                return "none"
+            if not isinstance(actor.get("login"), str) or not isinstance(event.get("created_at"), str):
+                return "unavailable"
+            return "held"
+    except TimelineUnavailable:
+        return "unavailable"
+    return "none"
+
+
 def draft_hold(
     events: Iterable[Any] | None, *, guard_user_id: int, draft: bool, head: str, first_head: str, first_created_at: str
 ) -> str:

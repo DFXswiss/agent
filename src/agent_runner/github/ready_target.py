@@ -87,15 +87,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "The hub has no fresh facts of exactly this head yet (its reader builds them after each change, also of a"
         " person's draft hold and of the draft state), so it marks nothing ready; ask again in a minute."
     ),
-    "guard_unreadable": (
-        "The trusted .github/pr-guard.json of this repository could not be read in the guard's form, so who owns Ready"
-        " is not known; the pull request stays a draft."
+    "draft_hold": (
+        "A person set this pull request to draft after its newest Ready by a person: the hold keeps it a draft until a"
+        " person marks it ready; the platform does not take it out of draft (ADR-1905)."
     ),
-    "guard_owns_ready": (
-        "The trusted .github/pr-guard.json of this repository gives Ready to its A38 guard (lifecycle.auto_ready): the"
-        " platform never marks its pull requests ready for review; the guard or a person does."
-    ),
-    "draft_hold": "A person set this pull request back to draft after its last Ready; it stays a draft.",
     "review_unreadable": (
         "The approval policy did not load when the hub read this head, so the model Review 2 must name is not decided;"
         " the pull request stays a draft until the hub reads it again."

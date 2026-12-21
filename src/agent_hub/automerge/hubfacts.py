@@ -566,25 +566,19 @@ async def _gate_holds(
             facts["triage"]["checks"] = "failure"
 
 
-GUARD_OWNS_READY = "guard_owns_ready"
-"""The kept fact of the Ready rule (ADR-1298 point 1, WP-29b of ADR-1939): the trusted `.github/pr-guard.json` on the
-default branch's tip has `lifecycle.enabled` and `lifecycle.auto_ready`, so its A38 guard owns Ready and the platform
-never marks the pull request ready (`agent_hub.operations.readying`). Kept facts built before it lack the key: the rule
-reads them as unread (`guard_unreadable`). It decides nothing of auto-merge and is no part of the facts key
-(`facts_of`)."""
-
-
+WITHDRAWN_GUARD_OWNS_READY = "guard_owns_ready"
+"""A kept fact an earlier build of WP-29b wrote (the trusted file gave Ready to the A38 guard); ADR-1905 withdrew that
+refusal, so no build writes it any more and `facts_of` drops it from rows kept before."""
 REVIEW2_MODEL_READ = "review2_model_read"
 """The kept fact of the Ready rule (WP-29b of ADR-1939): the approval policy loaded in the build, so the model Review 2
 must name on the base was decided (`rules.guard._model`); False when it did not load and the guard's reader counted a
 Review 2 of any model. Kept facts built before it lack the key, read as not decided. No part of auto-merge's facts key
 or decision (`facts_of`)."""
-
-
-def guard_owns_ready(config: Mapping[str, Any]) -> bool:
-    """`GUARD_OWNS_READY` of the trusted file (the device's `ready_rule.guard_owns` before WP-29b)."""
-    lifecycle = config.get("lifecycle")
-    return isinstance(lifecycle, Mapping) and lifecycle.get("enabled") is True and lifecycle.get("auto_ready") is True
+READY_HOLD = "ready_hold"
+"""The kept fact of the Ready rule (ADR-1905, ADR-1939): a person's draft hold as the Ready rule reads it
+(`rules.draft_hold.ready_hold`: `none`, `held`, `unavailable`) - only a person's Ready ends a person's hold, a review
+comment never does, unlike auto-merge's `draft_hold`. Kept facts built before it lack the key, read as not read yet.
+No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
 FORK_APPROVAL = "fork_approval"
@@ -676,9 +670,6 @@ async def build(
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
-    # ADR-1298 point 1, decided by the hub since WP-29b (ADR-1939): the trusted file gives Ready to the A38 guard; a
-    # file that does not read built no facts above (`config_invalid`), so the Ready rule refuses on it (fail closed)
-    facts[GUARD_OWNS_READY] = guard_owns_ready(config)
     # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
     # Ready rule then refuses `review_unreadable`, as develop's device rule did (WP-29b, Review 2 of #1939)
     facts[REVIEW2_MODEL_READ] = model_read
@@ -693,6 +684,8 @@ async def build(
     await _gate_holds(rules, read, repo, number, head, facts=facts)
     guarded = await rules["guard"].guarded(read, repo, number, pull, head)
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
+    # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
+    facts[READY_HOLD] = getattr(guarded, "ready_hold", "unavailable")
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
@@ -1060,7 +1053,7 @@ def facts_of(found: Kept, conditions: Conditions) -> Facts:
     `criteria` true - the device's attempt checks it under the merge lock (ADR-1316 decision A) -, the hub's head key
     and facts key."""
     facts = dict(found.facts)
-    for name in (GUARD_OWNS_READY, REVIEW2_MODEL_READ):
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, WITHDRAWN_GUARD_OWNS_READY):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)

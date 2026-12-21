@@ -39,7 +39,8 @@ with `If-None-Match`, whose `304` GitHub does not count.
 ADR-798: before every request (also a tarball's download) the budget scheduler admits it by its lane
 (`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
 daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
-behind its window, within their session's fair part), else it fails `rate_limited` until the reset, noted for the step
+behind its window, within their session's fair part), else it fails `rate_limited` until the reset (the fair share
+until the budget is on pace, a floor of the hub until its view runs out, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
 that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
