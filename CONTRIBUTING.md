@@ -329,6 +329,7 @@ The review does not change files.
     That the test fails without the fix is judged by both reviews.
   - `feature_off`: declared with `Auto-merge class: feature_off` and one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`; the hub checks only that each named switch exists, that no value of `stg` or `prd` changes against the merge base, that each named switch is off there, and that no CI, deploy, image, dependency, lock or migration file changes.
     That the feature is completely behind its switch is judged by both reviews.
+    In DFXswiss/app the switches are the camelCase names of `src/config/feature-flags.ts` with the values of `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21, runbook auto-merge).
   - Everything else - a change that switches a feature on (or off) for staging or production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, also with auto-merge switched on.
     A pull request a person's merge order covers is merged by the hub on the mechanical conditions alone (ADR-1433).
   - The pull request then shows "Auto-merge: waiting - not_eligible: <reason>" on the platform (`no_class`, or why the declared class does not hold); the task's session is not told of it (ADR-1276 section 4).

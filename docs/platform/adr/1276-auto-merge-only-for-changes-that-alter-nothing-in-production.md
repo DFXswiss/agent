@@ -186,9 +186,13 @@ The owner asked on 2026-12-21 for narrowly scoped support of that existing forma
   DFXswiss/app has the layout `app`; every other repository keeps the layout `features/v1` unchanged.
 - Layout `app`:
   - a switch name is `[a-z][A-Za-z0-9]{0,63}` (camelCase, as `FEATURE_FLAG_NAMES` has it); any other name is `class_declaration`;
-  - the guarded values are `src/config/features/stg.json` for `stg` and `src/config/features/prd.json` for `prd`: each a JSON object whose every value is `true` or `false`, and both name the same switches - else the files do not read (`switch_unread`);
-  - the rules of `feature_off` stay as above: every declared switch exists and is `false` in both files at the head, and when the pull request changes either file (also by a rename or a deletion), no value of either changes against the merge base, a new switch is `false` in both and a removed one was `false` in both (`switch_on`, `switch_unread`);
-  - `src/config/feature-flags.ts` decides which file an environment loads, so a declared class may change it only inside the list `FEATURE_FLAG_NAMES`: read at the head and at the merge base, the file outside the lines between `export const FEATURE_FLAG_NAMES = [` and `] as const;` is identical, and every line inside is one entry `'<name>',` with an optional `//` comment - else `class_paths`, and a file that does not read is `switch_unread`;
+  - the guarded values are `src/config/features/stg.json` for `stg` and `src/config/features/prd.json` for `prd`.
+    Each is a JSON object without a repeated key whose every value is `true` or `false`, and both name the same switches - else the files do not read (`switch_unread`);
+  - the rules of `feature_off` stay as above: every declared switch exists and is `false` in both files at the head.
+    When the pull request changes either file (also by a rename or a deletion), no value of either changes against the merge base, a new switch is `false` in both and a removed one was `false` in both (`switch_on`, `switch_unread`);
+  - `src/config/feature-flags.ts` decides which file an environment loads, so a declared class may change it only inside the list `FEATURE_FLAG_NAMES`.
+    Read at the head and at the merge base, the file outside the lines between `export const FEATURE_FLAG_NAMES = [` and `] as const;` is identical, and every line inside is one entry `'<name>',` with an optional `//` comment that no line terminator of JavaScript ends early.
+    Else the head is `class_paths`, and a file that does not read is `switch_unread`;
   - the scripts that choose the environment's file (`scripts/build.sh`, `scripts/build-widget.sh`) and environment files (`.env*`) are paths neither declared class changes (`class_paths`), beside `EXCEPT`;
   - a bug fix changes neither `src/config/features/**` nor `src/config/feature-flags.ts` (`class_paths`), as it changes no switch file in this repository.
 - Unchanged: the declaration and confirmation lines, both reviews confirming the class on exactly the head, the protected paths, `EXCEPT`, the migration fact, the reasons (`REASONS`, no new one, so no contract and no client changes), the class `tests` decided by the trusted `.github/auto-merge.json` alone, the merge executor, its account and every condition of ADR-695 §3, ADR-1153 and ADR-1433.

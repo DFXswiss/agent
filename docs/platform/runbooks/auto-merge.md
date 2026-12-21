@@ -127,6 +127,11 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is judged by both reviews.
 - `feature_off`: every named switch exists, no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, and every named switch is off for `stg` and `prd` at the head.
 - A pull request that switches a feature on (or off) for staging or production is in no class: a person merges it.
+- DFXswiss/app (ADR-1276 addendum of 2026-12-21, a constant of the hub, never a file of the repository): a switch is a camelCase name of `src/config/feature-flags.ts`.
+  The values of `stg` and `prd` are `src/config/features/stg.json` and `prd.json`, which must read as objects of booleans without a repeated key and name the same switches.
+  `feature-flags.ts` may change only inside its list `FEATURE_FLAG_NAMES`.
+  Neither declared class changes `scripts/build.sh`, `scripts/build-widget.sh` or a `.env*` file, and a bug fix changes no file of `src/config/features/` and not `feature-flags.ts`.
+  Every other repository keeps `src/agent_hub/features.json`.
 - The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
