@@ -9,7 +9,8 @@ that person wrote a prompt of the session's task (`agent_hub.billing.outbox.attr
 the session's owner. The row is kept only when the record is a `claude_subscription` that may serve the session: the
 primary record of the session's owner (own sessions) or a further record whose use mirror names the session's
 organization or the pool (ADR-090 section 3) - or, for a session of an admin's private organization while the switch
-`admin_private_accesses` is on, an organization its owner is an active admin of (`shared.serving`, ADR-1907: the row
+`admin_private_accesses` is on, an organization its owner is an active admin of by the rule alone (`shared.admin_orgs`
+with `devices` false, without the device conditions of the placement, ADR-1907 section 5: the row
 keeps the record, so its limits and figures count the use as one of that organization's subscription, and the session's
 own organization as `org_id`, so that organization's figures and billing stay its own); anything else - a record that
 is gone, of another person, or not shared with that organization - is dropped without an error, so a device can
@@ -54,8 +55,9 @@ UPSERT = _UPSERT.format(named="u.orgs ? s.org_id::text")
 """The row of every session's use: the record's use names the session's organization."""
 UPSERT_SERVED = _UPSERT.format(named="u.orgs ?| %(orgs)s::text[]")
 """The row of the use of a session of an admin's private organization while the switch `admin_private_accesses` is on
-(ADR-1907): the record's use names one of `orgs`, the organizations whose releases serve the session
-(`shared.serving`). Every other session, and every session while the switch is off, keeps `UPSERT`."""
+(ADR-1907): the record's use names one of `orgs`, the session's organization and the organizations of the rule alone
+(`shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and every session while the
+switch is off, keeps `UPSERT`."""
 
 
 def slot_of(at: datetime) -> datetime:

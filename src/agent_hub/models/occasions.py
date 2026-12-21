@@ -248,7 +248,8 @@ def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> lis
 
 def _asked(connection: Connection, orgs: Sequence[str], config: HubConfig) -> list[str]:
     """`orgs` (organizations with a session to look at) and the organizations an admin's private organization among
-    them is served for (ADR-1907, `shared.admin_orgs`): a release for one of those may serve such a session."""
+    them is served for (ADR-1907, `shared.admin_orgs_of`, the reading without a device): a release for one of those may
+    serve such a session."""
     on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
     return sorted({*orgs, *admin_orgs_of(connection, orgs, on=on)})
 

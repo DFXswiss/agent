@@ -92,7 +92,9 @@ free access:
   `pooled`): never an own access and never DFX access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
   among the organization's subscriptions also those of every organization its owner is an active admin of in which
-  its device acts (`admin_served`, `Scope.admin`; the one rule `agent_hub.subscriptions.shared.admin_orgs`): same
+  its device acts with an assigned workgroup while its runner (and, for a device of the central relay, every executor
+  of it) admits such an order (`admin_served`, `Scope.admin`; the one rule `agent_hub.subscriptions.shared.admin_orgs`
+  with the device, `shared.ON_DEVICE`): same
   walk, same ranking, same limits - the decision, its DFX access and its credit stay the session's organization's;
 - **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
   the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
@@ -1551,9 +1553,10 @@ def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
     (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
     while the switch `admin_private_accesses` is on (`Facts.admin_on`) - read from the membership rows at every
     decision, so a lost admin role ends it for the next one - and only the organizations the session's device acts in
-    while its runner announced that it admits such an order (`shared.ON_DEVICE`, ADR-1907 section 4). Empty for every
-    other session (one statement, none while the switch is off). The session's own organization stays the one whose
-    decision it is (`access_decision.org_id`), whose DFX access (`platform_step`) and credit hold."""
+    with an assigned workgroup while its runner, and for a device of the central relay every executor of it, announced
+    that it admits such an order (`shared.ON_DEVICE`, `ASSIGNED`, `RELAY_ADMITS`, ADR-1907 sections 2 and 4). Empty
+    for every other session (one statement, none while the switch is off). The session's own organization stays the
+    one whose decision it is (`access_decision.org_id`), whose DFX access (`platform_step`) and credit hold."""
     found = shared_rule.admin_orgs(connection, facts.org, facts.owner, on=facts.admin_on, device=facts.device)
     return tuple(UUID(org) for org in found)
 

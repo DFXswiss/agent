@@ -33,19 +33,25 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   by the caller from its own configuration - the request's, the job's, or the one the decision was bound with), for a
   private organization `org` whose only active user member is `owner`: every other organization `owner` is an active
   admin of now, sorted - read from the membership rows at every call, never cached, so a lost admin role ends it for
-  the next selection - and that a device can serve: for the decision of a session the session's device acts in it and
-  its runner announced `model.admin_private` (`ON_DEVICE`); for the views of `org` at least one device of `org` does
-  (`ON_ORG_DEVICE`), so no view promises an organization no decision could place a session on. Empty for every other
-  organization, for an owner who is no admin anywhere, and while the switch is off. `serving(connection, org, owner,
-  on=...)` is `org` and these:
-  the organizations whose releases (`released_in`) and whose operator's pool serve a session of `org` - the placement
-  (`agent_hub.models.access`), the model picker (`agent_hub.models.choice`), the default access kind
-  (`agent_hub.agents.defaults`) and the usage that is kept (`agent_hub.subscriptions.outbox`) ask it, so none of them
-  copies the condition. The list (`usable_by`) needs no change: the owner is an active member of each of them, so the
+  the next selection. Three readings, by what the caller needs: with `device` (the decision of a session,
+  `agent_hub.models.access.admin_served`) only the organizations that device acts in with an assigned workgroup while
+  its runner - and for a device of the central relay every executor of it - announced `model.admin_private`
+  (`ON_DEVICE`, `ASSIGNED`, `RELAY_ADMITS`); without a device (the views of `org`: the model picker
+  `agent_hub.models.choice`, the quotas `agent_hub.models.quotas`, and through `serving` the default access kind and
+  the explanation) only those at least one device assigned to a workgroup of `org` meets that for (`ON_ORG_DEVICE`,
+  `IN_PRIVATE`), so no view promises an organization no decision could place a session on; with `devices` false (the
+  accounting of a use the hub already ordered, `agent_hub.subscriptions.outbox` and `tokens`) the rule alone, whatever
+  the devices are now (ADR-1907 section 5). Empty for every other organization, for an owner who is no admin anywhere,
+  and while the switch is off. `serving(connection, org, owner, on=...)` is `org` and the organizations of the reading
+  without a device: whose releases (`released_in`) and whose operator's pool a view of `org` counts - the default
+  access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
+  `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
+  of `agent_hub.subscriptions.summary`, the health state, the job `urgency.sweep`, the occasions). The list
+  (`usable_by`) needs no change: the owner is an active member of each of them, so the
   owner's list shows their releases already (what a session may be placed on is shown, ADR-788 section 2 l).
-  `admin_private_of(connection, orgs, on=...)` is the same rule read the other way: the private organizations served
-  for one of `orgs` (the sessions a new reading or release of an organization's subscription may serve,
-  `agent_hub.models.occasions`).
+  `admin_private_of(connection, orgs, on=...)` is the reading without a device the other way: the private
+  organizations served for one of `orgs` (the sessions a new reading or release of an organization's subscription may
+  serve, `agent_hub.models.occasions`).
 
 This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
 """
