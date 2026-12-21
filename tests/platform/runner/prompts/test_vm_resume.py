@@ -143,6 +143,7 @@ def test_a_follow_up_after_an_idle_suspend_is_answered_with_resume(store_dsn: st
                 tokens=TokenStore(scratch / "vm"),
                 physical_mib=physical_memory_mib,
                 log=lambda name, fields: lines.append(f"runner.{name} {fields}"),
+                warm_pool=lambda: True,  # the warm VM of this scenario (ADR-1824: the hub's switch on)
             )
             manager = VmManager(vm_env)
             try:

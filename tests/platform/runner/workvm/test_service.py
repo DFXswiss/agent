@@ -1407,6 +1407,24 @@ def test_the_lease_reads_the_hub_client_and_the_desired_state(monkeypatch: pytes
     assert workvms.deps.hub_lease() is True
 
 
+def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """ADR-1824: the work VM pool keeps entries only while the hub's device state names `warm_pool` true; a state
+    without the field (an older hub) is off, and before the first device state the pool is held (None)."""
+    env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    assert workvms.deps.settings.pool_size == 1  # the device's setting stays; the hub's switch decides its use
+    assert workvms.deps.warm_pool() is None
+    for desired, expected in (({"warm_pool": True}, True), ({"warm_pool": False}, False), ({}, False)):
+        env.desired = desired
+        assert workvms.deps.warm_pool() is expected
+        assert workvms.deps.warm_pool_unreadable() is False
+        assert workvms.pool_target() == (1 if expected else 0)
+    env.desired = {"warm_pool": "on"}  # no boolean: kept off and reported (ADR-820 §5)
+    assert (workvms.deps.warm_pool(), workvms.deps.warm_pool_unreadable()) == (False, True)
+
+
 def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
     """HOT-45: a work VM silent for two minutes is an audit row `runner.alert` `workvm_unresponsive`."""
     enqueued: list[tuple[Any, str, dict[str, Any]]] = []

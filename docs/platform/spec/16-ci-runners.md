@@ -625,7 +625,8 @@ all start.
 - One wide workflow (matrix) counts as many jobs and as many active instances.
 
 **Pool.**
-One warm VM per device in total (§6.2), not one per kind or class.
+At most one warm VM per device in total (§6.2), not one per kind or class.
+A device keeps it only while the hub's switch `warm_vm_pool` is on ([ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)); otherwise every VM is created on demand.
 
 **Visible.**
 `agent-runner status` (`runner.status.admission kind= active= waiting=`) and the metrics
