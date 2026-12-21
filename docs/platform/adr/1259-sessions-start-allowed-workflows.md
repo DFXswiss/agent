@@ -64,15 +64,22 @@ An entry is added by a reviewed change of `contracts/workflow-dispatch.json` wit
    The allowlist, the hard deny and the ref rules (section 2) are the operation's contract, which the hub need not read: it never sees the repository, workflow or branch names (zero-knowledge hub, ADR-003).
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
 3. The workflow file on that commit must be the same blob as the file of the same path on the repository's default branch (`default_branch` of `GET /repos/{r}`, read as `refs/heads/<default branch>`; GitHub's blob SHA of both).
-   The device only reads this fact and names it in the registration (`dispatch_pull.workflow`: `same`, `changed`, or `new` when the default branch has no such file); the **hub** decides on it in check H4c, before it matches the tags (rule E-76, Review 1 of pull request 1259).
+   When it is not, the file of the same path on the head's merge base with the default branch decides instead (amendment of 2026-12-21, below): same blob there is `same` as well.
+   The device only reads this fact and names it in the registration (`dispatch_pull.workflow`: `same`, `changed`, or `new` when the commit compared with has no such file); the **hub** decides on it in check H4c, before it matches the tags (rule E-76, Review 1 of pull request 1259).
    It refuses `changed` and `new` with `rights_denied` and answers the reason (`dispatch_pull: {refused: workflow_changed | workflow_new}`, `not_own` for a branch of no pull request of the task), and a missing or unknown value with `params_invalid` (fail closed).
-   The session reads the sentence of the reason: a file the default branch does not have "The workflow file does not exist on <default branch>; a person dispatches a new workflow.",
-   another blob "The workflow file on the branch differs from the one on <default branch>; a person dispatches a changed workflow."
+   The session reads the sentence of the reason: a file the branch added "The branch added the workflow file, which <default branch> does not have; a person dispatches a new workflow.",
+   another blob "The branch changed the workflow file since it left <default branch>; a person dispatches a changed workflow."
    The hub sees no name: the fact is one of three words.
    The pull request's base never counts: it may be another feature branch that changed the workflow, and a pull request stacked on it would pass a comparison with its base (decision of the coordinator, 2026-12-15, after Review 1).
    Decision of the coordinator (2026-12-15): the allowlist names a file, not its content, so without this check a session could rewrite `visual-update.yml` on its own branch and run its own code with the repository's secrets.
    What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the default branch holds after review.
    The dispatched workflows run the branch's own code by design (they build and test it to produce baselines and goldens), and that code can use what the default branch's YAML exposes to it.
+
+   Amendment of 2026-12-21 (task 01a29973, live test of [ADR-1478](1478-coordinator-light-checks-on-push.md)): the comparison with the default branch's tip alone refused every dispatch once develop changed an allowed workflow after the branch left it, although the branch changed none (task 01a29823 on pull request 1899, and pull request 1880 from head `a068b9d` on); the light checks of the coordinator then started only through the Review 1 comment.
+   So when the head's file is not the tip's blob, the device reads the merge base (the default branch's tip by `GET /git/ref/heads/<default branch>`, then `merge_base_commit` of `GET /compare/{tip}...{head}`) and compares with the file of the same path there; that result is the fact.
+   The intent stays: a workflow the branch changed or added, also through a branch it is stacked on, is `changed` or `new` against its merge base and refused, because the merge base is a commit of the default branch from before those changes.
+   A head that passes runs YAML the default branch held after review, at the merge base; it may be older than the tip's, which is the state the branch was built on and which a merge of the default branch into the branch brings up to date.
+   Without a common history (`404`) the comparison with the tip stands; the two reads cost two requests and happen only when the tip's blob differs.
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` and `inputs` for 10 minutes: the same workflow on the same head with the same inputs is started once in that window, a new head or other inputs start it again.
 `inputs` is the SHA-256 (hex) of the body JSON of the inputs (sorted keys, no whitespace, UTF-8), of `{}` when they are left out.
@@ -113,7 +120,7 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 - A workflow that is not on the allowlist is refused (`params_invalid`) with the sentence that names the contract; a person adds an entry with a reviewed contract change, and the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
 - The rules are one reviewed text that the guest and the runner validate alike; a device holds no list of its own, and a guest learns a new entry with the golden that bundles it (until then it refuses the pair locally).
-- A session runs an allowed workflow only as the repository's default branch holds its YAML: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.
+- A session runs an allowed workflow only as the repository's default branch holds its YAML, at its tip or at the branch's merge base with it: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch; a change of the default branch after the branch left it refuses nothing (amendment of 2026-12-21).
 - A run the platform reports as started ran on exactly the checked head (`head_sha` of the result): a branch that moved after the check is refused before the dispatch, and a run of another head is cancelled and the operation fails.
   On a GitHub that answers `204` the run is not read back, so only the refusal before the dispatch holds.
 - The branch's own code runs in the dispatched workflow by design; the check keeps the workflow's steps, permissions and exposed secrets those of the default branch.

@@ -905,11 +905,13 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
     store_dsn: str, tmp_path: Path, listed: None
 ) -> None:
     """Pull request #1 goes from `feature` into `feature-a`, a branch that changed the workflow: the head's file is the
-    same blob as on `feature-a`, but not as on the default branch `main` - refused, nothing is posted."""
+    same blob as on `feature-a`, but neither as on the default branch `main` nor as on the head's merge base with it -
+    refused, nothing is posted."""
     sha = "d" * 40
+    tip, since = "7" * 40, "8" * 40
     posted: list[str] = []
     reads: list[str] = []
-    blobs = {sha: "1" * 40, "refs/heads/feature-a": "1" * 40, "refs/heads/main": "2" * 40}
+    blobs = {sha: "1" * 40, "refs/heads/feature-a": "1" * 40, "refs/heads/main": "2" * 40, since: "2" * 40}
 
     def handle(http: httpx.Request) -> httpx.Response:
         path = http.url.path
@@ -922,6 +924,10 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
             head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
             status, payload = listing({"number": 1, "state": "open", "head": head, "base": {"ref": "feature-a"}})
             return httpx.Response(status, json=payload)
+        if path == "/repos/octo-org/hello/git/ref/heads/main":
+            return httpx.Response(200, json={"object": {"sha": tip, "type": "commit"}})
+        if path == f"/repos/octo-org/hello/compare/{tip}...{sha}":
+            return httpx.Response(200, json={"merge_base_commit": {"sha": since}})
         content = base64.b64encode(TRIGGERED.encode()).decode()
         reads.append(str(http.url.params.get("ref")))
         blob = blobs[str(http.url.params.get("ref"))]
@@ -934,8 +940,113 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
         op = await r.run(sid, "github.workflow_dispatch", OWN)
         assert (refused(op), message(op)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
         assert posted == []
-        # every name of a branch went to GitHub as its full ref (Review 1 of #1259)
-        assert reads == [sha, "refs/heads/main"]
+        # every name of a branch went to GitHub as its full ref (Review 1 of #1259); the merge base is a commit
+        assert reads == [sha, "refs/heads/main", since]
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+MERGE_BASE = "8" * 40
+"""The merge base of the head with `main` in `merge_base_world`."""
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # develop changed the workflow after the branch left it; the branch did not: the live test of ADR-1478
+        ("1" * 40, "2" * 40, "1" * 40, 200, "same"),
+        # develop removed the workflow after the branch left it; the branch did not change it
+        ("1" * 40, None, "1" * 40, 200, "same"),
+        # the branch changed the workflow, and develop changed it too: still the branch's change
+        ("3" * 40, "2" * 40, "1" * 40, 200, "changed"),
+        # the branch added the workflow; develop added another one of that name since
+        ("3" * 40, "2" * 40, None, 200, "new"),
+        # the branch added the workflow, develop has none
+        ("3" * 40, None, None, 200, "new"),
+        # no common history with develop: the comparison with the tip stands
+        ("1" * 40, "2" * 40, "1" * 40, 404, "changed"),
+    ],
+)
+def test_the_workflow_is_compared_with_the_merge_base_when_develop_moved(
+    store_dsn: str, tmp_path: Path, listed: None, case: tuple[str, str | None, str | None, int, str]
+) -> None:
+    """ADR-1259 amendment of 2026-12-21: a head whose workflow file is not the blob of the default branch's tip is
+    compared with its merge base with the default branch; only a file the branch itself changed or added is `changed`
+    or `new`, and the hub refuses it. `case`: the blobs of the head, the tip and the merge base (None: no such file),
+    the status of the compare, and the fact the registration names."""
+    head_blob, tip_blob, base_blob, compare, fact = case
+    sha, tip = "d" * 40, "7" * 40
+    posted: list[str] = []
+    blobs = {sha: head_blob, "refs/heads/main": tip_blob, MERGE_BASE: base_blob}
+    pull = {"number": 1, "state": "open", "head": {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}}
+    found = {"merge_base_commit": {"sha": MERGE_BASE}} if compare == 200 else {"message": "Not Found"}
+    routes: dict[str, tuple[int, Any]] = {
+        "/repos/octo-org/hello": (200, {"full_name": REPO, "default_branch": "main"}),
+        "/repos/octo-org/hello/pulls": listing(pull),
+        "/repos/octo-org/hello/git/ref/heads/main": (200, {"object": {"sha": tip, "type": "commit"}}),
+        "/repos/octo-org/hello/git/ref/heads/feature": (200, {"object": {"sha": sha, "type": "commit"}}),
+        f"/repos/octo-org/hello/compare/{tip}...{sha}": (compare, found),
+    }
+    content = base64.b64encode(TRIGGERED.encode()).decode()
+
+    def handle(http: httpx.Request) -> httpx.Response:
+        path = http.url.path
+        if http.method == "POST":
+            posted.append(path)
+            return httpx.Response(204)
+        if path in routes:
+            status, payload = routes[path]
+            return httpx.Response(status, json=payload)
+        blob = blobs[str(http.url.params.get("ref"))]
+        file = {"type": "file", "encoding": "base64", "content": content, "sha": blob}
+        return httpx.Response(404, json={"message": "Not Found"}) if blob is None else httpx.Response(200, json=file)
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))
+        hub_links(r, 1)
+        sid = await r.session()
+        op = await r.run(sid, "github.workflow_dispatch", OWN)
+        assert r.ok.hub.requests[-1][dispatch_facts.DATA][dispatch_facts.WORKFLOW] == fact
+        if fact == "same":
+            assert ok(op, "github.workflow_dispatch")["head_sha"] == sha
+            assert posted == ["/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"]
+            return
+        sentence = dispatch.CHANGED if fact == "changed" else dispatch.NEW
+        assert (refused(op), message(op)) == ("rights_denied", sentence.format(base="main"))
+        assert posted == []
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_the_merge_base_is_read_only_when_the_tip_differs(store_dsn: str, tmp_path: Path, listed: None) -> None:
+    """The head's file is the blob of the default branch's tip: no read of the tip's ref or of a compare."""
+    sha = "d" * 40
+    reads: list[str] = []
+
+    def handle(http: httpx.Request) -> httpx.Response:
+        path = http.url.path
+        reads.append(path)
+        if http.method == "POST":
+            return httpx.Response(204)
+        if path == "/repos/octo-org/hello":
+            return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
+        if path == "/repos/octo-org/hello/pulls":
+            head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
+            status, payload = listing({"number": 1, "state": "open", "head": head, "base": {"ref": "main"}})
+            return httpx.Response(status, json=payload)
+        if path == "/repos/octo-org/hello/git/ref/heads/feature":
+            return httpx.Response(200, json={"object": {"sha": sha, "type": "commit"}})
+        content = base64.b64encode(TRIGGERED.encode()).decode()
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content, "sha": "1" * 40})
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))
+        hub_links(r, 1)
+        sid = await r.session()
+        ok(await r.run(sid, "github.workflow_dispatch", OWN), "github.workflow_dispatch")
+        assert r.ok.hub.requests[-1][dispatch_facts.DATA][dispatch_facts.WORKFLOW] == "same"
+        assert "/repos/octo-org/hello/git/ref/heads/main" not in reads
+        assert not any("/compare/" in path for path in reads)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

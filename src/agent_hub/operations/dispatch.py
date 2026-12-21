@@ -7,10 +7,11 @@ the encrypted `operation.params` event) and does not read GitHub, so it decides 
 at GitHub and names in the registration (`dispatch_pull`, `contracts/api/device-operations.request.json`): the
 workgroup epoch, the link tags (`crypto.pr_link_tag` of the repository and the number under that epoch's key, as a
 device registers a link, `POST /v1/device/pr-links`) of every open pull request whose head is the branch `ref` of the
-repository itself, and the fact `workflow` - the file on the head is GitHub's same blob as on the default branch
-(`same`), another one (`changed`), or the default branch has none (`new`) - which `agent_runner.github.dispatch` reads
-and refuses nothing by. The hub matches the tags against its own links of the task (`hub.pr_link`), never against a
-record of a device, and decides (`decide`, in this order):
+repository itself, and the fact `workflow` - the file on the head is GitHub's same blob as on the default branch or on
+the head's merge base with it (`same`), another one (`changed`: the branch changed it), or neither has it (`new`) -
+which `agent_runner.github.dispatch` reads and refuses nothing by (ADR-1259 amendment of 2026-12-21). The hub matches
+the tags against its own links of the task (`hub.pr_link`), never against a record of a device, and decides (`decide`,
+in this order):
 
 - registered without `dispatch_pull` (a runner that left the facts out): the hub cannot tell which pull request the
   branch belongs to, so it refuses (fail closed) with `MISSING_CODE`;

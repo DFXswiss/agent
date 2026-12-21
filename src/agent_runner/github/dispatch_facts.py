@@ -10,10 +10,11 @@ under the workgroup's current epoch, the tag a device registers a link with (`co
 nothing by this rule; a branch without such a pull request is named with no tag, and the hub refuses.
 
 Whether the workflow may run as the branch holds it is the hub's decision as well: the pre-check names the fact
-`workflow` - the file on the head is the same blob as on the repository's default branch (`SAME`), another one
-(`CHANGED`), or the default branch has none (`NEW`) - and the hub refuses `CHANGED`, `NEW` and a missing or unknown
-value. A refusal of H4c answers its reason (`dispatch_pull: {refused}`, `parse_refused`), so the session reads the
-sentence of that reason (`sentence`): `NOT_OWN`, `WORKFLOW_CHANGED`, `WORKFLOW_NEW` or `LIGHT_REFUSED`.
+`workflow` - the file on the head is the same blob as on the repository's default branch, or as on the head's merge
+base with it (`SAME`), another one (`CHANGED`: the branch changed it), or neither has it (`NEW`) - and the hub
+refuses `CHANGED`, `NEW` and a missing or unknown value. A refusal of H4c answers its reason (`dispatch_pull:
+{refused}`, `parse_refused`), so the session reads the sentence of that reason (`sentence`): `NOT_OWN`,
+`WORKFLOW_CHANGED`, `WORKFLOW_NEW` or `LIGHT_REFUSED`.
 
 A light check of the CI gate (`agent_runner.operations.contract.light`, ADR-1478) is the fact `light`: the hub admits it
 only for a task in the working mode `coordinator` while its switch is on, and refuses it otherwise with the reason
@@ -54,10 +55,8 @@ NO_DECISION = (
     "decision_missing: the hub's answer named no pull request of this task for the branch (rule E-76); nothing was"
     " started."
 )
-WORKFLOW_CHANGED = (
-    "The workflow file on the branch differs from the one on {base}; a person dispatches a changed workflow."
-)
-WORKFLOW_NEW = "The workflow file does not exist on {base}; a person dispatches a new workflow."
+WORKFLOW_CHANGED = "The branch changed the workflow file since it left {base}; a person dispatches a changed workflow."
+WORKFLOW_NEW = "The branch added the workflow file, which {base} does not have; a person dispatches a new workflow."
 LIGHT_REFUSED = (
     "The light checks start only after Review 1 (ADR-902): the CI gate dispatches them once a Review 1 comment names"
     " the head. Only a task in the working mode coordinator starts them on push, while the hub has that switched on"
