@@ -99,7 +99,8 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - The client counts every request on the budget of its identity and resource (`quota.Budget.tally`), besides the daemon's meter: by type of work (`quota.CALLER`: an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`), endpoint (`quota.endpoint_of`, a fixed set without names) and outcome (`quota.OUTCOMES`), and the counted ones per session.
 - The report (`POST /v1/device/github-budgets`) carries them per budget as `calls` (at most 500, the largest first) and `session_calls` (at most 200), once the hub's answer named `breakdown: true`.
-- A hub that does not name it gets reports without them, because its contract refuses unknown fields; so the hub is released first and no runner version is raised.
+- A hub that does not name it gets reports without them, because its contract refuses unknown fields; until then every collect drops them, so the first report that carries them names only its own interval.
+- The runner carries out something an older one does not, so `RUNNER_VERSION` rises to 8 with a reason of the kind `rule` (`agent_hub.device.runner_version.RAISES`, CONTRIBUTING.md); `MINIMUM` stays, because the hub needs nothing from it: an older runner simply sends no breakdown, and the order of a release is unchanged.
 - The CI controller sends its own the same way, all of the type `ci`.
 - The executors only count and report (E-76); the hub keeps, maps and shows (E-88).
 
