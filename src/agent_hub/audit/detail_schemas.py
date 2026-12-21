@@ -3507,6 +3507,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "alert": [{"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 64}],
             "value": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
+            "names": [
+                {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$", "minLength": 1, "maxLength": 256}
+            ],
         },
         "required": ["alert", "value"],
     },

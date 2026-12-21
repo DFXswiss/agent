@@ -30,12 +30,16 @@ from uuid import UUID
 
 from agent_hub.audit.agents import session_actor
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.http.readlog import read_key
 from agent_hub.outbox.base import ItemContext, session_on_device
 from agent_hub.outbox.bodies import AuditBody
 
 PING_DELIVERED = "ping.delivered"
+RUNNER_ALERT = "runner.alert"
+"""A device's alert: the decisions of the devices take the one about a former operator root after the commit (ADR-820,
+`agent_hub.device.decisions.carry_after_push`)."""
 READ_PREFIX = "read."
 """The reads of a session (`read.session.<tool>`): counted in the read windows of `agent_hub.http.readlog`."""
 RUNNER_PING_KINDS = frozenset({"subagent.finished", "operation.finished"})
@@ -102,6 +106,10 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     log = item.push.read_log
     if log is None or not body.action.startswith(READ_PREFIX):
         append_audit(item.connection, row)
+        if body.action == RUNNER_ALERT and decisions.carries(body.detail):
+            # after the commit, in a transaction of its own: the push may hold the audit lock (`process`)
+            device, now = item.device, item.now
+            item.later.append(lambda context: decisions.carry_after_push(context, device, now=now))
         return
     window, key = log.repeat_window(row), read_key(row)
     if window is not None or key in item.push.reads:

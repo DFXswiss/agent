@@ -732,6 +732,10 @@ def test_guest_operator_root_is_the_hubs(kind: str | None, value: bool, base: di
     decided.install({"guest_operator_root": value})
     assert load(base, device_kind=kind).guest_operator_root is value
     assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "on" if not value else "off"}).guest_operator_root is value
+    # the former value decides nothing; an `on` is only remembered for the one report to the hub
+    assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "on"}).moved_operator_root is True
+    assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "off"}).moved_operator_root is False
+    assert load(base).moved_operator_root is False
 
 
 def test_login_sandbox(base: dict[str, str]) -> None:

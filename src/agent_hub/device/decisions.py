@@ -340,6 +340,18 @@ def write(
 ) -> None:
     """Store `value` (None withdraws an override) of `field` for one device, one kind, or the platform (neither); a
     value outside its form is `DecisionInvalid` and nothing is written. The platform default is never withdrawn."""
+    validate(connection, field, value, device_id=device_id, kind=kind)
+    _insert(connection, field, value, now=now, device_id=device_id, kind=kind, actor=actor)
+
+
+def validate(
+    connection: Connection, field: str, value: object, *, device_id: UUID | None = None, kind: str | None = None
+) -> None:
+    """`DecisionInvalid` unless `value` may be stored for `field` in that scope: a field `LEAVES` names (a computed
+    leaf such as `vm_size.memory_mib` is never stored), a value of its form, null only for an override or a kind
+    default that a platform default stands behind."""
+    if field not in LEAVES:
+        raise DecisionInvalid(f"{field} is no stored decision")
     if value is not None:
         check(field, value)
     if device_id is not None and kind is not None:
@@ -352,6 +364,19 @@ def write(
         # the kind default is the only value of its field for the devices of that kind (`guest_operator_root`): they
         # would lose the decision
         raise DecisionInvalid(f"{field} has no platform default: its kind default is never withdrawn")
+
+
+def _insert(
+    connection: Connection,
+    field: str,
+    value: object,
+    *,
+    now: datetime,
+    device_id: UUID | None,
+    kind: str | None,
+    actor: UUID | None,
+) -> None:
+    """The upsert of one validated decision (`write`)."""
     if device_id is not None:
         conflict = "(device_id, field) WHERE device_id IS NOT NULL"
     elif kind is not None:
@@ -395,6 +420,11 @@ def _flat(value: object) -> dict[str, str | int | None]:
     return {"value": cast(int | None, value), "value_sha256": None}
 
 
+def _same(stored: object, value: object) -> bool:
+    """Whether the stored value is `value` itself: equal and of the same type (`True` is no `1`)."""
+    return type(stored) is type(value) and stored == value
+
+
 def _change(
     connection: Connection,
     user: UUID,
@@ -405,8 +435,11 @@ def _change(
     kind: str | None,
     device_id: UUID | None,
     now: datetime,
+    org: UUID | None = None,
+    actor_kind: str = "user",
 ) -> dict[str, Any]:
-    """Write one decision and its audit row; the same value again writes nothing (`changed` false)."""
+    """Write one decision and its audit row (`org`: the organization that owns the device, so the row shows in its
+    audit); the value is validated first, and the same value again writes nothing (`changed` false)."""
     answer: dict[str, Any] = {
         "field": field,
         "scope": scope,
@@ -414,18 +447,20 @@ def _change(
         "device_id": None if device_id is None else str(device_id),
         "value": value,
     }
-    if _stored(connection, field, device_id=device_id, kind=kind) == value:
+    validate(connection, field, value, device_id=device_id, kind=kind)
+    if _same(_stored(connection, field, device_id=device_id, kind=kind), value):
         unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
         return {**answer, "changed": False}
-    write(connection, field, value, now=now, device_id=device_id, kind=kind, actor=user)
+    _insert(connection, field, value, now=now, device_id=device_id, kind=kind, actor=user)
     append_audit(
         connection,
         AuditRow(
             at=now,
-            actor_kind="user",
+            actor_kind=actor_kind,
             actor_id=user,
             action=ACTION,
             result="ok",
+            org_id=org,
             device_id=device_id,
             target_kind="device" if device_id is not None else "platform",
             target_id=str(device_id) if device_id is not None else field,
@@ -457,16 +492,66 @@ def set_value(
         raise HubError("forbidden")
     if scope not in SCOPES or (scope == "kind") != (kind is not None) or (scope == "device") != (device_id is not None):
         raise HubError("request_invalid", detail={"pointers": ["/scope"]})
+    org = None
     if device_id is not None:
         found = connection.execute(
-            "SELECT 1 FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE", (device_id,)
+            "SELECT owner_org FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE", (device_id,)
         ).fetchone()
         if found is None:
             raise HubError("not_found")
+        org = found[0]  # an organization's device: the row shows in that organization's audit
     try:
-        return _change(connection, user, field, value, scope=scope, kind=kind, device_id=device_id, now=now)
+        return _change(connection, user, field, value, scope=scope, kind=kind, device_id=device_id, now=now, org=org)
     except DecisionInvalid:
         raise HubError("request_invalid", detail={"pointers": ["/value"]}) from None
+
+
+OPERATOR_ROOT_ALERT = "guest_operator_root_on"
+"""The `runner.alert` of a runner whose former `GUEST_OPERATOR_ROOT` was `on` (`agent_runner.decisions.reconcile`)."""
+
+
+def carry_operator_root(connection: Connection, device: UUID, *, now: datetime) -> bool:
+    """Carry an organization admin's earlier choice over once (ADR-820, Review 1 of #1966): a runner reported that its
+    former `GUEST_OPERATOR_ROOT` was `on` (`runner.alert guest_operator_root_on`). For an organization's device that
+    has no override row of `guest_operator_root` yet, the hub writes the override true with the audit row
+    `device.decision` (actor the device, `org_id` its organization); for any other device, or once a row exists (also
+    one an admin withdrew), it writes nothing, so afterwards only the hub decides. Whether it wrote. Two index
+    lookups and at most one upsert (ADR-1191)."""
+    found = connection.execute(
+        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = 'org' AND state <> 'removed' FOR UPDATE", (device,)
+    ).fetchone()
+    if found is None:
+        return False
+    row = connection.execute(
+        "SELECT 1 FROM hub.device_decision WHERE device_id = %s AND field = %s", (device, OPERATOR_ROOT)
+    ).fetchone()
+    if row is not None:
+        return False
+    _change(
+        connection,
+        device,
+        OPERATOR_ROOT,
+        True,
+        scope="device",
+        kind=None,
+        device_id=device,
+        now=now,
+        org=found[0],
+        actor_kind="device",
+    )
+    return True
+
+
+def carries(detail: Mapping[str, object]) -> bool:
+    """Whether a device's `runner.alert` asks for `carry_operator_root` (every other alert is only its audit row)."""
+    return detail.get("alert") == OPERATOR_ROOT_ALERT
+
+
+def carry_after_push(context: Any, device: UUID, *, now: datetime) -> None:
+    """`carry_operator_root` after the device's outbox push committed (`agent_hub.outbox.handlers_audit`), in a
+    transaction of its own: the push may hold the audit lock while a route holds the device's row and waits for it."""
+    with context.pool.connection() as connection, connection.transaction():
+        carry_operator_root(connection, device, now=now)
 
 
 def set_operator_root(
@@ -486,4 +571,6 @@ def set_operator_root(
     ).fetchone()
     if found is None:
         raise HubError("not_found")
-    return _change(connection, user, OPERATOR_ROOT, value, scope="device", kind=None, device_id=device, now=now)
+    return _change(
+        connection, user, OPERATOR_ROOT, value, scope="device", kind=None, device_id=device, now=now, org=org
+    )

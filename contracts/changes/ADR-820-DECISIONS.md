@@ -44,5 +44,13 @@ Additive.
 - `audit/device.decision.json`: the audit row of every change, `{field, scope, kind, value, value_sha256}`.
 - `enums/audit-actions.json`: `device.decision` (group `device`).
 - A runner of this release reports the former settings its environment still sets once per start as
-  `runner.alert {alert: "config_moved", value: <count>}`, so the hub shows the devices whose admin sets a value at the
-  hub instead.
+  `runner.alert {alert: "config_moved", value: <count>, names: "<NAME>,..."}`, so the hub shows the devices whose admin
+  sets a value at the hub instead.
+- `audit/runner.alert.json` (and its copy in `outbox/objects.json`): the optional `names` (upper-case setting names
+  joined by commas, at most 256 characters, absent for every other alert); an older hub refuses the item, and a runner
+  of this release needs the hub of this release anyway (`docs/platform/runbooks/platform-release.md` section 0.2).
+- `runner.alert {alert: "guest_operator_root_on", value: 1}`: a former `GUEST_OPERATOR_ROOT=on`; the hub writes the
+  device override `guest_operator_root` true once for an organisation's device without an override row
+  (`agent_hub.device.decisions.carry_operator_root`, audit row `device.decision` with the device as actor and its
+  organisation); every change of a decision of an organisation's device carries `org_id`, so the organisation's audit
+  shows it.

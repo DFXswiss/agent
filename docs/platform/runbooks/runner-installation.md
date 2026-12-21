@@ -238,10 +238,12 @@ with its next device state (a `reconcile` hint is sent at once).
 
 A device updated from an older release whose environment still sets `AGENT_RUNNER_GUEST_OPERATOR_ROOT` keeps
 starting: the value is not read, the daemon names it once at its start (`runner.config_moved
-name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` to the hub. **An organisation's device that had
-`on` gets the hub's `false` until its admin sets it at the hub**: check the devices that report `config_moved` before
-the update and set their value first. Remove the variable from the device's service environment at the next
-`service install`; the installation no longer writes it.
+name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub. An organisation's device
+that had `on` keeps operator root: its runner also reports `runner.alert guest_operator_root_on` once per start, and the
+hub writes the device's override `guest_operator_root` true once, while the device has no override of its own yet (an
+audit row `device.decision` with the device as actor, in the organisation's audit). From then on only the hub decides:
+the admin switches it off with the route above, and a later report changes nothing. Remove the variable from the
+device's service environment at the next `service install`; the installation no longer writes it.
 
 Know what it means before switching it on: whoever controls the runner account then has live root in every session VM
 of the device, including the sessions of other members of the organisations the device serves and their credentials

@@ -287,4 +287,33 @@ def test_the_former_settings_a_device_still_sets_are_reported_once(tmp_path: Pat
     for _ in range(2):
         asyncio.run(reconcile.decisions_step(run, ask=None))
     assert run.context.log.lines == ["runner.decisions config_moved names=GUEST_OPERATOR_ROOT,SESSION_IDLE_SECONDS\n"]
-    assert [body["detail"] for body in enqueued] == [{"alert": "config_moved", "value": 2}]
+    # by name, not only a count; an `off` operator root asks the hub for nothing
+    assert [body["detail"] for body in enqueued] == [
+        {"alert": "config_moved", "value": 2, "names": "GUEST_OPERATOR_ROOT,SESSION_IDLE_SECONDS"}
+    ]
+
+
+def test_a_former_operator_root_on_is_reported_once_for_the_hub_to_carry_over(tmp_path: Path) -> None:
+    """`GUEST_OPERATOR_ROOT=on` decides nothing on the device: it is reported once per daemon as `runner.alert
+    guest_operator_root_on`, and the hub carries the admin's choice over (`agent_hub.device.decisions`)."""
+    enqueued: list[dict[str, Any]] = []
+    decided.install()
+    run = _run(tmp_path, {"state": "active", "decisions": section(dict(decided.PLATFORM))}, enqueued)
+    run.context.config.moved = ("GUEST_OPERATOR_ROOT",)
+    run.context.config.moved_operator_root = True
+    for _ in range(2):
+        asyncio.run(reconcile.decisions_step(run, ask=None))
+    assert [body["detail"] for body in enqueued] == [
+        {"alert": "config_moved", "value": 1, "names": "GUEST_OPERATOR_ROOT"},
+        {"alert": "guest_operator_root_on", "value": 1},
+    ]
+    assert run.context.log.lines[-1] == "runner.decisions guest_operator_root_on reported\n"
+
+
+def test_the_names_fit_the_flat_audit_value() -> None:
+    """At most 256 characters of whole names; the count names how many there are."""
+    names = tuple(f"SETTING_NUMBER_{index:02d}" for index in range(24))
+    text = reconcile.names_text(names)
+    assert len(text) <= reconcile.NAMES_CHARS
+    assert text.split(",") == list(names[: len(text.split(","))])
+    assert reconcile.names_text(("A", "B")) == "A,B"

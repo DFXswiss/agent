@@ -427,6 +427,10 @@ class Config:
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
     moved: tuple[str, ...] = ()
     """Former settings the hub decides now (`MOVED_TO_HUB`) that were set anyway; their values are not read."""
+    moved_operator_root: bool = False
+    """Whether the former `GUEST_OPERATOR_ROOT` was `on`: decides nothing on the device, it is only reported once
+    (`runner.alert guest_operator_root_on`), so the hub carries an organization admin's earlier choice over to its own
+    decision once (ADR-820, `agent_hub.device.decisions.carry_operator_root`)."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """The class of this device as the hub last named it (`vm.device_class`, the file `VM_CLASS_FILE` in the home, read
     at the start; `M6` before the hub named one): the RAM and disk per core of every VM the runner creates
@@ -703,6 +707,7 @@ def load_config(
         mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
         moved=moved,
+        moved_operator_root=raw("GUEST_OPERATOR_ROOT") == "on",
         **_relay(raw, device_kind, test_mode),
         archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
         **_archive_channel(raw, device_kind),

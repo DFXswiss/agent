@@ -90,6 +90,23 @@ def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world:
     assert kept == 2  # the withdrawn override and the changed platform default
 
 
+def test_the_carry_of_operator_root_is_for_an_organizations_device_only(world: World, fleet: Fleet) -> None:
+    """`carry_operator_root` (Review 1 of #1966): a platform device keeps its kind default; an organization's device
+    gets the override true once, and never again while it has an override row."""
+    platform = UUID(_platform(fleet))
+    device = UUID(fleet.org_device(world.public_org(), {}).id)
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        assert decisions.carry_operator_root(connection, platform, now=fleet.hub.clock()) is False
+        assert decisions.carry_operator_root(connection, device, now=fleet.hub.clock()) is True
+        assert decisions.carry_operator_root(connection, device, now=fleet.hub.clock()) is False
+    rows = fleet.rows(
+        "SELECT device_id, value FROM hub.device_decision WHERE field = 'guest_operator_root' AND device_id IS NOT NULL"
+    )
+    assert [(row[0], row[1]) for row in rows] == [(device, True)]
+    assert decisions.carries({"alert": "guest_operator_root_on", "value": 1})
+    assert not decisions.carries({"alert": "config_moved", "value": 1})
+
+
 def test_an_org_device_gets_no_operator_root(world: World, fleet: Fleet) -> None:
     draft = world.public_org()
     device = fleet.org_device(draft, {})

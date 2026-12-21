@@ -44,17 +44,36 @@ def missing(found: dict[str, object] | None) -> list[str]:
     return sorted(name for name in decisions.LEAVES if name not in found)
 
 
-async def _alert(run: Run, field: str, count: int, *, alert: str = ALERT) -> None:
-    """The audit row `runner.alert` `{alert, value: <count>}` (`decision_missing` with the missing leaves, or
-    `config_moved`) with the device as target; a store that cannot take it leaves `alert_unrecorded`."""
+NAMES_CHARS = 256
+"""The longest text of an audit detail value (the flat form of 02-data-model.md section 2.9)."""
+
+
+def names_text(names: tuple[str, ...]) -> str:
+    """The names joined by commas, as many whole names as fit in `NAMES_CHARS` (the count says how many there are)."""
+    text = ""
+    for name in names:
+        joined = f"{text},{name}" if text else name
+        if len(joined) > NAMES_CHARS:
+            break
+        text = joined
+    return text
+
+
+async def _alert(run: Run, field: str, count: int, *, alert: str = ALERT, names: tuple[str, ...] = ()) -> None:
+    """The audit row `runner.alert` `{alert, value: <count>, names?}` (`decision_missing` with the missing leaves,
+    `config_moved` with the former settings by name, or `guest_operator_root_on`) with the device as target; a store
+    that cannot take it leaves `alert_unrecorded`."""
     identity = getattr(run.context, "identity", None)
     device = getattr(getattr(identity, "device", None), "id", None)
+    detail: dict[str, object] = {"alert": alert, "value": count}
+    if names:
+        detail["names"] = names_text(names)
     body = {
         "action": "runner.alert",
         "result": "failed",
         "target_kind": "device",
         "target_id": str(device),
-        "detail": {"alert": alert, "value": count},
+        "detail": detail,
     }
     try:
         async with run.pool.connection() as conn, conn.transaction():
@@ -72,21 +91,32 @@ PENDING = "_decisions_restart_pending"
 MOVED = "_decisions_moved_reported"
 """The context attribute set once the former settings this daemon found were reported (`_moved`)."""
 MOVED_ALERT = "config_moved"
+OPERATOR_ROOT_ALERT = "guest_operator_root_on"
+"""The alert of a device whose former `GUEST_OPERATOR_ROOT` was `on`: the hub carries that choice over once."""
 
 
 async def _moved(run: Run) -> None:
     """Once per daemon: the former settings of `config.MOVED_TO_HUB` its environment still sets, as the audit row
-    `runner.alert` `{alert: "config_moved", value: <count>}` and one line naming them, so an operator sees at the hub
-    which device still carries a value (for example `GUEST_OPERATOR_ROOT=on` of an organisation's device) that must be
-    set at the hub instead (`PUT /v1/orgs/{org}/devices/{device}/operator-root`, `PUT /v1/platform/decisions`)."""
+    `runner.alert` `{alert: "config_moved", value: <count>, names: "<NAME>,..."}` and one line naming them, so an
+    operator sees at the hub which device still carries a value that must be set at the hub instead
+    (`PUT /v1/platform/decisions`, `PUT /v1/orgs/{org}/devices/{device}/operator-root`).
+
+    A former `GUEST_OPERATOR_ROOT=on` is reported as well, as `runner.alert` `{alert: "guest_operator_root_on",
+    value: 1}`: the device decides nothing with it; the hub writes `guest_operator_root` true once for an organization's
+    device that has no override of its own yet (`agent_hub.device.decisions.carry_operator_root`), so the admin's
+    earlier choice is not lost silently; afterwards only the hub decides."""
     if getattr(run.context, MOVED, False):
         return
     setattr(run.context, MOVED, True)
-    names = tuple(getattr(run.context.config, "moved", ()))
+    config = run.context.config
+    names = tuple(getattr(config, "moved", ()))
     if not names:
         return
     _line(run.context, f"config_moved names={','.join(names)}")
-    await _alert(run, "config_moved", len(names), alert=MOVED_ALERT)
+    await _alert(run, "config_moved", len(names), alert=MOVED_ALERT, names=names)
+    if getattr(config, "moved_operator_root", False):
+        _line(run.context, "guest_operator_root_on reported")
+        await _alert(run, "guest_operator_root", 1, alert=OPERATOR_ROOT_ALERT)
 
 
 async def _restart(run: Run, ask: Any) -> None:

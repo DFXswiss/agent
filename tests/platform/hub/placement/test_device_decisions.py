@@ -79,6 +79,10 @@ def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, 
         {**body, "scope": "kind"},  # a kind default names a kind, not a device
         {"field": "idle.vm_s", "value": None, "scope": "platform"},  # the platform default is never withdrawn
         {"field": "guest_operator_root", "value": None, "scope": "kind", "kind": "org"},  # no platform default
+        # checked before the stored value is compared (Review 1 of #1966): never `200 {changed: false}`
+        {"field": "pool.session", "value": True, "scope": "device", "device_id": device.id},  # true is no 1
+        {"field": "nothing.known", "value": None, "scope": "device", "device_id": device.id},  # no such field
+        {"field": "vm_size.memory_mib", "value": None, "scope": "kind", "kind": "org"},  # computed, never stored
     ):
         assert _put(operator, refused, contract=False).status_code == 400, refused
     assert _put(operator, {**body, "device_id": new_id()}).status_code == 404
@@ -102,6 +106,24 @@ def test_an_admin_of_the_organisation_sets_operator_root_of_its_device(world: Wo
     other = world.public_org()
     assert _root(other.founder, other.id, device.id, True).status_code == 404  # not a device of that organisation
     assert [row[3]["value"] for row in audit_rows(desk, "device.decision")] == [True, None]
+    # the organization sees who switched operator root of its device in its own audit
+    shown = scene.admin.browser.get(f"/v1/orgs/{org}/audit", params={"action": "device.decision"})
+    assert shown.status_code == 200
+    rows = sorted((row for row in shown.json()["rows"] if row["action"] == "device.decision"), key=lambda r: r["seq"])
+    assert [row["detail"]["value"] for row in rows] == [True, None]
+    assert {row["actor_id"] for row in rows} == {scene.admin.id}
+
+
+def test_a_platform_operators_override_shows_in_the_owners_audit(world: World, fleet: Fleet) -> None:
+    desk = Desk(org_device_scene(world))
+    scene = desk.scene
+    operator = scene.writer
+    grant_operator(desk, fleet, operator)
+    body = {"field": "guest_operator_root", "value": True, "scope": "device", "device_id": scene.device.id}
+    assert _put(operator, body).status_code == 200
+    shown = scene.admin.browser.get(f"/v1/orgs/{scene.draft.id}/audit", params={"action": "device.decision"})
+    rows = [row for row in shown.json()["rows"] if row["action"] == "device.decision"]
+    assert [(row["actor_id"], row["detail"]["field"]) for row in rows] == [(operator.id, "guest_operator_root")]
 
 
 def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
