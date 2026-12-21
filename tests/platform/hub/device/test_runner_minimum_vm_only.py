@@ -19,9 +19,10 @@ What fails here:
 
 Until WP-29c a pin stood here instead: while the minimum is below 7, the hub had to decide for every base the base's own
 `review2_model`, which a runner of version 6 takes itself. The hub decides the preferred model since its acceptance of
-the program (`agent_hub/agents/acceptance.json`); a runner of version 6 or 7 keeps its own gates and fails closed (its
-merge pre-check, Ready rule and auto-merge attempt refuse a Review 2 of the hub's model), and no runner of this release
-judges reviews for a merge any more, so the pin is obsolete.
+the program (`agent_hub/agents/acceptance.json`); a runner of version 6, or of version 7 before WP-29c (the version is
+not raised, so the hub cannot tell them apart), keeps its own gates and fails closed (its merge pre-check, Ready rule and
+auto-merge attempt refuse a Review 2 of the hub's model), and no runner of this release judges reviews for a merge any
+more, so the pin is obsolete.
 """
 
 from __future__ import annotations

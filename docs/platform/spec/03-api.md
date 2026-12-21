@@ -5784,7 +5784,7 @@ the workgroup beyond GitHub's own rules) and `separate_duties` (false), and `fix
 default none; the CI area drives the platform browser of `agent-ci setup` only for the main session of such a task,
 `16-ci-runners.md` §17.9).
 Whatever the criteria say, `github.merge` and auto-merge always apply the review rule and the light-check rule of ADR-1153; the criteria only add to them.
-Since WP-29c (ADR-1932, amendment of 2026-12-21) the hub's merge executor applies both; a runner of versions 6 and 7 still refuses with `review_rule=<code>` or `checks_rule=<code>` in its own pre-check.
+Since WP-29c (ADR-1932, amendment of 2026-12-21) the hub's merge executor applies both for `github.merge`; the device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuse with `review_rule=<code>` or `checks_rule=<code>`.
 Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
@@ -6133,7 +6133,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     Review 1 and a Review 2 without any defect, of the model the hub decided for the base, must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
     the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head;
-    a runner before this change (versions 6 and 7) still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)
+    a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)
   - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
