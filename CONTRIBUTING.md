@@ -23,7 +23,8 @@ The review does not change files.
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
   Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
-  Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1;
+  Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1, except subscriptions;
+  since [E-95](docs/platform/KONZEPT.md#e-95) (2026-12-21) only the central executor measures and renews any subscription and, among devices, reads an organization's key;
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
   „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“
@@ -543,7 +544,7 @@ No workflow runs it yet; until one does, a person runs it before a merge that ch
 
 Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
-`platform-pr-check` also runs on the merge queue of `develop`, on the merge result of a pull request that enters it at its merge ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
+`platform-pr-check` and `platform-static` also run on the merge queue of `develop`, on the merge result of a pull request that enters it at its merge ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
 Both light jobs, `check` and `static`, are required before every merge into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
 By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before `develop`; the heavy suites run by hand and are judged on `staging` by the release gate, and they are no check of a pull request into `develop`.
 **No automatic CI on staging that is not automatic on develop** (owner rule of 2026-12-21, ADR-1921), in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.

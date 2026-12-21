@@ -4261,6 +4261,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Leser von heute bekommen sie erst nach dem Speichern, außerhalb der Anfrage.
   Die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
 
+<a id="e-95"></a>
+
+### E-95 – Jedes Abo misst und erneuert nur der zentrale Ausführer auf dem Hub-Host
+
+- **Datum:** 2026-12-21
+- **Regel:** Jedes Abo, einer Person wie einer Organisation, misst und erneuert nur der zentrale Ausführer auf dem Hub-Host.
+  Sobald ein zentraler Ausführer misst, misst und erneuert kein anderes Gerät ein Abo, weder ein Runner-Gerät der Plattform noch ein Gerät einer Organisation, auch nicht nach dem Entzug des letzten Ausführers.
+  Den Schlüssel der Abos einer Organisation lesen unter den Geräten nur zentrale Ausführer.
+  Es gibt keine Übergangslösung: keine Rückübertragung an eine Person und kein Runner-Gerät mit dem Schlüssel einer Organisation, auch solange die Abos der Organisation nicht gemessen werden.
+- **Wortlaut:** „ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess“ (Entscheid des Auftraggebers vom 2026-12-21, etwa 20:45 UTC).
+  Dieselben Worte sind die Freigabe des Container-Modus der Logins auf dem Hub-Host (central-executor.md §2).
+- **Bezug:** Schränkt die Ausnahme der Geräte einer Organisation bis D-538-1 ([E-62](#e-62), [A25](#a-25) Punkt 3, Zeile „E-62 Geräte einer Organisation“ in Teil D) für Abos ein.
+  Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
+  Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
+- **Umsetzung:** offen – die Aktivierung ist central-executor.md §13, der Code ihr Gate 3.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4441,7 +4457,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   die Geräte der Plattform.
   Für eigene Geräte einer Organisation bleiben bis zum Entscheid D-538-1 nur ihre Zuordnung
   zur Organisation und die Funktionen der Zeile „E-62 Geräte einer Organisation“ in Teil D erlaubt; alles Übrige gilt
-  auch dort. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
+  auch dort.
+  Für Abos gilt seit [E-95](#e-95) (2026-12-21) auch dort: Sie misst, erneuert und entschlüsselt (Abos einer Organisation) nur der zentrale Ausführer. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
   ist: Betriebssystem, Fernzugang (auch der des
   Release-Befehls, bis ein Gerät sein Release selbst holt) und Überwachung durch den Betreiber.
   Er führt keine Arbeit der Plattform aus und
@@ -4606,6 +4623,19 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen (W3): Was GitHub nicht zustellen konnte, holt nichts nach.
     Offen (W4): Die Bytes je Tag und der Platz auf der Platte sind nicht gemessen und lösen keinen Alarm aus.
   - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W2 bis W4 und die Grenze von Abschnitt 4.6
+  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
+    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
+    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
+    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
+    Was GitHub nicht zustellen konnte, holt nichts nach.
+  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
+- Regel / Stelle: [E-95](#e-95) Jedes Abo nur beim zentralen Ausführer
+  - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
+    Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
+    Auf dem Hub-Host läuft noch kein zentraler Ausführer.
+  - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
@@ -4794,7 +4824,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
-    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6)
+    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6).
+    Ziel von [E-95](#e-95) (offen, Zeile „E-95 Jedes Abo nur beim zentralen Ausführer“): Abos misst und erneuert kein solches Gerät, sobald ein zentraler Ausführer misst, und den Schlüssel der Abos einer Organisation liest es nicht mehr
   - Schließt: Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket
 - Regel / Stelle: [E-62](#e-62) Registry-Token des CI-Controllers
   - Gebauter Stand heute: Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet).
