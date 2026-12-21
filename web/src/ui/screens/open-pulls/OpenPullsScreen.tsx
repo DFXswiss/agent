@@ -40,7 +40,7 @@
 // `useFreshReload`, never a clock of its own. An answer for another org, of an older read or after the page closed is
 // dropped.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
@@ -133,8 +133,17 @@ export function usePersonFilter(org: string): FilterDef {
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
- *  filter counts in one sentence (`hint`, by default the one of this page). */
-export function PersonBar({ org, hint }: { readonly org: string; readonly hint?: string }) {
+ *  filter counts in one sentence (`hint`, by default the one of this page, while a person is chosen; with `children`,
+ *  the one page's choices with their numbers, the sentence stands always, below them). */
+export function PersonBar({
+  org,
+  hint,
+  children,
+}: {
+  readonly org: string;
+  readonly hint?: string;
+  readonly children?: ReactNode;
+}) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
@@ -148,7 +157,8 @@ export function PersonBar({ org, hint }: { readonly org: string; readonly hint?:
         onReset={() => write({ [PERSON_KEY]: null })}
         testId="open-pulls.filter"
       />
-      {values[PERSON_KEY] !== '' && (
+      {children}
+      {(children !== undefined || values[PERSON_KEY] !== '') && (
         <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
           {hint ?? t('repos.open.person.hint')}
         </p>

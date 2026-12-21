@@ -738,6 +738,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open links older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
     that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
     while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
+    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open links, counted from the same rows as `counts`;
     while it is off `person` is no parameter of the route and is refused like any unknown query
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write

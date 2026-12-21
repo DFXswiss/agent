@@ -94,31 +94,3 @@ function PeopleTable({ org, people, all, every }: StalePeopleProps) {
     </Overview>
   );
 }
-
-export interface StalePeopleSectionProps {
-  readonly org: string;
-  /** The hub's `stale_people`, in its order. */
-  readonly people: readonly StalePerson[];
-  /** The address that chooses a person as the one page's responsible person. */
-  readonly choose: (person: string) => string;
-}
-
-/** Every person of the hub's `stale_people` on the one page "Pull Requests" (ADR-1516 section 9): open, every person
- *  in the hub's order in the table of `usePeopleColumns`, whose rows stay in a frame of their own from `md` (`capped`);
- *  each name chooses that person as the page's responsible person (`choose`). */
-export function StalePeopleSection({ org, people, choose }: StalePeopleSectionProps) {
-  const { t } = useI18n();
-  const columns = usePeopleColumns(org, choose);
-  return (
-    <ResponsiveTable
-      label={t('pulls.stale.people.title')}
-      columns={columns}
-      rows={people}
-      getKey={(row) => row.person}
-      limit={people.length}
-      capped
-      listId="pulls.people"
-      testId="pulls.stale.people.table"
-    />
-  );
-}

@@ -2,22 +2,25 @@
 // feature `pulls_one_page`): `/o/:org/pulls` shows every view of the open pull requests on one page, nothing on a
 // sub-page of its own, top to bottom:
 //
-// 1. the heading with the time of the newest read (`Heading`, `ReadAt`), the chart of the open pull requests over time
-//    with its range switch (`OpenPullHistory`) and the page's one filter "Responsible person" (`PersonBar`, the address
-//    key `person`), which drives every part below as well;
-// 2. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
-//    workgroups the user reads as the tabs `Levels`, "Link a pull request" for a writer): the five figures of the hub
-//    (`counts`: open, with a conflict, not told or not read, auto-merge waiting, older than 24 hours with "should be
-//    0"), each a button that sets its filter on the list below and leads there;
-// 3. the open pull requests older than 24 hours by responsible person (`StalePeopleSection`), every person, each name
-//    choosing that person for the page;
-// 4. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
+// 1. the heading with the time of the newest read (`Heading`, `ReadAt`);
+// 2. the page's one filter "Responsible person" at the very top (the owner's order of 2026-12-21, "Nach
+//    verantwortlicher Person muss ganz oben sein"; `PersonBar`, the address key `person`): its choices with the hub's
+//    numbers of the chosen workgroup (`PersonCounts`, `#people`: per person open and older than 24 hours, "should be
+//    0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list, read for every person
+//    whoever is chosen, `loadFigures`) and one sentence what it filters - the chart, the figures, the repositories,
+//    the list and the merged ones, not the lookup, the link and the release;
+// 3. the chart of the open pull requests over time with its range switch (`OpenPullHistory`);
+// 4. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
+//    workgroups the user reads as the tabs `Levels`): the five figures of the hub (`counts`: open, with a conflict,
+//    not told or not read, auto-merge waiting, older than 24 hours with "should be 0"), each a button that sets its
+//    filter on the list below and leads there;
+// 5. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
 //    every row of the setting with the link to the repository's page, then one sentence why its count and the
 //    workgroup's "Open" may differ;
-// 5. the whole list of the workgroup's open pull requests (`#list`, `FullListSection`): search, filters, order and
+// 6. the whole list of the workgroup's open pull requests (`#list`, `FullListSection`): search, filters, order and
 //    every row with its actions (`PullRow`), "Load more" and "Load all";
-// 6. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
-//    (`InvolvedLookup`) and the production release (`ReleaseCard`).
+// 7. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
+//    (`InvolvedLookup`), the production release (`ReleaseCard`) and, for a writer, "Link a pull request".
 //
 // The workgroup's parts read the hub's open list and list of obligations of the workgroup, of the chosen person only
 // (the query `person`, contracts/changes/PULLS-ONE-PAGE.md), each a list of its own in the store; the client counts
@@ -27,20 +30,26 @@
 // where the former pages lead, `onePage.ts`) shows that section once the page stands, and so does every new address the
 // person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigationType, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
+import { loadFigures } from '../../../core/pulls/links';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
 import type { OpenCount } from '../../../core/repos/openCounts';
-import type { PullCounts, StalePerson } from '../../../core/pulls/state';
+import { figuresKey, linkList, type PullCounts, type StalePerson } from '../../../core/pulls/state';
+import { TONE_TEXT } from '../../calm/tone';
+import { useStore } from '../../hooks/useStore';
+import { personName } from '../../names/names';
+import { useAppEnv } from '../../shell/context';
+import { useDirectory, useOrgView } from '../tasks/hooks';
 import { Card } from '../../calm/Card';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListSection, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { type Figure, Overview } from '../../calm/Overview';
 import { Page } from '../../calm/Page';
-import { ResponsiveTable } from '../../calm/ResponsiveTable';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import { InvolvedLookup } from '../../pulls/Involved';
@@ -53,7 +62,6 @@ import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, useLocked, usePullsScope } from '../pulls/parts';
 import { PULLS_MAX_ROWS } from '../pulls/PullsAllScreen';
 import { FIGURE_RING, LinkControl } from '../pulls/PullsScreen';
-import { StalePeopleSection } from '../pulls/StalePeople';
 import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
 import {
   Empty,
@@ -69,7 +77,10 @@ import {
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
-const H3 = 'min-w-0 text-base font-semibold text-gray-900';
+const CHIP =
+  'inline-flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-full border border-gray-300 bg-white px-3 ' +
+  'text-sm text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 ' +
+  'focus-visible:outline-blue-700 aria-[current=true]:border-blue-700 aria-[current=true]:bg-blue-50 md:min-h-8';
 const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
 const FIGURE_BUTTON =
   'text-left after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -129,8 +140,14 @@ export function OnePullsPage() {
         <Heading org={org} />
         <ReadAt at={counts.readAt} />
       </header>
+      {/* the one filter of the whole page, at the very top (the owner's order of 2026-12-21), with its choices and
+          their numbers, above the chart it filters as well */}
+      <PersonBar org={org} hint={t('pulls.one.person.hint')}>
+        {found.kind === 'ready' ? (
+          <PersonCounts key={found.scope.wg} scope={found.scope} choice={choice} person={person} />
+        ) : null}
+      </PersonBar>
       <OpenPullHistory org={org} />
-      <PersonBar org={org} hint={t('pulls.one.person.hint')} />
       {found.kind === 'ready' ? (
         <Workgroup key={found.scope.wg} scope={onePageScope(found.scope, choice)} person={person} repos={repos} />
       ) : (
@@ -203,8 +220,8 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
   );
 }
 
-/** The parts of the chosen workgroup (module comment, parts 2, 3, 5 and 6), with the repositories (`repos`) between
- *  the persons and the list. */
+/** The parts of the chosen workgroup (module comment, parts 4, 6 and 7), with the repositories (`repos`) between the
+ *  figures and the list. */
 function Workgroup({
   scope,
   person,
@@ -230,22 +247,17 @@ function Workgroup({
         data-testid="pulls.screen"
         data-wg={wg}
       >
-        <header className="flex min-w-0 flex-wrap items-center gap-4">
-          <div className="mr-auto flex min-w-0 items-center gap-x-1">
-            <h2 id="workgroup-title" className={H2} data-testid="pulls.one.title">
-              {t('pulls.one.wg.title', { wg: name })}
-            </h2>
-            <Info topic={t('pulls.one.wg.title', { wg: name })} testId="pulls.info">
-              {t('pulls.one.wg.info')}
-            </Info>
-          </div>
-          {/* no link while the workgroup is being unlocked: a link is sealed with the key of its current epoch */}
-          {writer && !locked && <LinkControl scope={scope} />}
-        </header>
+        <div className="flex min-w-0 items-center gap-x-1">
+          <h2 id="workgroup-title" className={H2} data-testid="pulls.one.title">
+            {t('pulls.one.wg.title', { wg: name })}
+          </h2>
+          <Info topic={t('pulls.one.wg.title', { wg: name })} testId="pulls.info">
+            {t('pulls.one.wg.info')}
+          </Info>
+        </div>
         <Levels scope={scope} />
         <Unlocking org={org} wg={wg}>
           <Tiles counts={links.list.counts} />
-          <People org={org} links={links} />
         </Unlocking>
       </section>
       {repos}
@@ -263,9 +275,133 @@ function Workgroup({
           </Card>
           {/* the entry of the one-step production release, also without an open release pull request */}
           <ReleaseCard wg={wg} />
+          {/* a link is sealed with the key of the workgroup's current epoch: only once the workgroup is unlocked */}
+          {writer && (
+            <Card title={t('pulls.link.title')} testId="pulls.one.link">
+              <div className="px-4 pb-4">
+                <LinkControl scope={scope} />
+              </div>
+            </Card>
+          )}
         </>
       )}
     </>
+  );
+}
+
+/** The choices of the filter "Responsible person" with the hub's numbers of the chosen workgroup (module comment, part
+ *  2): "All", then every person with open pull requests in the hub's order, each with its open ones and those older
+ *  than 24 hours ("should be 0" in the bad tone while there are any), the chosen one marked. The numbers are the hub's
+ *  `open_people` and `stale_people` of the workgroup's whole open list (`loadFigures`), read for every person whoever
+ *  is chosen; the client counts nothing. The choices are a shared list (`pulls.people`), all of them shown. */
+function PersonCounts({
+  scope,
+  choice,
+  person,
+}: {
+  readonly scope: PullsScope;
+  readonly choice: string;
+  readonly person: string | null;
+}) {
+  const { t, locale } = useI18n();
+  const { app } = useAppEnv();
+  const { org, wg } = scope;
+  const locked = useLocked(org, wg);
+  const location = useLocation();
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const key = figuresKey(wg);
+  const list = useStore((found) => linkList(found.pulls, key), app.store);
+  useEffect(() => {
+    if (!locked) void loadFigures(app.tasks, org, wg);
+  }, [app, org, wg, locked]);
+  const to = useCallback(
+    (chosen: string | null) => {
+      const next = withAddress(location, { [PERSON_KEY]: chosen });
+      return `${location.pathname}${next.search}${next.hash}`;
+    },
+    [location],
+  );
+  const open = list.openPeople;
+  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select above stays the filter
+  if (open === undefined || list.stalePeople === undefined) return null;
+  const stale = new Map(list.stalePeople.map((entry) => [entry.person, entry.count]));
+  const columns: readonly Column<StalePerson>[] = [
+    {
+      id: 'person',
+      header: t('pulls.stale.people.person'),
+      cell: (entry) => (
+        <Link
+          className={CHIP}
+          to={to(entry.person)}
+          aria-current={person === entry.person ? 'true' : undefined}
+          data-testid="pulls.one.person"
+          data-person={entry.person}
+        >
+          <span className="font-medium [overflow-wrap:anywhere]">{personName(t, directory, entry.person)}</span>
+        </Link>
+      ),
+    },
+    {
+      id: 'open',
+      header: t('pulls.one.summary.open'),
+      align: 'end',
+      cell: (entry) => (
+        <span className="tabular-nums text-gray-700" data-testid="pulls.one.person.open">
+          {t('pulls.one.people.open', { count: formatNumber(entry.count, locale) })}
+        </span>
+      ),
+    },
+    {
+      id: 'stale',
+      header: t('pulls.summary.stale'),
+      align: 'end',
+      cell: (entry) => {
+        const old = stale.get(entry.person) ?? 0;
+        return (
+          <span
+            className={`tabular-nums ${TONE_TEXT[old > 0 ? 'bad' : 'neutral']}`}
+            data-tone={old > 0 ? 'bad' : 'neutral'}
+            data-testid="pulls.one.person.stale"
+          >
+            {t('pulls.one.people.stale', { count: formatNumber(old, locale) })}
+            {old > 0 && ` · ${t('pulls.one.people.goal')}`}
+          </span>
+        );
+      },
+    },
+  ];
+  return (
+    <div id="people" className="flex min-w-0 scroll-mt-4 flex-col gap-2" data-testid="pulls.one.people">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="text-xs text-gray-600">{t('pulls.one.people.label', { wg: scope.wgName(wg) })}</span>
+        <Link
+          className={CHIP}
+          to={to(null)}
+          aria-current={choice === '' ? 'true' : undefined}
+          data-testid="pulls.one.person.all"
+        >
+          {t('pulls.one.people.all')}
+        </Link>
+      </div>
+      {open.length === 0 ? (
+        <p className="text-sm text-gray-600" data-testid="pulls.people.empty">
+          {t('pulls.one.people.none')}
+        </p>
+      ) : (
+        // every person in the shared table, its rows in a frame of their own from `md` (`capped`)
+        <ResponsiveTable<StalePerson>
+          label={t('pulls.one.people.label', { wg: scope.wgName(wg) })}
+          columns={columns}
+          rows={open}
+          getKey={(entry) => entry.person}
+          limit={open.length}
+          capped
+          listId="pulls.people"
+          testId="pulls.one.people.table"
+        />
+      )}
+    </div>
   );
 }
 
@@ -308,41 +444,6 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
       figures={[figure('open'), figure('conflict'), figure('untold'), figure('waiting'), figure('stale')]}
       testId="pulls.summary"
     />
-  );
-}
-
-/** Every person with open pull requests older than 24 hours (module comment, part 3), as the hub sends them on the
- *  first page of the open list; each name chooses the person for the page. Without the hub's breakdown (the feature
- *  `pulls_stale_by_person` off) the section says so and names no number. */
-function People({ org, links }: { readonly org: string; readonly links: Links }) {
-  const { t } = useI18n();
-  const location = useLocation();
-  const { list } = links;
-  const choose = useCallback(
-    (person: string) => {
-      const next = withAddress(location, { [PERSON_KEY]: person });
-      return `${location.pathname}${next.search}${next.hash}`;
-    },
-    [location],
-  );
-  const people: readonly StalePerson[] | undefined = list.stalePeople;
-  return (
-    <section id="people" aria-labelledby="people-title" className={SECTION} data-testid="pulls.one.people">
-      <h3 id="people-title" className={H3}>
-        {t('pulls.stale.people.title')}
-      </h3>
-      {list.status === 'ready' && people === undefined && (
-        <p className="text-sm text-gray-600" data-testid="pulls.people.unavailable">
-          {t('pulls.people.unavailable')}
-        </p>
-      )}
-      {people !== undefined && people.length === 0 && (
-        <p className="text-sm text-gray-600" data-testid="pulls.people.empty">
-          {t('pulls.people.empty')}
-        </p>
-      )}
-      {people !== undefined && people.length > 0 && <StalePeopleSection org={org} people={people} choose={choose} />}
-    </section>
   );
 }
 

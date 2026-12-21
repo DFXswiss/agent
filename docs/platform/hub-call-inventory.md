@@ -1175,6 +1175,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The query `person` of #1933 (feature `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md) adds a condition per open link of one workgroup (`agent_hub.contexts.store.person_filter`) to the list, its aggregate and `watch.untold_count`.
 - #1933 measures it in `tests/platform/hub/contexts/test_pr_person_filter_timing.py`: every request and every statement on its own, no percentile, on the volume of PR-STALE-BY-PERSON (620 open links, 400 older than 24 hours, 1000 tasks, 6000 ended links).
 - #1933 on a work VM with 1 core (PostgreSQL 16, 2026-12-21): 140 first open pages of 7 persons, slowest 28.1 ms; 28 pages of 25 rows of those persons, slowest 17.8 ms; 7 first open pages without `person`, slowest 12.8 ms; 2401 statements, the longest 8.5 ms (the aggregate of `conflict` and `waiting`).
+- With `open_people` added to the first open page (counted from the rows read anyway, no statement more), the same test on a fresh work VM with 1 core: first pages of one person slowest 29.5 ms, pages of 25 slowest 20.4 ms, first pages without `person` slowest 13.2 ms, 2401 statements, the longest 10.6 ms.
 - These are no figures of a CI run, so the call stays a violation until a run of CI records it within the bound.
 
 ### V37

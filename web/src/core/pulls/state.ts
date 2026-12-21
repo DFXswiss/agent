@@ -78,15 +78,22 @@ export function listFailed(store: Store, key: string, code: string): void {
 export interface ListFigures {
   readonly counts: PullCounts | null;
   readonly stalePeople: readonly StalePerson[] | null;
+  /** The open pull requests per person (`open_people`, PULLS-ONE-PAGE); absent from a hub without it. */
+  readonly openPeople?: readonly StalePerson[] | null;
 }
 
 const NO_FIGURES: ListFigures = { counts: null, stalePeople: null };
 
 /** The figures of `figures` as the fields of a list: each only when the hub sent it. */
-const figureFields = ({ counts, stalePeople }: ListFigures) => ({
+const figureFields = ({ counts, stalePeople, openPeople = null }: ListFigures) => ({
   ...(counts !== null && { counts }),
   ...(stalePeople !== null && { stalePeople }),
+  ...(openPeople !== null && { openPeople }),
 });
+
+/** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
+ *  Requests" reads them for its filter of the responsible person, whoever is chosen; PULLS-ONE-PAGE). */
+export const figuresKey = (wg: string): string => `${wg} figures`;
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
@@ -109,7 +116,13 @@ export function listPage(
     const known = linkList(state, key);
     const before = first ? [] : known.ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
-    const kept = first ? figures : { counts: known.counts ?? null, stalePeople: known.stalePeople ?? null };
+    const kept = first
+      ? figures
+      : {
+          counts: known.counts ?? null,
+          stalePeople: known.stalePeople ?? null,
+          openPeople: known.openPeople ?? null,
+        };
     return {
       ...state,
       links,
@@ -145,7 +158,7 @@ export function setListCounts(store: Store, key: string, figures: ListFigures): 
   store.update('pulls', (state) => {
     const list = state.lists[key];
     if (list === undefined) return state;
-    const { counts: _counts, stalePeople: _people, ...rest } = list;
+    const { counts: _counts, stalePeople: _people, openPeople: _open, ...rest } = list;
     return { ...state, lists: { ...state.lists, [key]: { ...rest, ...figureFields(figures) } } };
   });
 }

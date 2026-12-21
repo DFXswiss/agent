@@ -5,6 +5,7 @@ and `stale_people` -, behind the feature `pulls_one_page`; off, `person` is no p
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -95,6 +96,13 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
     persons = {row["person_id"] for row in rows}
     assert {opener, other} <= persons
     assert whole["counts"] == figures(rows)
+    # the open links per person (`open_people`) come from the same rows: they add up to `open`, the most first
+    per_person = Counter(row["person_id"] for row in rows)
+    assert whole["open_people"] == [
+        {"person_id": person, "count": count}
+        for person, count in sorted(per_person.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    assert sum(item["count"] for item in whole["open_people"]) == whole["counts"]["open"]
     # every figure counts some links and leaves others out, so a filter that missed one figure would show
     assert all(0 < value < len(rows) for key, value in whole["counts"].items() if key != "open")
     nobody = str(uuid7())
@@ -107,6 +115,7 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
         assert first["counts"] == figures(own)
         stale = sum(1 for row in own if row["stale"])
         assert first["stale_people"] == ([{"person_id": person, "count": stale}] if stale else [])
+        assert first["open_people"] == ([{"person_id": person, "count": len(own)}] if own else [])
         assert first["next_cursor"] is None
         assert [row["tag"] for row in pages(checkpoints, state="open", person=person)] == [row["tag"] for row in own]
     assert sum(read(checkpoints, state="open", person=person)[1]["counts"]["open"] for person in persons) == len(rows)
@@ -139,3 +148,4 @@ def test_with_the_switch_off_person_is_no_parameter(checkpoints: Checkpoints) ->
     assert status == 200
     assert whole["counts"] == figures(whole["items"])
     assert sum(item["count"] for item in whole["stale_people"]) == whole["counts"]["stale"]
+    assert "open_people" not in whole

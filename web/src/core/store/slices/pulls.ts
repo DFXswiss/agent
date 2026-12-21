@@ -359,6 +359,9 @@ export interface LinkList {
   /** The hub's open pull requests older than 24 hours per responsible person, from the same first page as `counts`
    *  (PR-STALE-BY-PERSON); absent while the hub has the feature off, from a hub before it and for a task's list. */
   readonly stalePeople?: readonly StalePerson[];
+  /** The hub's open pull requests per responsible person, from the same first page (contracts/changes/PULLS-ONE-PAGE.md);
+   *  absent while the hub has the feature `pulls_one_page` off and from a hub before it. */
+  readonly openPeople?: readonly StalePerson[];
 }
 
 export type PullStatus =

@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadLinks, refreshCounts, setAssignee } from '../../src/core/pulls/links';
-import { addLink, isPersonListOf, linkList, listKey, personListKey } from '../../src/core/pulls/state';
+import { addLink, figuresKey, isPersonListOf, linkList, listKey, personListKey } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
 import { onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
@@ -64,12 +64,14 @@ async function scene(t: TaskWorld) {
           next_cursor: null,
           counts: { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 },
           stale_people: [],
+          open_people: [],
         }
       : {
           items: [old, young],
           next_cursor: null,
           counts: { open: 2, conflict: 0, untold: 1, waiting: 2, stale: 1 },
           stale_people: [{ person_id: t.me.id, count: 1 }],
+          open_people: [{ person_id: t.me.id, count: 2 }],
         };
   });
 }
@@ -99,15 +101,35 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('Open, linked to tasks');
     expect(screen.getByTestId('pulls.summary.figure.stale')).toHaveTextContent('1');
     expect(screen.getByTestId('pulls.one.differ')).toHaveTextContent('count different things');
-    // every person, open; the whole list; the merged ones with reviews or fixes pending; the lookup and the release
-    expect(screen.getAllByTestId('pulls.stale.people.link')).toHaveLength(1);
+    // the filter at the very top with its choices and the hub's numbers per person (open, older than 24 h with
+    // "should be 0" in the bad tone), and what it filters; no section "By responsible person" further down
+    const chip = await screen.findByTestId('pulls.one.person');
+    expect(chip).toHaveAttribute('data-person', t.me.id);
+    const choice = chip.closest<HTMLElement>('[data-testid="pulls.one.people.table.row"]')!;
+    expect(within(choice).getByTestId('pulls.one.person.open')).toHaveTextContent('open 2');
+    expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveTextContent('older than 24 h 1 · should be 0');
+    expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveAttribute('data-tone', 'bad');
+    expect(screen.getByTestId('pulls.one.person.all')).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('filters everything this page shows');
+    expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
+    // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(2));
     expect(screen.getByTestId('pulls.obligations')).toHaveTextContent('No merged pull request');
     expect(screen.getByTestId('pulls.lookup')).toBeInTheDocument();
-    // the order of the parts on the page
-    const order = ['pulls.summary', 'pulls.one.people', 'open-pulls.section', 'pulls.all', 'pulls.obligations'].map(
-      (id) => screen.getByTestId(id),
-    );
+    expect(screen.getByTestId('pulls.one.link')).toBeInTheDocument();
+    // the order of the parts on the page: heading, filter with its numbers, chart, figures, repositories, list, the rest
+    const order = [
+      'open-pulls.title',
+      'open-pulls.person',
+      'pulls.one.people',
+      'open-pulls.history',
+      'pulls.summary',
+      'open-pulls.section',
+      'pulls.all',
+      'pulls.obligations',
+      'pulls.lookup',
+      'pulls.one.link',
+    ].map((id) => screen.getAllByTestId(id)[0]!);
     for (let index = 1; index < order.length; index += 1) {
       expect(order[index - 1]!.compareDocumentPosition(order[index]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
@@ -130,10 +152,10 @@ describe('the one page "Pull Requests" (switch on)', () => {
     await scene(t);
     switches(t, true);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(screen.getAllByTestId('pulls.stale.people.link')).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.one.person')).toHaveLength(1));
     expect(linkReads(t).every((call) => !call.target.includes('person='))).toBe(true);
-    // a name chooses the person for the whole page
-    fireEvent.click(screen.getByTestId('pulls.stale.people.link'));
+    // a choice at the top chooses the person for the whole page
+    fireEvent.click(screen.getByTestId('pulls.one.person'));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('person')).toBe(t.me.id));
     await waitFor(() =>
       expect(linkReads(t).filter((call) => call.target.includes(`person=${t.me.id}`)).length).toBeGreaterThanOrEqual(2),
@@ -148,7 +170,10 @@ describe('the one page "Pull Requests" (switch on)', () => {
     const other = '0190f000-0000-7000-8000-0000000000e1';
     await act(() => router.navigate(`/o/${t.org}/pulls?person=${other}`));
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('0'));
-    expect(screen.getByTestId('pulls.people.empty')).toBeInTheDocument();
+    // the choices keep the numbers of every person of the workgroup, whoever is chosen
+    expect(screen.getByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
+    expect(screen.getByTestId('pulls.one.person')).not.toHaveAttribute('aria-current');
+    expect(t.store.getState().pulls.lists[figuresKey(t.wg)]?.openPeople).toEqual([{ person: t.me.id, count: 2 }]);
   });
 
   it('leads every former workgroup page to its section of the one page, query kept', async () => {
@@ -199,8 +224,10 @@ describe('the states of the one page', () => {
         : { items: [row], next_cursor: 'c1', counts: { open: 2, conflict: 0, untold: 0, waiting: 0, stale: 0 } };
     });
     mount(t, ROUTES, `/o/${t.org}/pulls`);
-    expect(await screen.findByTestId('pulls.people.unavailable')).toBeInTheDocument();
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
+    // without the hub's numbers per person the select of the filter stands alone, and its sentence with it
+    expect(screen.queryByTestId('pulls.one.people')).toBeNull();
+    expect(screen.getByTestId('open-pulls.person.hint')).toBeInTheDocument();
     fail = true;
     fireEvent.click(screen.getByTestId('pulls.all.load-all'));
     // the failed read stands above the rows it could not extend

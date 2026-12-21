@@ -62,6 +62,8 @@ def test_the_open_pull_requests_of_one_person_answer_within_100_ms(
     assert (every["counts"]["open"], every["counts"]["stale"]) == (OPEN, OLD)
     persons = [item["person_id"] for item in every["stale_people"]]
     assert len(persons) > 2
+    # the open links per person of the filter at the top of the page, from the same rows (no statement more)
+    assert sum(item["count"] for item in every["open_people"]) == OPEN
     for item in every["stale_people"]:
         own, _took = read({"state": "open", "person": item["person_id"]})
         assert own["counts"]["stale"] == item["count"]

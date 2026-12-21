@@ -85,8 +85,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages and
   // their sub-pages lead there then, so every view of the pull requests has this one place
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
-  // the persons of the open pull requests older than 24 hours on that page, every person open
-  StalePeopleSection: 'src/ui/screens/open-pulls/OnePullsPage.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',

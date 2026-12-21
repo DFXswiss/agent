@@ -71,6 +71,7 @@ import {
   type ListFigures,
   listPage,
   obligationsKey,
+  figuresKey,
   isPersonListOf,
   personListKey,
   type PullLink,
@@ -340,13 +341,16 @@ async function readPage(
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
+  // the same form as `stale_people`: a person and a count of at least one each (PULLS-ONE-PAGE)
+  const openPeople = isRecord(body) ? parseStalePeople(body.open_people) : undefined;
   if (
     !isRecord(body) ||
     !Array.isArray(body.items) ||
     !body.items.every((item) => isLinkRow(item) && item.epoch !== undefined && item.tag !== undefined) ||
     !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
     counts === undefined ||
-    stalePeople === undefined
+    stalePeople === undefined ||
+    openPeople === undefined
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -355,7 +359,7 @@ async function readPage(
     (row) => task === null || row.task_id === task || row.watching_task_id === task,
   );
   const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
-  return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople } };
+  return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople, openPeople } };
 }
 
 /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
@@ -513,9 +517,27 @@ export async function refreshCounts(context: TasksContext, org: string, wg: stri
   // the workgroup's open list and every loaded open list of one person (`personListKey`, only the one page reads them)
   const lists = context.store.getState().pulls.lists;
   const keys = Object.keys(lists).filter(
-    (key) => (key === listKey(wg, null) || isPersonListOf(key, wg)) && lists[key]?.counts !== undefined,
+    (key) =>
+      (key === listKey(wg, null) || key === figuresKey(wg) || isPersonListOf(key, wg)) &&
+      lists[key]?.counts !== undefined,
   );
   await Promise.all(keys.map((key) => refreshListCounts(context, org, wg, key)));
+}
+
+/** The hub's figures of the workgroup's whole open list, for every person (`counts`, `stale_people`, `open_people`),
+ *  under `figuresKey`: one row of the first page, whose row is not kept; the one page reads them for its filter of the
+ *  responsible person whoever is chosen (PULLS-ONE-PAGE). A failed read keeps the figures it had. */
+export async function loadFigures(context: TasksContext, org: string, wg: string): Promise<void> {
+  const generation = context.store.generation;
+  const key = figuresKey(wg);
+  const newest = beginRead(context.store, key);
+  try {
+    const page = await readPage(context, org, wg, null, null, 1);
+    if (context.store.generation !== generation || !newest()) return;
+    listPage(context.store, key, [], null, true, page.figures);
+  } catch (error) {
+    if (context.store.generation === generation && newest()) listFailed(context.store, key, sendErrorCode(error));
+  }
 }
 
 /** The person of a list of one person (`personListKey`), null for every other list. */
@@ -583,7 +605,8 @@ export async function setAssignee(
   // the hub's breakdown, so a hub with the feature off gets no request more than before
   const lists = context.store.getState().pulls.lists;
   const persons = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg));
-  if (lists[listKey(link.wg, null)]?.stalePeople !== undefined || persons.length > 0) {
+  const figures = lists[figuresKey(link.wg)]?.stalePeople !== undefined;
+  if (lists[listKey(link.wg, null)]?.stalePeople !== undefined || figures || persons.length > 0) {
     await refreshCounts(context, org, link.wg);
   }
   // a list of one person (only the one page reads them) holds other links once a link's person changed: read anew

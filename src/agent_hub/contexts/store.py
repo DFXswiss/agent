@@ -870,6 +870,7 @@ def list_links(
     obligation_only: bool = False,
     by_person: bool = False,
     person: UUID | None = None,
+    open_people_too: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
@@ -885,7 +886,9 @@ def list_links(
     (`person_id`, `responsible_sql`) and to the first page of a workgroup's open list `stale_people`, read in the same
     statement as the rows and figures it belongs to (`stale_people`). `person` (the query `person` of the feature
     `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md) keeps only the links whose responsible person is that user
-    (`person_filter`): in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike."""
+    (`person_filter`): in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike. With
+    `open_people_too` (the same feature) the first page with `stale_people` also carries `open_people`, the open links
+    per responsible person, counted from the very rows of `counts` (`open_people`), so no statement is added."""
     column = responsible_sql() if by_person else "NULL"
     where = "wg_id = %s"
     params: list[object] = [wg_id]
@@ -953,6 +956,8 @@ def list_links(
         answer["counts"] = open_counts(connection, wg_id, every, now=now, person=person)
         if by_person:
             answer["stale_people"] = stale_people(every, now=now)
+            if open_people_too:
+                answer["open_people"] = open_people(every)
     return answer
 
 
@@ -972,6 +977,16 @@ def stale_people(every: list[Any], *, now: datetime) -> list[dict[str, Any]]:
     for row in every:
         if row[6] <= now - STALE_AFTER:
             found[str(row[10])] = found.get(str(row[10]), 0) + 1
+    return [{"person_id": person, "count": count} for person, count in sorted(found.items(), key=_by_count)]
+
+
+def open_people(every: list[Any]) -> list[dict[str, Any]]:
+    """`open_people` of a workgroup's open list (contracts/changes/PULLS-ONE-PAGE.md): per responsible person (index 10
+    of the rows, `responsible_sql`) the number of its open links, the most first, then by the person's ID - counted from
+    the very rows of `counts`, so the numbers add up to `open` of `counts` exactly."""
+    found: dict[str, int] = {}
+    for row in every:
+        found[str(row[10])] = found.get(str(row[10]), 0) + 1
     return [{"person_id": person, "count": count} for person, count in sorted(found.items(), key=_by_count)]
 
 

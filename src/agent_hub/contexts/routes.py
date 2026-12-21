@@ -538,6 +538,7 @@ def _pr_links(
             obligation_only=state == "obligation",
             by_person=_by_person(context),
             person=person_id,
+            open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),
         )
 
 
