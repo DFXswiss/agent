@@ -95,7 +95,9 @@ def test_a_metrics_push_with_assignments_holds_the_bound(seeded: Outbox, monkeyp
 
     figures: dict[str, float] = {}
     for named, name, first in ((True, "with assignments", 0), (False, "without assignments (for the record)", 100)):
-        push(named, first)  # warm
+        timer.seen.clear()
+        push(named, first)  # the first (cold) push of its kind, printed apart (ADR-1191 counts every request)
+        figures[f"POST /v1/device/outbox {SAMPLES} samples {name}, first push"] = timer.seen[0]
         push(named, first + 1)
         gc.collect()
         timer.seen.clear()
