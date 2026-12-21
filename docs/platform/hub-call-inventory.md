@@ -2148,11 +2148,15 @@ These are listed as the owner asked; they are no calls of their own.
 - The cost right after a restart: 1,000 signature checks of the records (about 40 ms) and the checks of their structure, kept per process only after the first verdict (`agent_hub.subscriptions.verdict._signed_epoch`).
 - The cost warm: about 8,000 time texts read with `strptime` (`agent_hub.crypto.encoding.parse_time`, about 45 ms), and up to about 30 ms more in a call that ran a full collection of the garbage collector on a heap that was not frozen.
 - With the seed's `VACUUM (ANALYZE)` the release statement `shared.RELEASED` of develop took 65-130 ms in the same decision (JIT compiling), which #1930 repairs (its entry A11).
+- Besides, the decision read the limits and the newest readings of the organization's subscriptions twice (once for its rows of "My subscriptions", once for itself), about 7 ms, and judged each window's use twice for its binding window.
 - Repair by #1942: `parse_time` reads the fields by their places (the same answer for every input), every write of a subscription record has the check of its stored bytes made in a worker outside the request, and the job `subscriptions.warm_signatures` makes every check at the hub's start, before it serves, and every hour; a verdict that meets bytes not checked yet still checks them.
-- After #1942 with the statement of #1930 (`tests/platform/hub/models/test_access_candidates_timing.py`, six runs on a one-core work VM): 45-68 ms warm and 50-59 ms right after a restart in 178 of 180 calls; the job took 65-92 ms for the 1,000 records, outside any request.
-- Two of the 180 calls were over 100 ms: one of 115 ms with no statement over 100 ms and no full collection, and one of 239 ms whose `COMMIT` took 188.6 ms.
-- Each decision writes its 1,000 candidates into the decision log (`hub.access_decision`, never deleted, E-66), about 300 KB of WAL per decision in these runs; whether such a commit stall is the work VM's disk or the size of the row is not known.
-- Not measured: candidates of many owners, whose verdicts read each owner's key and readers once per decision (`verdict.Writers`).
+- Also by #1942: the rows take the limits and readings the decision read (`summary.shared_rows` with `held` and `readings`), `quotas.binding_window` judges each window once, and the moment of a reset time is kept (`quotas._reset`); the median of the decision fell from 50.5 to 38.6 ms.
+- After #1942 with the statement of #1930 (`tests/platform/hub/models/test_access_candidates_timing.py`, five runs on a one-core work VM, each the slowest of 20 calls): right after a restart 48.3-54.2 ms with one owner and 48.7-55.3 ms with ten owners, warm 42.2-86.7 ms and 40.8-60.9 ms.
+- In 1,600 further decisions with a breakdown of each call (the same work VM): no call over 100 ms, a median of 38.8 ms with one owner and 39.5 ms with ten owners, a worst call of 70.8 ms, and no `COMMIT` over 2.0 ms.
+- Ten owners cost about 1 ms more than one: one read of each owner's key (`verdict.Writers`) and the device's eligibility for them.
+- The 239 ms call of an earlier run (a `COMMIT` of 188.6 ms) did not come back, and the row is not its cause: the decision log's row of 1,000 candidates holds 240 KB of JSON before and 41-45 KB after compression, about 49 KB of WAL per decision, and 300 commits of such a row took at most 0.40 ms (0.12 ms for 10 candidates), at most 2.5 ms during a checkpoint.
+- The 115 ms call of an earlier run did not come back either; the only call over 100 ms the breakdown found is the first decision without the start job (about 100 ms of the thread's time for the 1,000 signature checks), which the job prevents.
+- Not known: the cause of the two calls of the earlier runs; what the breakdown records per call is the thread's time, the statements' time, the `COMMIT`, full collections, waits for the pool, checkpoints and autovacuum workers.
 
 ## Statements
 

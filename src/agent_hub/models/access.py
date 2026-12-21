@@ -794,8 +794,10 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
     ids = [release.id for release in releases]
     held = limits.states(connection, [str(found) for found in ids], scope.now)
     stale = {row[0] for row in connection.execute(NEEDS_LOGIN, (ids,)).fetchall()}
-    rows = summary.shared_rows(connection, usable, scope.now, scope.platform)
-    return OrgReads(releases, rows, held, stale, readings_of(connection, ids))
+    readings = readings_of(connection, ids)
+    # the rows take the limits and readings read here: the same records at the same time, read once (ADR-1191)
+    rows = summary.shared_rows(connection, usable, scope.now, scope.platform, held=held, readings=readings)
+    return OrgReads(releases, rows, held, stale, readings)
 
 
 def _shared(connection: Connection, scope: Scope) -> list[Draft]:

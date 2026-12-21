@@ -45,7 +45,8 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Any
+from functools import lru_cache
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -98,18 +99,32 @@ def _rank(window: str) -> int:
     return 2 if is_fable(window) else 1 if window == "seven_day" else 0
 
 
+@lru_cache(maxsize=65_536)
+def _reset(text: str) -> datetime:
+    """The moment of a window's reset text, remembered: the readings keep their reset times until the next reading, and
+    the access decision asks for them in every decision, for every candidate (ADR-1191). `parse_time` decides, so a
+    text it refuses is refused here as well (and nothing is remembered for it)."""
+    return parse_time(text)
+
+
 def _used_now(window: dict[str, Any], now: datetime) -> float:
     """The use of a window at `now`: 0 once its reset has passed."""
-    resets = window["resets_at"]
-    return 0 if resets is not None and parse_time(resets) <= now else window["used_percent"]
+    resets, used = window["resets_at"], cast(float, window["used_percent"])
+    if resets is None:
+        return used
+    moment = _reset(resets) if isinstance(resets, str) else parse_time(resets)
+    return 0 if moment <= now else used
 
 
 def binding_window(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any] | None:
     """The window of the whole subscription (with `fable` also the week of Fable) that binds it now (module docstring),
     with its use at `now`; None without one. A window per model binds only its model (ADR-081 section 2)."""
     counted = [window for window in windows if _counted(window["window"], FABLE if fable else None)]
-    found = max(counted, key=lambda window: (_used_now(window, now), _rank(window["window"])), default=None)
-    return None if found is None else {**found, "used_percent": _used_now(found, now)}
+    # each window's use at `now` is judged once (the access decision asks it for every candidate, ADR-1191); `max`
+    # keeps the first of equal keys, so the window found is the same as with the key computed again for it
+    judged = ((_used_now(window, now), _rank(window["window"]), window) for window in counted)
+    found = max(judged, key=lambda item: item[:2], default=None)
+    return None if found is None else {**found[2], "used_percent": found[0]}
 
 
 def subscription_state(

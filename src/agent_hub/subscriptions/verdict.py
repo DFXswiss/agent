@@ -29,9 +29,9 @@ and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
 40 ms of an access decision right after a restart): every write of a subscription record has the check of the bytes it
 stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`),
-and the job `subscriptions.warm_signatures` makes the check of every stored record at the hub's start, before it serves,
-and every hour after (`warm`). A verdict that meets bytes not checked yet - a check still in the worker, a changed key,
-a record beyond `SIGNED_KEPT` - checks them itself, as before: no check is ever skipped.
+and the job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` at the hub's start,
+before it serves, and every hour after (`warm`). A verdict that meets bytes not checked yet - a check still in the
+worker, a changed key, a record beyond `SIGNED_KEPT` - checks them itself, as before: no check is ever skipped.
 """
 
 from __future__ import annotations
@@ -79,17 +79,19 @@ _CHECKS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="subscription-sig
 """The worker of the checks made at the write of a record (`prepare`): outside the request that writes it."""
 WARM_PAGE = 200
 """The records one transaction of `warm` reads and checks."""
-_WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = %s AND id > %s ORDER BY id LIMIT %s"
+_WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
 """The next page of the stored subscription records (`warm`), by the primary key."""
 
 
-def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Identity]:
-    """The stored subscription records among `records`, by ID (`load_identity` of each, in one read)."""
+def _identities(
+    connection: Connection, records: list[UUID], kinds: Iterable[str] = (SUBSCRIPTION,)
+) -> dict[UUID, Identity]:
+    """The stored subscription records of `kinds` among `records`, by ID (`load_identity` of each, in one read)."""
     if not records:
         return {}
     rows = connection.execute(
-        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = %s",
-        (records, SUBSCRIPTION),
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s)",
+        (records, sorted(kinds)),
     ).fetchall()
     return {identity.id: identity for identity in map(identity_of, rows)}
 
@@ -221,16 +223,17 @@ def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
 
 
 def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
-    """The verdict of every stored subscription record, at most `SIGNED_KEPT` of them by ID, `WARM_PAGE` records per
-    transaction of `connect` (module docstring): the signature checks are then made before a request asks for them.
-    Nothing is written; the number of records judged."""
-    after, judged = UUID(int=0), 0
+    """The verdict of every stored subscription record of both `KINDS`, at most `SIGNED_KEPT` of them by ID,
+    `WARM_PAGE` records per transaction of `connect` (module docstring): the signature checks are then made before a
+    request asks for them. Nothing is written; the number of records judged."""
+    after, judged, kinds = UUID(int=0), 0, sorted(KINDS)
     while judged < SIGNED_KEPT:
         with connect() as connection:
-            page = connection.execute(_WARM, (SUBSCRIPTION, after, min(WARM_PAGE, SIGNED_KEPT - judged))).fetchall()
+            page = connection.execute(_WARM, (kinds, after, min(WARM_PAGE, SIGNED_KEPT - judged))).fetchall()
             if not page:
                 break
-            of_records(connection, [(row[0], row[1]) for row in page], platform_state(connection, root_key))
+            pairs = [(row[0], row[1]) for row in page]
+            of_records(connection, pairs, platform_state(connection, root_key), kinds=kinds)
         judged += len(page)
         after = page[-1][0]
     return judged
@@ -268,17 +271,23 @@ def _verdicts(
 
 
 def of_records(
-    connection: Connection, records: Iterable[tuple[UUID, UUID]], platform: PlatformState | None
+    connection: Connection,
+    records: Iterable[tuple[UUID, UUID]],
+    platform: PlatformState | None,
+    *,
+    kinds: Iterable[str] = (SUBSCRIPTION,),
 ) -> dict[UUID, str]:
     """The verdict of every given record `(ID, owner)` of any owners, by record ID: the one verdict the owner's "My
     subscriptions" shows, also for the rows of other owners' subscriptions (`summary.shared_rows`) and for the access
     plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
-    as the owner's subscription is `unverifiable`."""
+    as the owner's subscription is `unverifiable`. `kinds`: the stored kinds a record may have - the first program's
+    subscriptions for every reader, both `KINDS` for `warm`, which judges the second program's logins as well (their
+    rows of "My subscriptions", `summary.program_rows`)."""
     owners: dict[UUID, list[Identity]] = {}
     pairs = list(records)
     asked = [record for record, _owner in pairs]
     # every record in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
-    stored = _identities(connection, asked)
+    stored = _identities(connection, asked, kinds)
     for record, owner in pairs:
         identity = stored.get(record)
         if identity is not None and identity.owner.id == owner:

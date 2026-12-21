@@ -1,18 +1,16 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6, pull request #1942): the access decision of a session
 (`access.decide`, called in the request path of the placement of a main session and of a child session) answers
 within 100 ms for each call at 1,000 candidates of one organization - further subscriptions released for it, each
-with a complete reading -, warm and right after a restart of the hub, whose start runs the job
-`subscriptions.warm_signatures` before it serves. Every statement of it stays within the budget (`statement_budget`).
+with a complete reading, of one owner and of ten owners -, warm and right after a restart of the hub, whose start runs
+the job `subscriptions.warm_signatures` before it serves. Every statement of it stays within the budget
+(`statement_budget`).
 
 Before #1942, on the base 70325f5 with the same seed on a one-core work VM, the decision took 134-167 ms right after a
 restart (1,000 signature checks, about 40 ms, and the checks of the records' structure) and 64-99 ms warm (about
-8,000 time texts read with `strptime`, about 45 ms). With #1942 and the release statement of #1930 (without it the
-statement alone takes 65-130 ms here after the seed's `VACUUM (ANALYZE)`, JIT compiling) six runs on the same work
-VM measured 45-68 ms warm and 50-59 ms right after a restart in 178 of 180 calls; one call took 115 ms with no
-statement over the budget and no full collection, one 239 ms with a `COMMIT` of 188.6 ms (each decision logs its
-1,000 candidates, about 300 KB of WAL). The job judged the 1,000 records in 65-92 ms, outside any request.
-The volume is an estimate (#1930 names "a few dozen" released subscriptions in production), all records of one
-owner."""
+8,000 time texts read with `strptime`, about 45 ms). This file needs the release statement of #1930: without it the
+statement alone takes 65-130 ms here after the seed's `VACUUM (ANALYZE)` (JIT compiling). The figures after #1942
+are in finding F3 of `docs/platform/hub-call-inventory.md`. The volume is an estimate (#1930 names "a few dozen"
+released subscriptions in production)."""
 
 from __future__ import annotations
 
@@ -28,14 +26,16 @@ import pytest
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
+from agent_hub.models import quotas
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import summary, verdict
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _session, _settings
-from tests.platform.hub.orgs.support import REGISTERED
+from tests.platform.hub.orgs.support import REGISTERED, insert_identity
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import window
 
@@ -45,8 +45,7 @@ BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 CANDIDATES = 1_000
 TRIES = 20
-RESTARTS = 10
-SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "hub.scope_epoch")
+SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "hub.scope_epoch", "hub.org_member")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 
@@ -57,20 +56,49 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _rows(keys: Keys) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], list[tuple[Any, ...]]]:
-    """`CANDIDATES` further subscriptions of the scene's reader released for the organization, sealed and signed as
-    the credential routes store them, each read with its own 5-hour window and week that reset later."""
-    owner, now = keys.bill.scene.reader.id, keys.hub.clock()
-    signer = REGISTERED[owner]
+def _owners(keys: Keys, count: int) -> list[str]:
+    """The scene's reader and `count - 1` further members of the organization, each registered, consenting and with
+    access to the workgroup of the scene's device, so the device opens their records (`eligible_owners`)."""
+    found = [keys.bill.scene.reader.id]
+    [(wg,)] = keys.rows(
+        "SELECT d.wg_id::text FROM hub.wg_device d JOIN hub.wg w ON w.id = d.wg_id WHERE d.device_id = %s"
+        " AND w.org_id = %s AND d.unassigned_seq IS NULL ORDER BY d.wg_id LIMIT 1",
+        keys.device.id,
+        keys.org,
+    )
+    for _ in range(count - 1):
+        user = str(uuid7())
+        insert_identity(keys.hub.pool, user, Identity.generate(), keys.hub.clock())
+        keys.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq, consented)"
+            " VALUES (%s, %s, 'user', 'member', 0, true)",
+            keys.org,
+            user,
+        )
+        keys.execute(
+            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, user
+        )
+        found.append(user)
+    return found
+
+
+Rows = tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], list[tuple[Any, ...]]]
+
+
+def _rows(keys: Keys, owners: list[str]) -> Rows:
+    """`CANDIDATES` further subscriptions of `owners` in turn, released for the organization, sealed and signed as the
+    credential routes store them, each read with its own 5-hour window and week that reset later."""
+    now = keys.hub.clock()
     stored, uses, readings = [], [], []
     for number in range(CANDIDATES):
-        record = uuid7()
+        owner, record = owners[number % len(owners)], uuid7()
         fields = credential_format.new_header(
             id=record, owner=owner, kind="claude_subscription", version=1, epoch=1, author=owner, ts=format_time(T0)
         )
-        sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", signer.sig)
+        sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", REGISTERED[owner].sig)
         header = canonical(sealed["header"]).decode("ascii")
-        stored.append((record, owner, header, b64u_decode(str(sealed["ct"])), b64u_decode(str(sealed["sig"])), now))
+        ct, sig = b64u_decode(str(sealed["ct"])), b64u_decode(str(sealed["sig"]))
+        stored.append((record, owner, header, ct, sig, now, now))
         uses.append((record, owner, json.dumps([keys.org]), T0))
         windows = [
             window("five_hour", float(number % 90), format_time(now + timedelta(hours=3, seconds=number))),
@@ -81,23 +109,25 @@ def _rows(keys: Keys) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], lis
     return stored, uses, readings
 
 
-@pytest.fixture
-def estate(keys: Keys, migrated_db: HubDatabase) -> None:
-    """The volume (module docstring), loaded as the fixture's setup (`statement_budget.fixture_setup`)."""
+@pytest.fixture(params=[1, 10], ids=["one owner", "ten owners"])
+def estate(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDatabase) -> None:
+    """The volume (module docstring) with the candidates of one or of ten owners, loaded as the fixture's setup
+    (`statement_budget.fixture_setup`)."""
     with statement_budget.fixture_setup("estate"):
         _settings(keys, "subscription")
-        stored, uses, readings = _rows(keys)
+        owners = _owners(keys, request.param)
+        stored, uses, readings = _rows(keys, owners)
         with keys.hub.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
-            cursor.execute(
+            cursor.executemany(
                 "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
                 " ON CONFLICT DO NOTHING",
-                (keys.bill.scene.reader.id, T0),
+                [(owner, T0) for owner in owners],
             )
             cursor.executemany(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
                 " owner_kind, created_at, is_primary)"
                 " VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
-                [(*row, row[-1]) for row in stored],
+                stored,
             )
             cursor.executemany(
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
@@ -114,10 +144,11 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> None:
 
 
 def _restart() -> None:
-    """What a restart of the hub empties of the process: the kept signature checks and the kept time texts."""
+    """What a restart of the hub empties of the process: the kept signature checks, time texts and reset times."""
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
     summary.ms_text.cache_clear()
+    quotas._reset.cache_clear()
 
 
 def _timed(call: Callable[[], object], before: Callable[[], object], tries: int) -> list[float]:
@@ -168,7 +199,7 @@ def test_the_access_decision_answers_within_100_ms_at_a_thousand_candidates(
         started()
 
     figures = {
-        "decide, right after a restart and the start job": _timed(decided, restarted, RESTARTS),
+        "decide, right after a restart and the start job": _timed(decided, restarted, TRIES),
         "decide, warm": _timed(decided, started, TRIES),
     }
     with keys.hub.pool.connection() as connection:
