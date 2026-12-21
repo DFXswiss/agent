@@ -148,8 +148,9 @@ PER_USER_SERVICES = frozenset({"cfprefsd", "distnoted", "lsd", "mdworker_shared"
 """The macOS per-user services that stay in an idle slot account's user domain for days, after the drain, the daemon
 stop and the stop of every VM (measured on dfx256, 2026-12-21: on all 56 slots, with 11 VMs running): the preferences,
 notification, Launch Services and keychain daemons and Spotlight's importer. Their programs lie on the sealed system
-volume, and they act only for a client of the same account, which an idle slot no longer runs. The copy's manifest
-and the check after it still catch any write they make."""
+volume, and they act only for a client of the same account, which an idle slot no longer runs (`running` makes sure
+none runs). The manifest comparison after the copy catches a write they make before it; a write after it, before the
+swap, is not seen - `holders` leaves them out - and is accepted for that reason."""
 CHUNK = 1 << 20
 SLACK_BYTES = CHUNK
 """How many more allocated bytes a copied file may hold than its source (block size, metadata): far below a hole of a
@@ -434,16 +435,18 @@ def at(host: Host, uuid: str, path: str) -> bool:
     return mount is not None and volume.same_place(mount, path)
 
 
-def source(host: Host, state: Apfs) -> Volume:
-    """The one volume `accounts.VOLUME_NAME`, mounted at `HOME_ROOT` by its UUID; else refused."""
+def source(host: Host, state: Apfs) -> tuple[Volume, str]:
+    """The one volume `accounts.VOLUME_NAME`, mounted at `HOME_ROOT` by its UUID, with that mount point as diskutil
+    names it (the name lsof's mount table has, `holders`); else refused."""
     named = state.named(accounts.VOLUME_NAME)
     if not named:
         raise RunnerError("workvm_volume", "missing")
     if len(named) > 1:
         raise RunnerError("workvm_unquota", "ambiguous")
-    if not at(host, named[0].uuid, accounts.HOME_ROOT):
+    mount = info(host, named[0].uuid)[1]
+    if mount is None or not volume.same_place(mount, accounts.HOME_ROOT):
         raise RunnerError("workvm_unquota", "not_mounted")
-    return named[0]
+    return named[0], mount
 
 
 def allocated_bytes(host: Host, path: str) -> int:
@@ -532,15 +535,6 @@ def holders(host: Host, mount: str) -> list[str]:
         elif tag == "n" and command not in PER_USER_SERVICES and not _own(value, mount):
             found.add(_label(command))
     return sorted(found)
-
-
-def _home_mount(host: Host, uuid: str) -> str:
-    """Where the volume `uuid` serves the homes, as diskutil names it (the name lsof's mount table has); else
-    `not_mounted`."""
-    mount = info(host, uuid)[1]
-    if mount is None or not volume.same_place(mount, accounts.HOME_ROOT):
-        raise RunnerError("workvm_unquota", "not_mounted")
-    return mount
 
 
 def _flags(info: os.stat_result) -> int:
@@ -703,7 +697,7 @@ def sparse(host: Host) -> None:
 def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
     """What `migrate` would do (module docstring, 1), read-only."""
     state = apfs(host)
-    serving = source(host, state)
+    serving, mount = source(host, state)
     if serving.quota == 0:
         return Plan("none", volume=serving, free=state.free)
     reasons: list[str] = []
@@ -712,7 +706,7 @@ def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
     slots = running(host, slot_accounts)
     if slots:
         reasons.append("busy:" + ",".join(slots))
-    held = holders(host, _home_mount(host, serving.uuid))
+    held = holders(host, mount)
     if held:
         reasons.append("open:" + ",".join(held))
     needed = allocated_bytes(host, accounts.HOME_ROOT)

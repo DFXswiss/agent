@@ -377,6 +377,21 @@ def test_an_idle_slot_with_only_its_per_user_services_is_not_busy() -> None:
 
 
 @pytest.mark.parametrize(
+    "setup",
+    [
+        lambda f: f.services.discard("wvm01"),  # no process at all: pgrep answers 1 without a line
+        lambda f: f.processes.update({"wvm00": "\n301 distnoted\n\n302 cfprefsd\n"}),  # blank lines between
+    ],
+)
+def test_a_slot_without_any_process_or_with_blank_lines_is_idle(setup: object) -> None:
+    fake = device()
+    setup(fake)  # type: ignore[operator]
+    assert unquota.plan(fake.host(), SLOTS).action == "ready"
+    _, uuid = unquota.migrate(fake.host(), SLOTS)
+    assert serving(fake).uuid == uuid
+
+
+@pytest.mark.parametrize(
     "out",
     [
         "4242 limactl\n301 distnoted\n",  # Lima beside the services
@@ -406,6 +421,7 @@ def test_a_slot_with_a_vm_lima_or_any_unknown_process_is_busy(out: str) -> None:
         lambda f: setattr(f, "pgrep_code", 3),
         lambda f: f.replies.update({(unquota.SH,): (0, "4242 limactl\n")}),  # no exit code: the shell was cut off
         lambda f: f.replies.update({(unquota.SH,): (1, "")}),
+        lambda f: f.replies.update({(unquota.SH,): (0, f"\n\n{unquota.EXIT_MARK}0\n")}),  # exit 0 without a process
     ],
 )
 def test_a_pgrep_that_failed_in_any_way_is_never_taken_for_idle(setup: object) -> None:

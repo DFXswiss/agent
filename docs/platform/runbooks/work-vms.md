@@ -230,7 +230,8 @@ its content moves to a volume without one, with supported commands only (`agent_
    without it the command refuses (`not_mounted`) and copies nothing.
 2. Stop the work VMs: a running VM would change its disk during the copy.
    No slot account may run anything but its per-user services, and no process may hold a file open below the homes.
-   A `pgrep` or `lsof` that fails, also one that cannot start or runs out of time, counts as busy, never as idle.
+   A `pgrep` or `lsof` that fails, also one that cannot start or runs out of time, stops the command with the error
+   `pgrep` or `lsof`; it is never read as idle.
    The sockets of a running VM (`ha.sock`, `ssh.sock`, `default_ep`/`fd.sock`) block the plan as `special`.
    Lima removes them when it stops the VM; a stale one is removed by a person (step 1).
 3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
