@@ -18,8 +18,8 @@ the clear - of a hub before ADR-1316 P5 - is taken as a pending attempt, `unhead
 holds the link (switch off, no valid merge account),
 names no account: the device carries nothing out (with an `attempt` such an order is out of form).
 
-**Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that may not carry it out
-(no candidate any more, or restarted by a person's setting) the hub sends `attempt` null and only the attempt's ID.
+**Pending attempt** (`pending_attempt`, `unbegun`): for every link whose outcome is pending and whose attempt the hub's
+merge executor does not hold - a candidate or not - the hub sends `attempt` null and only the attempt's ID.
 The device carries nothing out for it; an ID it has no row for it never began, so it writes the
 row as `outdated` - the fact of its records - and a row it has stays as it is.
 The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts. A link the device
@@ -773,16 +773,15 @@ REFUSERS: Mapping[str, str] = {
     "upstream_error": "GitHub",
     "github_not_connected": "The device (the workgroup's merge account could not be opened)",
     "rights_denied": (
-        "GitHub (its rules, or the merge account's rights) or the device's own check right before the merge call (a"
-        " protected base, the merge criteria, the text, the reviews or the light checks, or the merge account is the"
-        " author, a committer, the poster of a counted Review 1 or Review 2 comment or an approver of the pull"
-        " request, or GitHub refused one of these reads - decision D4 of ADR-695)"
+        "GitHub (its rules, or the merge account's rights) or the hub's merge executor (a protected base, the"
+        " workgroup's merge criteria, a stale head, or a person's cancel)"
     ),
-    "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
+    "merge_outdated": "GitHub (409, the head moved) or the migration check against the base",
 }
-"""Who refused a merge, by the refusal code of the outcome (`REFUSALS`, `CHECK_REFUSALS`, `merge_checks`): a code
-both GitHub's answer and the device's own check give names both."""
-UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
+"""Who refused a merge, by the refusal code of the outcome: since WP-29a (RG-04) the hub's merge executor merges, and
+its refusals of exactly the head come as `rights_denied` (`agent_hub.automerge.store._executed`); `merge_outdated` and
+`github_not_connected` come only from an attempt a device carried out before WP-29a."""
+UNKNOWN_REFUSER = "GitHub or the hub's merge executor"
 """Who refused a merge whose code `REFUSERS` does not know."""
 UNKNOWN_HEAD = "the head the hub decided on (its answer did not name it)"
 """The head of a notice whose `tell` names no head in the clear (`tell_text`): the notice is handed all the same."""

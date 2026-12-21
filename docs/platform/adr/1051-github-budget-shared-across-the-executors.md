@@ -137,6 +137,7 @@ view, as before this decision.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
   Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
   An auto-merge attempt is not (`auto_merge_attempt`, `github.automerge.ATTEMPT_KIND`): it reads under `github.merge`'s lock in the read lane.
+  Status of 2026-12-21 (WP-29a, RG-04): no device carries out an auto-merge attempt any more, so the type of work `auto_merge_attempt` and `ATTEMPT_KIND` are removed; `quota.UNFRESH_KINDS` holds only `github.merge`.
   A GraphQL query of background work is a read (`graphql_read`): sent as
   `graphql`'s `POST` they would be in the write lane, never held below a floor, able to use up the write reserve, and
   a refused one would count a write hold and raise `github_person_held` although nobody waits for it.

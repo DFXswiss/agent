@@ -185,6 +185,7 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
   The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask (`UNFRESH_KINDS`).
+  Status of 2026-12-21 (WP-29a, RG-04): no device carries out an auto-merge attempt any more, so `auto_merge_attempt` is gone and `UNFRESH_KINDS` holds only `github.merge`.
   A
   session waiting for CI sees a check at most a minute late; the brief `github.get_pull_request` reads the checks the
   same way.
@@ -448,6 +449,7 @@ request from a fork do not name it.
 Without live webhooks (an owner without a hook, or the feed silent for three
 minutes) the windows of section 4 apply unchanged.
 The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask, as before.
+Since WP-29a (2026-12-21, RG-04) only those of `github.merge`: no device carries out an auto-merge attempt any more.
 
 The branch keeper's reads use the same cache, and a `push` or `pull_request` event starts its next round early (at
 least 15 s after the last one), so a moved base is merged sooner.

@@ -7901,7 +7901,7 @@
           ]
         },
         "pending_attempt": {
-          "description": "contracts/changes/ADR-695.md: present only for a link whose outcome is pending on a device (an attempt a hub before WP-29a ordered, whose outcome the hub has not taken): its ID, for the report only - never an order",
+          "description": "contracts/changes/ADR-695.md: present for every link whose outcome is pending (state merging) and whose attempt the hub's merge executor does not hold, a candidate or not - since WP-29a only an attempt a hub before it ordered a device to carry out: its ID, for the report only - never an order",
           "type": "object",
           "properties": {
             "id": {

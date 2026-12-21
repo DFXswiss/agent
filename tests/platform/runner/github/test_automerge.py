@@ -525,6 +525,59 @@ LIFECYCLE: dict[str, Any] = {
     "required_checks": {CI: ["Test"], E2E: ["E2E"]},
 }
 REQUIRING = {**CONFIG, "lifecycle": LIFECYCLE}
+CONFIG_ROUTE = ("GET", f"/repos/{REPO}/contents/.github/pr-guard.json")
+
+
+def fake(routes: dict[tuple[str, str], Any] | None = None) -> Any:
+    """A `FakeClient` where a `GitHubClient` is asked for."""
+    return FakeClient(routes)
+
+
+def test_the_trusted_file_reads_or_fails_in_its_form() -> None:
+    """`trusted_config`, which the light-check and Ready rules use (`checks_rule`, `ready_rule`): the file of the
+    default branch, `{}` without one, `Unread` for an answer without content or a file out of form, and any other
+    failure of GitHub raised. Since WP-29a no attempt of the device reads it; these rules still do."""
+
+    async def body() -> None:
+        assert await automerge.trusted_config(fake({CONFIG_ROUTE: contents(CONFIG)}), REPO, "main") == CONFIG
+        assert await automerge.trusted_config(fake(), REPO, "main") == {}
+        with pytest.raises(automerge.Unread):
+            await automerge.trusted_config(fake({CONFIG_ROUTE: {"type": "dir"}}), REPO, "main")
+        with pytest.raises(automerge.Unread):
+            await automerge.trusted_config(fake({CONFIG_ROUTE: {"content": "bm90IGpzb24="}}), REPO, "main")
+        refused = GitHubError("forbidden", status=403)
+        with pytest.raises(GitHubError):
+            await automerge.trusted_config(fake({CONFIG_ROUTE: refused}), REPO, "main")
+
+    asyncio.run(body())
+
+
+def test_the_lifecycle_requires_its_conditional_workflows_by_base_or_label() -> None:
+    assert automerge.required_lifecycle(CONFIG, "develop", frozenset()) == ((), ())
+    assert automerge.required_lifecycle(REQUIRING, "develop", frozenset()) == ((CI,), ("Test",))
+    both = ((CI, E2E), ("Test", "E2E"))
+    assert automerge.required_lifecycle(REQUIRING, "release", frozenset()) == both
+    assert automerge.required_lifecycle(REQUIRING, "develop", frozenset({"e2e"})) == both
+    # the newest run decides, also when GitHub lists an older one after it
+    newer, older = {"order": 2}, {"order": 1}
+    assert automerge._newest([newer, older]) is newer
+
+
+def test_the_branches_and_labels_of_a_pull_request() -> None:
+    """`_branches` takes the default branch from the pull request, else from the repository, and refuses a pull
+    request whose branches do not read; `_labels` reads only names in their form."""
+    unnamed = pull_data(base={"ref": "develop", "repo": {"full_name": REPO}})
+
+    async def body() -> None:
+        assert await automerge._branches(fake(), REPO, pull_data()) == ("develop", "main")
+        repository = fake({("GET", f"/repos/{REPO}"): {"default_branch": "trunk"}})
+        assert await automerge._branches(repository, REPO, unnamed) == ("develop", "trunk")
+        with pytest.raises(GitHubError):
+            await automerge._branches(fake({("GET", f"/repos/{REPO}"): {}}), REPO, unnamed)
+
+    asyncio.run(body())
+    assert automerge._labels(pull_data(labels=[{"name": "ci"}, {"name": 5}])) == frozenset({"ci"})
+    assert automerge._labels(pull_data(labels=None)) == frozenset()
 
 
 def wf(
@@ -1611,7 +1664,7 @@ def test_a_draft_that_could_not_be_marked_ready_is_told_to_the_task(monkeypatch:
     [
         ({"event": "merged", "reason": None, "code": None}, f"The hub merged pull request {REPO}#5 at head {HEAD}"),
         ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "(rights_denied)"),
-        ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "or the device's own check right before"),
+        ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "or the hub's merge executor"),
         ({"event": "refused", "reason": "refused", "code": "upstream_error"}, "GitHub refused the hub's merge"),
         ({"event": "refused", "reason": "refused", "code": "github_not_connected"}, "The device (the workgroup's"),
         ({"event": "stopped", "reason": "stopped", "code": None}, "after three refused merges (no code)"),

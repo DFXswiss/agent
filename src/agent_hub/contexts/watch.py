@@ -92,12 +92,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   `auto_merge` (`_lock`). A link whose outcome is pending (`automerge.OUTCOME_PENDING`: `merging`) stays assigned and
   its report is found whatever changed since the order - its pull request has an outcome, is reported merged, its task
   is closed, a person's setting restarted it, nothing wants it any more, the workgroup switch is off or the merge
-  account is no longer valid: the device merges right after the report that ordered it, and these may come before its
-  next report. Such an item carries `auto_merge` with `attempt` null unless
-  the link may still carry it out (`automerge.assignment`: a candidate no person's setting restarted since), else
-  `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for an attempt
-  it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state; after a
-  person's setting a refusal or `outdated` starts the link afresh) and orders nothing new for a link that is no
+  account is no longer valid: a device a hub before WP-29a ordered to merge did so right after the report that ordered
+  it, and these may come before its next report. Such an item carries `auto_merge` with `attempt` always null (WP-29a,
+  RG-04: the hub orders no device to merge, `automerge.assignment`) and, unless the hub's merge executor holds the
+  attempt, `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for
+  an attempt it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state;
+  after a person's setting a refusal or `outdated` starts the link afresh) and orders nothing new for a link that is no
   candidate. A link the device cannot open is reported `checking`, with `auto_merge` carrying only that outcome. Which
   of its attempt rows the device may stop reporting - the hub took the outcome, or no link awaits it any more - the hub
   answers on `POST /v1/device/auto-merge-attempts` (`automerge.settled`).
