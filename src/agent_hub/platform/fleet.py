@@ -109,7 +109,6 @@ from agent_hub.monitoring.read import (
     SESSION_GRACE,
     STALE_SECONDS,
     is_stale,
-    latest_select,
     memory_alarmed,
     sample_json,
     share,
@@ -181,14 +180,32 @@ def kind_sql(vm: str, session: str) -> str:
     return KIND_SQL.format(ci=CI_SQL.format(vm=vm, session=session), vm=vm, session=session)
 
 
+RULE_COLUMNS = frozenset({"state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "mem_state"})
+"""The sample columns the fleet's own rules read (`Latest.values`): always sent."""
+
+
 def sample_select(sample: str) -> str:
     """The columns of the newest sample `sample` (an alias) and of the sample before it (`prev`, joined by `PREVIOUS`),
     in the order `sample_of` reads them: the same values `agent_hub.monitoring.read.latest_samples` reads, so the
     device and VM reads carry their samples in their own statement instead of reading them again (rule E-87), and
-    last the sample's JSON text written by the database (`fragment_sql`)."""
-    return (
-        f"{sample}.ts, {latest_select(sample)}, prev.ts, prev.net_rx_bytes, prev.net_tx_bytes, {fragment_sql(sample)}"
+    last the sample's JSON text written by the database (`f.text`, joined by `written`). Where the database wrote that
+    text, the columns only the hub's own writing of the sample needs (`sample_json`) are NULL: about 30 values a sample
+    the database would send and the hub decode for nothing (`RULE_COLUMNS` are always sent)."""
+
+    def column(name: str) -> str:
+        expression = cores(sample) if name == "cpu_ratio" else f"{sample}.{name}"
+        return expression if name in RULE_COLUMNS else f"CASE WHEN f.text IS NULL THEN {expression} END"
+
+    previous = ", ".join(
+        f"CASE WHEN f.text IS NULL THEN prev.{name} END" for name in ("ts", "net_rx_bytes", "net_tx_bytes")
     )
+    return f"{sample}.ts, {', '.join(column(name) for name in LATEST_COLUMNS)}, {previous}, f.text"
+
+
+def written(sample: str) -> str:
+    """`LEFT JOIN LATERAL` of the JSON text of the newest sample `sample` (`fragment_sql`), as `f`, after the sample and
+    the one before it (`prev`) are joined: computed once a row, read by `sample_select`."""
+    return f" LEFT JOIN LATERAL (SELECT {fragment_sql(sample)} AS text) f ON true"
 
 
 # --- the samples' JSON, written by the database ---
@@ -310,6 +327,7 @@ def newest_sample(kind: str, entity: str) -> str:
         " LEFT JOIN LATERAL (SELECT * FROM hub.metric_sample m"
         f" WHERE m.entity_kind = '{kind}' AND m.entity_id = {entity} ORDER BY m.ts DESC LIMIT 1) s ON true"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts")
+        + written("s")
     )
 
 
@@ -675,6 +693,7 @@ def work_vms(connection: Connection, devices: list[str] | None, now: datetime) -
         f" FROM {RECENT_WORKVMS} w"
         " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
         + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
+        + written("m")
         # the session of each listed work VM by its key (`OFFSET 0`: a probe per VM, never a scan of the whole session
         # history the planner may otherwise merge with them)
         + " CROSS JOIN LATERAL (SELECT s.org_id, s.wg_id FROM hub.session s WHERE s.id = w.session_id OFFSET 0) s"

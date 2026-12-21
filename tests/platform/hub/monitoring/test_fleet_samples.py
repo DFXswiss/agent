@@ -106,6 +106,24 @@ def test_the_database_writes_the_sample_as_the_hub_writes_it(watch: Watch, name:
     )
 
 
+def test_a_written_sample_carries_only_what_the_rules_read(watch: Watch) -> None:
+    """No extra read: where the database wrote a sample's text, it sends only the time and the columns the fleet's
+    rules read (`fleet.RULE_COLUMNS`) beside it; where it wrote none, every column `sample_json` needs."""
+    _insert(watch, {"net_rx_bytes": 1}, age=20)
+    _insert(watch, {}, age=4.5)
+    columns = _newest(watch)
+    width = len(read.LATEST_COLUMNS)
+    assert columns[4 + width] is not None
+    sent = {name for name, value in zip(read.LATEST_COLUMNS, columns[1 : 1 + width], strict=True) if value is not None}
+    assert sent == fleet.RULE_COLUMNS
+    assert columns[0] is not None
+    assert columns[1 + width : 4 + width] == (None, None, None)
+    _insert(watch, FALLBACKS["a ratio below 1e-4"], age=2)
+    left = _newest(watch)
+    assert left[4 + width] is None
+    assert None not in left[1 + width : 4 + width]
+
+
 def test_a_sample_without_one_before_has_no_rates(watch: Watch) -> None:
     _insert(watch, {}, age=4.5)
     columns = _newest(watch)
