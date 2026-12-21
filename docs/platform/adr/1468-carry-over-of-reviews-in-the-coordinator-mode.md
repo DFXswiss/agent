@@ -1,6 +1,8 @@
 # ADR-1468: In the working mode `coordinator` the hub carries Review 1 and Review 2 over a head whose own diff did not change
 
 Status: Proposed (2026-12-17, decision of the owner); amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 1 and the [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) addendum of 2026-12-15; builds on [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
+Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) to the process writes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the hub now writes the coordinator's review comments, the label `ci` and the closing comment on DFX Agent's App, and Ready with #1939.
+A carry-over record is not among these writes: the hub posts only the record of a review run of the head itself, so the follow-up and the alternative below that name D-1 stand for that reason.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -94,7 +96,7 @@ The decision, as the task's order states it:
 - Consequence: a carried head is not merged by auto-merge, and `github.merge` refuses it with `review_rule=review_head_mismatch`; a person who merges it on GitHub owes no review, because the merge obligation counts the record.
 - In DFXswiss/agent the gate does not judge yet and almost every pull request is merged by a person, so the saving holds there.
 - Private repositories carry nothing (section 4): their full suite needs a Review 1 comment of the head, which a record is not.
-- The follow-up: the hub names the carried runs to the device with its merge order and the device's review rule counts the named older comment after it verified that comment with the guard's parser; or the hub writes the record on GitHub once it holds a write credential (D-1 of ADR-1316).
+- The follow-up: the hub names the carried runs to the device with its merge order and the device's review rule counts the named older comment after it verified that comment with the guard's parser; or the hub writes the record on GitHub once a decision adds a carry-over record to its writes (D-1 of ADR-1316, extended on 2026-12-21 to the records of review runs of the head only).
 
 ## Measurement
 
@@ -113,4 +115,4 @@ The decision, as the task's order states it:
 
 - **A table of its own for the records**: the driver state already keeps the head's state with its history; a table would add a migration and nothing the measurement needs.
 - **Blob SHAs of the changed files instead of patches**: the head's blobs alone do not prove the own diff unchanged after a base move inside a changed file, and the base's blobs need further reads; the patch-id is the owner's evidence.
-- **A carry-over comment on GitHub**: the hub cannot write on GitHub (D-1), and a session posting an A38 record of a review it did not run would misstate who reviewed the head.
+- **A carry-over comment on GitHub**: the hub's writes of D-1 (extended on 2026-12-21) hold no carry-over record, and a session posting an A38 record of a review it did not run would misstate who reviewed the head.
