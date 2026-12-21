@@ -123,7 +123,7 @@ INSERT = (
     + f") WITH ORDINALITY AS u({', '.join([*_KEYS, *COLUMNS])}, n) ORDER BY n ON CONFLICT DO NOTHING"
 )
 """Insert the kept samples of the item in one statement, one array per column, in body order (`ORDER BY n`): a sample
-whose key is already stored, or repeats an earlier sample of the item, is ignored, as one statement per sample did."""
+whose key is already stored, or repeats an earlier sample of the item, is ignored (`ON CONFLICT DO NOTHING`)."""
 _NEWER = "CASE WHEN l.ts < EXCLUDED.ts THEN EXCLUDED.{0} ELSE l.{0} END"
 LATEST = (
     "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
@@ -132,10 +132,9 @@ LATEST = (
     " WITH ORDINALITY AS u(entity_kind, entity_id, ts, device_id, session_id, state, n) ORDER BY n"
     " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET "
     + ", ".join(f"{name} = {_NEWER.format(name)}" for name in ("ts", "device_id", "session_id", "state"))
-    + " WHERE CASE WHEN l.entity_kind = 'workvm' AND l.entity_id = ANY(%(fresh)s::text[]) THEN EXISTS (SELECT 1"
-    " FROM unnest(%(fresh)s::text[], %(seen_ts)s::timestamptz[], %(seen_device)s::uuid[], %(seen_session)s::uuid[])"
-    " AS c(entity_id, ts, device_id, session_id) WHERE c.entity_id = l.entity_id AND c.ts IS NOT DISTINCT FROM l.ts"
-    " AND c.device_id IS NOT DISTINCT FROM l.device_id AND c.session_id IS NOT DISTINCT FROM l.session_id)"
+    + " WHERE CASE WHEN l.entity_kind = 'workvm' AND l.entity_id IN (SELECT unnest(%(fresh)s::text[]))"
+    " THEN (l.entity_id, l.ts, l.device_id, l.session_id) IN (SELECT * FROM unnest(%(fresh)s::text[],"
+    " %(seen_ts)s::timestamptz[], %(seen_device)s::uuid[], %(seen_session)s::uuid[]))"
     " ELSE l.ts < EXCLUDED.ts END"
     " RETURNING l.entity_kind, l.entity_id"
 )
@@ -144,11 +143,13 @@ the order of its key (`ORDER BY n` over the sorted rows): an older sample, one r
 a newer one changes nothing.
 
 It is also the claim of every fresh work VM of the item (`fresh`: one without a stored sample, which the item keeps):
-its row must still be what `owners` read (`seen_*`, all NULL when there was none). A device whose push claims the same
+its row must still be what `owners` read (`seen_*`, all NULL when there was none, which no row equals). Both tests are
+uncorrelated subqueries over the parameter arrays, so PostgreSQL hashes them once per statement instead of scanning
+the arrays for every conflicting row. A device whose push claims the same
 fresh work VM first inserts or changes that row; a second push waits for that row's transaction at this statement and,
 once it committed, finds the row changed and gets the ID not back (`RETURNING`): its samples of that work VM are then
-dropped (`store`), as if it had read the winner's samples. Row locks only, in the sorted order the upsert always took;
-nothing waits unless two pushes write the same entity."""
+dropped (`store`), as if it had read the winner's samples. Row locks only, taken in key order; nothing waits unless two
+pushes write the same entity."""
 
 
 def joined_alarms(alarms: list[str] | None) -> str | None:

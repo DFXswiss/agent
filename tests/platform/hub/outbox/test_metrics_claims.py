@@ -29,7 +29,12 @@ from tests.platform.hub.outbox.support import Outbox, item, sample
 
 ORIGINAL = handlers_metrics.store
 VMS = [f"wvm-0000ab{index:02x}" for index in range(40)]
-WAITING = "SELECT count(*) FROM pg_locks WHERE NOT granted"
+WAITING = (
+    "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+    " WHERE NOT l.granted AND l.locktype = 'transactionid' AND a.datname = current_database()"
+)
+"""A push of this test's database waiting for another transaction (the wait of `ON CONFLICT` on an uncommitted
+inserter); other databases of the same server (other test workers) do not count."""
 
 
 @dataclass
