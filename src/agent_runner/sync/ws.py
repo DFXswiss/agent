@@ -280,7 +280,8 @@ def features(context: Any) -> tuple[str, ...]:
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
     checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
-    `RELAY_FEATURES` follow while the
+    `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
+    device list. `RELAY_FEATURES` follow while the
     installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""

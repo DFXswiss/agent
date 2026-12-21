@@ -1305,6 +1305,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With #1832 (head b89c35a): cold 69.0 ms, warm 56.3 to 61.6 ms, 8 clients at once 71.2 to 95.6 ms; 0 of 61 requests over 100 ms; the slowest statement 14.1 ms, 21 statements per request.
 - With #1832 (code of head 6e304aa, three runs): cold 69.4, 67.6 and 65.4 ms; warm at most 62.4, 57.6 and 57.9 ms; 8 clients at once at most 101.1, 84.9 and 73.3 ms; 1 of 183 requests over 100 ms (101.1 ms, 8 clients at once in the first run); the slowest statement 14.4 ms.
 - So `GET /v1/platform/fleet` stays a violation at this volume, 20 times the platform's devices: under 8 clients at once its answer of 2.7 MB, encoded and received in the test's own process, can still reach the bound.
+- #1945 (2026-12-21) leaves the central executor's host out of the route (`agent_hub.platform.fleet.RUNNER_DEVICE_SQL`: per device row one test of `hub.device.features` and one probe of the primary key of `hub.central_certificate`, in the device read and both counts of `_summary`; no new statement, 21 per request as before).
+  Measured at the hub with `test_fleet_timing.py` at the volume above plus two such hosts, on a work VM with 1 core and PostgreSQL 16, one run each; the base is the same code with the predicate replaced by `(true)`.
+  Base: cold 353.1 ms, warm 84.0 to 113.1 ms (5 of 20 over 100 ms), 8 clients at once 97.0 to 119.5 ms (31 of 40 over).
+  Head: cold 483.2 ms, warm 89.6 to 137.7 ms (6 of 20 over), 8 clients at once 106.6 to 132.6 ms (40 of 40 over).
+  The changed device read: slowest 3.5 ms on the base, 5.2 ms on the head; the slowest statement both times the unchanged read of the work VMs (215.1 and 306.1 ms, the cold request).
+  On one core the route exceeds the bound with and without the change; it stays a violation until a run of CI measures it within the bound.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).

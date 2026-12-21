@@ -1052,7 +1052,10 @@ Platform admins – the platform role `operator` or `inviter` of the platform lo
 (`platform:admin`, `03-api.md` §3) – read the whole platform with `GET /v1/platform/fleet` (`03-api.md` §4.11; every
 read in the audit, `read.platform.fleet`):
 
-- every device that is not removed, platform and org devices of every org: presence, version, capacity (`cpus`) with
+- every device that is not removed and is a runner device, platform and org devices of every org (the central
+  executor's host, a VM on the hub host whose runner announced `host.central_executor` or that a central certificate
+  names, is in no list and no total; the owner's words of 2026-12-21: "in der geräteliste hat eine vm nichts
+  verloren"): presence, version, capacity (`cpus`) with
   the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
   memory used / present and disk with their shares, network with its rates, uptime), `stale`, and its listed VMs per
   group (`group_counts`);
