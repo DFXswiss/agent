@@ -85,6 +85,43 @@ describe('the watch button through a change of anybody', () => {
   });
 });
 
+describe('a watcher added after a failed read', () => {
+  it('keeps saying the failed read while the list read again fails, and shows the hub list once it is read', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    let fail = true;
+    const admin = [...t.store.getState().orgs.byId[t.org]!.log!.state.principals.keys()].find((key) => key !== t.me.id);
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return {
+        watchers: [{ user_id: admin, since: '2026-12-11T10:00:00.000Z', source: 'manual' }],
+        next_before: null,
+        total: 7,
+      };
+    });
+    t.client.on(`POST /v1/tasks/${TASK}/watchers`, (body) => ({
+      task_id: TASK,
+      user_id: (body as { user_id: string }).user_id,
+      watching: true,
+    }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await screen.findByTestId('task.watchers.failed');
+    fireEvent.click(screen.getByTestId('task.watchers.add.open'));
+    fireEvent.click((await screen.findAllByTestId('task.watchers.add.person.choice'))[0]!);
+    fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
+    // the addition is the hub's; the list is read again and fails again: the failure and "Read again" stay, no count
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/watchers`)).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByTestId('task.watchers.add.person')).toBeNull());
+    expect(screen.getByTestId('task.watchers.failed')).toBeInTheDocument();
+    expect(screen.getByTestId('task.watchers.retry')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.watchers.count')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.watchers.retry'));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Watchers: 7'));
+    expect(screen.queryByTestId('task.watchers.failed')).toBeNull();
+  });
+});
+
 describe('adding a watcher', () => {
   it('offers the people who read the workgroup but the writer, adds one through the hub and reads the list again', async () => {
     const { t, row } = await world();
@@ -456,6 +493,9 @@ describe('the edges of the forms and the logs', () => {
     fireEvent.click(screen.getByTestId('task.time.void.confirm'));
     const error = await screen.findByTestId('task.time.void.error');
     expect(error).toHaveTextContent('#9 Fix the login: this log was voided or corrected meanwhile');
+    expect(error).toHaveAttribute('role', 'alert');
+    // said once: by the dialog's alert, not again by the row's live region
+    expect(screen.getByTestId('task.time.log.item.live')).not.toHaveTextContent('voided or corrected meanwhile');
     expect(item).toHaveAttribute('data-state', 'live');
     refuse = false;
     fireEvent.click(screen.getByTestId('task.time.void.confirm'));

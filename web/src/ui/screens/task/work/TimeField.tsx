@@ -103,9 +103,14 @@ export function useLogPages(task: string, limit: number, enabled = true) {
     if (!enabled) return;
     let live = true;
     loadWorkLogs(app.tasks, task, asked.cursor, limit).then(
+      // a log applied here while the page was read (`apply`) may be on the page too: it stands once, as applied
       (page) =>
         live &&
-        setPages((was) => ({ status: 'ready', code: null, logs: [...was.logs, ...page.logs], next: page.next })),
+        setPages((was) => {
+          const known = new Set(was.logs.map((log) => log.worklog_id));
+          const fresh = page.logs.filter((log) => !known.has(log.worklog_id));
+          return { status: 'ready', code: null, logs: [...was.logs, ...fresh], next: page.next };
+        }),
       // the cursor stays the one that failed: "Read again" reads that page again
       (failure: unknown) =>
         live && setPages((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
@@ -842,8 +847,10 @@ function RecentLogs({
       </p>
     );
   }
-  if (pages.logs.length === 0 && pages.status === 'error') {
-    return (
+  // a failed read is said whenever the newest read failed - also above a log stored here since, which is not the
+  // hub's list: the other logs are not known, so neither "Read again" nor the way to the full list goes
+  const failed =
+    pages.status === 'error' ? (
       <p
         className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
         data-testid="task.time.logs.failed"
@@ -854,8 +861,8 @@ function RecentLogs({
           {t('watching.retry')}
         </button>
       </p>
-    );
-  }
+    ) : null;
+  if (pages.logs.length === 0 && failed !== null) return failed;
   if (pages.logs.length === 0) {
     return (
       <p className="text-sm text-theme-text-muted" data-testid="task.time.logs.empty">
@@ -866,6 +873,7 @@ function RecentLogs({
   return (
     <div className="flex flex-col gap-1">
       <h3 className="text-xs font-semibold text-theme-text-subtle">{t('watching.logs.title')}</h3>
+      {failed}
       <ul className="flex flex-col gap-2" data-testid="task.time.logs" data-shown={shown.length}>
         {shown.map((log) => (
           <LogRow
@@ -882,7 +890,7 @@ function RecentLogs({
           />
         ))}
       </ul>
-      {(pages.next !== null || pages.logs.length > WORKLOGS_SHOWN) && (
+      {(pages.next !== null || pages.logs.length > WORKLOGS_SHOWN || failed !== null) && (
         <Link
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}/worklogs`}
           className="min-h-11 text-sm text-theme-accent-text underline md:min-h-0"
@@ -946,12 +954,12 @@ export function LogRow({
       // the hub's voided log takes the place of the live one: no list is read again, none is dropped
       onChanged(answer.log!);
     } catch (failure) {
-      // a log the task no longer holds is said as the log's, never as the task's
+      // a log the task no longer holds is said as the log's, never as the task's; the dialog says it (its error is an
+      // alert), so the row's live region does not say it a second time (06-web.md section 5.2e: each event once)
       refusal.current = refusedText(t, pageRefusal(failure), task, '', 'field', {
         conflict: 'watching.log.refused.voided',
         not_found: 'watching.log.refused.gone',
       });
-      say(refusal.current);
       // the dialog's confirm button was disabled while the hub answered: once the refusal stands it takes the focus
       // again, to try once more, never the body
       focusAfter(() =>

@@ -189,6 +189,54 @@ describe('the time of the task', () => {
     expect(screen.queryByTestId('task.time.logs.empty')).toBeNull();
   });
 
+  it('keeps saying a failed read of the logs, with Read again and the full list, once a log is stored here', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string; seconds: number };
+      return { worklog: log(sent.worklog_id, t.me.id, { seconds: sent.seconds }), time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={EMPTY_DIRECTORY} />);
+    await screen.findByTestId('task.time.logs.failed');
+    fireEvent.click(screen.getByTestId('task.time.log.open'));
+    fireEvent.change(await screen.findByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(1));
+    // the log stored here is not the hub's list: the failure, "Read again" and the way to the full list stay
+    expect(screen.getByTestId('task.time.logs.failed')).toHaveTextContent('Service unavailable');
+    expect(screen.getByTestId('task.time.logs.retry')).toBeInTheDocument();
+    expect(screen.getByTestId('task.time.logs.all')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/worklogs`);
+  });
+
+  it('shows a log once that was stored here while the first page, which holds it, was read', async () => {
+    const { t, row } = await world({ time });
+    const page = held<void>();
+    let saved: ReturnType<typeof log> | null = null;
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, async () => {
+      await page.promise;
+      return { worklogs: [saved!, log(OLD, t.me.id)], next_before: null, time };
+    });
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string; seconds: number };
+      saved = log(sent.worklog_id, t.me.id, { seconds: sent.seconds });
+      return { worklog: saved, time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={EMPTY_DIRECTORY} />);
+    await screen.findByTestId('task.time.logs.loading');
+    fireEvent.click(screen.getByTestId('task.time.log.open'));
+    fireEvent.change(await screen.findByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(1));
+    await act(async () => page.resolve());
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(2));
+    expect(screen.getAllByTestId('task.time.log.item').map((item) => item.dataset.worklog)).toEqual([
+      saved!.worklog_id,
+      OLD,
+    ]);
+  });
+
   it('shows nothing while the hub sends no time (the switch off, an older hub)', async () => {
     const { t, row } = await world();
     mountWork(t, <TimeSection row={row} writer directory={EMPTY_DIRECTORY} />);
