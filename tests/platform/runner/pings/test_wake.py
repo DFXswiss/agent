@@ -271,6 +271,51 @@ def test_no_wake_is_stored_where_none_is_wanted(
     _run(store_dsn, monkeypatch, body)
 
 
+def test_in_a_task_the_hub_drives_a_stop_wakes_nobody(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
+) -> None:
+    """ADR-1417: in the working mode `coordinator` the hub's next job is the session's next turn, so neither the end of
+    `subagent.stop` nor the end of the child it stopped wakes the session (task 01a2977e, 2026-12-21 07:43Z); a child
+    the session waits for and an operation it waits for still wake it, and without the mode a stop wakes as before."""
+    stop_ping, child_ping, other_ping, read_ping = (f"0193000c-0000-7000-8000-0000000000c{n}" for n in range(1, 5))
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
+        await _main(pool)
+        async with pool.connection() as conn:
+            main = await records.get(conn, MAIN)
+            assert main is not None
+            stop = await drivers.request(conn, main, OWNER, "subagent.stop", {"session_id": CHILD})
+            read = await drivers.request(conn, main, OWNER, "github.get_checks", {"repo": "o/r", "ref": "main"})
+            assert not await note.hub_driven(conn, TASK)
+            await conn.execute(
+                "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at)"
+                " VALUES (%s, %s, 1, %s, 'web', now())",
+                (TASK, note.HUB_DRIVEN, CHOOSER),
+            )
+            assert await note.hub_driven(conn, TASK)
+            answer = {"state": "pending"}
+            assert note.FIELD not in await note.noted(conn, main, answer, note.OPERATION, "subagent.stop")
+        await _ping(pool, stop_ping, kind=note.OPERATION, ref=stop)
+        assert not await wake.expect(None, MAIN, stop_ping, note.OPERATION, stop)
+        await _ping(pool, child_ping, ref=CHILD)  # the end of the child the session stopped
+        assert not await wake.expect(None, MAIN, child_ping, note.SUBAGENT, CHILD)
+        assert await wake.run_once(None) == 0
+        assert (await _wait_rows(pool), env.prompts) == (0, [])
+        await _ping(pool, other_ping, ref=OTHER_REF)  # a turn of a child the session waits for, e.g. its reviewer
+        assert await wake.expect(None, MAIN, other_ping, note.SUBAGENT, OTHER_REF)
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="idle")
+        await _ping(pool, read_ping, kind=note.OPERATION, ref=read)  # an operation the session waits for
+        assert await wake.expect(None, MAIN, read_ping, note.OPERATION, read)
+        assert [prompt[1] for prompt in env.prompts] == [wake.wake_id(other_ping), wake.wake_id(read_ping)]
+        async with pool.connection() as conn:  # without the mode the stop wakes as before
+            await conn.execute("DELETE FROM runner.task_mode WHERE task_id = %s", (TASK,))
+            await records.update(conn, MAIN, state="idle")
+        assert await wake.expect(None, MAIN, stop_ping, note.OPERATION, stop)
+
+    _run(store_dsn, monkeypatch, body)
+
+
 def test_without_a_deliverer_nothing_happens(store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]) -> None:
     async def body(pool: AsyncConnectionPool[Any], env: Env, _deliverer: Deliverer) -> None:
         await _main(pool)

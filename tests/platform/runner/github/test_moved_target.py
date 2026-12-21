@@ -435,6 +435,14 @@ def test_the_excuse_is_found(text: str) -> None:
         "Summary: develop moved three times during this task, so the keeper stayed quiet as designed until a conflict"
         " appeared.",
         "",
+        # tests or reviews not run yet, with no moved target branch anywhere (2026-12-21 07:36Z, task 01a2977e: the
+        # first of these sentences was answered because `_DEFER` matched alone inside `CAUSES`)
+        "The pull request's own GitHub checks have not run yet: they wait for Review 1.",
+        "The light checks have not run yet; the hub starts them with Review 1.",
+        "The heavy suites are not run yet, since a person starts them by hand.",
+        "The change is untested on GitHub so far because its checks start after Review 1.",
+        "The heavy suite is deferred by the repository's rule until a person starts it.",
+        "Nothing was reviewed yet, since the hub orders Review 1 next.",
     ],
 )
 def test_legitimate_ends_are_no_excuse(text: str) -> None:
@@ -713,6 +721,36 @@ def test_a_subagent_at_work_or_its_finished_work_is_legitimate(
         await operation(r, child, "review.verdict", params=PASSED)  # the subagent's verdict is the task's work
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == "legitimate"
         assert await moved_target.legitimate(env, "01930005-0000-7000-8000-000000000077") is False
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+async def mode_on(r: R10, mode: str) -> None:
+    """The working mode `mode` on for the task, as the hub's section `task_modes` stores it (`modes.state.store`)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at)"
+            " VALUES (%s, %s, 1, %s, 'web', now())",
+            (TASK, mode, "01930005-0000-7000-8000-0000000000c1"),
+        )
+
+
+def test_a_task_the_hub_drives_is_left_to_the_hub(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """In the working mode `coordinator` the hub's next job continues the session (ADR-1417): the check never starts a
+    turn that would only hold that job back (task 01a2977e, 2026-12-21 07:36Z); another mode changes nothing."""
+    github = start_github(world=draft_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await session_with_pull(r)
+        await turn_ends(r, sid, EXCUSE)
+        env = r.ok.kit.session_env
+        await mode_on(r, "test")
+        assert await moved_target.legitimate(env, sid) is False
+        await mode_on(r, moved_target.HUB_DRIVEN)
+        assert await moved_target.legitimate(env, sid) is True
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "legitimate"
         assert files.prompts == []
 
     run10(store_dsn, github, tmp_path, body, guest=files)
