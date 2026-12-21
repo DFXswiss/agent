@@ -1,10 +1,13 @@
 """U-HUB-movedtarget (timing, ADR-1191; ADR-1316 P9b): every route of the moved-target check answers each call within
 100 ms in the hub's process, and so does each decision of the job `movedtarget.decide`, on a real PostgreSQL.
 
-The volume: `OTHER_ROWS` rows of `hub.moved_target_event` of other sessions (found, ordered and delivered cases, a third
-of them inside the listing window), and `LISTED` idle main sessions on the measured device, each with an answer the hub
-ordered. Measured around the hub app's whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each
-after `WARM` ones:
+The volume: `OTHER_ROWS` rows of `hub.moved_target_event` of other sessions (found, ordered and delivered cases), and
+`LISTED` idle main sessions on the measured device, each with an answer the hub ordered. Around the measured session
+(`SEED`): other sessions, their transitions, operations and pull request links, and the measured session's own long
+history - its transitions, its task's operations (all older than its newest turn), ended subagents and links it only
+read. Each timed decision reaches the answer (step 5 of `store`), so every statement of the decision runs.
+Measured around the hub app's whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each after
+`WARM` ones:
 
 - `GET /v1/device/notices` listing the `LISTED` answers;
 - `POST /v1/device/notices/{id}` `delivered`, each call for a new ordered answer (appended outside the timer: the
@@ -53,6 +56,90 @@ FROM (SELECT CASE WHEN g %% 3 = 0 THEN k.case_id ELSE gen_random_uuid() END AS i
     md5('s' || (g / 3 %% 500)::text)::uuid AS session) k) c
 """
 """Cases of 500 other sessions, a found, an ordered and a delivered row each, one a minute back from now."""
+OTHER_SESSIONS, OTHER_TRANSITIONS, OTHER_OPERATIONS, OTHER_LINKS = 100_000, 200_000, 200_000, 100_000
+SESSION_HISTORY, TASK_OPERATIONS, TASK_SUBAGENTS, TASK_LINKS = 20_000, 20_000, 2_000, 200
+"""The measured session's own history: its transitions, the operations of its task (all older than its newest turn),
+the ended subagents of its task and the task's further pull request links (role `read`, not its own work)."""
+SEED = (
+    # main sessions of other tasks on the other device
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+    " SELECT gen_random_uuid(), md5('t' || g::text)::uuid, %(org)s, %(wg)s, %(owner)s, %(other)s, 0,"
+    " (ARRAY['idle', 'stopped', 'working'])[1 + g %% 3], %(now)s - make_interval(mins => g)"
+    " FROM generate_series(1, %(sessions)s) g",
+    # ended subagents of the measured task
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+    " created_at) SELECT gen_random_uuid(), %(task)s, %(org)s, %(wg)s, %(owner)s, %(device)s, %(session)s, 1,"
+    " 'stopped', %(now)s - make_interval(mins => g) FROM generate_series(1, %(subagents)s) g",
+    # transitions of other sessions
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('s' || (g %% 20000)::text)::uuid, g, (ARRAY['working', 'idle'])[1 + g %% 2], NULL,"
+    " %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g)"
+    " FROM generate_series(1, %(transitions)s) g",
+    # the measured session's long history before its newest turn: working (a person's or the platform's) and idle
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT %(session)s, b.seq + g, (ARRAY['working', 'idle'])[1 + g %% 2],"
+    " CASE WHEN g %% 4 = 0 THEN 'platform_prompt' END, %(old)s + make_interval(secs => g),"
+    " %(old)s + make_interval(secs => g) FROM generate_series(1, %(history)s) g,"
+    " (SELECT COALESCE(max(seq), 0) AS seq FROM hub.session_transition WHERE session_id = %(session)s) b",
+    # operations of other tasks
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
+    " SELECT gen_random_uuid(), %(org)s, %(wg)s, md5('t' || (g %% 20000)::text)::uuid,"
+    " md5('s' || (g %% 20000)::text)::uuid, %(other)s, %(owner)s,"
+    " (ARRAY['github.commit', 'human.question', 'test.run', 'task.complete', 'review.verdict'])[1 + g %% 5],"
+    " 'succeeded', %(now)s - make_interval(secs => g) FROM generate_series(1, %(operations)s) g",
+    # the measured task's own operations, all before its newest turn
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
+    " SELECT gen_random_uuid(), %(org)s, %(wg)s, %(task)s, %(session)s, %(device)s, %(owner)s,"
+    " (ARRAY['github.commit', 'human.question', 'test.run', 'task.complete', 'review.verdict'])[1 + g %% 5],"
+    " (ARRAY['succeeded', 'failed', 'rejected'])[1 + g %% 3], %(old)s + make_interval(secs => g)"
+    " FROM generate_series(1, %(task_operations)s) g",
+    # pull request links of other tasks and the measured task's links it only read
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+    " SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + g, md5('t' || (g %% 20000)::text)::uuid, 'created',"
+    " 'operation', gen_random_uuid(), %(now)s FROM generate_series(1, %(links)s) g",
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+    " SELECT gen_random_uuid(), %(org)s, %(repo)s, 500 + g, %(task)s, 'read', 'operation', gen_random_uuid(), %(now)s"
+    " FROM generate_series(1, %(task_links)s) g",
+)
+"""Production-shaped volume around the measured session (`_seed`): what every statement of the decision reads."""
+
+
+def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now: Any) -> None:
+    """`SEED` for the measured task and session, then fresh statistics of every table the decision reads."""
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull_task WHERE task_id = %s LIMIT 1", task)
+    values = {
+        "org": ops.desk.org,
+        "wg": ops.desk.wg,
+        "owner": str(ops.desk.scene.writer.id),
+        "device": str(ops.device.id),
+        "other": str(ops.scene.other_device.id),
+        "task": task,
+        "session": session,
+        "repo": repo,
+        "now": now,
+        "old": now - timedelta(days=3),
+        "sessions": OTHER_SESSIONS,
+        "subagents": TASK_SUBAGENTS,
+        "transitions": OTHER_TRANSITIONS,
+        "history": SESSION_HISTORY,
+        "operations": OTHER_OPERATIONS,
+        "task_operations": TASK_OPERATIONS,
+        "links": OTHER_LINKS,
+        "task_links": TASK_LINKS,
+    }
+    for statement in SEED:
+        owner.execute(statement, values)
+    counted = {
+        table: owner.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0]  # type: ignore[index]
+        for table in ("session", "session_transition", "operation", "core_pull_task")
+    }
+    assert counted["session"] >= OTHER_SESSIONS + TASK_SUBAGENTS, counted
+    assert counted["session_transition"] >= OTHER_TRANSITIONS + SESSION_HISTORY, counted
+    assert counted["operation"] >= OTHER_OPERATIONS + TASK_OPERATIONS, counted
+    assert counted["core_pull_task"] >= OTHER_LINKS + TASK_LINKS, counted
+    print("seeded", counted)
+    for table in ("session", "session_transition", "operation", "core_pull_task", "moved_target_event"):
+        owner.execute(f"ANALYZE hub.{table}")
 
 
 def _order(ops: Ops, session: str, task: str, now: Any) -> str:
@@ -95,9 +182,11 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
     )
     owner.execute("ANALYZE hub.moved_target_event")
     sessions: list[tuple[str, str]] = []
-    for _ in range(LISTED):
+    for index in range(LISTED):
         task, session = ops.session()
         _pull(ops, task)
+        if index == 0:  # the measured session: its history and the volume around it, before its newest turn
+            _seed(ops, owner, task, session, now)
         _turn(ops, session, now - timedelta(minutes=5))
         _order(ops, session, task, now)
         sessions.append((task, session))
@@ -153,8 +242,10 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
         [case] = [found for found in cases if str(found.session_id) == session]
         started = time.perf_counter()
         with transaction(ops.hub.pool) as connection:
-            store.decide(connection, case, now)
+            decided = store.decide(connection, case, now)
         timed["decide"].append(time.perf_counter() - started)
+        # every step ran: the session, the legitimate reasons, the pull requests, the bound and the answer's write
+        assert decided.event == store.ORDERED, decided
     for name, durations in timed.items():
         measured = durations[WARM:]
         print("ms max/p99/median", name, [round(value, 1) for value in figures(measured)])
