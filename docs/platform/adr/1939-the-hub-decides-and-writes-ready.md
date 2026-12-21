@@ -23,9 +23,26 @@ It did not keep whether the trusted `.github/pr-guard.json` gives Ready to the A
 
 ### 1. The runner names the target, the hub decides at the registration (check H3e)
 
-A runner of this change announces the feature `ready.hub` (`agent_hub.device.features.READY_HUB`). For every `github.update_pull_request` that passed its local checks it names `ready_target` in its registration (`agent_runner.github.ready_target`), only to a hub with `limits.api` 9: `wanted` false, or - for `draft` false on a pull request that is a draft at GitHub - `wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag (as `merge_target` of #1905 names it).
+A runner of this change announces the feature `ready.hub` (`agent_hub.device.features.READY_HUB`).
+For every `github.update_pull_request` that passed its local checks it names `ready_target` in its registration
+(`agent_runner.github.ready_target`), only to a hub with `limits.api` 9: `wanted` false, or - for `draft` false on a
+pull request that is a draft at GitHub - `wanted` true with the repository, the number, the head its pre-check read
+and the pull request's link tag (as `merge_target` of #1905 names it).
 The hub decides in the registration's transaction (`agent_hub.operations.readying.decide`, a few indexed statements, no GitHub call, ADR-1191):
-the tag is a link of the session's own task (`not_own`), the pull request is the one the hub itself ties to exactly that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, as auto-merge reads a link) and the runner's plaintext repository and number name exactly it in the task's organization (`not_own` otherwise), the repository is one whose pull requests the hub's reader keeps (`not_coordinated`), the pull request is open (`not_open`) at exactly that head (`stale_head`) and a draft in the reader's row as the runner read it (`facts_unavailable`), the hub has fresh facts of exactly that head and base (`facts_unavailable`), the trusted guard file does not give Ready to the A38 guard (`guard_owns_ready`; kept facts that do not name it `guard_unreadable`, and a file that does not read built no facts), a person's draft hold reads exactly `none` (`held`: `draft_hold`, `pending` or `unavailable`: `facts_unavailable`, as auto-merge's own rule), the approval policy loaded when the facts were built, so the Review 2 model of the base was decided (`review_unreadable` otherwise, as develop's rule; kept fact `hubfacts.REVIEW2_MODEL_READ`), Review 1 clean (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's writer can write for the organization now (`hub_writer_unavailable`).
+the tag is a link of the session's own task (`not_own`), the pull request is the one the hub itself ties to exactly
+that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, as auto-merge reads a link) and the runner's plaintext
+repository and number name exactly it in the task's organization (`not_own` otherwise), the repository is one whose
+pull requests the hub's reader keeps (`not_coordinated`; the hub ties pull requests only there, so a link of the own
+task without a tie is `not_coordinated` when the plaintext repository is no coordinated one of the organization, else
+`not_own`), the pull request is open (`not_open`) at exactly that head
+(`stale_head`) and a draft in the reader's row as the runner read it (`facts_unavailable`), the hub has fresh facts of
+exactly that head and base (`facts_unavailable`), the trusted guard file does not give Ready to the A38 guard
+(`guard_owns_ready`; kept facts that do not name it `guard_unreadable`, and a file that does not read built no facts),
+a person's draft hold reads exactly `none` (`held`: `draft_hold`, `pending` or `unavailable`: `facts_unavailable`, as
+auto-merge's own rule), the approval policy loaded when the facts were built, so the Review 2 model of the base was
+decided (`review_unreadable` otherwise, as develop's rule; kept fact `hubfacts.REVIEW2_MODEL_READ`), Review 1 clean
+(`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's
+writer can write for the organization now (`hub_writer_unavailable`).
 A refusal is `rejected` with `rights_denied` and answers its reason (`ready_target: {refused}`); the session reads `ready_rule=<reason>`.
 Merge conditions (light checks, the text, protected paths) never decide Ready.
 The guard's ownership of Ready is kept as develop has it; the open #1905 withdraws it, and drops it here once both are merged.
@@ -34,15 +51,38 @@ An accepted answer always comes with a recorded intent.
 ### 2. The hub writes Ready outside the request path
 
 An accepted Ready records one `ready` intent of the new mode `hub` in `hub.core_pull_intent` (migration `20261221180000_core_pull_intent_hub`), keyed by the pull request, the head and the operation, and answers `ready_target: {accepted: true}`; the device's executor then writes nothing.
-The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each such intent out at most once, like `prflow.live` (its claim and its run rows in `hub.core_pull_intent_run`): pending intents are read in pages with a cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory lock of the key it revalidates the pull request (open, at the intent's head, still a draft) and asks the hub's facts again by the same rule (a hold that did not read yet waits), claims it, writes outside every transaction with the merge executor's writer (`AppWriter.ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the repository), and records `done`, `refused:<code>` or `failed`.
+The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each such intent out at most once, like
+`prflow.live` (its claim and its run rows in `hub.core_pull_intent_run`): pending intents are read in pages with a
+cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory
+lock of the key it revalidates the pull request (open, at the intent's head, still a draft) and asks the hub's facts
+again by the same rule (a hold that did not read yet waits), claims it, writes outside every transaction with the
+merge executor's writer (`AppWriter.ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the
+repository), and records `done`, `refused:<code>` or `failed`.
 Before anything is claimed the writer resolves what the write needs (`AppWriter.ready_node`): the organization's scope, a token of the write and the node ID; while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
 The writer is the one the merge executor wires (`merge_executor` on, the shared provider); without it the registration refuses `hub_writer_unavailable` before an intent is recorded.
-A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`, `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied - auto-merge's own Ready, or a session's, whose acceptance marks it (`readying.record`) -, the hub tells the task the event `not_ready` (code `merge_outdated` or `upstream_error`, audited `pr.auto_merge`; runners before WP-29b know the event as their own notice) and wants the Ready again under a new attempt.
+A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
+`failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -
+auto-merge's own Ready, or a session's, whose acceptance marks it (`readying.record`) -, the hub tells the task the
+event `not_ready` (code `merge_outdated` or `upstream_error`, audited `pr.auto_merge`; runners before WP-29b know the
+event as their own notice) and wants the Ready again under a new attempt.
+A claim without an outcome (the hub stopped between the claim and the write, or the transaction of the outcome failed)
+counts as such an end once it is older than `readying.CLAIM_WINDOW` (10 minutes) while the reader's row still shows the
+draft at that head (`unsettled`); a pull request that row shows out of draft was written and is settled by it.
+The retries are bounded per head like merges (`automerge.store.MAX_REFUSALS`): auto-merge records at most
+`readying.MAX_ATTEMPTS` (3) hub Ready intents of one head, a session's counted as well; the failure that reaches the
+bound is told once with the reason `stopped` (a person marks it ready, or a new head starts afresh), and afterwards
+nothing is recorded, written, audited or told for that head.
 
 ### 3. Auto-merge's Ready is the hub's write as well
 
 When auto-merge wants a finished draft ready (`conditions.ready_wanted`), the hub records the same `hub` intent for exactly the head (`automerge.store._readied`, `readying.ordered`) instead of ordering a device; the answer's `ready` stays null.
-`readying.ordered` applies the same rule as H3e (the guard's ownership, a hold exactly `none`, fresh facts). Where the hub cannot write for the organization, a runner that did not announce `ready.hub` gets the `ready` order of before WP-29b, which it judges with its own rule; otherwise, when the hub records nothing, it forgets the Ready and wants it again on the next report.
+`readying.ordered` applies the same rule as H3e (the guard's ownership, a hold exactly `none`, fresh facts).
+Where the hub cannot write for the organization, a runner that did not announce `ready.hub` gets the `ready` order of
+before WP-29b, which it judges with its own rule.
+A runner that announced `ready.hub` writes no Ready: there the head stays marked readied and the task is told once per
+head (`not_ready` with the reason `ready_writer_unavailable`, audited) that a person marks it ready; once the hub can
+write for the organization, the head is wanted again (below, section 5).
+Otherwise, when the hub records nothing, it forgets the Ready and wants it again on the next report.
 A runner of this change ignores an older hub's `ready` order and hands its `readied` notice only when no such order came with it.
 
 ### 4. Nothing of the rule stays on the device
@@ -52,11 +92,24 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 ### 5. Any release order (ADR-1932)
 
-The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS` `GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce `ready.hub` - versions 6 and 7 - is decided exactly as before, never refused and never `runner_outdated`; such a runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of this change removes.
+The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS`
+`GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce
+`ready.hub` - versions 6 and 7 - is decided exactly as before, never refused and never `runner_outdated`; such a
+runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of
+this change removes.
 Only a runner that announced `ready.hub` gets H3e: its update without `ready_target` is refused fail closed with the check's own `params_invalid`.
 A runner of this change towards a hub before it (`limits.api` below 9) names no target and writes no Ready: `draft` false is refused on the device with `ready_rule=hub_outdated` until the hub is updated, and an older hub's auto-merge `ready` order is left alone; every other update goes through as before.
-The auto-merge path does not depend on the runner: a hub of this change writes Ready itself and orders no device, whatever runner watches the link.
-`MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932). `agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which a hub of the old bound still keeps whole.
+Where the hub can write for the organization, the auto-merge path does not depend on the runner: a hub of this change
+writes Ready itself and orders no device, whatever runner watches the link.
+A Ready an older hub ordered a runner of this change is not lost after the hub update: that runner ignored the order,
+so the link's state marks the head readied while no hub Ready of it exists; the updated hub finds exactly that
+(`readying.failed`: `orphaned` - no hub Ready of the head, the reader's row shows the draft at that head, and the hub
+can write for the organization) and wants the Ready again in the same report, once, after which the bound above
+applies.
+The same holds for a head the hub had no writer for (section 3) once the writer is there.
+`MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932).
+`agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which
+a hub of the old bound still keeps whole.
 There is no feature switch for the removal.
 
 ## Consequences
@@ -65,5 +118,9 @@ There is no feature switch for the removal.
 - The hub marks ready only pull requests of the repositories its reader keeps (`hub.core_repo` coordinated); elsewhere a person marks them ready (`not_coordinated`).
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - A failed Ready is told through auto-merge's answer to the device that watches the link; a pull request no link of auto-merge watches is not told (its session reads the pull request).
-- ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures in the pull request): every new statement - the task's link, the tie of the tag, the mark of the link, the newest Ready of a head, the count of its attempts, the device's features (read once per registration) - in fractions of a millisecond; the job's page of pending intents on the partial index `core_pull_intent_hub_ready` grows with the run hub Ready intents of its window.
+- ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures
+  in the pull request): every new statement - the task's link, the tie of the tag, the mark of the link, the newest
+  Ready of a head, the count of its attempts, the device's features (read once per registration) - in fractions of a
+  millisecond; the job's page of pending intents on the partial index `core_pull_intent_hub_ready` grows with the run
+  hub Ready intents of its window.
 - `limits.api` 9 follows ADR-1905's 8; merged before #1905, a runner of #1905 would send `merge_target` to a hub that does not know it, so #1905 merges first.

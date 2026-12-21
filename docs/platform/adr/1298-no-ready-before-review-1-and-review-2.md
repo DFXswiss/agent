@@ -1,7 +1,10 @@
 # ADR-1298: No Ready before Review 1 and Review 2 of the head
 
 Status: Accepted (2026-12-15, decision of the owner).
-Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the hub decides Ready from its own facts at the registration of `github.update_pull_request` and for auto-merge's Ready, and its own writer marks the pull request ready; the runner's Ready rule (`ready_rule.check`, `need_of`, `guard_owns`, the permit) is gone, and the GitHub client refuses every Ready write of a runner.
+Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the hub decides
+Ready from its own facts at the registration of `github.update_pull_request` and for auto-merge's Ready, and its own
+writer marks the pull request ready; the runner's Ready rule (`ready_rule.check`, `need_of`, `guard_owns`, the permit)
+is gone, and the GitHub client refuses every Ready write of a runner.
 Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its review rule now also decides Ready) and the executor of `github.update_pull_request` (HOT-30); it weakens no rule of them.
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)

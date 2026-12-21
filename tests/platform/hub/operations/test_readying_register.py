@@ -265,6 +265,36 @@ def test_the_pull_request_is_the_hubs_own_tie_of_exactly_the_tag(ops: Ops, facts
     assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["ready_target"] == {"accepted": True}
 
 
+def test_a_link_of_the_own_task_in_a_repository_the_hub_does_not_coordinate_is_not_coordinated(
+    ops: Ops, facts: Any
+) -> None:
+    """Review 2 of #1939: the hub ties pull requests to tasks only in coordinated repositories, so a link of the own
+    task in a repository it does not keep - unknown, or listed and not coordinated - has no tie and is refused
+    `not_coordinated`, as the runner's sentence says; in a coordinated repository a missing tie stays `not_own`."""
+    task, session = ops.session()
+    untied = tag("pull-11")
+    link(ops, task, session, untied)
+    unknown = {**target(untied), "repo": "invented-org/never-listed"}
+    assert ops.register(ops.request(session, TYPE, ready_target=unknown)).json()["ready_target"] == {
+        "refused": "not_coordinated"
+    }
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private, coordinated)"
+        " VALUES (%s, %s, 'invented-org/listed-only', now(), 'ok', 60, false, false)",
+        new_id(),
+        ops.desk.org,
+    )
+    listed = {**target(untied), "repo": "Invented-Org/Listed-Only"}
+    assert ops.register(ops.request(session, TYPE, ready_target=listed)).json()["ready_target"] == {
+        "refused": "not_coordinated"
+    }
+    seed(ops, None)  # the coordinated repository, its pull request tied to no task
+    assert ops.register(ops.request(session, TYPE, ready_target=target(untied))).json()["ready_target"] == {
+        "refused": "not_own"
+    }
+    assert intents(ops) == []
+
+
 def test_an_accepted_ready_marks_the_links_auto_merge_state(ops: Ops, facts: Any) -> None:
     """A session's accepted Ready marks the head `readied` in the link's auto-merge state, so a Ready that ends without
     the write is told and wanted again like auto-merge's own (Review 2 of #1939)."""
@@ -286,7 +316,7 @@ def test_an_accepted_ready_marks_the_links_auto_merge_state(ops: Ops, facts: Any
     [
         ([], timedelta(0), None),  # still waits
         ([], timedelta(hours=2), "expired"),  # never ran within the window
-        (["claimed"], timedelta(hours=2), None),  # claimed without an outcome: counts as carried out
+        (["claimed"], timedelta(hours=2), None),  # claimed just now, its write may still run (`CLAIM_WINDOW`)
         (["claimed", "done"], timedelta(0), None),
         (["stale"], timedelta(0), "stale"),
         (["claimed", "refused:github_403"], timedelta(0), "refused:github_403"),
@@ -343,3 +373,66 @@ def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
         found = readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=ops.hub.clock())
     assert found == outcome
     assert intents(ops) == ([("ready", "hub", HEAD, "auto_merge")] if outcome == readying.RECORDED else [])
+
+
+@pytest.mark.parametrize(
+    ("claimed", "draft", "found"),
+    [
+        (timedelta(minutes=1), True, None),  # its write may still run
+        (timedelta(minutes=11), True, readying.UNSETTLED),  # the hub stopped between the claim and the outcome
+        (timedelta(minutes=11), False, None),  # the reader's row shows it written: settled by that row
+    ],
+)
+def test_a_claim_without_an_outcome_counts_as_failed_after_the_claim_window(
+    ops: Ops, facts: Any, claimed: timedelta, draft: bool, found: str | None
+) -> None:
+    """Review 2 of #1939: a claimed Ready whose outcome never came (the hub stopped between the claim and the write, or
+    the transaction of the outcome failed) is not taken as carried out: after `CLAIM_WINDOW`, while the reader's row
+    still shows the draft at that head, it counts as failed, so auto-merge tells the task and wants it again."""
+    task, session = ops.session()
+    repo = seed(ops, task, session, draft=draft)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.core_pull SET draft = true")  # recorded while it was a draft
+        assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now - claimed) == readying.RECORDED
+        connection.execute("UPDATE hub.core_pull SET draft = %s", (draft,))
+        key = connection.execute("SELECT org_id, key FROM hub.core_pull_intent").fetchone()
+        assert key is not None
+        connection.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            " VALUES (%s, %s, %s, 'claimed', %s)",
+            (new_id(), key[0], key[1], now - claimed),
+        )
+        assert readying.failed(connection, repo, 7, HEAD, now) == found
+
+
+@pytest.mark.parametrize(
+    ("draft", "writer", "found"), [(True, True, readying.ORPHANED), (True, False, None), (False, True, None)]
+)
+def test_a_readied_head_without_any_hub_ready_is_wanted_again_where_the_hub_can_write(
+    ops: Ops, facts: Any, draft: bool, writer: bool, found: str | None
+) -> None:
+    """Review 2 of #1939: no hub Ready of the head at all - an older hub's order a runner of WP-29b ignored, or a Ready
+    the hub had no writer for - is `ORPHANED` while the reader's row shows the draft at that head and the hub can write
+    for the organization now; auto-merge then wants it again."""
+    task, session = ops.session()
+    repo = seed(ops, task, session, draft=draft)
+    policy.set_hand_over(writer)
+    with ops.hub.pool.connection() as connection:
+        assert readying.failed(connection, repo, 7, HEAD, ops.hub.clock()) == found
+
+
+def test_auto_merge_records_at_most_the_bound_of_hub_readies_per_head(ops: Ops, facts: Any) -> None:
+    """Review 2 of #1939: as merges (`MAX_REFUSALS`), auto-merge records at most `MAX_ATTEMPTS` hub Ready intents of
+    one head; a session's counts as well, and a new head starts afresh."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        for _ in range(readying.MAX_ATTEMPTS):
+            assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
+        assert readying.attempts(connection, repo, 7, HEAD) == readying.MAX_ATTEMPTS
+        assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.EXHAUSTED
+        assert readying.attempts(connection, repo, 7, HEAD) == readying.MAX_ATTEMPTS
+        connection.execute("UPDATE hub.core_pull SET head_sha = %s", ("b" * 40,))
+        assert readying.ordered(connection, repo, 7, "b" * 40, head_key="j" * 43, now=now) == readying.RECORDED

@@ -19,10 +19,12 @@ change - is decided as before, never refused for it. For a runner that announced
 - registered without `ready_target`: `MISSING` (`params_invalid`, the check's own code, as for `review_once`), fail
   closed - such a runner writes no Ready, and none could be decided;
 - the tag is no link of the session's own task in its workgroup under that epoch (`hub.pr_link`): `not_own`;
-- the repository is no listed, coordinated repository of the task's organization whose pull requests the hub's reader
-  keeps (`hub.core_repo`, `hub.core_pull`): `not_coordinated` - the hub has no facts of it, so it never marks it ready;
-- the hub's own tie of exactly that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, `TIE`) is missing or
-  names another repository, number or organization than the runner's plaintext: `not_own`;
+- the hub's own tie of exactly that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, `TIE`) is missing: the
+  hub ties pull requests only in coordinated repositories, so `not_coordinated` when the runner's plaintext repository
+  is no listed, coordinated repository of the task's organization (`COORDINATED`) - the hub has no facts of it, so it
+  never marks it ready -, else `not_own`;
+- the tied pull request's repository is no longer listed or coordinated (`hub.core_repo`, `hub.core_pull`):
+  `not_coordinated`; it names another repository, number or organization than the runner's plaintext: `not_own`;
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
@@ -48,7 +50,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Final, Literal, cast
 from uuid import UUID
 
@@ -112,15 +114,32 @@ NEWEST = (
     "SELECT i.recorded_at,"
     " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
     "   AND r.outcome <> 'claimed' LIMIT 1),"
-    " EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
+    " (SELECT max(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s"
     " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
 )
-"""The newest hub Ready of a head with its outcome and whether it ran at all (`failed`)."""
-EXPIRED = "expired"
-RECORDED, NO_WRITER, NOT_NOW = "recorded", "no_writer", "not_now"
+"""The newest hub Ready of a head with its outcome and when it was claimed, if it ran at all (`failed`)."""
+COORDINATED = (
+    "SELECT 1 FROM hub.core_repo WHERE org_id = %s AND lower(full_name) = lower(%s) AND unlisted_at IS NULL"
+    " AND coordinated"
+)
+"""The runner's plaintext repository is a listed, coordinated repository of the task's organization (`decide`: a link
+of the own task the hub ties to no pull request is `not_coordinated` when it is not, else `not_own`)."""
+EXPIRED, UNSETTLED, ORPHANED = "expired", "unsettled", "orphaned"
+"""The outcomes of `failed` besides a run's own: never run within `store.LIVE_WINDOW`; claimed without an outcome for
+longer than `CLAIM_WINDOW` while the reader's row still shows the draft at that head; no hub Ready of the head at all
+although auto-merge marks it readied, while the hub can write it now."""
+CLAIM_WINDOW = timedelta(minutes=10)
+"""How long a claimed Ready may go without its outcome (the writer's one call ends long before): after it, a claim whose
+pull request the reader still shows as a draft at that head counts as failed (`UNSETTLED`), Review 2 of #1939."""
+MAX_ATTEMPTS = 3
+"""The most hub Ready intents auto-merge records for one head (as `automerge.store.MAX_REFUSALS` bounds merges): after
+that many ended without the write, it wants no further one for the head and tells the task once
+(`automerge.store._ready_failed`); a session may still ask with H3e."""
+RECORDED, NO_WRITER, NOT_NOW, EXHAUSTED = "recorded", "no_writer", "not_now", "exhausted"
 """The outcomes of `ordered`: the intent recorded; nothing recorded because the hub cannot write for the organization
-now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now."""
+now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now; nothing recorded
+because `MAX_ATTEMPTS` hub Ready intents of the head exist already."""
 
 
 class ReadyPull(Strict):
@@ -215,8 +234,13 @@ def decide(
     if connection.execute(PROBE, (wg_id, tag.epoch, tag.tag, task_id)).fetchone() is None:
         return Decision(code=CODE, reason="not_own")
     tie = connection.execute(TIE, (wg_id, tag.epoch, tag.tag)).fetchone()
-    pull = None if tie is None else pull_store.read_pull(connection, tie[0], int(tie[1]))
-    reason = "not_own" if tie is None else _reason(connection, pull, head_sha)
+    if tie is None:
+        # the hub ties pull requests to tasks only in coordinated repositories (`hub.core_pull_task`): a link of the
+        # own task in a repository the hub does not keep is `not_coordinated`, one in a coordinated repository `not_own`
+        coordinated = connection.execute(COORDINATED, (org, repo)).fetchone() is not None
+        return Decision(code=CODE, reason="not_own" if coordinated else "not_coordinated")
+    pull = pull_store.read_pull(connection, tie[0], int(tie[1]))
+    reason = _reason(connection, pull, head_sha)
     if reason is None and pull is not None and not _same(pull, org, repo, number):
         reason = "not_own"  # the tag ties another pull request, or one of another organization, than the plaintext
     if reason is not None or pull is None:
@@ -274,7 +298,8 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     organization now (`writes_for`): auto-merge then keeps the device's order for a runner that does not announce
     `READY_HUB`. `NOT_NOW` when the reader keeps no open draft at that head, or the hub's facts of exactly it refuse
     Ready by the same rule as H3e (`refusal_of`: the guard's ownership of Ready, a person's hold, the reviews) or are
-    not fresh: nothing recorded, and auto-merge wants it again on its next report."""
+    not fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
+    Ready intents of the head exist already: nothing recorded, the task was told once (`failed`)."""
     pull = pull_store.read_pull(connection, repo_id, number)
     if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
         return NOT_NOW
@@ -283,28 +308,59 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     assessment = FactsAssessor().assess(connection, pull)
     if assessment is None or assessment.head_sha != head_sha or refusal_of(assessment) is not None:
         return NOT_NOW
-    # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`)
-    counted = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone()
-    attempt = 0 if counted is None else int(counted[0])
+    # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
+    # `MAX_ATTEMPTS` per head
+    attempt = attempts(connection, repo_id, number, head_sha)
+    if attempt >= MAX_ATTEMPTS:
+        return EXHAUSTED
     key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{attempt}")
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
     pull_store.record_new(connection, pull, [intent], now, mode=MODE)
     return RECORDED
 
 
+def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str) -> int:
+    """The hub Ready intents of the head so far (`COUNT`), a session's among them."""
+    counted = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone()
+    return 0 if counted is None else int(counted[0])
+
+
 def failed(connection: Connection, repo_id: UUID, number: int, head_sha: str, now: datetime) -> str | None:
-    """Why the newest hub Ready of exactly this head ended without the write (Review 2 of #1939): its run's outcome -
-    `stale` (the pull request or the facts no longer allowed it), `failed` or `refused:<code>` -, or `expired` when it
-    never ran within `store.LIVE_WINDOW`; None when it was written (`done`), still waits, or was claimed without an
-    outcome (it counts as carried out and is never written twice). Auto-merge tells the task and wants the Ready again
-    (`agent_hub.automerge.store._ready_failed`). One statement on `core_pull_intent_pull`."""
+    """Why the Ready of exactly this head that auto-merge marks readied did not happen (Review 2 of #1939), None when it
+    was written (`done`) or still waits:
+
+    - the newest hub Ready's run outcome - `stale` (the pull request or the facts no longer allowed it), `failed` or
+      `refused:<code>` -, or `EXPIRED` when it never ran within `store.LIVE_WINDOW`;
+    - `UNSETTLED` when it was claimed and has no outcome after `CLAIM_WINDOW` (the hub stopped between the claim and the
+      write, or the transaction of the outcome failed) while the reader's row still shows the draft at that head - a
+      claim whose pull request is no draft any more was written and is settled by that row;
+    - `ORPHANED` when there is no hub Ready of the head at all while the reader's row shows the draft at that head and
+      the hub can write for the organization now: an older hub's order to a device that no longer writes Ready, or a
+      Ready the hub had no writer for (`automerge.store._readied`).
+
+    Auto-merge tells the task and wants the Ready again (`agent_hub.automerge.store._ready_failed`). One statement on
+    `core_pull_intent_pull`, and the reader's row of the pull request only for a claim without an outcome or no
+    intent."""
     row = connection.execute(NEWEST, (repo_id, number, head_sha)).fetchone()
     if row is None:
-        return None
-    recorded_at, outcome, claimed = row
+        pull = _draft_at(connection, repo_id, number, head_sha)
+        return ORPHANED if pull is not None and writes_for(pull.org_id) else None
+    recorded_at, outcome, claimed_at = row
+    if outcome is None and claimed_at is None:
+        return EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
     if outcome is None:
-        return EXPIRED if not claimed and recorded_at <= now - pull_store.LIVE_WINDOW else None
+        if claimed_at > now - CLAIM_WINDOW:
+            return None
+        return UNSETTLED if _draft_at(connection, repo_id, number, head_sha) is not None else None
     return None if outcome == "done" else str(outcome)
+
+
+def _draft_at(connection: Connection, repo_id: UUID, number: int, head_sha: str) -> pull_store.Pull | None:
+    """The reader's row of the pull request when it is an open draft at exactly `head_sha`, else None."""
+    pull = pull_store.read_pull(connection, repo_id, number)
+    if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
+        return None
+    return pull
 
 
 def answer(operation_type: str, facts: ReadyFacts | None) -> dict[str, Any]:

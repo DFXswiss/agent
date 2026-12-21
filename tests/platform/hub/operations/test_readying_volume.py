@@ -44,7 +44,7 @@ from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
-from tests.platform.hub.operations.test_readying_register import HEAD, LINKED, TYPE, link, seed, target
+from tests.platform.hub.operations.test_readying_register import HEAD, LINKED, REPO, TYPE, link, seed, target
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.statement_budget import fixture_setup
 
@@ -151,6 +151,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "MARK": (readying.MARK, ("h" * 43, *tag)),
             "NEWEST": (readying.NEWEST, (repo, 7, HEAD)),
             "COUNT": (readying.COUNT, (repo, 7, HEAD)),
+            "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
         }
         over: list[str] = []

@@ -49,9 +49,13 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   (`readied`): it records its own `ready` intent of the mode `hub`, which its writer carries out (`_readied`,
   `agent_hub.prflow.ready`, WP-29b of ADR-1932; no device is ordered, the answer's `ready` stays null), audits
   `readied` and tells the task. Where the hub cannot write for the organization now, a runner that did not announce
-  `ready.hub` gets the order with the head key as before (it judges it with its own rule); otherwise, when the hub
-  cannot record it (no open draft at that head, a refusal of the hub's Ready rule, no writer) it forgets the Ready and
-  wants it again on the next report. A pull request
+  `ready.hub` gets the order with the head key as before (it judges it with its own rule), and one that announced it
+  keeps the head readied and has the task told once per head that a person marks it ready (`not_ready`,
+  `WRITER_UNAVAILABLE`); otherwise, when the hub cannot record it (no open draft at that head, a refusal of the hub's
+  Ready rule, the bound of `readying.MAX_ATTEMPTS` per head reached) it forgets the Ready and wants it again on the next
+  report. A hub Ready that ended without the write is told (`not_ready`) and wanted again, the one that reaches the
+  bound told with the reason `stopped`; a readied head without any hub Ready (an older hub's device order, or no writer
+  then) is wanted again once the hub can write (`_ready_failed`). A pull request
   no longer a draft then gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
@@ -1620,11 +1624,30 @@ pull request or the hub's facts no longer allowed it, `upstream_error` for every
 `expired`), as the contract's codes of a tell go."""
 
 
+READY_STOPPED = STOPPED
+"""The reason of the `not_ready` tell after `readying.MAX_ATTEMPTS` hub Ready intents of one head ended without the
+write: auto-merge wants no further one for the head, a person marks it ready (`_ready_failed`)."""
+WRITER_UNAVAILABLE = "ready_writer_unavailable"
+"""The reason of the `not_ready` tell of a finished draft whose watching device announced `ready.hub` while the hub
+has no writer for the organization: told once per head, a person marks it ready, and the hub writes it itself once it
+can (`_readied`, `readying.ORPHANED`)."""
+
+
 def _ready_failed(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
-    """A hub Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
-    `readying.record`) ended without the write (WP-29b, Review 2 of #1939): the task is told (`NOT_READY`, audited) and
-    the mark is dropped, so the decision wants the Ready again and the hub records a new attempt (`readying.ordered`).
-    One statement on `core_pull_intent_pull`, only while the state marks the head readied."""
+    """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
+    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
+
+    - a hub Ready ended without the write (its outcome, `expired`, or a claim without an outcome, `unsettled`): the task
+      is told (`NOT_READY`, audited) and the mark is dropped, so the decision wants the Ready again and the hub records
+      a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
+      tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
+      auto-merge;
+    - no hub Ready of the head at all while the hub can write it now (`orphaned`: an older hub's order to a device of
+      WP-29b, which writes no Ready, or a Ready the hub had no writer for): wanted again in this decision, once
+      recorded the rule above bounds it.
+
+    One statement on `core_pull_intent_pull` (and one count after a failure), only while the state marks the head
+    readied."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     state = decision.state
@@ -1635,8 +1658,14 @@ def _ready_failed(connection: Connection, decision: Decision, kept: hubfacts.Kep
     found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now)
     if found is None:
         return
+    if found == readying.ORPHANED:
+        decision.ready = state.head_key
+        decision.events.append((READIED, None, state.reason, None))
+        return
+    exhausted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha) >= readying.MAX_ATTEMPTS
     decision.state = replace(state, readied=None)
-    decision.events.append((NOT_READY, None, None, READY_CODES.get(found, "upstream_error")))
+    reason = READY_STOPPED if exhausted else None
+    decision.events.append((NOT_READY, None, reason, READY_CODES.get(found, "upstream_error")))
 
 
 def _readied(
@@ -1670,6 +1699,14 @@ def _readied(
         return
     if outcome == readying.NO_WRITER and not announced(connection, device, READY_HUB):
         decision.ready_by_device = True  # an older runner, untouched: its order and its own rule, as before WP-29b
+        return
+    if outcome == readying.NO_WRITER:
+        # a runner of WP-29b writes no Ready and the hub cannot write for the organization now: the mark stays, so the
+        # task is told once per head that a person marks it ready (`WRITER_UNAVAILABLE`); once the hub can write, the
+        # head without a hub Ready is wanted again (`readying.ORPHANED`, `_ready_failed`)
+        decision.events = [event for event in decision.events if event[0] != READIED]
+        decision.events.append((NOT_READY, None, WRITER_UNAVAILABLE, None))
+        decision.ready = None
         return
     decision.state = replace(state, readied=None if before is None else before.readied)
     decision.events = [event for event in decision.events if event[0] != READIED]

@@ -2378,6 +2378,16 @@ def test_the_device_carries_out_no_ready() -> None:
     text = automerge.tell_text({"event": "not_ready", "code": "upstream_error", "head_sha": "a" * 40}, "o/r", 5)
     assert text is not None
     assert "still a draft" in text
+    # the hub stopped asking for the head's Ready, or has no writer for the organization: a person marks it ready
+    stopped = {"event": "not_ready", "reason": "stopped", "code": "upstream_error", "head_sha": "a" * 40}
+    writer = {"event": "not_ready", "reason": "ready_writer_unavailable", "code": None, "head_sha": "a" * 40}
+    assert automerge.tell_text(stopped, "o/r", 5) == automerge.NOT_READY_TEXTS["stopped"].format(
+        repo="o/r", number=5, head="a" * 40, code="upstream_error"
+    )
+    found = automerge.tell_text(writer, "o/r", 5)
+    assert found is not None
+    assert "cannot mark the draft ready" in found
+    assert "ask a person" in found.lower()
 
 
 # --- the notice to the task ------------------------------------------------------------------------------------------

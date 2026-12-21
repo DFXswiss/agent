@@ -1088,6 +1088,20 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
+NOT_READY_TEXTS: Mapping[str, str] = {
+    "stopped": (
+        "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
+        " review did not happen three times ({code}), so it is still a draft and the hub does not ask for it again for"
+        " this head. Ask a person to mark it ready, or push a new head."
+    ),
+    "ready_writer_unavailable": (
+        "Pull request {repo}#{number} is finished at head {head}, but the hub cannot mark the draft ready for review"
+        " for this organization now (its writer is not set up), and this device writes no Ready, so it stays a draft."
+        " Ask a person to mark it ready; the hub marks it ready itself once it can."
+    ),
+}
+"""The notices of a `not_ready` tell with a reason (Review 2 of #1939): the hub stopped asking for the head's Ready,
+or it has no writer for the organization; a `not_ready` without a reason has `TELL_TEXTS["not_ready"]`."""
 REASON_TEXTS: Mapping[str, str] = {
     "guard": "the guard's verdict on the head is red",
     "checks": "a check of the head is red",
@@ -1134,6 +1148,8 @@ def tell_text(tell: object, repo: str, number: int) -> str | None:
     sha, guard_source = _field(tell, "head_sha"), _field(tell, "guard_source")
     head = sha if isinstance(sha, str) and ops.SHA_RE.fullmatch(sha) else None
     template = TELL_TEXTS.get(str(event))
+    if event == NOT_READY and reason is not None:
+        template = NOT_READY_TEXTS.get(str(reason), template)
     if template is None or (event == "waiting" and str(reason) not in REASON_TEXTS):
         return None
     words = REASON_TEXTS.get(str(reason), "")
