@@ -369,7 +369,8 @@ def test_a_pass_records_the_approval_of_a_retargeted_pull_request_as_refused(
         ([{"event": "base_ref_force_pushed", "created_at": "2026-12-19T11:00:00Z"}], False),
         ([{"event": "reopened", "created_at": "unread"}], False),
         (["not an event"], False),
-        ({"message": "not a list"}, True),
+        ({"message": "not a list"}, False),  # an answer out of form proves nothing, as the guard's read refuses it
+        (None, False),
     ],
 )
 def test_a_run_without_links_counts_only_without_a_later_reopen_or_base_change(events: Any, approved: bool) -> None:
