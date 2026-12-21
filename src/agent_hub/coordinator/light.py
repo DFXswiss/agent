@@ -25,6 +25,11 @@ passes it (DFXswiss/app's `ci-after-review-1.yml`: without it `pr.yml` runs the 
 the change touches); every light workflow takes `pr` and `head`."""
 
 
+def manual_retry(repo: str) -> bool:
+    """The automatic jobs of this repository already allocate its whole per-update budget (ADR-1467)."""
+    return repo.lower() == "dfxswiss/agent"
+
+
 def workflows_of(repo: str) -> tuple[str, ...]:
     """The light workflows of `repo` (module docstring)."""
     return LIGHT.get(repo.lower(), ())

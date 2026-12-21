@@ -90,6 +90,35 @@ def test_scrub_param(tmp_path: Path) -> None:
 # -- provisioning -----------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("golden_gib", "booked"), [(15, 60), (60, 60), (100, 100)])
+def test_a_pool_vm_books_the_disk_of_its_golden_when_that_is_larger(
+    harness: Harness, golden_gib: int, booked: int
+) -> None:
+    """The warm pool of 4 cores: 60 GiB from a 15 GiB golden, and the golden's own disk from a larger one of an older
+    build - in the clone, in the row and, while it is cloned, in the disk in flight (`Pool.disk_in_flight`)."""
+    name = harness.add_golden()
+    harness.fake.instances[name]["disk"] = golden_gib * 1024**3
+    seen: list[int] = []
+
+    async def body(manager: VmManager) -> Any:
+        original = manager.provisioner.create
+
+        async def create(*args: Any, **kwargs: Any) -> str:
+            seen.append(manager.pool.disk_in_flight())
+            return await original(*args, **kwargs)
+
+        manager.provisioner.create = create  # type: ignore[method-assign]
+        row = await manager.pool.fill_one(GOLDEN_REF)
+        return await records.disk_of(manager.env.db, row.id), manager.pool.disk_in_flight()
+
+    disk, after = harness.run(body)
+    clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
+    assert f'.disk = "{booked}GiB"' in clone
+    assert disk == booked
+    assert seen == [booked]  # the clone in flight counts its real disk
+    assert after == 0  # the row holds it now
+
+
 def test_fill_one_pool_vm(harness: Harness) -> None:
     harness.add_golden()
 
@@ -780,3 +809,46 @@ def test_purge_skips_a_pool_vm_taken_meanwhile(harness: Harness, monkeypatch: py
 
     assert harness.run(body) == 0
     assert [row["state"] for row in harness.vms()] == ["pool"]
+
+
+def test_a_pool_vm_of_another_disk_is_never_handed_out_and_the_rotation_replaces_it(harness: Harness) -> None:
+    """15 GiB per vCPU (#1858), a mixed upgrade with the golden unchanged: a pool VM a former runner cloned records
+    another disk than a clone of that golden gets now (a former table, or the cores' disk while the golden was larger).
+    It is never handed out - the start clones -, the rotation deletes it, and the pool VM of the refill, which records
+    the disk its clone got, is handed out; an assigned VM is never touched."""
+    name = harness.add_golden()
+    harness.fake.instances[name]["disk"] = 15 * 1024**3
+
+    async def body(manager: VmManager) -> Any:
+        stale = await manager.pool.fill_one(GOLDEN_REF)
+        await records.update(manager.env.db, stale.id, disk_gib=50)  # as a former runner recorded it
+        taken = await manager.pool.take(GOLDEN_REF, ORG, WG_A)
+        removed = await manager.pool.purge(GOLDEN_REF)
+        fresh = await manager.pool.fill_one(GOLDEN_REF)
+        handed = await manager.pool.take(GOLDEN_REF, ORG, WG_A)
+        return stale, taken, removed, fresh, handed, await records.disk_of(manager.env.db, fresh.id)
+
+    stale, taken, removed, fresh, handed, disk = harness.run(body)
+    assert taken is None  # the stale pool VM of the same golden is not handed out
+    assert removed == 1
+    assert {row["id"]: row["state"] for row in harness.vms()}[stale.id] == "deleted"
+    assert handed is not None
+    assert handed.id == fresh.id
+    assert disk == 60  # the pool's 4 cores at 15 GiB each
+
+
+def test_the_refill_counts_the_disk_a_larger_golden_gives_against_the_room(harness: Harness) -> None:
+    """A golden of an older build larger than the pool's cores' disk: the refill holds its clone against the measured
+    room with that larger disk before it clones, and starts none where only the cores' disk would fit."""
+    name = harness.add_golden()
+    harness.fake.instances[name]["disk"] = 100 * 1024**3
+
+    async def body(manager: VmManager) -> Any:
+        cores = manager.env.settings.disk_of(manager.env.settings.cpus)
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + cores  # 60 GiB of room, the golden 100
+        before = await manager.pool.missing(GOLDEN_REF, await manager.pool.pool_disk_gib(GOLDEN_REF))
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 100
+        after = await manager.pool.missing(GOLDEN_REF, await manager.pool.pool_disk_gib(GOLDEN_REF))
+        return before, after
+
+    assert harness.run(body) == (0, 1)

@@ -7,7 +7,7 @@ served hub freezes it (`agent_hub.app.freeze_start_heap`), the seeded tables vac
 
 Heavy (it builds hundreds of thousands of rows): it runs only where `-m volume` names it, by hand with the other
 volume tests (`make platform-volume`; `tests/platform/conftest.py`, `deselect_volume`). Its figures are in
-`docs/platform/hub-call-inventory.md` (M61)."""
+`docs/platform/hub-call-inventory.md` (M62)."""
 
 from __future__ import annotations
 

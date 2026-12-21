@@ -1318,6 +1318,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_approval",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -1339,6 +1343,10 @@
     },
     {
       "action": "read.workgroup.merge_requests",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.release_approvals",
       "group": "read"
     },
     {
@@ -2191,6 +2199,30 @@
     },
     {
       "action": "read.task.offers",
+      "group": "read"
+    },
+    {
+      "action": "deploy.target",
+      "group": "deploy"
+    },
+    {
+      "action": "deploy.entry",
+      "group": "deploy"
+    },
+    {
+      "action": "deploy.auth_refused",
+      "group": "deploy"
+    },
+    {
+      "action": "read.workgroup.deploy_targets",
+      "group": "read"
+    },
+    {
+      "action": "read.deploy_target",
+      "group": "read"
+    },
+    {
+      "action": "read.deploy_target.entries",
       "group": "read"
     }
   ]

@@ -17,7 +17,14 @@ import pytest
 from psycopg_pool import ConnectionPool, PoolClosed
 
 from agent_hub.app import create_app, discovered_routers
-from agent_hub.audit.chain import AuditRow, AuditRowInvalid, StoredAudit, append_audit, read_audit, verify_chain
+from agent_hub.audit.chain import (
+    AuditRow,
+    AuditRowInvalid,
+    StoredAudit,
+    read_audit,
+    try_append_audits,
+    verify_chain,
+)
 from agent_hub.audit.placement import place
 from agent_hub.auth.keys import ANONYMOUS, Principal
 from agent_hub.config import HubConfig
@@ -502,13 +509,14 @@ def test_stop_waits_for_the_write_of_the_sweeper(
     writing = threading.Event()
     release = threading.Event()
 
-    def slow_repeat(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAudit:
-        if row.action == readlog.REPEAT_ACTION:
+    def slow_repeat(connection: psycopg.Connection[Any], rows: list[AuditRow]) -> list[StoredAudit] | None:
+        if any(row.action == readlog.REPEAT_ACTION for row in rows):
             writing.set()
             assert release.wait(30)
-        return append_audit(connection, row)
+        return try_append_audits(connection, rows)
 
-    monkeypatch.setattr(readlog, "append_audit", slow_repeat)
+    # the sweeper appends its repeat rows without waiting for the audit lock (`ReadLog._write_repeats`)
+    monkeypatch.setattr(readlog, "try_append_audits", slow_repeat)
 
     async def scenario() -> int:
         log = ReadLog(hub_pool, window=10.0, sweep=0.01, monotonic=lambda: now[0])

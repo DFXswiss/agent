@@ -25,6 +25,7 @@ from agent_platform import (
     creds,
     customfields,
     dates,
+    deploy,
     devicepause,
     deviceretire,
     devices,
@@ -51,6 +52,7 @@ from agent_platform import (
     orgskills,
     ownmac,
     prassign,
+    prmerge,
     procprofile,
     profiles,
     prwho,
@@ -96,6 +98,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     wgsettings.register,
     inbox.register,
     security.register,
+    deploy.register,  # after `security`: `release request` joins the group of `release keys`
     creds.register,
     identities.register,
     githubhooks.register,
@@ -123,6 +126,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     pulls.register,
     automerge.register,
     mergerequests.register,
+    prmerge.register,  # after `pulls`: `pr merge` joins its group
     prassign.register,
     prwho.register,
     milestones.register,

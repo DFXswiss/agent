@@ -1,0 +1,16 @@
+{
+  "header": {
+    "enc_alg": "HPKE-X25519-A256GCM",
+    "id": "01a1ee56-5e00-7ba9-aae9-b3457773d102",
+    "kind": "status",
+    "meta": {
+      "deployed": ""
+    },
+    "target": "01a1ee56-5e00-7936-8a78-1a8909f5bb25",
+    "ts": "2026-12-15T09:00:05.000Z",
+    "v": 1
+  },
+  "boxes": {
+    "reader": "4AKGwJBqwTW-LWJ5cbX0DJO_Ooj2BRN4BGDJZtSJokZKdtk6QuPPIrXlO7_IXbuZ2hdr5vDXsabUMxZjpldlA8xvf4t1E61Lncqxx61SDjLHvgDt2vJR5jGZKC4fKhtc4MQsAvpXaNvCMtVH5upAyWvwMhtJSKXJGnOSjJaoPqmWushpHUcYvCNs5UckNMO2iB51LgNna0VNWNZ_BoayHh1pcH9kfth4mkMpNQyq5ifg4ElO8dK6KfTx8Y02dqmpTz-8lusYOF5-cBhx5FQNQhGqqWWKWIX2o9B95sxLQ02QEMXYYZAqqCDTk89XPBZJ2Y8PhjHMYI5Ei9WTUwxa26ldbMa5zaIpkk0C8IyrMAOCD5kYC7MV_mp31ycGU23Qvk_2qp8jcbr5VLOAtxyFjVOt5_Cu1QnXpFgcoVGkjl17rKa1Pmxfo9wN3JKtW-Sg4se--PYaUb72Iyh-_xOn_qZ3cF1mgy89Nv8J8i9Tm28JJLtcpJY8zzelW3Wn4lydCt7RhbgDBVBht9sLbrZ-Syw0lMw9pB_aneyq4ed4HQ2P7BTlZNunMwxNxbjkrcLTGh-8THwnuswEtMbqJVoLEj5j7RSr52EywG6MDfTl_mW_YQBhwVehMQwoJryADLUAAE8kK7xekjaxAzCjbvOa4FKYzldsHDXrYdnq9eTZqqC_ya25f6-655nRQOEoPja7IbYx8-apWijs"
+  }
+}

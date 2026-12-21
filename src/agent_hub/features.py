@@ -169,6 +169,14 @@ TESTS_IN_RUN_VM = "tests_in_run_vm"
 the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
+WORK_VM_ONE_CORE = "work_vm_one_core"
+"""Ordinary work VMs have exactly one core (ADR-1836, `agent_hub.sessions.work_cap`): the device state names
+`work_max_cpus` 1, and the runner starts, resumes for work and admits every ordinary work VM - the task and session VMs
+of `workvm.request`, `workvm_exec` and `workvm_browse` and the platform browser - only with that many cores; a larger
+size, direct or declared, is refused with `vm_size_invalid`, and a larger ordinary VM that exists takes no new job. The
+test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts, login VMs and dedicated Macs are not
+touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
+behind it."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
 eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
@@ -183,9 +191,8 @@ HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 `prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
 `hub.core_pull_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and
 writes nothing. One read-only route is behind it, `GET /v1/orgs/{org}/pr-intents` (`agent_hub.prflow.view`), which
-shows the recorded intents and their runs; off, it does not exist. The job runs only on PRD's hub and a local one
-(`prflow.live.ORCHESTRATED_ENVIRONMENTS`): DEV and STG have no real access to the DFX repositories (the owner's rule of
-2026-12-19), so a hub there plans nothing, whatever the switch says."""
+shows the recorded intents and their runs; off, it does not exist. The job reads only the hub's own tables, so it
+works alike in every environment on what the environment's own organizations hold."""
 HUB_PR_MERGE_HANDOFF = "hub_pr_merge_handoff"
 """Step 4 of ADR-1661 (`agent_hub.prflow.handoff`): while `hub_pr_orchestration` is on too, the job `prflow.shadow`
 hands each merge request it has just recorded for a linked feature pull request to the hub's merge queue of ADR-1660
@@ -194,10 +201,9 @@ job enqueues nothing. No route is behind it."""
 HUB_PR_LIVE = "hub_pr_live"
 """Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
 out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
-the hub's writer, which does nothing until the hub's start hands it the call of the agent's one existing GitHub App
-installation (`dfx-agent`, its own operation scope). Only PRD's hub writes (`prflow.live.LIVE_ENVIRONMENTS`); a hub of
-another environment writes nothing, whatever this switch says. Off, the job reads and writes nothing. No route is behind
-it."""
+the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
+organization's existing installation and its authorized repository scope; an organization without one is never written
+for. Off, the job reads and writes nothing. No route is behind it."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -233,6 +239,7 @@ FEATURES = (
     OPEN_PULL_GUARD,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
+    WORK_VM_ONE_CORE,
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
     HUB_PR_ORCHESTRATION,

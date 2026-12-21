@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
+from agent_runner import hub_binding
 from agent_runner.central.builds import UNREACHABLE, Refused
 from agent_runner.ci import publish
 from agent_runner.ci.build import (
@@ -109,17 +110,19 @@ a blank belongs to the word: `cargo/` names a directory, `/build`, `--out=build`
 a `cargo` after `=` or `-S`, which a program may run (`env --split-string=cargo build`, `env -Scargo build`: Review 1
 of #1798)."""
 OPTION_CARGO_RE = re.compile(r"cargo(?![\w./=:,+@%^~-])")
-NON_LITERAL_RE = re.compile(r"[^A-Za-z0-9_./=:,+@%^~ \t-]")
+NON_LITERAL_RE = re.compile(r"[^A-Za-z0-9_./=:,+@%^ \t-]")
 """A character `LITERAL_RE` excludes (`cargo_build`): after the word `cargo` in the same command, the shell or a
 wrapper may put a subcommand together from it (`cargo bu''ild`, `cargo ${X:-build}`, `env -S cargo\\_build`), so the
 command counts as a cargo build, which it never proves literally (Review 2 of #1798, fail closed)."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
 CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
-COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
-"""Where a shell text ends one command (`_check_cargo`): `&&`, `||`, `;`, a pipe, `&` and a newline."""
-LITERAL_RE = re.compile(r"[A-Za-z0-9_./=:,+@%^~ \t-]*")
-"""A literal command or word (`_check_cargo`): no quote, backslash, `$`, redirection, backtick, glob, bracket, brace or
-comment - nothing the shell would read other than as plain words split at blanks."""
+COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]|&(?!>)")
+"""Where a shell text ends one command (`_check_cargo`): `&&`, `||`, `;`, a pipe, `&` and a newline - never at the `&`
+of the redirections `&>` and `&>>`, which stay in their command (Review 2 of #1806)."""
+LITERAL_RE = re.compile(r"[A-Za-z0-9_./=:,+@%^ \t-]*")
+"""A literal command or word (`_check_cargo`): no quote, backslash, `$`, `~` (the shell expands it to `HOME`: Review 2
+of #1806), redirection, backtick, glob, bracket, brace or comment - nothing the shell would read other than as plain
+words split at blanks."""
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 SHELL_PATH_RE = re.compile(r"/(?:usr/)?bin/(?:sh|bash|ash|dash)")
 SHELL_OPTIONS = frozenset({"-e", "-u", "-x", "-eu", "-ex", "-ux", "-eux", "-o"})
@@ -625,6 +628,15 @@ def run_git(argv: Sequence[str], cwd: Path | None) -> str:
     return done.stdout.decode("utf-8", errors="replace")
 
 
+def _bound() -> None:
+    """No `git ls-remote` or `git fetch` from a device configured for another hub than it is enrolled to (ADR-1778):
+    refused `SOURCE_NOT_ALLOWED` before Git runs (`agent_runner.hub_binding.check`)."""
+    try:
+        hub_binding.check()
+    except hub_binding.HubMismatch:
+        raise Refused(SOURCE_NOT_ALLOWED) from None
+
+
 @dataclass
 class Git:
     """The source remote of an external rule, read anonymously (module docstring, **The source**)."""
@@ -633,10 +645,12 @@ class Git:
 
     def resolve(self, url: str, tag: str) -> str | None:
         """The commit the tag names on the remote (`peeled`), None for a tag that does not exist."""
+        _bound()
         return peeled(self.run(["ls-remote", url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], None), tag)
 
     def fetch(self, url: str, commit: str, target: Path) -> None:
         """The source at `commit` checked out into `target` (a new directory); its head must be `commit`."""
+        _bound()
         target.mkdir(parents=True)
         self.run(["init", "-q"], target)
         self.run(["fetch", "-q", "--depth", "1", url, commit], target)

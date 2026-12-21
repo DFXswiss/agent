@@ -188,6 +188,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision (E-66); read by its key, one work VM and session at a time, and by the rollup pass through the"
             " index ci_vm_recorded: the rows recorded since its last pass",
         ),
+        "test_vm": (
+            "entity",
+            "one row per test VM and session whose samples named the purpose test_run or ci (20261219183000_test_vm),"
+            " kept by decision (E-66); written once by the metrics handler, read by its key (the fleet, the rollup)"
+            " and by the rollup pass through the index test_vm_recorded",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -266,6 +272,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
+        "metric_latest": (
+            "latest",
+            "one row per sampled device, VM, session and work VM: the key of its newest sample",
+        ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
@@ -338,6 +348,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "approval_passkey": (
             "entity",
             "the approval passkeys of a user (ADR-849), retired; deleted only with a released unaccepted registration",
+        ),
+        "deploy_target": (
+            "entity",
+            "the deploy targets of a workgroup (ADR-849 section 4), one per receiving device a member registered;"
+            " retired, never deleted",
+        ),
+        "deploy_entry": (
+            "record",
+            "one per sealed mailbox entry of a deploy target the hub accepted (ADR-849 section 3.4): a device's"
+            " proposals and status at most 30 and 120 per hour, signatures 30 per hour and person, kept by decision"
+            " (E-66), append-only",
         ),
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
@@ -522,8 +543,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "core_pull_order": (
             "record",
-            "at most one per pull request, head, kind and session the guard of open pull requests ordered, and one"
-            " `gave_up` per pull request and head (ADR-1517)",
+            "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"
+            " per `REPEAT_AFTER` (an hour, about 24 a day), and one `gave_up`, `waits` and `no_task` each; a new head"
+            " or a merged or closed pull request ends the series (ADR-1517 section 6)",
         ),
         "core_pull_intent": (
             "record",
@@ -556,6 +578,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
         ),
+        "release_request": (
+            "entity",
+            "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
+        ),
+        "release_approval": ("record", "at most two per release request, append-only (ADR-1821)"),
+        "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",
@@ -621,8 +649,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "central_build": (
             "record",
-            "one per state of a central image build, at most four placements and five retries per head of a build"
-            " rule's branch, appended and never changed or deleted (ADR-538 section 4c, 20261216134418_central_builds)",
+            "one per state of a central image build, at most four placements and five retries per build; a head of a"
+            " build rule's branch is built again after `superseded`, a re-signed rule, `executor_lost` or four refused"
+            " placements, and a device that refused stays out of the head's placements for the hub's refusal hold"
+            " (ADR-1774 section 1.4), so refused placements add rows at most once per device and hold; appended and"
+            " never changed or deleted"
+            " (ADR-538 section 4c, 20261216134418_central_builds)",
         ),
         "central_build_read": (
             "record",
@@ -639,9 +671,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_read_wait": (
             "record",
-            "one per first read of a read-log key stored while the audit lock was held, appended to the chain later;"
-            " never deleted, chained_seq set once (ADR-063 section 3 amendment of 2026-12-18,"
-            " 20261218173012_audit_read_wait)",
+            "one per first read of a read-log key stored while the audit lock was held, and one per audit.repeat row"
+            " of the read log it could not append at once, appended to the chain later; never deleted, chained_seq set"
+            " once (ADR-063 section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
+            " 20261219160000_audit_read_wait_repeat)",
         ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
         "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),

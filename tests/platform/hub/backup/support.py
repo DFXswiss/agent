@@ -292,7 +292,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
-        merge_obligation = new_id()
+        merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
@@ -891,6 +891,27 @@ class Estate:
                 (new_id(), org, writer.id, writer.id, now, writer.id, now),
             ),
             (
+                # a void release request of DFXswiss/agent with its approval and the facts of its pull request
+                # (ADR-1821, migration 20261219170459_release_approvals)
+                "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq,"
+                " text, proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at) VALUES (%s,"
+                " repeat('a', 64), %s, %s, 1830, repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 1, 'text',"
+                " 'sig', %s, %s, 'void', 'stale_head', %s, %s, %s)",
+                (release_id, org, wg, new_id(), now, now + timedelta(hours=1), writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id,"
+                " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
+                " 'SHA256:' || repeat('A', 43), 'sig', %s)",
+                (new_id(), release_id, org, wg, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
+                " tree, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
+                " repeat('e', 40), repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 'http_502', %s)",
+                (org, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"
@@ -1012,6 +1033,12 @@ class Estate:
                 " reachable, state, received_at) VALUES ('device', %s, %s, %s, 0.30000001192092896, 1024, true,"
                 " 'active', %s)",
                 (device.id, now, device.id, now),
+            ),
+            (
+                # the newest sample of the device, as the outbox handler keeps it (`handlers_metrics.LATEST`)
+                "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state)"
+                " VALUES ('device', %s, %s, %s, 'active')",
+                (device.id, now, device.id),
             ),
             (
                 "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"

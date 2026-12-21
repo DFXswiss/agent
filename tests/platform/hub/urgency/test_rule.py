@@ -38,7 +38,7 @@ def test_the_constants_of_the_rule() -> None:
     assert rule.THRESHOLDS == {"low": 10.0, "normal": 6.0, "high": 3.0}
     assert rule.HOLD_MIN == rule.HOLD_NEXT == timedelta(minutes=15)
     assert (rule.REASON, rule.TRIGGER) == ("urgency_hold", "urgency")
-    assert rule.CAUSES == ("figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended")
+    assert rule.CAUSES == ("figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended", "open_pull")
     assert rule.URGENCIES == ("low", "normal", "high", "urgent")
 
 
@@ -130,6 +130,26 @@ def test_the_figure_is_asked_for_the_organization_and_variant_of_the_session(key
     with keys.hub.pool.connection() as connection:
         rule.judge(connection, found, on=True, figure=figure)
         assert asked == [(connection, found.org, found.now, True)]
+
+
+def test_a_task_working_on_an_open_pull_request_is_never_held(keys: Keys) -> None:
+    """ADR-1517, "Never paused" (the owner's order of 2026-12-19): the session of a task that works on an open pull
+    request waiting for no person is not held; the lookup is asked only where the rule would hold."""
+    asked: list[str] = []
+
+    def open_pull() -> bool:
+        asked.append("asked")
+        return True
+
+    found = subject(keys, urgency="normal")
+    with keys.hub.pool.connection() as connection:
+        above = rule.judge(connection, found, on=True, figure=Figures(50.0, found.now), open_pull=open_pull)
+        assert asked == []
+        below = rule.judge(connection, found, on=True, figure=Figures(1.0, found.now), open_pull=open_pull)
+        assert asked == ["asked"]
+        held = rule.judge(connection, found, on=True, figure=Figures(1.0, found.now), open_pull=lambda: False)
+    assert (above.hold, below.hold, below.cause, below.differs) == (False, False, None, False)
+    assert held.hold
 
 
 # --- an open hold ---
@@ -274,6 +294,14 @@ def test_an_open_hold_ends_at_once(
     found = _held(keys)
     verdict = judged(keys, _later(keys, found, 1, **changes), free, on=on)
     assert (verdict.hold, verdict.cause, verdict.differs, verdict.until) == (False, cause, True, None)
+
+
+def test_an_open_hold_ends_once_the_task_works_on_an_open_pull_request(keys: Keys) -> None:
+    found = _held(keys)
+    later = _later(keys, found, 1)
+    with keys.hub.pool.connection() as connection:
+        verdict = rule.judge(connection, later, on=True, figure=Figures(1.0, later.now), open_pull=lambda: True)
+    assert (verdict.hold, verdict.cause, verdict.differs, verdict.until) == (False, "open_pull", True, None)
 
 
 def test_the_verdict_differs_only_when_a_hold_begins_or_ends(keys: Keys) -> None:
