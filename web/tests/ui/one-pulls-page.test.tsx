@@ -269,6 +269,26 @@ describe('the states of the one page', () => {
     ]);
     expect(reads.every((call) => call.target.includes(`person=${t.me.id}`))).toBe(true);
     expect(linkList(t.store.getState().pulls, key).ids).toHaveLength(2);
+    // the person's list of open obligations is read anew as well: a merged row whose person changed leaves it
+    const merged = { ...(await sealedRow(t, { task: TASK, ref: B, outcome: 'merged' })), person_id: t.me.id };
+    let owed: unknown[] = [merged];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      target.includes('state=obligation')
+        ? { items: owed, next_cursor: null }
+        : { items: [], next_cursor: null, counts: { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 } },
+    );
+    await loadLinks(t.context, t.org, t.wg, null, false, { obligations: true, person: t.me.id });
+    const owedKey = personListKey(t.wg, t.me.id, true);
+    expect(linkList(t.store.getState().pulls, owedKey).ids).toHaveLength(1);
+    owed = [];
+    const start = linkReads(t).length;
+    await setAssignee(t.context, t.org, link, null);
+    expect(
+      linkReads(t)
+        .slice(start)
+        .some((call) => call.target.includes('state=obligation') && call.target.includes(`person=${t.me.id}`)),
+    ).toBe(true);
+    expect(linkList(t.store.getState().pulls, owedKey).ids).toEqual([]);
   });
 });
 

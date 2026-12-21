@@ -171,7 +171,7 @@ It sets the order of the page below and moves the numbers per responsible person
 - Then the whole list of the workgroup's open pull requests with search, filters, order, every row with its actions, "Load more" and "Load all".
 - Then the merged pull requests with reviews or fixes pending, "Who worked on a pull request?", the production release and, for a writer, "Link a pull request".
 - The two counts are labelled by what they count: the table's "Open on GitHub, repositories of the setting" counts GitHub's open pull requests of the setting's repositories (section 3), the workgroup's "Open, linked to tasks" counts the open pull requests linked to tasks of the chosen workgroup.
-- The chosen person drives the chart, the table, the figures, the persons and the lists alike.
+- The chosen person drives the chart, the table, the figures and the lists alike.
 - For the workgroup's parts the hub filters `GET /v1/workgroups/{wg}/pr-links` by the query `person` (the rule of PR-STALE-BY-PERSON), in the rows, the cursor, every figure and the breakdown per person; the web client counts nothing.
 - The first page of the workgroup's open list adds `open_people`, the open links per responsible person, counted from the same rows as `counts` without a further statement.
 - The workgroup's pages `/o/:org/w/:wg/pulls`, `.../all`, `.../people`, `.../obligations`, the default workgroup's `/o/:org/pulls/all`, `/people`, `/obligations` and `/o/:org/pulls/repos` lead to the one page with their query and the fragment of their section (`#list`, `#people`, `#obligations`, `#repos`).

@@ -541,8 +541,8 @@ export async function loadFigures(context: TasksContext, org: string, wg: string
 }
 
 /** The person of a list of one person (`personListKey`), null for every other list. */
-const personOf = (key: string, wg: string): string | null =>
-  isPersonListOf(key, wg) ? key.slice(personListKey(wg, '').length) : null;
+const personOf = (key: string, wg: string, obligations = false): string | null =>
+  isPersonListOf(key, wg, obligations) ? key.slice(personListKey(wg, '', obligations).length) : null;
 
 /** `refreshCounts` of one list. */
 async function refreshListCounts(context: TasksContext, org: string, wg: string, key: string): Promise<void> {
@@ -609,10 +609,15 @@ export async function setAssignee(
   if (lists[listKey(link.wg, null)]?.stalePeople !== undefined || figures || persons.length > 0) {
     await refreshCounts(context, org, link.wg);
   }
-  // a list of one person (only the one page reads them) holds other links once a link's person changed: read anew
-  // (`loadLinks` writes nothing after a sign-out)
+  // a list of one person (only the one page reads them), the open list and the list of open obligations alike, holds
+  // other links once a link's person changed: read anew (`loadLinks` writes nothing after a sign-out)
   for (const key of persons) {
     await loadLinks(context, org, link.wg, null, false, { autoFix: true, person: personOf(key, link.wg) });
+  }
+  const owed = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg, true));
+  for (const key of owed) {
+    const person = personOf(key, link.wg, true);
+    await loadLinks(context, org, link.wg, null, false, { autoFix: true, obligations: true, person });
   }
 }
 

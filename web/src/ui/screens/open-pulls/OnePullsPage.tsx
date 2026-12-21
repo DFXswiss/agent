@@ -159,7 +159,7 @@ export function OnePullsPage() {
   );
 }
 
-/** GitHub's open pull requests per repository of the organization's setting (module comment, part 4): the hub's two
+/** GitHub's open pull requests per repository of the organization's setting (module comment, part 5): the hub's two
  *  figures and every row of the setting, its rows in a frame of their own from `md`. */
 function ReposSection({ org, read }: { readonly org: string; readonly read: OpenCountsRead }) {
   const { t, locale } = useI18n();
@@ -399,7 +399,7 @@ function PersonCounts({
   );
 }
 
-/** The five figures of the hub (module comment, part 2); a figure is a button that sets its filter of the list (and
+/** The five figures of the hub (module comment, part 4); a figure is a button that sets its filter of the list (and
  *  clears the others), pressed while the list shows exactly its filter, and leads to the list. */
 function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { t, locale } = useI18n();
@@ -445,7 +445,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
 /** What the search matches: the pull request's address (a link without details has none). */
 const searchText = (entry: LinkEntry): string => (entry.link.pull === null ? '' : pullLabel(entry.link.pull));
 
-/** The whole list of the workgroup's open pull requests (module comment, part 5): while a filter, "Oldest first" or
+/** The whole list of the workgroup's open pull requests (module comment, part 6): while a filter, "Oldest first" or
  *  "Load all" is set, every page of the hub is read, so a figure above and its filtered list agree. */
 function PullList({ scope, links }: { readonly scope: PullsScope; readonly links: Links }) {
   const { t } = useI18n();
@@ -535,7 +535,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   );
 }
 
-/** The merged pull requests whose reviews or fixes are pending (module comment, part 6; ADR-1153), which the open list
+/** The merged pull requests whose reviews or fixes are pending (module comment, part 7; ADR-1153), which the open list
  *  never holds: the hub's list `state=obligation` of the workgroup, with "Load more". The search of the list above is
  *  the one search of the page (the fragment holds one search text, D-796-4): it takes these rows as well, and the
  *  section shows no second field for it. */
