@@ -217,7 +217,12 @@ describe('the notification kinds of the hub in the web client', () => {
   });
 
   it('gives kinds that share a preference key one switch, in the order of the registry', () => {
-    const entry = (preference: string) => ({ preference, feature: null, message: WORK_KINDS['task.due']!.message });
+    const entry = (preference: string) => ({
+      preference,
+      feature: null,
+      offToo: false,
+      message: WORK_KINDS['task.due']!.message,
+    });
     expect(preferencesOf({ 'a.x': entry('x'), 'b.y': entry('y'), 'c.x': entry('x') })).toEqual([
       { key: 'x', kinds: ['a.x', 'c.x'], feature: null },
       { key: 'y', kinds: ['b.y'], feature: null },

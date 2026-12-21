@@ -72,7 +72,7 @@ import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { isWorkKind, WORK_KINDS } from './work-kinds';
 import { boardPath } from '../whiteboards/location';
-import { DIRECT_MESSAGES } from '../work/features';
+import { DIRECT_MESSAGES, workManagementOn } from '../work/features';
 
 export interface Names {
   readonly org: string | null;
@@ -91,6 +91,9 @@ export interface Names {
   readonly by?: string | null;
   /** The sealed name of the sprint of a `sprint.state` row, null while it is not read or cannot be opened. */
   readonly sprint?: string | null;
+  /** True for a kind of the registry that is new with work management while the hub has it off: the row is said as an
+   *  unknown kind, as before the package (`work-kinds.ts` `offToo`); absent otherwise. */
+  readonly off?: boolean;
 }
 
 /** The account-changing actions of an agent the hub reports (`agents/notify.py`). */
@@ -306,8 +309,9 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       return title === null ? { key: `${key}.unnamed`, params: { org } } : { key, params: { title, org } };
     }
     default:
-      // a kind of the hub's registry (ADR-906 section 9): its entry's sentence (`work-kinds.ts`, the extension point)
-      if (isWorkKind(row.kind)) return WORK_KINDS[row.kind]!.message(row, names, fallback);
+      // a kind of the hub's registry (ADR-906 section 9): its entry's sentence (`work-kinds.ts`, the extension point);
+      // a kind new with work management while the hub has it off: the unknown kind's sentence, as before
+      if (isWorkKind(row.kind) && names.off !== true) return WORK_KINDS[row.kind]!.message(row, names, fallback);
       return { key: 'notifications.text.unknown', params: { org } };
   }
 }
@@ -454,6 +458,7 @@ function readNames(state: StoreState, row: NotificationRow): Names {
     ...(isWorkKind(row.kind) &&
       detailText(row, 'by') !== '' && { by: directory.members.get(detailText(row, 'by')) ?? null }),
     ...(row.kind === 'sprint.state' && { sprint: sprintName(state, row) }),
+    ...(isWorkKind(row.kind) && !WORK_KINDS[row.kind]!.offToo && !workManagementOn(state) && { off: true }),
   };
 }
 

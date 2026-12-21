@@ -36,6 +36,9 @@ import type { Message, Names } from './text';
 export interface WorkKind {
   readonly preference: string;
   readonly feature: string | null;
+  /** Said also while work management is off: a kind this client rendered before WM-17 (`pr.conflict_unfixable`). A
+   *  kind new with work management is said as an unknown kind while the hub has the switch off, as before. */
+  readonly offToo: boolean;
   readonly message: (row: NotificationRow, names: Names, fallback: Names) => Message;
 }
 
@@ -89,18 +92,21 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
   'task.assigned': {
     preference: 'assigned',
     feature: null,
+    offToo: false,
     message: (row, names, fallback) =>
       withBy(row, names, fallback, 'notifications.text.work.assigned', { task: task(names, fallback) }),
   },
   'task.status': {
     preference: 'status',
     feature: null,
+    offToo: false,
     message: (row, names, fallback) =>
       withBy(row, names, fallback, 'notifications.text.work.status', { task: task(names, fallback) }),
   },
   'task.changed': {
     preference: 'changed',
     feature: null,
+    offToo: false,
     message: (row, names, fallback) => {
       const fields = fieldsOf(row);
       const params = { task: task(names, fallback) };
@@ -112,12 +118,14 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
   'task.mentioned': {
     preference: 'mentioned',
     feature: null,
+    offToo: false,
     message: (row, names, fallback) =>
       withBy(row, names, fallback, 'notifications.text.work.mentioned', { task: task(names, fallback) }),
   },
   'task.due': {
     preference: 'due',
     feature: null,
+    offToo: false,
     message: (row, names, fallback) => {
       const day = detailText(row, 'day');
       const params = { task: task(names, fallback) };
@@ -129,6 +137,7 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
   'sprint.state': {
     preference: 'sprint',
     feature: null,
+    offToo: false,
     message: (row, names, fallback) => {
       const state = detailText(row, 'state');
       const params = { task: task(names, fallback) };
@@ -142,6 +151,7 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
   'pr.conflict_unfixable': {
     preference: 'conflict_fixes',
     feature: AUTO_FIX_CONFLICTS,
+    offToo: true,
     message: (row, names, fallback) => {
       // the reason the hub could not order the fix (ADR-1088 section 8); the step stands on the pull request's row
       const params = { task: task(names, fallback), org: names.org ?? fallback.org! };
