@@ -201,8 +201,10 @@ def test_the_features_the_hub_knows() -> None:
     assert features.HUB_PR_LIVE not in features.KIND_FEATURES.values()
     assert features.MERGE_CRITERIA_HUB == "merge_criteria_hub"
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
-    assert features.STEP_CONFIRMATION == "step_confirmation"
-    assert features.STEP_CONFIRMATION not in features.KIND_FEATURES.values()
+    assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
+        "step_confirmation",
+        False,
+    )
     assert features.WARM_VM_POOL == "warm_vm_pool"
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
