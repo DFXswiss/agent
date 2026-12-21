@@ -765,8 +765,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
     "github.get_pull_request": (
         "repo number brief body_offset github_identity",
-        "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks"
-        " body_offset body_next_offset",
+        "number title body state draft mergeable mergeable_state review2_model head base url files comments truncated"
+        " brief checks body_offset body_next_offset",
         "",
         None,
     ),

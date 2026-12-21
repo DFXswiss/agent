@@ -2891,6 +2891,7 @@
    "/oneOf/1/properties/remote_children/maxItems": "answer",
    "/oneOf/1/properties/refused_children/maxItems": "answer",
    "/oneOf/1/properties/requests/maxItems": "answer",
+   "/oneOf/1/properties/review2_models/maxProperties": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
