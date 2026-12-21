@@ -51,7 +51,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in
+from agent_hub.subscriptions.shared import released_in, serving, switched_on
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -81,13 +81,16 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None
     return found, row[3]
 
 
-def _pooled(connection: Connection, org: UUID, root_key: bytes) -> bool:
+def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes) -> bool:
     """The organization's subscriptions serve its sessions now: the one rule releases one for it, or the verified
-    platform log grants it the operator's (ADR-818 section 3, the candidates of `agent_hub.models.access`)."""
+    platform log grants it the operator's (ADR-818 section 3, the candidates of `agent_hub.models.access`) - for an
+    admin's private organization also through the organizations its owner `user` is an active admin of (ADR-1907,
+    `shared.serving`), as the decision places its sessions."""
     platform = platform_state(connection, root_key)
-    if platform is not None and platform.operator_subscribed(str(org)):
+    served = serving(connection, org, user, on=switched_on())
+    if platform is not None and any(platform.operator_subscribed(found) for found in served):
         return True
-    return bool(released_in(connection, [str(org)], platform))
+    return bool(released_in(connection, served, platform))
 
 
 def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> str:
@@ -101,7 +104,7 @@ def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> str
         return combinations.SUBSCRIPTION
     if own_key:
         return combinations.API_KEY
-    if not _pooled(connection, org, root_key) and dfx_key:
+    if not _pooled(connection, org, user, root_key) and dfx_key:
         return combinations.PLATFORM
     return combinations.SUBSCRIPTION
 

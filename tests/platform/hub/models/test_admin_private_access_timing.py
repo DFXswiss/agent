@@ -1,0 +1,171 @@
+"""U-HUB-models (timing, rule E-87, ADR-1191 section 6), ADR-1907: the selection path of a session of an admin's
+private organization answers within 100 ms for every single call - the one rule (`shared.ADMIN_ORGS`, with and without
+the device, and its readings the other way), the release over the private organization and every organization its
+owner is an admin of (`released_in`), a whole decision of the session's access, the model picker of the private
+organization and a `usage` push of such a session - with the owner an active admin of `ADMIN_ORGS` organizations of
+`RELEASED` released subscriptions each, among `NOISE` other organizations and as many private ones in the membership
+table. The same decision for a session of one of the admin's organizations (the path that exists already) is measured
+next to it: the figures "before" and "after" of the pull request. The volume is an estimate, not a reading of
+production."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.models import access
+from agent_hub.scheduler import settings
+from agent_hub.subscriptions import shared
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import usage_body
+from tests.platform.hub.quiet import quiet
+
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+TRIES = 20
+ADMIN_ORGS = 5
+"""The organizations the owner is an active admin of (the scene's and four more)."""
+RELEASED = 200
+"""Released subscriptions per organization: the most one owner holds (`MAX_SUBSCRIPTIONS`)."""
+NOISE = 20_000
+"""Other organizations with three members each, and as many private organizations of one user each."""
+SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
+"""The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+
+_NOISE = """
+WITH o AS (
+  INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)
+  SELECT gen_random_uuid(), i %% 2 = 0, gen_random_uuid(), gen_random_uuid(), %(t0)s, 0, 'h'
+  FROM generate_series(1, %(count)s) i RETURNING id, private
+)
+INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
+SELECT o.id, gen_random_uuid(), 'user', CASE WHEN n = 1 THEN 'admin' ELSE 'member' END, 0
+FROM o, generate_series(1, 3) n WHERE NOT o.private OR n = 1
+"""
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _admin_org(keys: Keys, owner: str) -> str:
+    """Another organization the scene's device is assigned in, `owner` an active admin with write access to its
+    workgroup (so the device is eligible for the owner's `CK` through it)."""
+    org, wg, device = new_id(), new_id(), keys.device.id
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+        org,
+        wg,
+        owner,
+        T0,
+    )
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
+    member = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+    keys.execute(member, org, device, "device", "device")
+    keys.execute(member, org, owner, "user", "admin")
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device)
+    keys.execute("INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, owner)
+    return org
+
+
+def _estate(keys: Keys) -> tuple[str, list[str], str, str]:
+    """The volume (module docstring); `(private organization, the admin's organizations, a session of the private
+    organization, a session of the scene's organization)`."""
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    keys.execute("UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", keys.org, writer)
+    orgs = [keys.org, *(_admin_org(keys, writer) for _ in range(ADMIN_ORGS - 1))]
+    for index, org in enumerate(orgs):
+        owner = reader if index == 0 else writer
+        for number in range(RELEASED):
+            _further(keys, owner, float(number % 90), orgs=[org])
+    private = _private_org(keys, keys.device)
+    session = _session(keys, keys.device, org_id=private)
+    _task(keys, session, org_id=private)
+    theirs = _session(keys)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
+        connection.execute("ANALYZE " + ", ".join(SEEDED))
+    return private, orgs, session, theirs
+
+
+def _slowest(call: Callable[[], object]) -> float:
+    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call)."""
+    slowest = 0.0
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        call()
+        slowest = max(slowest, time.perf_counter() - started)
+    return slowest
+
+
+def _plan(keys: Keys, statement: str, params: Any) -> str:
+    with keys.hub.pool.connection() as connection:
+        found = connection.execute(f"EXPLAIN {statement}", params).fetchall()
+    return "\n".join(str(row[0]) for row in found)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
+    keys: Keys, migrated_db: HubDatabase
+) -> None:
+    private, orgs, session, theirs = _estate(keys)
+    quiet(migrated_db, *SEEDED)
+    writer = keys.bill.scene.writer
+    names = {"org": private, "owner": writer.id, "device": keys.device.id}
+    plan = _plan(keys, shared.ADMIN_ORGS + shared.ON_DEVICE, names)
+    assert "Seq Scan on org_member" not in plan, plan
+    with keys.hub.pool.connection() as connection:
+        assert shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id) == sorted(orgs)
+        assert len(shared.released_in(connection, [private, *orgs], None)) == ADMIN_ORGS * RELEASED
+        figures = {
+            "ADMIN_ORGS (with the device)": _slowest(
+                lambda: shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id)
+            ),
+            "ADMIN_ORGS": _slowest(lambda: shared.admin_orgs(connection, private, writer.id, on=True)),
+            "ADMIN_PRIVATE_OF": _slowest(lambda: shared.admin_private_of(connection, orgs, on=True)),
+            "ADMIN_ORGS_OF": _slowest(lambda: shared.admin_orgs_of(connection, [private], on=True)),
+            "released_in (one organization, before)": _slowest(
+                lambda: shared.released_in(connection, [keys.org], None)
+            ),
+            "released_in (private + admin organizations, after)": _slowest(
+                lambda: shared.released_in(connection, [private, *orgs], None)
+            ),
+        }
+    moments = iter(T0 + timedelta(seconds=second) for second in range(10 * TRIES))
+    figures["decide, a session of the organization (before)"] = _slowest(lambda: _decide(keys, theirs, next(moments)))
+    figures["decide, a session of the private organization (after)"] = _slowest(
+        lambda: _decide(keys, session, next(moments))
+    )
+    order = _decide(keys, session, next(moments))
+    assert order is not None and order.source == access.SHARED
+    figures["GET /v1/orgs/{org}/models (private organization)"] = _slowest(
+        lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models"))
+    )
+    record = str(order.key)
+    body = {**usage_body(session, requests=1, input_tokens=10), "subscription_id": record}
+    figures["POST /v1/device/outbox (usage of the private organization's session)"] = _slowest(
+        lambda: keys.bill.meter.status("usage", dict(body), keys.device)
+    )
+    [(kept,)] = keys.rows("SELECT count(*) FROM hub.subscription_usage WHERE org_id = %s", UUID(private))
+    assert kept >= 1
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    print(json.dumps({"admin_orgs": ADMIN_ORGS, "released": ADMIN_ORGS * RELEASED, "noise_orgs": 2 * NOISE}))
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _ok(response: Any) -> None:
+    assert response.status_code == 200, response.text

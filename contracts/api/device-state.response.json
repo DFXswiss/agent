@@ -905,6 +905,10 @@
               "minItems": 0,
               "maxItems": 10000
             },
+            "admin_private": {
+              "type": "boolean",
+              "description": "ADR-1907: the switch admin_private_accesses - true: the runner and the central relay admit an order of a session of an admin's private organization (private, its owner the only active user member) on a subscription the row releases for an organization its owner is an active admin of in the verified logs, while the sealed use allows that organization; false or absent (an older hub): they check as before"
+            },
             "shared": {
               "type": "array",
               "items": {

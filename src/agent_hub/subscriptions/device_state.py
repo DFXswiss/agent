@@ -21,7 +21,12 @@ that already is a subscription of one of their organizations (`accounts.duplicat
 hub's walk skips that own subscription when it decides a session's access (`agent_hub.models.access.walk`,
 `duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
 duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
-selection."""
+selection.
+`admin_private` is the switch `admin_private_accesses` (ADR-1907): while it is true the runner and the central relay
+admit an order of a session of an admin's private organization on a subscription released for an organization its
+owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`); false or absent
+(an older hub), they check as before. A device's rows need nothing else: such an organization is one the device is
+assigned in, so its rows name it already."""
 
 from __future__ import annotations
 
@@ -30,7 +35,7 @@ from typing import Any
 
 from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import shared_for
@@ -68,6 +73,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "api": api_of(request.config.features),
             "shared": shared_for(request.connection, request.device_id, orgs, platform),
             "duplicates": duplicates,
+            "admin_private": request.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
         }
     }
 

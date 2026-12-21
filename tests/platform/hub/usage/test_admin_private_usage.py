@@ -1,0 +1,148 @@
+"""U-HUB-usage (ADR-1907): the one rule of an admin's private organization (`agent_hub.subscriptions.shared.admin_orgs`
+and its readings the other way), and the use such an organization's session makes of a subscription of an
+organization its owner is an active admin of: kept on the record that served it (`hub.subscription_usage`, the same
+counters as a use of that organization) with the session's own organization as `org_id`, never dropped while the
+switch `admin_private_accesses` is on - and dropped as before while it is off or the admin role is gone. What the
+other organization's people read of such a use: the record's owner the person's row (IDs and figures, no workgroup or
+organization of the private one), any other member nothing but the record's totals."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
+from agent_hub.subscriptions import shared
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.usage.support import Meter
+from tests.platform.hub.usage.test_subscription_usage import _push, _record, _use
+
+WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
+MEMBER = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+
+
+def _private(meter: Meter, owner: Actor) -> str:
+    """A private organization of `owner`, its only user member."""
+    org, wg = new_id(), new_id()
+    meter.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, true, %s, %s, %s, 0, 'h')",
+        org,
+        wg,
+        owner.id,
+        meter.hub.clock(),
+    )
+    meter.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
+    meter.execute(MEMBER, org, owner.id, "user", "admin")
+    return org
+
+
+def _role(meter: Meter, org: str, user: str, role: str) -> None:
+    meter.execute("UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s", role, org, user)
+
+
+def _rule(meter: Meter, call: Any) -> Any:
+    with meter.hub.pool.connection() as connection:
+        return call(connection)
+
+
+def test_the_rule_and_its_readings(meter: Meter) -> None:
+    admin, writer, reader = meter.scene.admin, meter.scene.writer, meter.scene.reader
+    org, device = meter.desk.org, meter.desk.scene.device
+    private, others = _private(meter, admin), _private(meter, writer)
+
+    def admin_orgs(of: str, owner: Actor, *, on: bool = True, at: str | None = None) -> list[str]:
+        return list(_rule(meter, lambda c: shared.admin_orgs(c, of, owner.id, on=on, device=at)))
+
+    assert admin_orgs(private, admin) == [org]
+    assert _rule(meter, lambda c: shared.serving(c, private, admin.id, on=True)) == [private, org]
+    assert _rule(meter, lambda c: shared.admin_private_of(c, [org], on=True)) == [private]
+    assert _rule(meter, lambda c: shared.admin_orgs_of(c, [private, others, org], on=True)) == [org]
+    # only while the switch is on
+    assert admin_orgs(private, admin, on=False) == []
+    assert _rule(meter, lambda c: shared.serving(c, private, admin.id, on=False)) == [private]
+    assert _rule(meter, lambda c: shared.admin_private_of(c, [org], on=False)) == []
+    # a member who is no admin, an organization that is not private, a session owner who is not the only user
+    assert admin_orgs(others, writer) == []
+    assert admin_orgs(org, admin) == []
+    assert admin_orgs(private, writer) == []
+    # with a device: only the organizations it acts in
+    assert admin_orgs(private, admin, at=device.id) == [org]
+    assert admin_orgs(private, admin, at=new_id()) == []
+    # a second active user member: nobody's private organization any more; gone again: it is
+    meter.execute(MEMBER, private, reader.id, "user", "member")
+    assert admin_orgs(private, admin) == []
+    meter.execute("UPDATE hub.org_member SET removed_seq = 1 WHERE org_id = %s AND principal_id = %s", private, reader.id)
+    assert admin_orgs(private, admin) == [org]
+    # read at every call: a lost admin role ends it at once, a removal as well
+    _role(meter, org, admin.id, "member")
+    assert admin_orgs(private, admin) == []
+    assert _rule(meter, lambda c: shared.admin_private_of(c, [org], on=True)) == []
+    _role(meter, org, admin.id, "admin")
+    meter.execute("UPDATE hub.org_member SET removed_seq = 1 WHERE org_id = %s AND principal_id = %s", org, admin.id)
+    assert admin_orgs(private, admin) == []
+
+
+def _session_in(meter: Meter, private: str, owner: Actor) -> tuple[str, str]:
+    """A working main session (on a subscription) of `owner` in the private organization."""
+    task, session = meter.session("subscription")
+    wg = "(SELECT default_wg FROM hub.org WHERE id = %s)"
+    meter.execute(
+        f"UPDATE hub.session SET org_id = %s, wg_id = {wg}, owner_id = %s WHERE id = %s", private, private, owner.id, session
+    )
+    meter.execute(f"UPDATE hub.task SET org_id = %s, wg_id = {wg} WHERE id = %s", private, private, task)
+    return task, session
+
+
+def _kept(meter: Meter) -> list[tuple[Any, ...]]:
+    return meter.rows(
+        "SELECT credential_id::text, owner_id::text, user_id::text, org_id::text, session_id::text, requests"
+        " FROM hub.subscription_usage ORDER BY slot"
+    )
+
+
+def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Meter) -> None:
+    admin, reader, writer, org = meter.scene.admin, meter.scene.reader, meter.scene.writer, meter.desk.org
+    private = _private(meter, admin)
+    record = _record(meter, reader, primary=False)
+    _use(meter, record, reader, orgs=[org])
+    _task, session = _session_in(meter, private, admin)
+    assert _push(meter, session, record) == ("ok", None)
+    # the record that served it, its owner, the person, the session's own organization
+    assert _kept(meter) == [(record, reader.id, admin.id, private, session, 1)]
+    [(access,)] = meter.rows("SELECT access FROM hub.token_usage WHERE session_id = %s", session)
+    assert access == "shared"
+    # the record's owner (a member of the organization) sees the person's use: IDs and figures, no workgroup or
+    # organization of the private one, which the owner does not read
+    owned = reader.browser.get("/v1/me/subscriptions/usage?period=week").json()
+    [entry] = [item for item in owned["subscriptions"] if item["subscription_id"] == record]
+    [person] = entry["people"]
+    assert (person["user_id"], person["requests"]) == (admin.id, 1)
+    [row] = person["by_session"]
+    assert (row["session_id"], row["readable"], row["wg_id"], row["org_id"]) == (session, False, None, None)
+    # another member of the organization sees nothing of it: the use of the private organization's sessions is no use
+    # of its workspace
+    seen = writer.browser.get("/v1/me/subscriptions/usage?period=week").json()
+    assert record not in {item["subscription_id"] for item in seen["subscriptions"]}
+    # the admin sees the own use
+    mine = admin.browser.get("/v1/me/subscriptions/usage?period=week").json()
+    assert {item["subscription_id"] for item in mine["subscriptions"]} >= {record}
+    # the admin role is gone: the next use is dropped, as any use of a record that may not serve the session
+    _role(meter, org, admin.id, "member")
+    assert _push(meter, session, record) == ("ok", None)
+    assert [row[5] for row in _kept(meter)] == [1]
+
+
+@pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])
+def test_with_the_switch_off_the_use_is_dropped_as_before(meter: Meter) -> None:
+    admin, reader, org = meter.scene.admin, meter.scene.reader, meter.desk.org
+    private = _private(meter, admin)
+    record = _record(meter, reader, primary=False)
+    _use(meter, record, reader, orgs=[org])
+    _task, session = _session_in(meter, private, admin)
+    assert _push(meter, session, record) == ("ok", None)
+    assert _kept(meter) == []
+    [(access,)] = meter.rows("SELECT access FROM hub.token_usage WHERE session_id = %s", session)
+    assert access != "shared"  # by the runner's or the session's access, as before
+    assert meter.state(meter.low)["subscriptions"]["admin_private"] is False

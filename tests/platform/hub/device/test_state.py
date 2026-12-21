@@ -54,8 +54,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
-    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 8, "shared": [], "duplicates": []},
+    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
+    # `admin_private_accesses` (on in the tests' feature file)
+    "subscriptions": {"api": 8, "shared": [], "duplicates": [], "admin_private": True},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,

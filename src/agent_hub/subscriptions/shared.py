@@ -28,6 +28,20 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
   owner).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
+- `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
+  private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, the
+  caller's reading of it, `switched_on`), for a private organization `org` whose only active user member is `owner`:
+  every other organization `owner` is an active admin of now, sorted - read from the membership rows at every call,
+  never cached, so a lost admin role ends it for the next selection. Empty for every other organization, for an owner
+  who is no admin anywhere, and while the switch is off. `serving(connection, org, owner, on=...)` is `org` and these:
+  the organizations whose releases (`released_in`) and whose operator's pool serve a session of `org` - the placement
+  (`agent_hub.models.access`), the model picker (`agent_hub.models.choice`), the default access kind
+  (`agent_hub.agents.defaults`) and the usage that is kept (`agent_hub.subscriptions.outbox`) ask it, so none of them
+  copies the condition. The list (`usable_by`) needs no change: the owner is an active member of each of them, so the
+  owner's list shows their releases already (what a session may be placed on is shown, ADR-788 section 2 l).
+  `admin_private_of(connection, orgs, on=...)` is the same rule read the other way: the private organizations served
+  for one of `orgs` (the sessions a new reading or release of an organization's subscription may serve,
+  `agent_hub.models.occasions`).
 
 This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
 """
@@ -147,3 +161,76 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """A reading as somebody who is not the owner sees it: without the measuring device."""
     return None if reading is None else {key: value for key, value in reading.items() if key != "device_id"}
+
+
+# --- an admin's private organization (ADR-1907) --------------------------------------------------------------------
+
+PAIRS = (
+    " FROM hub.org o JOIN hub.org_member p ON p.org_id = o.id AND p.kind = 'user' AND p.removed_seq IS NULL"
+    " JOIN hub.org_member a ON a.principal_id = p.principal_id AND a.kind = 'user' AND a.role = 'admin'"
+    " AND a.removed_seq IS NULL AND a.org_id <> o.id"
+    " WHERE o.private AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.kind = 'user'"
+    " AND m.removed_seq IS NULL AND m.principal_id <> p.principal_id)"
+)
+"""**The rule, once** (module docstring): the pairs of a private organization `o` whose only active user member is
+`p.principal_id` and another organization `a.org_id` that member is an active admin of now - the condition of the
+hosted orchestrator's private organization (`agent_hub.models.access.ORCHESTRATOR_ORG`) with the admin role. Every
+reading below filters these pairs and adds no condition of its own; each is read by the primary key of
+`hub.org_member` and its index `org_member_principal`."""
+ADMIN_ORGS = "SELECT a.org_id::text" + PAIRS + " AND o.id = %(org)s AND p.principal_id = %(owner)s"
+"""`admin_orgs`: the organizations of the pairs of one private organization and its owner."""
+ON_DEVICE = (
+    " AND EXISTS (SELECT 1 FROM hub.org_member d WHERE d.org_id = a.org_id AND d.principal_id = %(device)s"
+    " AND d.removed_seq IS NULL)"
+)
+"""With a device: only the organizations the device acts in - the runner's check admits no other
+(`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section 2 h)."""
+ADMIN_PRIVATE_OF = "SELECT DISTINCT o.id::text" + PAIRS + " AND a.org_id = ANY(%(orgs)s::uuid[]) ORDER BY 1"
+"""`admin_private_of`: the private organizations of the pairs whose other organization is one of `orgs`."""
+ADMIN_ORGS_OF = "SELECT DISTINCT a.org_id::text" + PAIRS + " AND o.id = ANY(%(orgs)s::uuid[]) ORDER BY 1"
+"""`admin_orgs_of`: the other organizations of the pairs of any of the private organizations `orgs`."""
+
+
+def switched_on() -> bool:
+    """The switch `admin_private_accesses` of the running hub as the decision of a session's access reads its
+    configuration (`agent_hub.scheduler.settings.access`); off before the first binding."""
+    from agent_hub.features import ADMIN_PRIVATE_ACCESSES  # noqa: PLC0415 - kept out of the module's imports
+    from agent_hub.scheduler import settings  # noqa: PLC0415
+
+    known = settings.access()
+    return known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES)
+
+
+def admin_orgs(
+    connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool, device: UUID | str | None = None
+) -> list[str]:
+    """The organizations the private organization `org` of `owner` is served for besides itself (module docstring),
+    with `device` only those the device acts in (`ON_DEVICE`); empty while `on` is false - then no statement is
+    made."""
+    if not on:
+        return []
+    query = ADMIN_ORGS + (ON_DEVICE if device is not None else "") + " ORDER BY 1"
+    names = {"org": str(org), "owner": str(owner), "device": None if device is None else str(device)}
+    return [str(row[0]) for row in connection.execute(query, names)]
+
+
+def serving(connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool) -> list[str]:
+    """`org` and the organizations of `admin_orgs`: whose releases and operator's pool serve a session of `org` whose
+    owner is `owner` (module docstring)."""
+    return [str(org), *admin_orgs(connection, org, owner, on=on)]
+
+
+def admin_private_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> list[str]:
+    """The private organizations served for one of `orgs` by `admin_orgs` (module docstring), sorted; empty while
+    `on` is false or without `orgs`."""
+    if not on or not orgs:
+        return []
+    return [str(row[0]) for row in connection.execute(ADMIN_PRIVATE_OF, {"orgs": sorted(set(orgs))})]
+
+
+def admin_orgs_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> list[str]:
+    """Every organization one of the private organizations among `orgs` is served for by `admin_orgs` (module
+    docstring), sorted, in one statement; empty while `on` is false or without `orgs`."""
+    if not on or not orgs:
+        return []
+    return [str(row[0]) for row in connection.execute(ADMIN_ORGS_OF, {"orgs": sorted(set(orgs))})]

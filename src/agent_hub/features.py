@@ -223,6 +223,14 @@ changes and removes the organization's subscriptions, sees their cases waiting f
 subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
 an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
 routes do not exist; records stored while it was on stay stored."""
+ADMIN_PRIVATE_ACCESSES = "admin_private_accesses"
+"""An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907,
+`agent_hub.subscriptions.shared.admin_orgs`): a session of a private organization whose owner is its only active user
+member is placed on every subscription the one rule releases for those organizations, the operator's pool they are
+granted included, with the same limits; its use of such a record is kept in `hub.subscription_usage`; the device state
+names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their own
+verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies, the device state names it false and
+the runner and the relay check as before. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -261,6 +269,7 @@ FEATURES = (
     MERGE_CRITERIA_HUB,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
+    ADMIN_PRIVATE_ACCESSES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

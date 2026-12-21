@@ -19,7 +19,9 @@
   * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
     subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
     platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions the one
-    rule of list and placement releases for the organization, ADR-788, `shared_with`):
+    rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
+    organization also those of the organizations its owner is an active admin of, as the decision places its
+    sessions, ADR-1907):
     `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
@@ -65,6 +67,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -85,6 +88,7 @@ from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
+from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
@@ -321,16 +325,21 @@ SHARED_WITH = (
 
 
 def shared_with(
-    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    now: datetime,
+    admin: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
-    ADR-788), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading
-    is unreadable, counts as usable: the hub's decision keeps it eligible and ranks it after every one with a figure
-    (`agent_hub.models.access`, ADR-818 section 4). The limit the hub keeps
+    ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
+    `shared.admin_orgs`) -, as pool entries with their newest reading (`subscription_quota`). One without a reading, or
+    whose reading is unreadable, counts as usable: the hub's decision keeps it eligible and ranks it after every one
+    with a figure (`agent_hub.models.access`, ADR-818 section 4). The limit the hub keeps
     centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state, as a token file brings its
     state from its device: `blocked`, `exhausted` until its end, or `deferred`."""
-    ids = [release.id for release in released_in(connection, [str(org)], platform)]
+    ids = [release.id for release in released_in(connection, [str(org), *admin], platform)]
     rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
     held = limits.states(connection, [record for record, _windows, _unreadable in rows], now)
     # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)
@@ -503,18 +512,26 @@ def org_models(
     catalog: ModelCatalog,
     families: bool = False,
     root_key: bytes = b"",
+    admin_on: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`. With `families`
     (the feature `multi_agent` on) every model names its `provider_family` and the relayed families' models follow the
-    catalog's (`_family_models`, their records checked under `root_key`)."""
+    catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
+    `admin_private_accesses` (ADR-1907) - the pool of an admin's private organization is the one its sessions are
+    placed on."""
     settings = connection.execute(
         "SELECT COALESCE(model_access, 'auto'), model_id, COALESCE(fallback_own_to_dfx, false),"
         " COALESCE(fallback_operator_to_platform, true) FROM hub.user_settings WHERE user_id = %s",
         (user,),
     ).fetchone()
-    granted = platform is not None and platform.operator_subscribed(str(org))
-    shared = shared_with(connection, org, platform, now)
-    pool = (quotas.operator_files(connection, org, now) if granted else []) + shared
+    # an admin's private organization is served for the organizations its owner is an active admin of as well, as the
+    # decision places its sessions (ADR-1907, `shared.admin_orgs`); `admin` is the caller's reading of the switch
+    admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
+    served = [str(org), *admin]
+    granted_to = [found for found in served if platform is not None and platform.operator_subscribed(found)]
+    granted = bool(granted_to)
+    shared = shared_with(connection, org, platform, now, admin)
+    pool = (quotas.operator_files(connection, UUID(granted_to[0]), now) if granted else []) + shared
     held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
         connection, [user]
     )

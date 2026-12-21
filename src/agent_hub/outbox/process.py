@@ -344,11 +344,12 @@ def process(
     online_seconds: int = 30,
     read_log: ReadLog | None = None,
     org_admins: bool = False,
+    admin: bool = False,
 ) -> Outcome:
     """Apply one push in the caller's transaction (module docstring); `online_seconds` reaches the handlers through
     the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
-    `agent_hub.outbox.handlers_audit`), and `org_admins`, the switch `org_subscriptions` (ADR-1892), to the `wrap`
-    items."""
+    `agent_hub.outbox.handlers_audit`), `org_admins`, the switch `org_subscriptions` (ADR-1892), to the `wrap`
+    items, and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage` items."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
     push = PushContext(
@@ -359,6 +360,7 @@ def process(
         online_seconds=online_seconds,
         read_log=read_log,
         org_admins=org_admins,
+        admin=admin,
     )
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in planned if not entry.resend])

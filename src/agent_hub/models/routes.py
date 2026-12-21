@@ -30,7 +30,7 @@ from uuid import UUID
 from agent_hub.attention import store as attention
 from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db.pool import transaction
-from agent_hub.features import MULTI_AGENT
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models import access, choice, pending
@@ -141,6 +141,7 @@ def models(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
             catalog=context.config.model_catalog,
             families=context.config.features.enabled(MULTI_AGENT),
             root_key=context.config.platform_root_key,
+            admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
         )
 
 

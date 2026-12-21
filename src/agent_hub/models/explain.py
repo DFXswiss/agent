@@ -56,7 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.access import order_key
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions.shared import serving, switched_on, usable_by
 
 Connection = psycopg.Connection[Any]
 SHARED = "shared"
@@ -87,9 +87,11 @@ class Shown:
 
 def shown(connection: Connection, reader: UUID, org: UUID, platform: PlatformState | None, records: list[str]) -> Shown:
     """What `reader` may see by name of the subscriptions a decision for a session of `org` looked at (`records`:
-    the record IDs among them)."""
-    member = any(found.id == org for found in member_orgs(connection, reader))
-    files = member and platform is not None and platform.operator_subscribed(str(org))
+    the record IDs among them). The labels of the token files for a member of an organization whose operator's pool
+    served the decision - for an admin's private organization also one it is served for (ADR-1907, `serving`)."""
+    mine = {str(found.id) for found in member_orgs(connection, reader)}
+    served = serving(connection, org, reader, on=switched_on()) if str(org) in mine else []
+    files = platform is not None and any(found in mine and platform.operator_subscribed(found) for found in served)
     own = {row[0] for row in connection.execute(OWN, (reader, records)).fetchall()} if records else set()
     usable = {str(item.id) for item in usable_by(connection, reader, platform)} if records else set()
     return Shown(frozenset(own | (usable & set(records))), files)

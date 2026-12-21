@@ -70,6 +70,7 @@ ALL = frozenset(
         "merge_criteria_hub",
         "warm_vm_pool",
         "org_subscriptions",
+        "admin_private_accesses",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -157,6 +158,7 @@ def test_the_features_the_hub_knows() -> None:
         "merge_criteria_hub",
         "warm_vm_pool",
         "org_subscriptions",
+        "admin_private_accesses",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -203,6 +205,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
+    assert features.ADMIN_PRIVATE_ACCESSES == "admin_private_accesses"
+    assert features.ADMIN_PRIVATE_ACCESSES not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -262,7 +266,7 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
@@ -438,6 +442,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "merge_criteria_hub",
                 "warm_vm_pool",
                 "org_subscriptions",
+                "admin_private_accesses",
             }
         ),
     )

@@ -8,7 +8,10 @@ receive time; the receive time without one), the person and the session. The per
 that person wrote a prompt of the session's task (`agent_hub.billing.outbox.attributed`, as for the charges), else
 the session's owner. The row is kept only when the record is a `claude_subscription` that may serve the session: the
 primary record of the session's owner (own sessions) or a further record whose use mirror names the session's
-organization or the pool (ADR-090 section 3); anything else - a record that is gone, of another person, or not shared
+organization or the pool (ADR-090 section 3) - or, for a session of an admin's private organization while the switch
+`admin_private_accesses` is on, an organization its owner is an active admin of (`shared.serving`, ADR-1907: the row
+keeps the record, so its limits and figures count the use as one of that organization's subscription, and the session's
+own organization as `org_id`, so that organization's figures and billing stay its own); anything else - a record that is gone, of another person, or not shared
 with that organization - is dropped without an error, so a device can neither refuse nor misplace an item by naming
 a wrong record. An item without `subscription_id` (an older runner, an access that is no subscription record) records
 nothing in `hub.subscription_usage`.
@@ -29,6 +32,7 @@ from agent_hub.billing.outbox import attributed, measured
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import UsageBody
 from agent_hub.subscriptions import tokens
+from agent_hub.subscriptions.shared import serving
 
 SLOT = timedelta(minutes=5)
 SESSION = "SELECT task_id, org_id, owner_id, model_access, model_id FROM hub.session WHERE id = %s"
@@ -43,9 +47,11 @@ UPSERT = (
     " FROM hub.credential c JOIN hub.session s ON s.id = %(session)s"
     " WHERE c.id = %(subscription)s AND c.kind = 'claude_subscription'"
     " AND ((c.is_primary AND c.owner_id = s.owner_id) OR EXISTS (SELECT 1 FROM hub.subscription_use u"
-    " WHERE u.credential_id = c.id AND (u.pool OR u.orgs ? s.org_id::text)))"
+    " WHERE u.credential_id = c.id AND (u.pool OR u.orgs ?| %(orgs)s::text[])))"
     f" ON CONFLICT (credential_id, slot, user_id, session_id) DO UPDATE SET {_ADD}"
 )
+"""`orgs`: the organizations whose releases serve the session (`shared.serving`): its own, and for an admin's private
+organization the organizations its owner is an active admin of (ADR-1907)."""
 
 
 def slot_of(at: datetime) -> datetime:
@@ -62,13 +68,17 @@ def record_usage(item: ItemContext, body: UsageBody) -> None:
     person = attributed(item, task, body.triggered_by)
     slot = slot_of(measured(item, body.at))
     session = (UUID(body.session_id), org, owner, session_access, session_model)
-    tokens.record(item.connection, slot=slot, session=session, person=person, body=body)
+    # the organizations whose releases serve the session: the one rule of the placement (ADR-1907), asked only for an
+    # item that names a record
+    orgs = [str(org)] if body.subscription_id is None else serving(item.connection, org, owner, on=item.push.admin)
+    tokens.record(item.connection, slot=slot, session=session, person=person, body=body, orgs=orgs)
     if body.subscription_id is None:
         return
     delta = body.delta
     item.connection.execute(
         UPSERT,
         {
+            "orgs": orgs,
             "person": person,
             "slot": slot,
             "session": body.session_id,

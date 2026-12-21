@@ -68,6 +68,9 @@ class PushContext:
     org_admins: bool = False
     """The switch `org_subscriptions` (ADR-1892): whether a `wrap` item of an organization's `cred` scope for a person
     is stored (`agent_hub.wraps.rules.store_wraps`)."""
+    admin: bool = False
+    """The switch `admin_private_accesses` (ADR-1907): whether the use of a session of an admin's private organization
+    on a subscription of an organization its owner is an active admin of is kept (`agent_hub.subscriptions.outbox`)."""
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
     in the same push is counted in that row's window after the commit, not appended again."""

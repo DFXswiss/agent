@@ -231,6 +231,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
@@ -635,6 +636,14 @@ class Scope:
     shared: dict[Any, Any] | None = field(default=None, repr=False, compare=False)
     """The reads of the organizations' subscriptions the pass of `decide_again` keeps (`Pass.shared`), None outside
     one."""
+    admin: tuple[UUID, ...] = ()
+    """The organizations an admin's private organization is served for besides `org` (ADR-1907,
+    `agent_hub.subscriptions.shared.admin_orgs`; empty for every other session): their releases and their operator's
+    pool are candidates as well, with the same limits."""
+
+    def orgs(self) -> list[str]:
+        """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`, `_files`)."""
+        return [str(self.org), *(str(org) for org in self.admin)]
 
 
 @dataclass(frozen=True)
@@ -789,7 +798,7 @@ def _first(*found: tuple[bool, str]) -> str | None:
 
 def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
     """What `_shared` reads of the organization's further subscriptions, whatever session asks."""
-    releases = released_in(connection, [str(scope.org)], scope.platform)
+    releases = released_in(connection, scope.orgs(), scope.platform)
     usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
     ids = [release.id for release in releases]
     held = limits.states(connection, [str(found) for found in ids], scope.now)
@@ -805,7 +814,7 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     drafts with the owners the device may open once per device and model family; every read covers all subscriptions
     in one statement (ADR-1191 section 4: no statement per subscription and session)."""
     kept = {} if scope.shared is None else scope.shared
-    org_key = ("org", scope.org, scope.platform is None, scope.now)
+    org_key = ("org", scope.org, scope.admin, scope.platform is None, scope.now)
     reads = kept.get(org_key)
     if reads is None:
         reads = kept[org_key] = _org_reads(connection, scope)
@@ -869,14 +878,19 @@ def _readings(entries: Iterable[dict[str, Any]], now: datetime) -> list[dict[str
 
 def _files(connection: Connection, scope: Scope) -> list[Draft]:
     """The token files the session's device reports, when the verified platform log grants the organization the
-    operator's subscriptions; each with the newest reading of its label on any device of the organization."""
-    if scope.platform is None or not scope.platform.operator_subscribed(str(scope.org)):
+    operator's subscriptions; each with the newest reading of its label on any device of the organization. For an
+    admin's private organization (`Scope.admin`, ADR-1907) a granted organization it is served for grants them as
+    well; the newest readings of the labels are those of the platform devices of the first granted one (the session's
+    own organization when it is granted), and the files are always those the session's own device reports."""
+    platform = scope.platform
+    granted = [] if platform is None else [org for org in scope.orgs() if platform.operator_subscribed(org)]
+    if not granted:
         return []
     row = connection.execute("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", (scope.device,)).fetchone()
     reported = [] if row is None else sorted(row[0], key=lambda entry: str(entry["name"]))
     # with the limits the hub keeps centrally for the labels, as every reader of the token files sees them
     own = quotas.limited_files(connection, reported, scope.now)
-    others = quotas.operator_files(connection, scope.org, scope.now)
+    others = quotas.operator_files(connection, UUID(granted[0]), scope.now)
     listed = (_readings(own, scope.now), _readings(others, scope.now))
     newest = {entry["label"]: entry for entry in summary.newest_files(listed)}
     found = []
@@ -1523,6 +1537,19 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
     return None
 
 
+def admin_orgs_of(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
+    """The organizations whose subscriptions serve a session of an admin's private organization besides its own
+    (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
+    while the switch `admin_private_accesses` is on - read from the membership rows at every decision, so a lost admin
+    role ends it for the next one. Empty for every other session (one statement, none while the switch is off). The
+    session's own organization stays the one whose decision it is (`access_decision.org_id`), whose DFX access
+    (`platform_step`) and credit hold."""
+    found = shared_rule.admin_orgs(
+        connection, facts.org, facts.owner, on=shared_rule.switched_on(), device=facts.device
+    )
+    return tuple(UUID(org) for org in found)
+
+
 @dataclass
 class Reader:
     """The accesses of a session's steps as the hub knows them, read when the walk asks; `org` is the organization
@@ -1546,6 +1573,8 @@ class Reader:
     session: a step of another upstream does not serve it, because its runner could not carry such an order out -
     nothing suspends and resumes a child. With nothing free on its upstream it waits for the earliest release there
     (`order_of`), and fails only without any."""
+    admin: tuple[UUID, ...] = ()
+    """The organizations an admin's private organization is served for besides `org` (`admin_orgs_of`, ADR-1907)."""
 
     def serves(self, step: str) -> bool:
         """The step can serve the session: its access kind is of the provider family the session is bound to
@@ -1588,6 +1617,7 @@ class Reader:
             self.waits,
             facts.waiting,
             shared=None if facts.verified is None else facts.verified.shared,
+            admin=self.admin,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
@@ -2085,6 +2115,7 @@ def _judge(
         waits=runs is not None and runs[3] is not None,
         locked=locked,
         gateway=_gateway(connection, facts),
+        admin=() if hosted is not None else admin_orgs_of(connection, facts),
     )
     fixed = _fixed(facts)
     walked = fixed or _program_order(connection, facts) or _walked(connection, facts, reader, hosted, runs)
