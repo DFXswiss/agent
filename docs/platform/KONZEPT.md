@@ -4623,13 +4623,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen (W3): Was GitHub nicht zustellen konnte, holt nichts nach.
     Offen (W4): Die Bytes je Tag und der Platz auf der Platte sind nicht gemessen und lösen keinen Alarm aus.
   - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W2 bis W4 und die Grenze von Abschnitt 4.6
-  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
-    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
-    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
-    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
-    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
-    Was GitHub nicht zustellen konnte, holt nichts nach.
-  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
 - Regel / Stelle: [E-95](#e-95) Jedes Abo nur beim zentralen Ausführer
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
