@@ -497,7 +497,7 @@ class TestBuild:
     def test_build_records_only_the_programs_whose_gate_passed(self, make_builder: Any, source: Source) -> None:
         codex = golden.attestation(golden.RUNTIMES[0], source.versions)
         assert codex is not None
-        record = {"codex_app_server": {**codex, "passed": True, "run": "x"}, "antigravity_cli": {"passed": True}}
+        record = {"codex_app_server": {**codex, "passed": True, "run": PASSED_RUN}, "antigravity_cli": {"passed": True}}
         http = FakeHttp(OSError("not yet"), (503, b""), (200, json.dumps(healthy()).encode()))
         result = make_builder(http).build(
             dataclasses.replace(source, atk_gate=record), BuildOptions(cpus=2, memory_mib=4096, disk_gib=30)
@@ -535,7 +535,10 @@ class TestBuild:
                 "sha256": CODEX_ARCHIVE_SHA,
             },
             "antigravity_cli": {"capability": f"antigravity-cli-{AGY}", "sha256": AGY_ARCHIVE_SHA},
-            "atk_passed": {},  # no gate record of this source passed (ADR-021): no program is announced
+            # the source's gate record passed the second program's pin (ADR-021, ADR-1911), not the third program's
+            "atk_passed": {
+                "codex_app_server": {"capability": f"codex-app-server-{CODEX}", "sha256": CODEX_ARCHIVE_SHA}
+            },
             "exec_paths_sha256": "66a6c4ac95894cf4fb078a9fc7f2964f6fec21cf18b8448a494967a6276b16a2",
             "guest_version": GUEST,
             "landlock_abi": 4,
