@@ -1625,6 +1625,34 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
     assert asked == [(0, ("agent-wvm-0000000a", "agent-pool", base)), (1, ("agent-wvm-0000000b", base))]
 
 
+def test_a_pool_entry_is_measured_with_the_disk_its_clone_really_got(store_dsn: str) -> None:
+    """Review 1 of #1855 at the merge of develop (dfa7a4b): a pool entry cloned from an older, larger base keeps that
+    disk (#1858, `Pooled.disk_gib`), and the measured growth counts it - never the pool's size, which would let the
+    hub promise bytes the entry may still write; an entry without a recorded disk counts the pool's size."""
+    gib = 1024**3
+
+    async def run() -> Any:
+        db = await open_pool(store_dsn)
+        try:
+            await records.pool_add(db, records.Pooled("agent-pool-a", 0, "agent-wimg-1", 8192, "ready", AT, 100))
+            await records.pool_add(db, records.Pooled("agent-pool-b", 1, "agent-wimg-1", 8192, "ready", AT))
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: f"/var/agent-workvm/agent-wvm0{slot}/lima",
+                work_root="/var/agent-workvm",
+                usage=lambda _path: SimpleNamespace(total=1000 * gib, free=300 * gib),
+                mounted=lambda _path: False,
+                slot_allocated=lambda _slot, names: dict.fromkeys(names),
+            )
+            return await measured(15)
+        finally:
+            await db.close()
+
+    found = asyncio.run(run())
+    assert found.heartbeat()["disk_container_growth_mib"] == (100 + 15) * 1024
+
+
 def test_a_read_of_the_slot_answers_never_starts_a_process_and_the_refresh_does() -> None:
     """Review 1 of #1855: the figures read the slot answers also under the device's admission lock, so a read only
     answers what is known (None: counts in full) and notes the name; `refresh`, run by the daemon task `workvm_disk`

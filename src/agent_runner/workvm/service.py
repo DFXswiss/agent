@@ -784,7 +784,8 @@ def disk_measured_of(
     """`Deps.disk_measured` of the device (`agent_runner.vm.diskfit`, #1855): the free bytes of the container of the
     session VMs' Lima home `home()` and, while it has a limit of its own, of the work volume at `work_root`; and every
     VM disk that is not deleted with its nominal size and its allocated blocks - the session VMs in the container, the
-    work VMs and the pool entries (each with `pool_gib`) in their slot's Lima home `work_home(slot)` (None: the
+    work VMs and the pool entries (each with the disk its clone really got, `Pooled.disk_gib`, else `pool_gib`) in
+    their slot's Lima home `work_home(slot)` (None: the
     runner's own home in self mode), on the work volume when that is where their homes lie; and the session VMs' disk
     in flight without a row (`in_flight`, `Admission.disk_in_flight`). Measured only; the hub computes the room (rule
     E-76).
@@ -819,7 +820,12 @@ def disk_measured_of(
         by_slot: dict[int, list[tuple[str, int, str | None]]] = {}
         for slot, name, gib, of_image in [
             *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image")) for w in works),
-            *((entry.slot, entry.lima_name, pool_gib, entry.image) for entry in pool),
+            # a pool entry with the disk its clone really got (#1858: one of an older, larger base keeps it), as
+            # `records.disk_in_use` books it; `pool_gib` only for an entry made before the runner recorded it
+            *(
+                (entry.slot, entry.lima_name, pool_gib if entry.disk_gib is None else int(entry.disk_gib), entry.image)
+                for entry in pool
+            ),
         ]:
             by_slot.setdefault(slot, []).append((name, gib, None if of_image is None else base_of(str(of_image))))
         for slot, entries in by_slot.items():

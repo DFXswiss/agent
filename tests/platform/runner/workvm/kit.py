@@ -790,7 +790,11 @@ class World:
             disks = [
                 diskfit.Disk(int(row["disk_gib"]) * gib, None, work_volume=True) for row in await records.disks(db)
             ]
-            disks += [diskfit.Disk(pool_gib * gib, None, work_volume=True) for _ in await records.pool(db)]
+            # each pool entry with the disk its clone really got, as `service.disk_measured_of` measures it
+            disks += [
+                diskfit.Disk((pool_gib if entry.disk_gib is None else entry.disk_gib) * gib, None, work_volume=True)
+                for entry in await records.pool(db)
+            ]
             return diskfit.figures(world.disk_free_gib * gib, None, disks)
 
         return Deps(

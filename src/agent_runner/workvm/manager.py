@@ -2651,8 +2651,8 @@ class WorkVms:
         volume while it has a limit of its own - holds them beside what every disk that is not deleted may still take
         (`Deps.disk_measured`, `agent_runner.vm.diskfit`, #1855). The hub judges every grant by the same figures and
         also by its reservations, so it never asks more than this lets through; no quota, reserve or nominal sum of
-        the device's own (owner order of 2026-12-19). Each pool entry counts with `pool_gib`. Unknown figures: the
-        hub's judgement stands."""
+        the device's own (owner order of 2026-12-19). Each pool entry counts with the disk its clone really got
+        (`Pooled.disk_gib`), one recorded without it with `pool_gib`. Unknown figures: the hub's judgement stands."""
         del cpus, count
         found = await self.deps.disk_measured(pool_gib)
         if found is None:
@@ -2711,11 +2711,13 @@ class WorkVms:
         # by a start of its cores) and the oldest stopped work VM (`_drop_one_stopped`); deleting a disk frees at least
         # its nominal size (what it may still take and what it wrote on its own), as the base reported it
         ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
+        # each ready entry with the disk its clone really got (#1858), as `records.disk_in_use` books it
+        pooled = sum(self.pool_gib if entry.disk_gib is None else int(entry.disk_gib) for entry in ready)
         stopped = sum(vm.disk_gib or 0 for vm in await records.live(self.deps.db, "stopped"))
         return {
             **found.heartbeat(),
             "disk_measured_s": measured_s,
-            "workvm_disk_reclaim_mib": (len(ready) * self.pool_gib + stopped) * 1024,
+            "workvm_disk_reclaim_mib": (pooled + stopped) * 1024,
             "workvm_disk_base_mib": self.base_gib * 1024,
             # what the ready agent pool VMs (session VMs in the container) would give back on the hub's order of a
             # `grant_yield`: their whole disks, which the container's growth counts (`Waiter.yield_pool`)

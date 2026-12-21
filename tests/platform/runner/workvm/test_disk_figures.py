@@ -80,6 +80,24 @@ def test_every_class_reports_its_measured_figures(world: World, vm_class: str) -
     assert measured_s == int(START.timestamp())
 
 
+def test_a_pool_entry_of_a_larger_base_counts_the_disk_its_clone_really_got(world: World) -> None:
+    """Review 1 of #1855 at the merge of develop (dfa7a4b): #1858 records the disk a pool entry's clone really got, and
+    one cloned from an older, larger base keeps it (`Pooled.disk_gib`). The measured growth and what a start takes back
+    count that disk - 100 GiB here beside the pool's 60 -, never the pool's size: else the hub could promise bytes
+    the entry may still write. An entry without a recorded disk counts the pool's size (`records.disk_in_use`)."""
+    world.disk_free_gib = 200
+    pool_disk = vm_size.disk_gib(4, world.settings.vm_class)
+
+    async def body(vms: WorkVms) -> dict[str, int]:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-large", 0, "img", 8192, "ready", START, 100))
+        await records.pool_add(vms.deps.db, Pooled("wp-t-boot", 9, "img", 8192, "starting", START))
+        return await vms.disk_figures()
+
+    found = world.run(body)
+    assert found["disk_container_growth_mib"] == (100 + pool_disk) * GIB
+    assert found["workvm_disk_reclaim_mib"] == 100 * GIB
+
+
 def test_a_stopped_work_vm_counts_with_its_whole_disk_and_the_base_bounds_the_need(world: World) -> None:
     """A stopped work VM may grow again once it runs: its whole disk counts (its blocks' sharing is not known); the base
     of the image the device asked last is reported (no clone gets less)."""
