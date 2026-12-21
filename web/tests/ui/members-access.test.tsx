@@ -240,10 +240,14 @@ describe('accounts and access', () => {
     mount(w, at, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item.permanent');
     const bob = row(w, 'bob');
-    expect(within(bob).getByTestId('members.item.passkeys')).toHaveTextContent('2 passkeys');
-    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('1 agent');
-    expect(within(bob).getByTestId('members.item.permanent')).toHaveTextContent('3 permanent');
-    expect(within(bob).getByTestId('members.item.sessions')).toHaveTextContent('7 sessions');
+    // one cell per row: permanent (passkeys + agents) · sessions, named by its own label on a phone (KOR-35)
+    const figures = within(bob).getByTestId('members.item.permanent');
+    expect(figures).toHaveTextContent(/^3 \(2 \+ 1\) · 7$/);
+    expect(figures).toHaveAttribute('data-label', 'Access');
+    expect(within(bob).queryByTestId('members.item.passkeys')).toBeNull();
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toContain(
+      'Permanent (passkeys + agents) · sessions',
+    );
     expect(within(row(w, 'cy')).getByTestId('members.item.permanent')).toHaveTextContent('Disabled');
     // the existing row actions stay
     expect(within(bob).getByTestId('members.item.menu.more')).toBeInTheDocument();
@@ -325,7 +329,7 @@ describe('accounts and access', () => {
       'No removed passkey and no disconnected agent',
     );
     const cy = row(w, 'cy');
-    expect(within(cy).getByTestId('members.item.permanent')).toHaveTextContent('0 permanent');
+    expect(within(cy).getByTestId('members.item.permanent')).toHaveTextContent('0 (0 + 0) · 0');
     const body = within(openAccess(cy)).getByTestId('members.accounts.detail.body');
     expect(within(body).getByTestId('members.accounts.detail.none')).toHaveTextContent('No active access');
     expect(within(body).getByText('No valid browser session')).toBeInTheDocument();
@@ -460,6 +464,26 @@ describe('accounts and access', () => {
     const asOf = await screen.findByTestId('members.accounts.as-of');
     expect(asOf).toHaveAttribute('data-counting', 'true');
     expect(asOf).toHaveTextContent('counting again');
+  }, 15_000);
+
+  it('reads nothing while the page is hidden during a count, and reads at once when it is shown again', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => answer(w, { counting: true, counted: false }));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findByTestId('members.accounts.counting');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      const before = w.client.of(ROUTE(w)).length;
+      await new Promise((resolve) => setTimeout(resolve, COUNTING_MS + 500));
+      expect(w.client.of(ROUTE(w)).length).toBe(before);
+      visibility.mockReturnValue('visible');
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => expect(w.client.of(ROUTE(w)).length).toBeGreaterThan(before));
+    } finally {
+      visibility.mockRestore();
+    }
   }, 15_000);
 
   it('reads on entry and again when the membership log changes', async () => {

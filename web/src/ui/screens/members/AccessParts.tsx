@@ -12,8 +12,9 @@
 //   items, the organization's devices with the link to the devices page and why other members' times are private;
 //   then the time of the count (relative, the exact time on request) and the hub's `counting` while a count runs. The
 //   client decides no state of its own: whether the totals are current is the hub's `counting`.
-// - `accessColumns`: the hub's figures of each person as columns of the member table (passkeys, agents, permanent,
-//   sessions); a member the hub did not send (a cut list) shows "–", a disabled account says so.
+// - `accessColumns`: the hub's figures of each person as one column of the member table, "permanent (passkeys +
+//   agents) · sessions", one element per row (KOR-35); a member the hub did not send (a cut list) shows "–", a
+//   disabled account says so.
 // - `AccessDialog`: a person's details in a read-only dialog (the shared sheet, keyboard and screen reader), opened
 //   from the row's menu so a row stays as light as the page's element budget needs (KOR-35): the figures in a
 //   sentence, registration where the hub gives it, membership since, each numbered passkey and connected agent with its
@@ -83,10 +84,13 @@ export function useAccess(org: string, enabled: boolean, version: unknown): Acce
   }, [app, org, enabled, version, round]);
   const current = enabled && read !== null && read.key === org ? read : null;
   const counting = current?.value?.counting === true;
-  // while the hub's job counts the totals, the next read comes soon instead of in a minute
+  // while the hub's job counts the totals, the next read comes soon instead of in a minute - only while the page is
+  // visible: a hidden page reads nothing, and its return reads at once (`useFreshReload`)
   useEffect(() => {
     if (!counting) return undefined;
-    const timer = setTimeout(reload, COUNTING_MS);
+    const timer = setTimeout(() => {
+      if (document.visibilityState !== 'hidden') reload();
+    }, COUNTING_MS);
     return () => clearTimeout(timer);
   }, [counting, current, reload]);
   return { value: current?.value ?? null, error: current?.error ?? null, loading: enabled && current === null, reload };
@@ -286,54 +290,58 @@ export function AccessSummary({
 
 const UNKNOWN = '–';
 
-function CountCell({
-  info,
-  field,
-  unit,
-}: {
-  readonly info: MemberAccessInfo | undefined;
-  readonly field: keyof AccessCounts;
-  readonly unit: string;
-}) {
+/** The phone's label of the cell: a card table shows no head on a phone, so the cell names itself there by its own
+ *  `data-label` (generated content, no element), as `ResponsiveTable` labels its stacked cells. */
+const CELL_LABEL = 'max-md:before:mr-1 max-md:before:text-gray-600 max-md:before:content-[attr(data-label)]';
+
+/** One member's figures in one cell: permanent (passkeys + agents) · sessions. One element per row, because up to 100
+ *  rows stand on the page (KOR-35, ADR-086 section 1): four columns with their units and marks cost about 1,200
+ *  elements and widened the table until its rows wrapped (ADR-1811 section 4). */
+function AccessCell({ info }: { readonly info: MemberAccessInfo | undefined }) {
   const { t, locale } = useI18n();
-  const plural = useCountText();
-  if (info === undefined) return <span data-testid={`members.item.${field}`}>{UNKNOWN}</span>;
+  const label = t('members.accounts.column.access-short');
+  if (info === undefined)
+    return (
+      <span className={CELL_LABEL} data-label={label} data-testid="members.item.permanent">
+        {UNKNOWN}
+      </span>
+    );
   if (info.counts === null)
     return (
-      <span className="text-sm text-gray-600" data-testid={`members.item.${field}`} data-disabled="true">
+      <span
+        className={`text-sm text-gray-600 ${CELL_LABEL}`}
+        data-label={label}
+        data-testid="members.item.permanent"
+        data-disabled="true"
+      >
         {t('members.accounts.disabled.short')}
       </span>
     );
-  const value = info.counts[field];
-  // as few elements as a row can have: up to 100 rows stand on the page (KOR-35, ADR-086 section 1)
-  const mark = value === 0 ? null : field === 'passkeys' ? 'passkey' : field === 'agents' ? 'agent' : null;
+  const { permanent, passkeys, agents, sessions } = info.counts;
   return (
-    <span className={field === 'permanent' ? 'font-semibold' : undefined} data-testid={`members.item.${field}`}>
-      {mark !== null && <AccessMark kind={mark} />}
-      {mark !== null && ' '}
-      {formatNumber(value, locale)}
-      <span className="font-normal md:hidden"> {plural(unit, value)}</span>
+    <span className={`whitespace-nowrap ${CELL_LABEL}`} data-label={label} data-testid="members.item.permanent">
+      {t('members.accounts.cell', {
+        permanent: formatNumber(permanent, locale),
+        passkeys: formatNumber(passkeys, locale),
+        agents: formatNumber(agents, locale),
+        sessions: formatNumber(sessions, locale),
+      })}
     </span>
   );
 }
 
-/** The figures of the member table (module comment), after the role. */
+/** The figures of the member table (module comment), after the role: one column, ordered by the permanent access. */
 export function accessColumns(t: (key: string) => string, overview: AccessOverview): readonly Column<MemberRow>[] {
   const info = (row: MemberRow) => overview.members.get(row.id);
-  const value = (row: MemberRow, field: keyof AccessCounts) => info(row)?.counts?.[field] ?? -1;
-  const column = (field: keyof AccessCounts, unit: string): Column<MemberRow> => ({
-    id: `access-${field}`,
-    header: t(`members.accounts.column.${field}`),
-    kind: 'num',
-    sortable: true,
-    sortValue: (row) => value(row, field),
-    cell: (row) => <CountCell info={info(row)} field={field} unit={unit} />,
-  });
   return [
-    column('passkeys', 'members.accounts.unit.passkeys'),
-    column('agents', 'members.accounts.unit.agents'),
-    column('permanent', 'members.accounts.unit.permanent'),
-    column('sessions', 'members.accounts.unit.sessions'),
+    {
+      id: 'access-permanent',
+      header: t('members.accounts.column.access'),
+      kind: 'num',
+      sortable: true,
+      sortValue: (row) => info(row)?.counts?.permanent ?? -1,
+      cell: (row) => <AccessCell info={info(row)} />,
+    },
   ];
 }
 
