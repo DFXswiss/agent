@@ -7551,6 +7551,9 @@
         },
         "resources": {
           "$ref": "#/$defs/workvm_resources"
+        },
+        "lifetime": {
+          "$ref": "#/$defs/test_run_lifetime"
         }
       },
       "required": [

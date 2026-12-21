@@ -2,6 +2,7 @@
   "summary": "The result of test.run names the hard lifetime of its VM (lifetime) while the hub names one, and a run that lifetime ended has the reason lifetime (ADR-1849).",
   "parts": [
     "contracts/ops/objects.json#/$defs/result_test_run",
+    "contracts/ops/objects.json#/$defs/stored_result_test_run",
     "contracts/ops/objects.json#/$defs/test_run_lifetime",
     "contracts/ops/objects.json#/$defs/test_run_reason"
   ]

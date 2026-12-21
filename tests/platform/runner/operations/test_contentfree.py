@@ -285,6 +285,32 @@ def test_test_run_result_loses_its_tail_and_other_types_stay() -> None:
     assert contentfree.result("github.commit", given) == given
 
 
+def test_a_test_run_result_with_its_lifetime_is_stored_with_it() -> None:
+    """ADR-1849: a run the VM's lifetime ended keeps `lifetime` and the reason `lifetime` in its stored form, which
+    fits the event contract; the tail goes as for every run."""
+    result = {
+        "run_id": "tr-0123456789ab",
+        "state": "timed_out",
+        "exit_code": None,
+        "duration_ms": 5_280_000,
+        "ready_ms": 1200,
+        "summary": None,
+        "log": {"bytes": 14, "kept": "nowhere"},
+        "tail": SECRET,
+        "reason": "lifetime",
+        "lifetime": {
+            "limit_seconds": 5400,
+            "deadline_at": "2026-12-21T10:30:00.000Z",
+            "reached": True,
+            "cleanup": "deleted",
+        },
+    }
+    stored = contentfree.result("test.run", result)
+    assert stored == {key: value for key, value in result.items() if key != "tail"}
+    contract("stored_result_test_run").check(stored)
+    contract("stored_result").check(stored)
+
+
 def test_every_stored_result_fits_the_event_contract() -> None:
     """Each type's stored form of a contract fixture of its whole result is a valid `stored_result` and carries none
     of the fixture's content (the fixtures of `contracts/fixtures/ops/<type>.result/valid`)."""
