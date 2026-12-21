@@ -1,5 +1,5 @@
--- 20261221230000_core_pull_node_id: GitHub's node ID of a pull request, kept by the central reader (WP-29b, E-93)
--- requires: 20261221180000_core_pull_intent_hub
+-- 20261221230002_core_pull_node_id: GitHub's node ID of a pull request, kept by the central reader (WP-29b, E-93)
+-- requires: 20261221230001_core_pull_intent_hub
 --
 -- The hub's own Ready write (`agent_hub.prflow.ready`, GraphQL `markPullRequestReadyForReview`) needs the pull
 -- request's node ID. The central reader asks GitHub for it with every read of a pull request (`agent_hub.pulls.graphql`

@@ -678,7 +678,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `core_pull_intent` **(new, ADR-1661)**
   - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `kind`
     (an intent of `agent_hub.prflow.plan`), `key` (64 lower-case hex), `mode` (`shadow`, `live` since hub migration
-    `20261218193540_core_pull_intent_run`, or `hub` since hub migration `20261221180000_core_pull_intent_hub`: a
+    `20261218193540_core_pull_intent_run`, or `hub` since hub migration `20261221230001_core_pull_intent_hub`: a
     `ready` the hub decided itself, WP-29b of ADR-1939), `detail` jsonb object of at most 1024 bytes, `recorded_at`
   - Keys: UNIQUE (`org_id`, `key`) (`core_pull_intent_key`), index (`repo_id`, `number`, `head_sha`, `recorded_at`); and on `core_pull` the indexes (`closed_at`, `repo_id`, `number`) WHERE `state` <> 'open' (`core_pull_ended`) and (`repo_id`, `number`) WHERE `state` = 'open' (`core_pull_open_number`), both of hub migration `20261218175406_core_pull_ended`
   - Notes: the intents the hub's pull request orchestration recorded (ADR-1661 step 2, hub migration `20261218175158_pr_flow_intent`, `agent_hub.prflow.store`): once per key, metadata only; a `shadow` intent is never carried out, a `live` one at most once by `agent_hub.prflow.live` (step 5), a `hub` one at most once by `agent_hub.prflow.ready` with the merge executor's writer.

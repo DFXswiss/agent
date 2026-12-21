@@ -58,7 +58,7 @@ An accepted answer always comes with a recorded intent.
 
 ### 2. The hub writes Ready outside the request path
 
-An accepted Ready records one `ready` intent of the new mode `hub` in `hub.core_pull_intent` (migration `20261221180000_core_pull_intent_hub`), keyed by the pull request, the head and the operation, and answers `ready_target: {accepted: true}`; the device's executor then writes nothing.
+An accepted Ready records one `ready` intent of the new mode `hub` in `hub.core_pull_intent` (migration `20261221230001_core_pull_intent_hub`), keyed by the pull request, the head and the operation, and answers `ready_target: {accepted: true}`; the device's executor then writes nothing.
 The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each such intent out at most once, like
 `prflow.live` (its claim and its run rows in `hub.core_pull_intent_run`): pending intents are read in pages with a
 cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory
@@ -68,7 +68,7 @@ merge executor's writer (`AppWriter.mark_ready`, GraphQL `markPullRequestReadyFo
 repository), and records `done`, `refused:<code>` or `failed`.
 Before anything is claimed the writer resolves the organization's scope and a token of the write
 (`AppWriter.ready_scope`, no read of GitHub); the pull request's node ID is the central reader's (`hub.core_pull.node_id`,
-migration `20261221230000_core_pull_node_id`, read with every read of the pull request), so the hub reads no GitHub outside its central synchronizer (E-93); while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
+migration `20261221230002_core_pull_node_id`, read with every read of the pull request), so the hub reads no GitHub outside its central synchronizer (E-93); while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
 The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no token of the App the merge executor shares.
 The writer is the one the merge executor wires (`merge_executor` on, the shared provider); without it the registration refuses `hub_writer_unavailable` before an intent is recorded.
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
@@ -82,7 +82,7 @@ A runner before WP-29b words the event as its own failed call with the merge acc
 `Pull requests: write`, "does not try again"), so through such a device the task is told nothing of it; the event
 stays audited (`automerge.store._knows_hub_ready`).
 A claim without an outcome (the hub stopped between the claim and the write, or the transaction of the outcome failed)
-counts as such an end once it is older than `readying.CLAIM_WINDOW` (10 minutes) while the reader's row still shows the
+counts as such an end once it is older than `readying.CLAIM_WINDOW` (120 seconds, the merge executor's lease `merging.executor.LEASE_SECONDS`) while the reader's row still shows the
 draft at that head (`unsettled`); a pull request that row shows out of draft was written and is settled by it.
 The retries are bounded per head like merges (`automerge.store.MAX_REFUSALS`): auto-merge records at most
 `readying.MAX_ATTEMPTS` (3) hub Ready intents of one head, a session's counted as well; the failure that reaches the
