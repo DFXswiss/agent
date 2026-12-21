@@ -1020,9 +1020,10 @@ def test_the_fact_is_the_branch_s_own_change_of_the_workflow(
     store_dsn: str, tmp_path: Path, listed: None, case: tuple[tuple[int, Any], str]
 ) -> None:
     """ADR-1259 amendment of 2026-12-21: GitHub's comparison of the default branch with the head lists the files the
-    branch changed since its merge base; the workflow file among them is `changed` or `new` and the hub refuses it, a
-    workflow the default branch changed after the branch left it is `same` and dispatched. The comparison is the one
-    read of step 4: the file on the default branch is no longer read (rule E-93)."""
+    branch changed since its merge base; the workflow file among them is `changed` or `new` and the hub refuses it. A
+    file the branch kept is `same` once the comparison in the other direction shows the default branch held it (here
+    the default branch did not move). These are the reads of step 3: the file on the default branch's tip and
+    `GET /repos/{r}` are no longer read (rule E-93)."""
     answer, fact = case
     posted: list[str] = []
     reads: list[str] = []
