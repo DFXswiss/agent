@@ -43,7 +43,9 @@ def test_enable_clones_registers_and_restarts_then_disable(ctx: Context) -> None
     env = ctx.runners["runner-1"].env
     # no fixed number of work VMs (ADR-075 addendum 2): the device admission decides
     assert "AGENT_RUNNER_WORKVM_SLOTS" not in env
-    assert env["AGENT_RUNNER_WORKVM_POOL_SIZE"] == "1"
+    # the pool size is the device override pool.workvm at the hub (ADR-820), never a variable of the runner
+    assert ctx.runners["runner-1"].decisions == {"pool.workvm": 1}
+    assert "AGENT_RUNNER_WORKVM_POOL_SIZE" not in env
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
     argvs = runs(ctx)
     assert ["limactl", "clone", "--tty=false", IMAGE, BASE] in argvs
@@ -58,6 +60,7 @@ def test_enable_clones_registers_and_restarts_then_disable(ctx: Context) -> None
         "runner-1": {"image": None, "restarted": True}
     }
     assert not any(name.startswith("AGENT_RUNNER_WORKVM_") for name in env)
+    assert ctx.runners["runner-1"].decisions == {}  # the overrides withdrawn
 
 
 def test_a_stopped_runner_is_not_restarted(ctx: Context) -> None:  # noqa: F811
@@ -86,7 +89,8 @@ def test_browser_idle_seconds(ctx: Context) -> None:  # noqa: F811
     assert call(ctx, "POST", "/runners/workvm", {"enable": True, "browser_idle_seconds": 59})[0] == 400
     status, _answer = call(ctx, "POST", "/runners/workvm", {"enable": True, "browser_idle_seconds": 60})
     assert status == 200
-    assert ctx.runners["runner-1"].env["AGENT_RUNNER_BROWSER_IDLE_SECONDS"] == "60"
+    assert ctx.runners["runner-1"].decisions == {"idle.browser_s": 60}
+    assert "AGENT_RUNNER_BROWSER_IDLE_SECONDS" not in ctx.runners["runner-1"].env
 
 
 def test_kill_a_work_vm(ctx: Context) -> None:  # noqa: F811
