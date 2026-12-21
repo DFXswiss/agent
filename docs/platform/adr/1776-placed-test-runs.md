@@ -91,6 +91,7 @@ The run's row and events stay on the session's device; the VM on the target belo
 
 Every new or changed request is a few indexed statements, measured whole at production volume (hub call inventory, entry M62).
 Over the bound and not explained, recorded there: one cancel of 111.2 ms, its `COMMIT` 107.9 ms (the violation V58), one `COMMIT` of 294.9 ms of a work start of kind `run` (V23), the caller's device state in 6 of 65 runs, at the code before and after (V1), and one first work start of kind `run` of 164.6 ms in the end-to-end scene while other jobs shared the work VM's one core.
+Also under V23, in the runs of 2026-12-21 that measured the disk reservations before and after: one admission call of 178.4 ms with a `COMMIT` of 129.4 ms (before the change), and one admission call over the bound whose figures were not kept (after it).
 The stream adds no call; what it adds to the device socket - one check per opened end in a worker thread, a frame handed to a queue, an in-memory record of each heartbeat and frame for the lease's grace - is measured as well, the heartbeat's handling before and after.
 A slow or absent receiver holds up no call of the hub (`tests/platform/hub/stream/test_run_stream.py`: every call made meanwhile within 100 ms, also with many absent receivers).
 
