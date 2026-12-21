@@ -621,12 +621,14 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
     assert earlier["group_counts"]["work"] == own["group_counts"]["work"] + 2
     assert (earlier["group_counts"]["ci"], own["group_counts"]["ci"]) == (0, 2)
     assert own["group_counts"]["stopped"] == earlier["group_counts"]["stopped"]
-    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice
-    assert own["active"] == earlier["active"]
+    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice - since ADR-1836
+    # an active CI VM counts apart from the agent and ordinary work VMs, as a test (`active_of`: `tests`)
+    assert own["active"] == {**earlier["active"], "vms": earlier["active"]["vms"] - 2, "tests": 2}
     assert (found["summary"]["active_vms"], found["summary"]["vms"]) == (
-        before["summary"]["active_vms"],
+        before["summary"]["active_vms"] - 2,
         before["summary"]["vms"],
     )
+    assert found["summary"]["active_test_vms"]["ci"] == before["summary"]["active_test_vms"]["ci"] + 2
     groups = found["summary"]["groups"]
     assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
     assert sum(groups.values()) == found["summary"]["vms"]
