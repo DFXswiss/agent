@@ -1985,6 +1985,9 @@ What it settled beyond the decision above:
   - (c) the last open child moved away from a parent, or made another parent's child, so that all children left are
     completed: does not fire, for the same reason;
   - (d) a child reopened and completed again: fires again, a new transition;
+  - (e) the archive of a child's status, or another consequence of the hub on a child (a row naming its `cause`: a
+    workflow change, a sprint completed or archived, a board archived): never fires and never hides a completion - the
+    status that takes over has the same category, so no child is completed or reopened by it;
   - a child added open, or moved in open, after the last completion and before the job reads it: nothing fires, a child
     is open; a completed child moved away after its completion: nothing fires for either parent.
   The job judges the state at a completion where no child came, went or was completed since it: a change of the

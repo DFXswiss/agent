@@ -45,8 +45,8 @@ or the record - is deterministic: it aborts that transaction, and the run is rec
 the fields, the watches, the offer, one set-based write of every notice to every recipient once - whatever the number
 of `notify` actions and recipients; the catalog refuses an action named twice.
 
-**Children done** fires once per transition "the last open child was completed"; only a completion fires, a move never
-does: the completing row of a child after which no child of its parent is open and no child came, went, or was
+**Children done** fires once per transition "the last open child was completed"; only a completion fires, a move or an
+archive (a consequence of the hub, `cause`) never does: the completing row of a child after which no child of its parent is open and no child came, went, or was
 completed later (`_children`).
 
 **A saved rule starts at its save.** A rule runs on events after the audit row of its last save (`since_seq`): a rule

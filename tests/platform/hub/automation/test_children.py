@@ -1,16 +1,16 @@
 """U-HUB-automation-children (ADR-906 section 8, "Built by WM-14"; work package WM-14): the trigger `children_done`
 fires once per transition "the last open child was completed" - for children completed before one pass, across two
 passes, again after a child was reopened and completed, for two parents in one window, and not again for a repeated
-request - and only a completion fires, a move never does: a completed child moved into a parent whose children are
-all completed, the last open child moved away, a completed child moved away, a child added open after the last
-completion, each also before the job reads the completion."""
+request - and only a completion fires, a move or an archive never does: a completed child moved into a parent whose
+children are all completed, the last open child moved away, a completed child moved away, a child added open after the
+last completion, the archive of a child's status, each also before the job reads the completion."""
 
 from __future__ import annotations
 
 import pytest
 
 from agent_hub.automation import engine
-from tests.platform.hub.automation.support import capture, fields, ok, rule, run, runs, spec
+from tests.platform.hub.automation.support import capture, event, fields, ok, rule, run, runs, spec
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import task_of
 
@@ -105,6 +105,34 @@ def test_d_reopened_and_completed_fires_again(desk: Desk) -> None:
     _complete(desk, children[0])
     run(desk)
     assert runs(desk, parent) == [(saved, "done", 0)] * 2
+
+
+def _archived(desk: Desk, child: str, category: str) -> None:
+    """The hub's move of a child whose status was archived: the status of the same category takes over, and the row
+    names its cause (`agent_hub.workflows`, ADR-906 section 1) - a consequence of the hub, never a completion."""
+    event(desk, child, "task.fields", {"status": category, "cause": "status_archived"})
+
+
+def test_e_an_archive_never_fires_and_never_hides_a_completion(desk: Desk) -> None:
+    """(e) of the state machine: the archive of the status the last completed child holds, before the job reads the
+    completion, neither hides that completion (it fires once) nor fires again; the archive of the status of an open
+    child fires nothing."""
+    saved = rule(desk, spec("children_done", NOTICE))
+    parent, children = _family(desk, 2)
+    _complete(desk, *children)
+    _archived(desk, children[1], "completed")
+    run(desk)
+    assert runs(desk, parent) == [(saved, "done", 0)]
+    assert _keys(desk, parent) == [f"children:{_last_completion(desk, children[1])}"]
+    _archived(desk, children[0], "completed")
+    run(desk)
+    assert runs(desk, parent) == [(saved, "done", 0)]
+    pending, (done, waiting) = _family(desk, 2)
+    _complete(desk, done)
+    _archived(desk, waiting, "inProgress")
+    run(desk)
+    assert runs(desk, pending) == []
+    assert _told(desk, parent) == 1
 
 
 def test_a_child_added_open_after_the_last_completion_fires_nothing(desk: Desk) -> None:
