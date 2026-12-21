@@ -221,6 +221,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
   - Branch: develop
   - Change: add rule "Require status checks to pass": `agent/approval`, source "DFX Agent" (`integration_id` 6080269; "DFX agent CI" until 2026-12-10); add bypass: Organization admin, "For pull requests only"
   - Unchanged: 0 approvals, squash only, no force push, no deletion
+  - Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check is not added to this ruleset; no ruleset of `develop` of this repository requires a status check
 - Repository: `agent`
   - Ruleset (ID): `staging` (29046077)
   - Branch: staging
@@ -514,6 +515,7 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    update restriction; then the organization settings of section 2 (Actions may not approve pull requests; default
    workflow token read-only).
    The review counts stay.
+   Withdrawn on 2026-12-21 for `develop` of this repository by the owner's order (ADR-1921, "Correction of 2026-12-21 (owner order)"): no required check is added there, so GitHub never blocks a person's merge by hand into it on a check.
 5. **Production** (amended on 2026-12-19: STG, like DEV, holds no record of a real DFX organization, see the addendum of that day).
    `environments.prd` true in its own pull request, and `APPROVAL_GATE=on` on the production central executor.
 6. **Switch-over, per repository** (section 7 phase 2): `a38.inline` names it and `release_held_runs.enabled` turns on
@@ -680,9 +682,10 @@ hardware.
    organization) and its active webhook with the events of section 10.
 8. The issue coordinator's `await_ready` for a repository in `a38.guard_removed`: take the gate's `agent/approval`
    (from the App `check_app_id`) instead of the guard's status and Ready (second addendum of 2026-12-11).
-9. The `develop` ruleset of this repository requires the check `check` of `platform-pr-check` (GitHub Actions, App
+9. ~~The `develop` ruleset of this repository requires the check `check` of `platform-pr-check` (GitHub Actions, App
    15 368), so a person's merge also needs the light check that the guard's lifecycle demanded before (owner's admin
-   account; second addendum of 2026-12-11).
+   account; second addendum of 2026-12-11).~~
+   Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): no ruleset of `develop` requires a status check, and GitHub never blocks a person's merge by hand into `develop` on a check.
 
 ## Alternatives considered
 
@@ -810,6 +813,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   before it set Ready, which gated no merge.
   With the guard gone, auto-merge still demands it
   (`lifecycle.required_workflows`, ADR-695); for a person's merge it is the ruleset's to require (follow-up 9).
+  Withdrawn on 2026-12-21 (follow-up 9, ADR-1921 correction): no ruleset of `develop` requires it; the person who merges checks the light checks by hand.
   Who starts them (2026-12-18): this repository keeps its gate `ci-after-review-1.yml`; a repository whose phase 3
   also retired that gate names its light workflows in `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
   and the platform's CI controller dispatches them after the defect-free Review 1 comment of the head (ADR-902,
@@ -863,6 +867,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   webhook feed (ADR-538 P2, #1028, which replaces #944) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device,
   with the policy's switch for `dev` on in `approval-policy.json`).
   The check becomes a merge gate only with the rulesets of step 4.
+  For `develop` of this repository step 4 is withdrawn (owner order of 2026-12-21, ADR-1921 correction).
 - **Fail-closed effects to expect.**
   A head pushed before the merge may still carry a red `A38 / report` status;
   every failing status of a head keeps `agent/approval` red, so such a head needs a new push.

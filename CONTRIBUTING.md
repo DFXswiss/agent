@@ -562,6 +562,7 @@ A test of that kind that is on neither file is added to the list by the change t
 The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on every push run and on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
 A dispatch on develop, staging or main always runs them, since on develop that comparison would compare the tip with itself.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
+No such run starts while no merge queue of develop is applied (owner order of 2026-12-21, the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
 On feature PRs and merge groups `check` runs them unconditionally.
 On every push to develop, staging or main the second required job `static` runs them with the web consistency and UI tests alongside the Python checks.

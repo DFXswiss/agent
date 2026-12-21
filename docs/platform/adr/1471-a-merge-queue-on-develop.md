@@ -1,6 +1,6 @@
 # ADR-1471: A merge queue on `develop`
 
-Status: Accepted (2026-12-17; the owner decided the merge queue, this ADR prepares the repository, and the owner switches the ruleset on).
+Status: Accepted (2026-12-17; the owner decided the merge queue and this ADR prepares the repository; by the owner's order of 2026-12-21 the queue is not applied, and section 5 keeps only the command that switches it off).
 Amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the hub orders no direct merge on a base with a merge queue) and [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) in three points of its sections 4 and 5.
 In section 4 step 1 the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's.
 In section 4 step 2 the queue and its required check are a ruleset of their own, which can be disabled without touching the existing ruleset of `develop`.
@@ -12,7 +12,8 @@ Section 5 is withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-d
 - Deviates from DESIGN.md: no
 - Summary: Where a ruleset of `develop` requires GitHub's merge queue, the queue merges one pull request at a time, and only after the required check `check` passed on the merge result of `develop` with that pull request.
   The workflows are ready for it through ADR-1458; this ADR adds that the hub orders no merge call that GitHub would refuse, and fixes the queue's settings.
-  The owner switches the ruleset on with one command (section 5) and off with another.
+  ~~The owner switches the ruleset on with one command (section 5) and off with another.~~
+  By the owner's order of 2026-12-21 (correction of ADR-1921) the queue is not applied, and section 5 keeps only the command that switches it off.
 
 (Numbered after its pull request, `adr/README.md`.)
 

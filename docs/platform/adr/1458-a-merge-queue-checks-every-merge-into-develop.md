@@ -1,6 +1,6 @@
 # ADR-1458: A merge queue checks every merge into develop on its merge result
 
-Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop turned red; the ruleset step of section 4 is a person's.
+Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop turned red; the ruleset step of section 4 is withdrawn by the owner's order of 2026-12-21, so no merge queue of develop is applied.
 Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-pr-check` also runs on the merge queue, and the canceller leaves the queue's branches alone).
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) in sections 4 and 5: the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's (step 1), and the queue with its required check is a ruleset of its own, `develop merge queue` (step 2).
 The queue takes one entry at a time without batching, with a check timeout of 15 minutes, and the hub orders no direct merge on a base that requires the queue.
@@ -8,9 +8,10 @@ Section 4 is withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-d
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
-- Summary: Every pull request into develop is merged through GitHub's merge queue, which runs the required check `check` of `platform-pr-check` on the pull request's merge result with the newest develop (and with the entries ahead of it in the queue) and merges only when that run passed.
+- Summary: As decided, and not applied since the owner's order of 2026-12-21 (last line): every pull request into develop is merged through GitHub's merge queue, which runs the required check `check` of `platform-pr-check` on the pull request's merge result with the newest develop (and with the entries ahead of it in the queue) and merges only when that run passed.
   Two pull requests that each pass `check` alone can no longer turn `check` on develop red together; `platform-static` (lint, format, types) stays outside the queue (section 5).
-  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` is a required check now and runs on the queue as well.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` is a required check of the platform's merges now and names the queue's trigger as well.
+  Withdrawn by the owner's order of 2026-12-21 (correction of ADR-1921): no merge queue of develop is applied and section 4 is withdrawn, so no pull request is merged through a queue; `check` and `static` only name the dormant `merge_group` trigger.
 
 The owner, 2026-12-16, after the release pull request develop -> staging turned red:
 

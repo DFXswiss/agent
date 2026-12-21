@@ -90,6 +90,7 @@ Nobody gives numbers by hand:
 - the check of section 2 makes a colliding pull request red the moment the base takes its number;
 - **required check**: `agent/migrations` becomes a required status check of `develop` with "Require branches to be up
   to date before merging" (a setting of the repository, made by the owner).
+  Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): no ruleset of `develop` requires a status check, so `agent/migrations` stays unrequired there.
   Without "up to date" a status computed
   before the other merge would still be green - exactly the three minutes between #320 and #370; with it GitHub accepts
   the merge only of a head that contains the current base, and that head is checked again;

@@ -110,7 +110,7 @@ For it to guard, three things are needed that no pull request can do:
 
 1. the CI controller posts it for this repository again (on 2026-12-09 the head of this pull request carried no
    `agent/migrations` status);
-2. `agent/migrations` is a required status check of `develop` (a setting of the repository);
+2. `agent/migrations` is a required status check of `develop` (a setting of the repository; not taken, see D-855-1);
 3. "Require branches to be up to date before merging", or the controller's poll after every push to develop: without
    either, a status computed before another merge stays green for up to one poll.
 
@@ -120,6 +120,7 @@ Whether `agent/migrations` becomes a required check of `develop`, with or withou
 makes every open pull request merge develop in after each merge), is the owner's decision.
 Until it is taken, merges on
 GitHub's page are checked only after the fact, by the static job on the push to develop.
+Answered by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): no ruleset of `develop` requires a status check; `agent/migrations` stays unrequired there.
 
 ## Consequences
 
