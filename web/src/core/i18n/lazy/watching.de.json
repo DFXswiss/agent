@@ -113,6 +113,7 @@
   "preferences.on": "Ein",
   "preferences.off": "Aus",
   "preferences.pending": "Wird gespeichert …",
+  "preferences.queued": "Wartet aufs Speichern",
   "preference.assigned": "Mir wurde ein Task zugewiesen",
   "preference.status": "Der Status eines Tasks, den ich beobachte, hat sich geändert",
   "preference.changed": "Ein anderes Feld eines Tasks, den ich beobachte, hat sich geändert",

@@ -284,47 +284,98 @@ describe('the notification preferences', () => {
     });
     t.client.on('GET /v1/me', () => ({ settings: { model_access: 'auto', model_id: null, locale: 'en' } }));
     let refuse = false;
-    t.client.on('PUT /v1/me/settings', () => {
+    const kept: Record<string, boolean> = {
+      assigned: true,
+      mentioned: true,
+      status: true,
+      changed: true,
+      due: true,
+      sprint: true,
+    };
+    t.client.on('PUT /v1/me/settings', (body) => {
       if (refuse) throw new HubError('forbidden', 403);
-      return {
-        model_access: 'auto',
-        model_id: null,
-        locale: 'en',
-        work_notifications: { assigned: true, mentioned: false, status: true, changed: true, due: true, sprint: true },
-      };
+      Object.assign(kept, (body as { work_notifications: Record<string, boolean> }).work_notifications);
+      return { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { ...kept } };
     });
     mountWork(t, <WorkNotificationsSection />);
     const said = heard(screen.getByTestId('settings.work-notifications.live'));
     const mentioned = screen.getByTestId('settings.work-notifications.mentioned.switch');
+    const due = screen.getByTestId('settings.work-notifications.due.switch');
     expect(mentioned).toHaveAttribute('aria-checked', 'true');
     mentioned.focus();
     fireEvent.click(mentioned);
     expect(screen.getByTestId('settings.work-notifications.mentioned.pending')).toHaveTextContent('Saving');
-    // while it waits, a second change of any switch is not sent
-    fireEvent.click(screen.getByTestId('settings.work-notifications.due.switch'));
-    await waitFor(() => expect(mentioned).toHaveAttribute('aria-checked', 'false'));
-    expect(t.client.of('PUT /v1/me/settings')).toHaveLength(1);
-    expect(t.client.of('PUT /v1/me/settings')[0]!.body).toEqual({
-      model_access: 'auto',
-      model_id: null,
-      locale: 'en',
-      work_notifications: { mentioned: false },
-    });
-    expect(mentioned).toHaveFocus();
+    // while it is saved, a change of another switch waits in line with its mark and is said - never dropped
+    act(() => due.focus());
+    fireEvent.click(due);
+    expect(screen.getByTestId('settings.work-notifications.due.queued')).toHaveTextContent('Waits to be saved');
+    expect(due).toHaveAttribute('aria-disabled', 'true');
+    expect(due).toHaveAttribute('aria-checked', 'true');
+    // a second click on a switch that is saved or waits asks for nothing more
+    fireEvent.click(due);
+    fireEvent.click(mentioned);
+    await waitFor(() => expect(due).toHaveAttribute('aria-checked', 'false'));
+    expect(mentioned).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByTestId('settings.work-notifications.due.queued')).toBeNull();
+    expect(t.client.of('PUT /v1/me/settings').map((call) => call.body)).toEqual([
+      { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { mentioned: false } },
+      { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { due: false } },
+    ]);
+    // the switch of the last change keeps the focus
+    expect(due).toHaveFocus();
     // a refusal keeps the hub's value, says it in words, and the switch keeps the focus
     refuse = true;
-    const due = screen.getByTestId('settings.work-notifications.due.switch');
-    fireEvent.click(due);
-    await screen.findByTestId('settings.work-notifications.due.error');
-    expect(due).toHaveAttribute('aria-checked', 'true');
-    expect(due).toHaveFocus();
+    act(() => mentioned.focus());
+    fireEvent.click(mentioned);
+    await screen.findByTestId('settings.work-notifications.mentioned.error');
+    expect(mentioned).toHaveAttribute('aria-checked', 'false');
+    expect(mentioned).toHaveFocus();
     said.stop();
     expect(said.texts).toEqual([
       'Saving …',
+      'A task of mine is due: Waits to be saved',
       'Someone mentioned me: Saved',
+      'A task of mine is due: Saved',
       'Saving …',
-      expect.stringMatching(/^A task of mine is due: /),
+      expect.stringMatching(/^Someone mentioned me: /),
     ]);
+  });
+
+  it('keeps a refusal of one switch while the change of another that waited is saved', async () => {
+    const t = await workWorld();
+    setProfile(t.store, {
+      ...t.store.getState().me.profile,
+      settings: { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { due: true, sprint: true } },
+    });
+    t.client.on('GET /v1/me', () => ({ settings: { model_access: 'auto', model_id: null, locale: 'en' } }));
+    const kept: Record<string, boolean> = { due: true, sprint: true };
+    t.client.on('PUT /v1/me/settings', (body) => {
+      const wanted = (body as { work_notifications: Record<string, boolean> }).work_notifications;
+      if ('due' in wanted) throw new HubError('forbidden', 403);
+      Object.assign(kept, wanted);
+      return { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { ...kept } };
+    });
+    mountWork(t, <WorkNotificationsSection />);
+    fireEvent.click(screen.getByTestId('settings.work-notifications.due.switch'));
+    fireEvent.click(screen.getByTestId('settings.work-notifications.sprint.switch'));
+    fireEvent.click(screen.getByTestId('settings.work-notifications.assigned.switch'));
+    // the line keeps its order: sprint first, assigned waits on
+    await waitFor(() =>
+      expect(screen.getByTestId('settings.work-notifications.sprint.switch')).toHaveAttribute('aria-checked', 'false'),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('settings.work-notifications.assigned.switch')).toHaveAttribute(
+        'aria-checked',
+        'false',
+      ),
+    );
+    expect(
+      t.client
+        .of('PUT /v1/me/settings')
+        .map((call) => Object.keys((call.body as { work_notifications: object }).work_notifications)),
+    ).toEqual([['due'], ['sprint'], ['assigned']]);
+    expect(screen.getByTestId('settings.work-notifications.due.error')).toBeInTheDocument();
+    expect(screen.getByTestId('settings.work-notifications.assigned.switch')).toHaveFocus();
   });
 
   it('shows no value while the hub answered none', async () => {

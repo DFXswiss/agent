@@ -113,6 +113,7 @@
   "preferences.on": "On",
   "preferences.off": "Off",
   "preferences.pending": "Saving …",
+  "preferences.queued": "Waits to be saved",
   "preference.assigned": "A task was assigned to me",
   "preference.status": "The status of a task I watch changed",
   "preference.changed": "Another field of a task I watch changed",
