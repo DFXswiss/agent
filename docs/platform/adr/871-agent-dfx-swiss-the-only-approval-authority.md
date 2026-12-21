@@ -15,6 +15,7 @@ No instruction applies a required status check to a `develop` branch, and a pers
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
 - Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX Agent" (App 6080269, slug `dfx-agent`; "DFX agent CI", `dfx-agent-ci`, until 2026-12-10) is green on its current head; the rulesets require that check from that App alone.
+  No ruleset of a `develop` branch requires it (withdrawn on 2026-12-21 by the owner's order, ADR-1921 correction): a person can always merge into `develop` by hand.
   The agent never submits an approving review; a person's approval keeps the meaning the rulesets give it.
   The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request;
   a new head has no approval until it is judged.

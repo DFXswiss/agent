@@ -36,6 +36,8 @@ His words: "macht das alles sinn? falls ja dann go".
 
 ## Decision
 
+Since the owner's order of 2026-12-21 (ADR-1921 correction) no merge queue of `develop` is applied: the sections below describe what holds where a ruleset requires a queue, which no ruleset of `develop` does; the `merge_group` triggers stay dormant, and every sentence about a queue run, a queue entry or its squash describes no current merge.
+
 ### 1. The required light check runs on the merge result (ADR-1458)
 
 - `platform-pr-check.yml` names the trigger `merge_group` (type `checks_requested`, `branches: [develop]`); its job `check` runs for a queue branch of `develop` (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step accepts only such a branch, compared in bash with case.
@@ -90,6 +92,8 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 
 ## Consequences
 
+Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no merge queue of `develop` is applied, so the consequences below do not occur; a pull request waits in no queue, and `develop` gets merges whose merge result no queue checked.
+
 - `develop` gets only merge results whose `check` passed, one at a time; a pull request that would break `develop` with the ones before it leaves the queue instead.
 - A pull request waits for one run of `check` (a few minutes) in the queue after it is finished.
 - The pull requests the hub merges by their class (ADR-1276) wait for a person's "Merge when ready" while the queue is on, until the hub's executor of ADR-1660 runs with the shared credential provider and enqueues them (P6).
@@ -99,6 +103,7 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 
 - **Batching** (several entries per group): faster under load, but a red group hides which pull request broke it; the owner's item names no batching.
 - **A bypass of the queue for the merge account**: the hub's merges would keep their speed, but they would skip the check of the merge result, which this decision is about.
+  Since 2026-12-21 no queue is applied, so nothing is bypassed.
 - **The device enqueues the hub's merge**: forbidden by E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the hub enqueues itself (ADR-1660 section 4).
 - **`static` as a second required check**: the gate starts it only for its paths, so a pull request without them could never enter the queue.
   Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the gate now starts `static` for every pull request and the hub's merges require it, and `platform-static.yml` names `merge_group`.

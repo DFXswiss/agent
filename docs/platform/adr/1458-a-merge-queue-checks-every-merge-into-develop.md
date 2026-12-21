@@ -36,6 +36,8 @@ The first run on the combined content was the push run of develop, after the mer
 - A head that must contain the current tip of develop before its merge (the ruleset's "up to date"): every merge into develop would force every other finished pull request to take develop in, which is a new head with a new Review 1 and Review 2 each (ADR-1153); far more costly.
 - The hub checks the merge result itself before its merge: it would rebuild what the merge queue does - a branch of the merge result, a dispatch of `check` on it, the wait, one merge at a time - with its own state on the hub; more code, the same effect, and a person's merge would still pass unchecked.
 
+The chosen option is not applied since the owner's order of 2026-12-21 (ADR-1921 correction): no ruleset of `develop` requires the queue or a status check, and the decisions below only keep the dormant `merge_group` trigger of the light workflows.
+
 ## 3. Decision
 
 1. `platform-pr-check.yml` names the event `merge_group` (`types: [checks_requested]`, `branches: [develop]`); its job runs for a queue run of develop (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step compares that branch with case, as the push case compares its branch (the dispatch case compares the head with the branch's tip).
@@ -47,6 +49,7 @@ The first run on the combined content was the push run of develop, after the mer
 4. The canceller `ci-cancel.yml` runs on no push of `gh-readonly-queue/**`: the queue's run of `check` is keyed by its branch, and a canceller run of the queue's push would join that group and cancel it.
    Since the addendum "A push to develop, staging or main starts no canceller run" of [ADR-957](957-fewer-ci-runs-per-head.md) it runs on no push of exactly `develop`, `staging` or `main` either.
 5. The rule "No CI before Review 1" holds unchanged: a pull request enters the queue only at its merge, after both reviews, and the queue run checks its merge result once.
+   Since 2026-12-21 no queue is applied (ADR-1921 correction), so no pull request enters one.
 
 ## 4. Switching it on (withdrawn on 2026-12-21)
 
@@ -62,6 +65,8 @@ The merge queue is a setting of the ruleset of develop, which only a person with
 3. Until step 2 nothing changes: no merge queue exists, so no `merge_group` run starts.
 
 ## 5. Consequences
+
+Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no merge queue of `develop` is applied, so the consequences below do not occur and no required check closes the gap.
 
 - Each merge into develop waits for one run of `check` on its merge result (a few minutes); the queue batches up to five entries into one run.
 - A queue run that fails removes the pull request from the queue and leaves develop as it was; the pull request's own head, checks and reviews stay as they were.

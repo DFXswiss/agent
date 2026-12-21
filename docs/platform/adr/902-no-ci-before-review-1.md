@@ -97,6 +97,7 @@ and the pull request through the API, check out no code of it and build or test 
    Their triggers: `workflow_dispatch` with the inputs `pr` and
    `head` (required) and `push` to exactly develop, staging and main.
    `platform-pr-check.yml` alone also runs on `merge_group` (`types: [checks_requested]`, `branches: [develop]`), the merge queue of develop, which a pull request enters only at its merge, after both reviews ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
+   That trigger is dormant: by the owner's correction of ADR-1921 no merge queue of develop is applied.
    A release pull request takes the result of the
    push run of its head's commit, the tip of `develop` or `staging` ([ADR-957](957-fewer-ci-runs-per-head.md)).
    The job
@@ -450,6 +451,7 @@ A dispatch on develop, staging or main always runs them: on develop the comparis
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
+No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
