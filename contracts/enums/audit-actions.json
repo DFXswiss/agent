@@ -494,6 +494,10 @@
       "group": "pr"
     },
     {
+      "action": "session.moved_target",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
