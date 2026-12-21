@@ -5,19 +5,37 @@ model the hub decided Review 2 must name now (`agent_hub.automerge.rules.policy.
 while the release's acceptance artifact names its program accepted, else the base's `review2_model`). The device's
 gates take it (`agent_runner.github.review2_decision`) and decide nothing of their own. A policy that does not load
 names nothing, and the device then refuses every merge into such a base (`review_unreadable`), as it would without a
-decision. The decision is a fact of the hub's release, the same for every device and every request: no statement runs.
+decision.
+
+The decision is a fact of the hub's release - the shipped policy and the acceptance artifact -, the same for every
+device and every request: it is decided once per process (`_DECIDED`, keyed by both inputs, so a test that hands the
+hub another policy or acceptance gets its own decision), and no request parses the policy again or runs a statement for
+it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Any
+
+from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 
 FIELD = "review2_models"
+_DECIDED: dict[tuple[int, Callable[[str], bool]], Mapping[str, str]] = {}
+"""The decision per shipped policy and acceptance (module docstring)."""
 
 
 def models() -> dict[str, str]:
     """`review2_models` of the device state (module docstring)."""
-    try:
-        return policy.load().decisions()
-    except ValueError:
-        return {}
+    key: tuple[int, Any] = (id(policy.SHIPPED), acceptance.accepted)
+    found = _DECIDED.get(key)
+    if found is None:
+        try:
+            found = MappingProxyType(policy.load().decisions())
+        except ValueError:
+            found = MappingProxyType({})
+        _DECIDED.clear()  # one release has one decision: a test's other inputs replace it, nothing piles up
+        _DECIDED[key] = found
+    return dict(found)

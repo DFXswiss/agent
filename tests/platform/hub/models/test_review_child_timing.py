@@ -16,7 +16,9 @@ The \"before\" figures of ADR-1191 section 6 are taken by this same file on the 
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -25,6 +27,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.http import timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
 from agent_hub.scheduler import settings
@@ -40,6 +43,11 @@ from tests.platform.hub.quiet import quiet
 pytestmark = pytest.mark.timing
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
+HUB_LINE = re.compile(
+    r"hub\.request method=GET route=/v1/device/state kind=plain status=\d+ ms=([0-9.]+) budget=\w+"
+    r" statements=(\d+) db_ms=([0-9.]+)"
+)
+"""The hub's line of one request of the device state (`agent_hub.http.timing.RequestClock`)."""
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
@@ -109,8 +117,9 @@ def _load(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) 
 
 @pytest.mark.usefixtures("estate")
 def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, "agent.codex-app-server")
@@ -171,4 +180,18 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             for name, found in figures.items()
         )
     )
+    # the hub's own measure (ADR-1191 section 2, `agent_hub.http.timing`): every request of the device state as the hub
+    # timed it, with its statements' share, and its slowest statements
+    hub = [
+        (float(found.group(1)), int(found.group(2)), float(found.group(3)))
+        for record in caplog.records
+        if (found := HUB_LINE.search(record.getMessage())) is not None
+    ]
+    print(
+        f"\nE-87 hub GET /v1/device/state: {max(item[0] for item in hub):.1f} ms;"
+        f" every call (ms, statements, db ms) {hub}"
+    )
+    owned = [item for item in timing.TIMINGS.snapshot().statements if "device/state" in item.owner]
+    for item in sorted(owned, key=lambda found: -found.largest)[:6]:
+        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
     assert all(max(found) < BOUND for found in figures.values()), figures
