@@ -18,7 +18,9 @@
 // machine of `CaptureDraft`). Opened while the request or the writes after its capture are still on their way
 // (`sending`, `writing`), the dialog says so calmly - no form, no retry, no "Start a new task" - until their answer is
 // in; then it offers what that answer left: the lost request, the captured task whose writes wait, or nothing - a blank
-// form below what happened (captured, with the link to the task; refused, with its reason).
+// form below what happened (captured, with the link to the task; refused, with its reason). The dialog decides from the
+// owner's draft as it is now: "Start a new task" only for a lost request no submit is working on, and Escape ignored
+// while the owner's request is on its way, also when it is the retry of the form shown.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';
@@ -79,6 +81,11 @@ export default function CreateDialog({
   // the form holds work a close would lose (a request on its way, a request kept for its retry, a captured task whose
   // fields wait): Escape is ignored then, the form's own buttons close the dialog
   const [holding, setHolding] = useState(false);
+  // a submit of the form runs (from its first check to its last write)
+  const [busy, setBusy] = useState(false);
+  // the owner's draft as it is now, never the one the dialog opened with: "Start a new task" only for a lost request no
+  // submit is working on, and Escape ignored while the owner's request is on its way
+  const offerFresh = draft?.state === 'lost' && !busy;
   const shown = useRef<HTMLAnchorElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -90,7 +97,12 @@ export default function CreateDialog({
   }, [round]);
   const name = (wg: string) => names.get(wg) || t('shell.sidebar.unnamed');
   return (
-    <Sheet title={t('worknav.create.title')} testId="work.create.dialog" onClose={onClose} busy={holding}>
+    <Sheet
+      title={t('worknav.create.title')}
+      testId="work.create.dialog"
+      onClose={onClose}
+      busy={holding || waiting(draft)}
+    >
       <div ref={body} className="contents" data-testid="work.create.body">
         {done !== null ? (
           <>
@@ -168,7 +180,7 @@ export default function CreateDialog({
                 )}
               </p>
             )}
-            {resume?.state === 'lost' && (
+            {resume?.state === 'lost' && offerFresh && (
               <div className="flex flex-col gap-2" data-testid="work.create.resume">
                 <p className="text-sm" role="status" data-testid="work.create.resume.text">
                   {t('worknav.create.resume')}
@@ -208,6 +220,7 @@ export default function CreateDialog({
                 setDone(task);
               }}
               onHolding={setHolding}
+              onBusy={setBusy}
             />
           </>
         )}

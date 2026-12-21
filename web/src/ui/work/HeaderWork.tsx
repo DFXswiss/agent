@@ -14,7 +14,7 @@
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { CaptureDraft, CaptureSettled } from '../screens/tasks/CaptureForm';
+import { type CaptureDraft, type CaptureSettled, draftTask } from '../screens/tasks/CaptureForm';
 import { useNavigate } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { TaskRow } from '../../core/store/slices/tasks';
@@ -286,6 +286,27 @@ function SearchButton({ org }: { readonly org: string }) {
   );
 }
 
+/** What "Create" keeps per organization: the draft of the last capture and how it ended when its own step let it go. */
+export type KeptCaptures = Readonly<
+  Record<string, { readonly draft: CaptureDraft | null; readonly settled: CaptureSettled | null }>
+>;
+
+/** The organization's kept capture after a hand-over (`CaptureForm.tsx`, `onKeep`): a step of a request (`from`, its
+ *  task ID) is taken only while the organization's draft is still of that request, so a submit still running never
+ *  writes into a draft that a newer form or "Start a new task" owns; a hand-over without `from` (a request that goes,
+ *  the mounted form's state, the dialog's own choice) always replaces it. */
+export function keepCapture(
+  all: KeptCaptures,
+  org: string,
+  draft: CaptureDraft | null,
+  settled?: CaptureSettled,
+  from?: string,
+): KeptCaptures {
+  const now = all[org]?.draft ?? null;
+  if (from !== undefined && (now === null || draftTask(now) !== from)) return all;
+  return { ...all, [org]: { draft, settled: settled ?? null } };
+}
+
 /** "Create": the prominent button of the header, which opens the dialog with the capture form. */
 function CreateButton({ org }: { readonly org: string }) {
   const { t } = useI18n();
@@ -300,10 +321,11 @@ function CreateButton({ org }: { readonly org: string }) {
   // capture of one organization is never offered in another, and a visit to another one drops none. The form hands a
   // request over when it goes, so a dialog closed by another organization while the request is on its way leaves it
   // here; its outcome reaches this place later (`onKeep` of `CaptureForm.tsx`). A sign-out ends the header and with it
-  // every kept capture: an outcome that arrives after that changes nothing.
-  const [drafts, setDrafts] = useState<Readonly<Record<string, CaptureDraft>>>({});
-  // how the last capture of an organization ended when its own step let it go: an open dialog that waited for it says so
-  const [outcomes, setOutcomes] = useState<Readonly<Record<string, CaptureSettled | null>>>({});
+  // every kept capture: an outcome that arrives after that changes nothing. A step of a request (`from`) is taken only
+  // while the organization's draft is still of that request: a submit still running never writes into a draft that a
+  // newer form or "Start a new task" owns. With each draft, how the last capture ended when its own step let it go: an
+  // open dialog that waited for it says so.
+  const [kept, setKept] = useState<KeptCaptures>({});
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -312,15 +334,8 @@ function CreateButton({ org }: { readonly org: string }) {
     };
   }, []);
   const keep = useCallback(
-    (draft: CaptureDraft | null, settled?: CaptureSettled) => {
-      if (!alive.current) return;
-      setDrafts((all) => {
-        const next = { ...all };
-        if (draft === null) delete next[org];
-        else next[org] = draft;
-        return next;
-      });
-      setOutcomes((all) => ({ ...all, [org]: settled ?? null }));
+    (draft: CaptureDraft | null, settled?: CaptureSettled, from?: string) => {
+      if (alive.current) setKept((all) => keepCapture(all, org, draft, settled, from));
     },
     [org],
   );
@@ -341,8 +356,8 @@ function CreateButton({ org }: { readonly org: string }) {
         <CreateDialog
           org={org}
           onClose={() => setOpen(false)}
-          draft={drafts[org] ?? null}
-          settled={outcomes[org] ?? null}
+          draft={kept[org]?.draft ?? null}
+          settled={kept[org]?.settled ?? null}
           onKeep={keep}
         />
       )}

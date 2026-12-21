@@ -16,10 +16,11 @@ import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { idOf, World } from '../../core/log/world';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../../src/ui/i18n';
-import { CaptureForm } from '../../../src/ui/screens/tasks/CaptureForm';
+import { type CaptureDraft, CaptureForm } from '../../../src/ui/screens/tasks/CaptureForm';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { headerItem, WorkActions } from '../../../src/ui/shell/header/work';
-import { SearchBox } from '../../../src/ui/work/HeaderWork';
+import { keepCapture, SearchBox } from '../../../src/ui/work/HeaderWork';
+import { accept } from '../ticketing-kit';
 import { putSealed, sealed, switched, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { held, named, titled, withoutOrgKey } from '../task-page/kit';
@@ -1551,71 +1552,107 @@ describe('"Create"', () => {
     await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
   });
 
-  // The state machine of the draft (`CaptureDraft` of CaptureForm.tsx), every transition in one table: each outcome of
-  // a capture of a story - the capture and the write of its type - at each await point of the submit (before the POST
-  // answers, between the POST and the fields write, after the fields write), with the dialog staying open there
-  // (mounted), going there and coming back after every answer (unmounted), and going there and opened again before the
-  // answers (unmounted, then a new dialog mounted while the request is still on its way).
-  type Outcome = 'captured' | 'refused' | 'lost' | 'type refused' | 'type lost';
-  type Point = 'before the POST answers' | 'between the POST and the fields write' | 'after the fields write';
+  // The state machine of the draft (`CaptureDraft` of CaptureForm.tsx), every transition in one table: a capture of a
+  // story with a unique text value, so its submit passes every await of `submit` - the uniqueness check
+  // (`GET /v1/workgroups/{wg}/tasks`), the sealing of the request (`prepareCapture`), the POST, the write of type and
+  // parent (`PUT /v1/tasks/{task}/fields`) and the write of the custom values (`POST /v1/events`) - and each outcome,
+  // with the dialog staying open at that await (mounted), going there and coming back after every answer (unmounted),
+  // and going there and opened again before the answers (unmounted, then a new dialog mounted while it waits).
+  type Outcome = 'captured' | 'refused' | 'lost' | 'type refused' | 'type lost' | 'fields refused' | 'fields lost';
+  type Point =
+    | 'during the uniqueness check'
+    | 'during the sealing'
+    | 'before the POST answers'
+    | 'between the POST and the type write'
+    | 'between the type write and the fields write'
+    | 'after the fields write';
   type Mode = 'stays open' | 'goes' | 'goes and is opened again';
-  const OUTCOMES: readonly Outcome[] = ['captured', 'refused', 'lost', 'type refused', 'type lost'];
-  const POINTS: readonly Point[] = [
-    'before the POST answers',
-    'between the POST and the fields write',
-    'after the fields write',
+  const OUTCOMES: readonly Outcome[] = [
+    'captured',
+    'refused',
+    'lost',
+    'type refused',
+    'type lost',
+    'fields refused',
+    'fields lost',
   ];
+  /** The outcomes that reach the await `point`: a refusal or a lost answer of an earlier request ends the submit. */
+  const REACH: Record<Point, readonly Outcome[]> = {
+    // the form that goes before the POST sends nothing; one that stays captures
+    'during the uniqueness check': ['captured'],
+    'during the sealing': ['captured'],
+    'before the POST answers': OUTCOMES,
+    'between the POST and the type write': ['captured', 'type refused', 'type lost', 'fields refused', 'fields lost'],
+    'between the type write and the fields write': ['captured', 'fields refused', 'fields lost'],
+    'after the fields write': OUTCOMES,
+  };
+  const POINTS = Object.keys(REACH) as Point[];
   const CASES = POINTS.flatMap((point) =>
     // after the fields write every answer is in: the dialog stays until then and goes afterwards
     (point === 'after the fields write'
       ? (['stays open'] as const)
       : (['stays open', 'goes', 'goes and is opened again'] as const)
-    ).flatMap((mode: Mode) =>
-      OUTCOMES
-        // between the two requests only a capture that landed has a fields write
-        .filter(
-          (outcome) => point !== 'between the POST and the fields write' || !['refused', 'lost'].includes(outcome),
-        )
-        .map((outcome) => [point, mode, outcome] as const),
-    ),
+    ).flatMap((mode: Mode) => REACH[point].map((outcome) => [point, mode, outcome] as const)),
   );
+  const CODE = '0190f000-0000-7000-8000-00000000c0de';
+  const codeField = () =>
+    within(
+      screen.getAllByTestId('tickets.capture.field').find((node) => node.getAttribute('data-field') === CODE)!,
+    ).getByTestId('tickets.capture.field.input');
 
   it.each(CASES)('%s, the dialog %s, the capture %s: Create offers what is left', async (point, mode, outcome) => {
     const { t } = await world();
     const other = await secondOrg(t);
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
+    // the topic's unique text field "Code"
+    putSealed(t.store, t.org, [
+      sealed(t.org, 610, 'topic.fields', TOPIC, { fields: [{ id: CODE, name: 'Code', type: 'text', unique: true }] }),
+    ]);
+    // the sealing is the await right after the submit when no unique value is checked
+    const coded = point !== 'during the sealing';
+    const check = held<unknown>();
     const post = held<unknown>();
     const put = held<unknown>();
-    const landed = outcome !== 'refused' && outcome !== 'lost';
-    // only an outcome after a capture holds the first fields write
-    const first = { post: true, put: landed };
+    const write = held<unknown>();
+    const first = { check: true, post: true, put: true, write: true };
+    /** The first call of a request waits for `answer`, every later one is answered at once. */
+    const once = (key: keyof typeof first, answer: ReturnType<typeof held<unknown>>, later: () => unknown) => () => {
+      if (!first[key]) return later();
+      first[key] = false;
+      return answer.promise;
+    };
+    t.client.on(
+      `GET /v1/workgroups/${t.wg}/tasks`,
+      once('check', check, () => ({ tasks: [], next_before: null })),
+    );
+    const accepted = accept(t.wg);
+    t.client.on('POST /v1/events', once('write', write, accepted));
     t.client.on('POST /v1/tasks', (body) => {
       const id = (body as { task_id: string }).task_id;
-      t.client.on(`PUT /v1/tasks/${id}/fields`, () => {
-        if (!first.put) return { task: taskRow(t, { task_id: id, issue_type: 'story' }) };
-        first.put = false;
-        return put.promise;
-      });
-      if (!first.post) return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
-      first.post = false;
-      return post.promise;
+      t.client.on(
+        `PUT /v1/tasks/${id}/fields`,
+        once('put', put, () => ({ task: taskRow(t, { task_id: id, issue_type: 'story' }) })),
+      );
+      return once('post', post, () => ({
+        task: taskRow(t, { task_id: id, wg_id: t.wg }),
+        session: null,
+        events: [],
+      }))();
     });
     mount(t, `/o/${t.org}/topics/${TOPIC}`);
     await open();
     await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
     fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Table' } });
+    if (coded) fireEvent.change(codeField(), { target: { value: 'C-9' } });
     await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
-    fireEvent.submit(screen.getByTestId('tickets.capture'));
-    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
-    const id = ids(t)[0]!;
-    const fieldsWrites = () => t.client.of(`PUT /v1/tasks/${id}/fields`).length;
     const away = async () => {
       act(() => setActiveOrg(t.store, other));
       await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
     };
-    /** The await point `here`, the owner's draft `state` there. */
-    const at = async (here: Point, state: 'sending' | 'writing') => {
+    const posts = () => t.client.of('POST /v1/tasks').length;
+    /** The await point `here`, the owner's draft `state` there (null: nothing handed over yet). */
+    const at = async (here: Point, state: 'sending' | 'writing' | null) => {
       if (here !== point) return;
       if (mode === 'stays open') {
         // the open form waits for the answer: nothing goes twice, and Escape does not close the dialog
@@ -1627,10 +1664,16 @@ describe('"Create"', () => {
       }
       await away();
       if (mode === 'goes') return;
-      // opened again while the request is on its way: said calmly - no form, no retry, no "Start a new task", nothing
-      // said as lost
       act(() => setActiveOrg(t.store, t.org));
       fireEvent.click(await screen.findByTestId('work.create'));
+      if (state === null) {
+        // nothing went out: a blank form, nothing said or offered
+        expect(await screen.findByTestId('tickets.capture')).toBeInTheDocument();
+        expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+        return;
+      }
+      // opened again while the request is on its way: said calmly - no form, no retry, no "Start a new task", nothing
+      // said as lost, and Escape does not close it
       expect(await screen.findByTestId('work.create.sending')).toHaveAttribute('data-state', state);
       expect(screen.getByTestId('work.create.sending')).toHaveTextContent(
         state === 'sending' ? 'Your last capture is still being sent' : 'Your last task is captured',
@@ -1638,7 +1681,52 @@ describe('"Create"', () => {
       expect(screen.queryByTestId('tickets.capture')).toBeNull();
       expect(screen.queryByTestId('work.create.fresh')).toBeNull();
       expect(screen.queryByTestId('work.create.resume')).toBeNull();
+      fireEvent.keyDown(screen.getByTestId('work.create.sending'), { key: 'Escape' });
+      expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
     };
+    if (point === 'during the sealing') {
+      // the submit runs up to its first await (the sealing) and the dialog goes in the same turn
+      if (mode === 'stays open') fireEvent.submit(screen.getByTestId('tickets.capture'));
+      else
+        act(() => {
+          fireEvent.submit(screen.getByTestId('tickets.capture'));
+          setActiveOrg(t.store, other);
+        });
+      if (mode !== 'stays open') {
+        await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+        if (mode === 'goes and is opened again') {
+          act(() => setActiveOrg(t.store, t.org));
+          fireEvent.click(await screen.findByTestId('work.create'));
+          expect(await screen.findByTestId('tickets.capture')).toBeInTheDocument();
+          expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+        }
+      }
+    } else {
+      fireEvent.submit(screen.getByTestId('tickets.capture'));
+      await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1));
+      await at('during the uniqueness check', null);
+      await act(async () => check.resolve({ tasks: [], next_before: null }));
+    }
+    if (mode !== 'stays open' && (point === 'during the uniqueness check' || point === 'during the sealing')) {
+      // the form went before the POST: nothing is sent, nothing is kept
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(posts()).toBe(0);
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
+      if (mode === 'goes') {
+        act(() => setActiveOrg(t.store, t.org));
+        await open();
+      }
+      expect(screen.queryByTestId('work.create.resume')).toBeNull();
+      expect(screen.queryByTestId('work.create.sending')).toBeNull();
+      expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+      return;
+    }
+    await waitFor(() => expect(posts()).toBe(1));
+    const id = ids(t)[0]!;
+    const fieldsWrites = () => t.client.of(`PUT /v1/tasks/${id}/fields`).length;
+    const valueWrites = () => t.client.of('POST /v1/events').length;
     await at('before the POST answers', 'sending');
     await act(async () =>
       outcome === 'refused'
@@ -1647,16 +1735,30 @@ describe('"Create"', () => {
           ? post.reject(new HubError('unavailable', 503))
           : post.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] }),
     );
+    const landed = outcome !== 'refused' && outcome !== 'lost';
     if (landed) {
       // the type follows the capture also when the dialog went
       await waitFor(() => expect(fieldsWrites()).toBe(1));
-      await at('between the POST and the fields write', 'writing');
+      await at('between the POST and the type write', 'writing');
       await act(async () =>
         outcome === 'type refused'
           ? put.reject(new HubError('conflict', 409))
           : outcome === 'type lost'
             ? put.reject(new HubError('unavailable', 503))
             : put.resolve({ task: taskRow(t, { task_id: id, issue_type: 'story' }) }),
+      );
+    }
+    const typed = landed && outcome !== 'type refused' && outcome !== 'type lost';
+    if (typed && coded) {
+      // the custom values follow the type
+      await waitFor(() => expect(valueWrites()).toBe(1));
+      await at('between the type write and the fields write', 'writing');
+      await act(async () =>
+        outcome === 'fields refused'
+          ? write.reject(new HubError('forbidden', 403))
+          : outcome === 'fields lost'
+            ? write.reject(new HubError('unavailable', 503))
+            : write.resolve(accepted()),
       );
     }
     if (mode === 'stays open') {
@@ -1667,9 +1769,12 @@ describe('"Create"', () => {
           'data-lost',
           String(outcome === 'lost'),
         );
-      else expect(await screen.findByTestId('tickets.capture.work-error')).toBeInTheDocument();
+      else if (!typed) expect(await screen.findByTestId('tickets.capture.work-error')).toBeInTheDocument();
+      else expect(await screen.findByTestId('tickets.capture.fields-error')).toBeInTheDocument();
       await away();
     }
+    // every answer of the first submit is in: a later request is answered at once
+    Object.assign(first, { check: false, post: false, put: false, write: false });
     if (mode === 'goes and is opened again') {
       // the dialog opened while it was on its way follows the answer
       await waitFor(() => expect(screen.queryByTestId('work.create.sending')).toBeNull());
@@ -1702,28 +1807,160 @@ describe('"Create"', () => {
       expect(ids(t)).toEqual([id, id]);
       return;
     }
-    // the task is captured: nothing "may have gone through", but its type was not set - said, and "Save" sets it
+    // the task is captured: nothing "may have gone through", but a write failed - said, and "Save" writes it again
     expect(screen.queryByTestId('work.create.resume')).toBeNull();
     expect(screen.queryByTestId('work.create.settled')).toBeNull();
     expect(screen.getByTestId('tickets.capture.captured')).toBeInTheDocument();
-    // the words of the failed write, as the open form says them: a parent that does not fit, else not set
-    expect(screen.getByTestId('tickets.capture.work-error')).toHaveTextContent(
-      outcome === 'type refused'
-        ? 'The task is captured, but the parent does not fit its type'
-        : 'The task is captured, but its type and parent were not set',
-    );
-    expect(screen.getByTestId('tickets.capture.work-error')).toHaveAttribute(
-      'data-code',
-      outcome === 'type refused' ? 'conflict' : 'unavailable',
-    );
+    if (!typed) {
+      // the words of the failed write, as the open form says them: a parent that does not fit, else not set
+      expect(screen.getByTestId('tickets.capture.work-error')).toHaveTextContent(
+        outcome === 'type refused'
+          ? 'The task is captured, but the parent does not fit its type'
+          : 'The task is captured, but its type and parent were not set',
+      );
+      expect(screen.getByTestId('tickets.capture.work-error')).toHaveAttribute(
+        'data-code',
+        outcome === 'type refused' ? 'conflict' : 'unavailable',
+      );
+    } else
+      expect(screen.getByTestId('tickets.capture.fields-error')).toHaveAttribute(
+        'data-code',
+        outcome === 'fields refused' ? 'forbidden' : 'unavailable',
+      );
     expect(screen.getByTestId('tickets.capture.title')).toHaveValue('Table');
+    expect(codeField()).toHaveValue('C-9');
     expect(screen.getByTestId('tickets.capture.submit')).toHaveTextContent('Save');
     await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
-    expect(t.client.of(`PUT /v1/tasks/${id}/fields`).at(-1)!.body).toEqual({ issue_type: 'story' });
-    expect(fieldsWrites()).toBe(2);
+    // the type only when it was not written; the values always again
+    expect(fieldsWrites()).toBe(typed ? 1 : 2);
+    expect(valueWrites()).toBe(typed ? 2 : 1);
     expect(ids(t)).toEqual([id]);
+  });
+
+  // The retry of a lost request is `sending` like a first send, at every point of its POST and with each outcome.
+  it.each(
+    (['stays open', 'goes', 'goes and is opened again'] as const).flatMap((mode) =>
+      (['captured', 'refused', 'lost'] as const).map((outcome) => [mode, outcome] as const),
+    ),
+  )(
+    'a retry in flight, the dialog %s, its answer %s: the retry is sending like a first send',
+    async (mode, outcome) => {
+      const { t } = await world();
+      const other = await secondOrg(t);
+      const retry = held<unknown>();
+      let calls = 0;
+      t.client.on('POST /v1/tasks', () => {
+        calls += 1;
+        if (calls === 1) throw new HubError('unavailable', 503);
+        return retry.promise;
+      });
+      mount(t, `/o/${t.org}/x`);
+      await open();
+      fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Retried' } });
+      await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+      fireEvent.submit(screen.getByTestId('tickets.capture'));
+      expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+      // the same request again
+      fireEvent.submit(screen.getByTestId('tickets.capture'));
+      await waitFor(() => expect(ids(t)).toHaveLength(2));
+      const id = ids(t)[0]!;
+      expect(ids(t)[1]).toBe(id);
+      const away = async () => {
+        act(() => setActiveOrg(t.store, other));
+        await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+      };
+      if (mode !== 'stays open') await away();
+      if (mode === 'goes and is opened again') {
+        act(() => setActiveOrg(t.store, t.org));
+        fireEvent.click(await screen.findByTestId('work.create'));
+        expect(await screen.findByTestId('work.create.sending')).toHaveAttribute('data-state', 'sending');
+        expect(screen.queryByTestId('work.create.fresh')).toBeNull();
+      }
+      await act(async () =>
+        outcome === 'captured'
+          ? retry.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] })
+          : retry.reject(outcome === 'lost' ? new HubError('unavailable', 503) : new HubError('request_invalid', 400)),
+      );
+      if (mode === 'stays open') {
+        if (outcome === 'captured') expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+        else expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+        await away();
+      }
+      if (mode === 'goes and is opened again') await screen.findByTestId('tickets.capture');
+      else {
+        act(() => setActiveOrg(t.store, t.org));
+        await open();
+      }
+      if (outcome === 'captured') {
+        expect(screen.queryByTestId('work.create.resume')).toBeNull();
+        expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+      } else {
+        // a refusal of the retry leaves the first try in doubt: still offered, as a lost one is
+        expect(screen.getByTestId('work.create.resume')).toBeInTheDocument();
+        expect(screen.getByTestId('tickets.capture.title')).toHaveValue('Retried');
+      }
+      expect(ids(t)).toEqual([id, id]);
+    },
+  );
+
+  // Two forms (D1): the lost request is offered, its retry goes and waits - "Start a new task" is gone and Escape does
+  // not close the dialog until the retry's answer is in; a lost answer offers it again.
+  it('offers no "Start a new task" while the retry of an offered lost request is on its way', async () => {
+    const { t } = await world();
+    const retry = held<unknown>();
+    let calls = 0;
+    t.client.on('POST /v1/tasks', () => {
+      calls += 1;
+      if (calls === 1) throw new HubError('unavailable', 503);
+      return retry.promise;
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'First' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    // "Cancel", "Close anyway": the request stays with "Create"
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.lost.close'));
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+    await open();
+    expect(screen.getByTestId('work.create.fresh')).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(ids(t)).toHaveLength(2));
+    // the retry is on its way: no "Start a new task", and Escape does not close the dialog
+    await waitFor(() => expect(screen.queryByTestId('work.create.fresh')).toBeNull());
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.title'), { key: 'Escape' });
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+    await act(async () => retry.reject(new HubError('unavailable', 503)));
+    // lost again: offered again, as the same request
+    expect(await screen.findByTestId('work.create.fresh')).toBeEnabled();
+    expect(ids(t)).toEqual([ids(t)[0], ids(t)[0]]);
+  });
+
+  it('takes a step of a request only into a draft of that request (keepCapture)', () => {
+    const draft = (task: string, state: CaptureDraft['state']): CaptureDraft => ({
+      state,
+      wg: 'wg',
+      values: {} as CaptureDraft['values'],
+      work: {} as CaptureDraft['work'],
+      custom: {},
+      labels: [],
+      kept: null,
+      captured: { row: { task_id: task } as TaskRow, workWritten: false, workFailed: null, fieldsFailed: null },
+    });
+    const newer = keepCapture({}, 'o', draft('B', 'captured'));
+    // a step of the older request A changes nothing of B's draft, nor of no draft at all
+    expect(keepCapture(newer, 'o', null, { outcome: 'captured', task: 'A' }, 'A')).toBe(newer);
+    expect(keepCapture({}, 'o', draft('A', 'captured'), undefined, 'A')).toEqual({});
+    // a step of B is taken; a hand-over without a request (a request that goes, the dialog's choice) always is
+    expect(keepCapture(newer, 'o', null, { outcome: 'captured', task: 'B' }, 'B')).toEqual({
+      o: { draft: null, settled: { outcome: 'captured', task: 'B' } },
+    });
+    expect(keepCapture(newer, 'o', null)).toEqual({ o: { draft: null, settled: null } });
   });
 
   // A new task chosen after a lost answer ("Capture as a new task"): the new request replaces the kept one in the
