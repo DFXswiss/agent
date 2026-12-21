@@ -432,8 +432,11 @@ def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | N
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
     stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`)."""
-    if stored is None or stored.state != "open":
+    changed `one_review_authors`), or its head has a valid Review 2 row with defects whose `blocks_merge` is not
+    written yet (`store.Stored.unflagged`, read once)."""
+    # `unflagged`: a valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more,
+    # which writes it (`store.Stored.unflagged`), also when GitHub reports the pull request unchanged
+    if stored is None or stored.state != "open" or stored.unflagged:
         return True
     if stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True

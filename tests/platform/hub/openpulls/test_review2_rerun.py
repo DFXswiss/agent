@@ -21,6 +21,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
 from agent_hub.openpulls import jobs, store
 from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import reader as pulls_reader
 from agent_hub.pulls import store as pulls_store
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
 from tests.platform.hub.openpulls.test_openpulls import (
@@ -301,6 +302,42 @@ def test_the_reader_writes_the_flag_in_the_rows_own_upsert(ops: Ops) -> None:
     assert _written(ops, repo, comment, "second-non-blocking", now) is False
     assert _written(ops, repo, comment, "first-no-defect", now) is None  # now Review 1: cleared in the same write
     assert ops.desk.rows("SELECT run, result FROM hub.core_review WHERE comment_id = %s", comment) == [(1, "no_defect")]
+
+
+def _unflagged(ops: Ops, repo: str) -> bool:
+    with ops.hub.pool.connection() as connection:
+        stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))))[NUMBER]
+    if stored.unflagged:
+        # the reconciliation reads it once more, whatever GitHub lists (checked before any listed field)
+        assert pulls_reader._differs(stored, cast(Any, None), None, ())
+    return stored.unflagged
+
+
+def test_a_review2_with_defects_and_no_flag_is_read_once_more_and_then_decided(ops: Ops) -> None:
+    """A valid Review 2 row with defects written before the flag existed (`blocks_merge` null, its model read by an
+    earlier release of #1947) is no ground; the reconciliation reads the pull request once more
+    (`Stored.unflagged`, `reader._differs`), whose write gives it the guard's flag, and the head is then decided. A
+    row whose comment GitHub no longer lists is marked blocking by that write (`mark_unlisted`), so the read for the
+    flag ends."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    body = (FIXTURES / "second-non-blocking.txt").read_text(encoding="utf-8")
+    head = cast(a38_reviews.Review, a38_reviews.read_comment(body)).head  # the head the fixture's comment names
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", head, repo)
+    gone = _review2(ops, repo, now, model=OTHER, result="defects", blocks=None, head=str(head))
+    comment = _review2(
+        ops, repo, now + timedelta(seconds=1), model=OTHER, result="defects", blocks=None, head=str(head)
+    )
+    assert _unflagged(ops, repo) is True
+    assert _due(ops, repo) is None  # whether it blocks is not known yet
+    assert _written(ops, repo, comment, "second-non-blocking", now) is False  # the re-read writes the flag
+    assert _unflagged(ops, repo) is True  # the comment GitHub no longer lists still has none
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pulls_store.mark_unlisted(connection, cast(Any, SimpleNamespace(id=UUID(repo))), NUMBER, [comment])
+    assert ops.desk.rows("SELECT blocks_merge FROM hub.core_review WHERE comment_id = %s", gone) == [(True,)]
+    assert _unflagged(ops, repo) is False  # read at most once for it
+    assert _due(ops, repo) == PREFERRED  # decided: defects that do not block, of another model
 
 
 def test_the_notice_text_of_a_new_review2() -> None:

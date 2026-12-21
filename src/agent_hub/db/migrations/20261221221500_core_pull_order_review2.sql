@@ -14,9 +14,12 @@
 -- `hub.core_review.blocks_merge`: whether a valid Review 2 record blocks the merge, as the guard reads its signal
 -- (`agent_hub.automerge.rules.guard_copy._second_run_merge_signal`: true drafts, false clears). The gate checks the
 -- model of a clearing record before its defects, so a record with defects that does not block, of another model, is
--- refused for its model. The reader writes it with every write of the pull request (`agent_hub.pulls.store`); null for
--- Review 1, an invalid record and every existing row until the reader writes its pull request again - a record with
--- defects and a null flag is no ground for the guard. A flag, no personal data.
+-- refused for its model. The reader writes it in each review row's own upsert (`agent_hub.pulls.store._write_reviews`);
+-- null for Review 1, an invalid record and every existing row. A reconciliation reads an open pull request whose
+-- current head has a valid Review 2 row with defects and a null flag once more, also when GitHub reports it unchanged
+-- (`agent_hub.pulls.store.Stored.unflagged`, `agent_hub.pulls.reader._differs`); that read writes the flag, and a row
+-- whose comment GitHub no longer lists is marked blocking (`mark_unlisted`), so each pull request is read at most once
+-- for it. Until then such a record is no ground for the guard. A flag, no personal data.
 --
 -- The hub does not delete (E-66): no row changes; the history triggers copy the whole row (`hub.keep_row()`), so they
 -- need no change. The previous hub code names its columns in its INSERT and UPDATE, so it runs unchanged and leaves
