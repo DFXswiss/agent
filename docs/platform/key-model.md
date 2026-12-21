@@ -648,6 +648,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-35
   - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
     The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
+    Amended 2026-12-21 (owner, ADR-1892 section 6 "Amended 2026-12-21"): among the devices only the central executors (named by a valid central certificate, ADR-538 section 1) are readers; no runner device - platform device or device of an organization - holds the key from the next rotation on.
     A member that is no admin and a removed or demoted admin are no readers.
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1.
   - Enforced by: all

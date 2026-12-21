@@ -49,10 +49,12 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 
 - An organization's subscription is sealed under the organization's credential key `OCK_e` (the `cred` scope with the organization's ID), in the record form of 04-crypto.md section 4.4 unchanged.
 - **Readers of `OCK`** (rule W2, `cred_readers` in the hub, the runner copy and the web core): every active device assigned to a workgroup of the organization (as before), every active admin of the organization, and every agent of such an admin that is not revoked (KM-40).
+  (Superseded on 2026-12-21 for the devices: only the central executors among them, section 6 "Amended 2026-12-21".)
 - A non-admin member is no reader; a removed or demoted admin is no reader from the entry on.
 - Writes of an organization's subscription are sealed under the current epoch, as a user's further subscription; unlike a company GitHub record they create no new epoch.
   Authors: an active admin, an admin's agent that is not revoked, or a device that holds the key.
 - **Platform devices**: `OCK` is never sealed for the platform key (amended after the review after the merge of #1913): a platform device holds it only as a device reader, that is while it is assigned to a workgroup of the organization (KM-35), like every other device.
+  (Superseded on 2026-12-21: a device is a reader only while a valid central certificate names it, section 6 "Amended 2026-12-21"; a platform runner device never.)
   The organization's member platform devices outside its workgroups therefore read neither its subscriptions nor its company records; the readers stay those of the owner's decision of 2026-12-21 (the devices of KM-35 and the admins).
   A central executor measures and renews the organization's subscriptions only while it is assigned to one of its workgroups; otherwise the organization's own devices that hold `OCK` do (superseded on 2026-12-21: only a central executor, section 6 "Amended 2026-12-21").
   Records written before this amendment by a member platform device outside the organization's workgroups (a renewal it made while it held `OCK` through the platform key) carry an author no reader accepts any more: every runner refuses such a version (`wrap_unauthorized`), so it is neither measured nor renewed.
@@ -114,7 +116,9 @@ This replaces the election above and the sentence of section 2 that the organiza
   While none is elected, nobody measures or renews them; no device takes the duty back (ADR-092 section 2).
 - Among devices, only the devices named by a valid central certificate are readers of `OCK` (rule W2 of an organization's `cred` scope); the admins and their agents stay readers.
   A device that held an earlier epoch keeps it until the next rotation (`rotation_due`, `agent-platform subscriptions org-rotate`), which wraps the new epoch for no runner device.
-- The organization's company GitHub records under `OCK` follow the same rule: their device readers are the central executors.
+- The organization's company GitHub records under `OCK` follow the same rule: their device readers are the central executors, so after the rotation a GitHub operation with a company identity runs only where the central executor executes operations (ADR-538 section 4b; central-executor.md section 13.7).
+- This amends KM-35 of the key model for an organization's `cred` scope.
+- Persons' subscriptions: once a central executor takes the measurement, no other device measures or renews them either (ADR-538, amendment of 2026-12-21); their `CK` sealed for the platform key leaves the runner devices only with ADR-538 P5 and P6, which are not built (central-executor.md section 13.11).
 - The deviation above (a device the log no longer names a reader stays a candidate) is narrowed to central executors.
 - The activation in production is central-executor.md section 13; the code is in the pull requests of the same task that that section names as its gate 3.
 
@@ -128,7 +132,7 @@ This replaces the election above and the sentence of section 2 that the organiza
 
 ## Consequences
 
-- KM-35 changes: an organization's `cred` scope has the active admins and their agents as readers, not only devices.
+- KM-35 changes: an organization's `cred` scope has the active admins and their agents as readers, not only devices; since 2026-12-21 the only device readers are the central executors (section 6 "Amended 2026-12-21", which amends KM-35 for an organization's `cred` scope).
   Every admin can read every company record of the organization as well, the company GitHub records included.
 - The admins' clients, and every device they use, hold the tokens and mailboxes of every subscription of the organization in clear while they use them.
 - A removed admin keeps what it read before the rotation, as every removed reader of every scope.
