@@ -51,7 +51,11 @@ def key() -> rsa.RSAPrivateKey:
 
 @pytest.fixture(autouse=True)
 def no_provider() -> Any:
+    """No provider of an earlier test, and the key's socket readable as after a hub's start: a test hub that stopped
+    before (any test with the app's lifespan) leaves `socket_key.stop` set for the process, which only the next start
+    clears (`tokens.install`), and these tests run the job without a start."""
     shared.configure(None)
+    socket_key.resume()
     yield
     shared.configure(None)
 
