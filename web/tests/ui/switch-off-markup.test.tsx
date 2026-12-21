@@ -2,7 +2,8 @@
 // existing text the package touches renders exactly the markup it rendered before the package - the chat's prompt and
 // its clip, the prompt of the Claude Code look and its clip, a queued prompt of that look, Markdown, the sentence of an
 // existing notification kind, a stored notification of a kind new with work management (the unknown kind's
-// sentence), the chat's composer, an item of the detail column without the new options, and the
+// sentence), the chat's composer (also with mention notices kept for the task), an item of the detail column without
+// the new options, and the
 // failed first read of the children's page (the shared sub-page part). Every
 // expected markup and count below was taken from these renderers before the package (develop at the package's base).
 import { cleanup, render, screen } from '@testing-library/react';
@@ -23,6 +24,7 @@ import { ChildrenScreen } from '../../src/ui/screens/task/work/ChildrenScreen';
 import { DetailItem } from '../../src/ui/screens/task/work/parts';
 import { ChatComposer } from '../../src/ui/task-tabs/chat/ChatComposer';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { heldNotices } from '../../src/ui/task-tabs/chat/Mentions';
 import Markdown from '../../src/ui/task-tabs/chat/Markdown';
 import { PromptQueue } from '../../src/ui/task-tabs/chat/PromptQueue';
 import { DetailedContext } from '../../src/ui/task-tabs/terminal/look';
@@ -254,6 +256,29 @@ describe('with work management off, the renderers of existing text render as bef
     expect(html('chat.composer.box')).toMatchInlineSnapshot(
       `"<div class="flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white" data-testid="chat.composer.box"><textarea id=":r0:" class="min-h-24 w-full resize-y rounded-t-xl border-0 bg-transparent p-4 text-sm text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700" placeholder="Write a follow-up…" data-testid="chat.composer.prompt"></textarea><div class="flex flex-wrap items-center gap-2 border-t border-gray-200 px-4 py-2"><span class="hidden text-xs text-gray-500 md:inline">Ctrl+Enter to send</span><span class="flex-1" aria-hidden="true"></span><label for=":r1:" class="sr-only">Attach files or images</label><input id=":r1:" type="file" multiple="" class="hidden" data-testid="chat.composer.attach.input"><button type="button" class="min-h-11 rounded border border-gray-300 px-4 disabled:opacity-50" data-testid="chat.composer.attach.button">Attach file</button><button type="submit" class="inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-50 md:min-h-8" disabled="" data-testid="chat.composer.send">Send</button></div></div>"`,
     );
+  });
+
+  it('the composer of the chat with mention notices kept for the task (none of them renders)', async () => {
+    // the markup of the composer while nothing is kept: develop's (the composer's box is pinned by the case above)
+    // React's generated IDs (`:r2:`) count up with every mount: compared as one placeholder
+    const form = () => html('chat.composer').replace(/:r[0-9a-z]+:/g, ':id:');
+    await show((world) => <ChatComposer task={taskRow(world) as never} main={null} />);
+    const plain = form();
+    cleanup();
+    // notices kept for the task from while the switch was on: the last one, three earlier ones and a fold
+    const failed = (eventId: string) =>
+      ({ status: 'failed', eventId, users: [ADA], code: 'unavailable', again: false }) as const;
+    await show((world) => {
+      heldNotices(world.store, TASK).notices = {
+        mentions: failed('e5'),
+        earlier: [failed('e2'), failed('e3'), failed('e4')],
+        folded: [failed('e1')],
+      };
+      return <ChatComposer task={taskRow(world) as never} main={null} />;
+    });
+    expect(screen.queryByTestId('chat.mention.notice')).toBeNull();
+    expect(screen.queryByTestId('chat.mention.folded')).toBeNull();
+    expect(form()).toBe(plain);
   });
 
   it('an item of the detail column without the new options', () => {

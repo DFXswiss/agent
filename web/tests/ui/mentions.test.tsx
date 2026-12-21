@@ -653,6 +653,42 @@ describe('the bound of the hub and a composer that went', () => {
     await screen.findByTestId('chat.mention.answered');
   });
 
+  it('hides the kept notices while the switch is off and sends nothing, and shows them again once it is on', async () => {
+    const { t, row, admin } = await world();
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    for (let n = 0; n < 5; n += 1) {
+      fireEvent.change(prompt(), { target: { value: `prompt ${n} ${mentionText('Ada', admin)}` } });
+      fireEvent.click(screen.getByTestId('chat.composer.send'));
+      await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(n + 1));
+      await waitFor(() => expect(prompt().value).toBe(''));
+    }
+    await screen.findByTestId('chat.mention.folded');
+    const none = () => {
+      expect(screen.queryByTestId('chat.mention.failed')).toBeNull();
+      expect(screen.queryByTestId('chat.mention.folded')).toBeNull();
+      expect(screen.queryByTestId('chat.mention.retry')).toBeNull();
+    };
+    // off: the mounted composer shows nothing of them
+    act(() => setSwitch(t.store, false));
+    none();
+    // a new composer of the task - the chat's or the terminal tab's - shows nothing either, so nothing can be sent
+    cleanup();
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    none();
+    cleanup();
+    mountWork(t, <TerminalTab orgId={t.org} taskId={TASK} />);
+    none();
+    expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(5);
+    // on again: they stand as they were, no failure lost
+    act(() => setSwitch(t.store, true));
+    expect(await screen.findByTestId('chat.mention.folded')).toBeInTheDocument();
+    expect(screen.getAllByTestId('chat.mention.notice.earlier')).toHaveLength(3);
+    expect(screen.getAllByTestId('chat.mention.failed')).toHaveLength(4);
+  });
+
   it('starts the kept notices afresh after a sign-out', () => {
     const store = { generation: 0 };
     const first = heldNotices(store, TASK);

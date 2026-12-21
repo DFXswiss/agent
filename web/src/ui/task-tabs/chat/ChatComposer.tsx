@@ -302,6 +302,9 @@ export function ComposerMentions({
   // here, not in the fold's line: the line goes once every folded prompt is answered, the focus must still be moved
   const focusAfter = useFocusAfter();
   const fold = useRef<HTMLDivElement>(null);
+  // while the switch is off nothing of the mentions renders and so nothing of them is sent (ADR-906 section 10, "The
+  // switch"); the notices kept for the task stay hidden and stand again, with their "Try again", once it is on
+  if (!composer.work) return null;
   const quiet = composer.mentions === null && composer.earlier.length === 0 && composer.folded.length === 0;
   if (quiet && composer.tooMany === null) return null;
   const folded = composer.folded.length;
