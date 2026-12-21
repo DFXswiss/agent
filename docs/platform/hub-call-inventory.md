@@ -1305,6 +1305,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With #1832 (head b89c35a): cold 69.0 ms, warm 56.3 to 61.6 ms, 8 clients at once 71.2 to 95.6 ms; 0 of 61 requests over 100 ms; the slowest statement 14.1 ms, 21 statements per request.
 - With #1832 (code of head 6e304aa, three runs): cold 69.4, 67.6 and 65.4 ms; warm at most 62.4, 57.6 and 57.9 ms; 8 clients at once at most 101.1, 84.9 and 73.3 ms; 1 of 183 requests over 100 ms (101.1 ms, 8 clients at once in the first run); the slowest statement 14.4 ms.
 - So `GET /v1/platform/fleet` stays a violation at this volume, 20 times the platform's devices: under 8 clients at once its answer of 2.7 MB, encoded and received in the test's own process, can still reach the bound.
+- #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
+- Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
+- So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
+- Per listed device it adds two dictionary reads, one call of `share` (its comparisons and one division) and one subtraction (`disk_free`), and `hardware_total` sums the disk of the online devices with a fresh sample in one pass with at most five dictionary reads and three additions per device.
+- The answer grows by at most 32 bytes per device (free space below 10 TB) and at most 90 bytes for the sums (88 at the volume above), at most about 9.8 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
+- V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
 - #1945 (2026-12-21) leaves the central executor's host out of the route (`agent_hub.platform.fleet.RUNNER_DEVICE_SQL`: per device row one test of `hub.device.features` and one probe of the primary key of `hub.central_certificate`, in the device read and both counts of `_summary`; no new statement, 21 per request as before).
   Measured at the hub with `test_fleet_timing.py` at the volume above plus two such hosts, on a work VM with 1 core and PostgreSQL 16, one run each; the base is the same code with the predicate replaced by `(true)`.
   Base: cold 353.1 ms, warm 84.0 to 113.1 ms (5 of 20 over 100 ms), 8 clients at once 97.0 to 119.5 ms (31 of 40 over).

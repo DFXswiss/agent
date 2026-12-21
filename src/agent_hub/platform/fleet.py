@@ -77,8 +77,16 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
 - `hardware_total` (function `hardware_total`): the hardware of the listed devices (after the cap, so it sums the rows
   the answer holds): `devices` the listed devices, `cpus` the sum of their logical CPUs (`capacity.cpus`) over the
   `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
-  (`capacity.memory_total_mib`) over the `memory_devices` that reported it; a sum is null while no listed device
-  reported its figure. Never a share or a percentage.
+  (`capacity.memory_total_mib`) over the `memory_devices` that reported it, `disk_total_bytes` and `disk_free_bytes`
+  the sums of the volume size (`disk_limit_bytes` of the newest sample) and of `disk_free_bytes` over the
+  `disk_devices`, the online devices whose newest sample is not stale and whose `disk_free_bytes` is not null
+  (contracts/changes/FLEET-HARDWARE.md); a sum is null while no listed device reported its figure. Never a share or a
+  percentage.
+
+Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
+newest sample, null exactly when the sample's `disk_share` is null. The web shows it, the physical RAM of the sample
+and the disk sums only while the switch `fleet_device_hardware` is on (`agent_hub/features.json`); the hub serves them
+whatever the switch, from the rows the read already has.
 
 A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS`) and it is neither set aside
 (`broken`) nor stopping or stopped, and it carries work: an agent VM with at least one occupying session
@@ -251,6 +259,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "latest": sample,
                 "stale": is_stale(sample, now),
                 "cpu_share": cpu_share(sample, capacity),
+                "disk_free_bytes": disk_free(sample),
             }
         )
     return devices, more
@@ -269,6 +278,19 @@ def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None
     """The CPU in use as a share of the device's CPUs (`cpu_ratio` 1.0 = one core); None without both or above
     100 % (`agent_hub.monitoring.read.share`)."""
     return share(None if sample is None else sample["cpu_ratio"], capacity.optional.get("cpus"))
+
+
+def disk_free(sample: dict[str, Any] | None) -> int | None:
+    """The free space of the volume a device's VMs write to: `disk_limit_bytes` less `disk_used_bytes` of its newest
+    sample (contracts/changes/FLEET-HARDWARE.md); None without both, without a positive limit or when the used value
+    exceeds it - the pairs `agent_hub.monitoring.read.share` gives no `disk_share` for, so the free space and the share
+    are shown together or not at all."""
+    if sample is None:
+        return None
+    used, total = sample["disk_used_bytes"], sample["disk_limit_bytes"]
+    if share(used, total) is None:
+        return None
+    return int(total) - int(used)
 
 
 def memory_share(vm: dict[str, Any], sample: dict[str, Any] | None) -> float | None:
@@ -412,19 +434,31 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
 
 def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
-    only when the device reported it above zero (`Capacity.of` makes a malformed one 0)."""
+    only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
+    with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
+    sample is not `stale`, so an old report is never summed as current and the count shows what is left out."""
     listed = list(devices)
 
     def reported(key: str) -> list[int]:
         return [value for device in listed if (value := int(device["capacity"].get(key) or 0)) > 0]
 
     cpus, memory = reported("cpus"), reported("memory_total_mib")
+    # the disk of the online devices with a fresh free space (`disk_free`): one pass over the values they already carry
+    disk_total = disk_free_sum = disk_devices = 0
+    for device in listed:
+        if (free := device.get("disk_free_bytes")) is not None and device["online"] and not device["stale"]:
+            disk_total += int(device["latest"]["disk_limit_bytes"])
+            disk_free_sum += free
+            disk_devices += 1
     return {
         "devices": len(listed),
         "cpus": sum(cpus) if cpus else None,
         "cpus_devices": len(cpus),
         "memory_total_mib": sum(memory) if memory else None,
         "memory_devices": len(memory),
+        "disk_total_bytes": disk_total if disk_devices else None,
+        "disk_free_bytes": disk_free_sum if disk_devices else None,
+        "disk_devices": disk_devices,
     }
 
 
