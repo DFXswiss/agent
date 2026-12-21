@@ -4545,6 +4545,17 @@
       "additionalProperties": false
     },
     "result_github_merge": {
+      "description": "github.merge: since ADR-1905 the hub's merge request (result_github_merge_requested); result_github_merge_written is the form of a merge a device carried out before it, kept for the records written then",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/result_github_merge_requested"
+        },
+        {
+          "$ref": "#/$defs/result_github_merge_written"
+        }
+      ]
+    },
+    "result_github_merge_written": {
       "type": "object",
       "properties": {
         "merged": {
@@ -4562,6 +4573,73 @@
         "merged",
         "sha",
         "number"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_merge_requested": {
+      "type": "object",
+      "description": "github.merge since ADR-1905: the hub's merge request for exactly the head asked for, which its executor revalidates and carries out (the device merges nothing itself); state queued or running, or already ended (merged with merge_sha, refused or failed with reason). Read the pull request again (github.get_pull_request) to see the merge",
+      "properties": {
+        "requested": {
+          "type": "boolean",
+          "const": true
+        },
+        "request_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "merged",
+            "refused",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_sha": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "requested",
+        "request_id",
+        "number",
+        "base",
+        "head_sha",
+        "state",
+        "reason",
+        "merge_sha"
       ],
       "additionalProperties": false
     },

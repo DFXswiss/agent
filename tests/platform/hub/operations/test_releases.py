@@ -13,7 +13,7 @@ import pytest
 from agent_hub.operations import releases
 from agent_hub.operations.device_state import API
 from tests.platform.hub.conftest import contracts_registry
-from tests.platform.hub.operations.support import NO_IDENTITY, NOT_CONTRACT, Ops
+from tests.platform.hub.operations.support import MERGE_TARGET, NO_IDENTITY, NOT_CONTRACT, Ops
 
 
 def facts(base_release: bool | None = False, head_release: bool | None = False) -> dict[str, Any]:
@@ -58,18 +58,31 @@ def test_a_release_is_rejected_and_audited(ops: Ops, found: dict[str, Any]) -> N
     contracts_registry().validate("audit/operation.rejected.json", audit[4])
 
 
-def test_a_session_never_merges_a_pull_request_that_is_no_release(ops: Ops) -> None:
-    """ADR-1433 (owner's words of 2026-12-16: "der claude session selbst sollte es nicht zustehen zu mergen, eigentlich
-    ist das agent hub arbeit"): a `github.merge` that passed the release checks is `denied` with `rights_denied`, a code
-    every runner knows, and audited - the hub merges, else a person. Red on the old state: it was accepted."""
+def test_a_session_is_not_refused_for_being_a_session(ops: Ops) -> None:
+    """ADR-1905 (the owner's decision of 2026-12-21, superseding the session refusal of ADR-1433): a `github.merge` that
+    passed the release checks is no longer `denied` with `rights_denied` for coming from a session - red on the old
+    state, which denied it. It is accepted and answered with the hub's merge request of the task owner; this scene's hub
+    keeps no such pull request, so the request is refused `not_found` and nothing is queued (the whole path:
+    tests/platform/hub/merging/test_session_merge.py)."""
     _task, session = ops.session()
     operation, answer = decide(ops, session, facts())
-    assert answer == {"state": "denied", "error_code": "rights_denied"}
-    assert ops.operation(operation)[:2] == ("denied", "rights_denied")
+    assert answer == {"state": "accepted", "merge_request": {"error": "not_found"}}
+    assert ops.operation(operation)[:2] == ("accepted", None)
     (audit,) = ops.audit(operation)
-    assert audit[:2] == ("operation.denied", "denied")
-    assert audit[4]["error_code"] == "rights_denied"
-    contracts_registry().validate("audit/operation.denied.json", audit[4])
+    assert audit[:2] == ("operation.accepted", "ok")
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+
+
+def test_a_merge_without_its_target_is_rejected_with_a_code_every_runner_knows(ops: Ops) -> None:
+    """A runner before ADR-1905 names the release facts but no `merge_target`; it would merge on the device itself, so
+    the hub refuses it (fail closed) with `runner_outdated`, which a device that does not know it reads as
+    `rights_denied`, and asks nothing."""
+    _task, session = ops.session()
+    body = ops.request(session, "github.merge", merge_release=facts(), merge_target=None)
+    response = ops.register(body)
+    assert (response.status_code, response.json()) == (200, {"state": "rejected", "error_code": "rights_denied"})
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "runner_outdated")
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
 
 def test_a_merge_without_the_facts_is_rejected_with_a_code_every_runner_knows(ops: Ops) -> None:
@@ -85,10 +98,14 @@ def test_a_merge_without_the_facts_is_rejected_with_a_code_every_runner_knows(op
 def test_the_refusal() -> None:
     assert releases.refusal("github.merge", None) == releases.OUTDATED_CODE == "runner_outdated"
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True))) == "merge_release_base"
-    assert releases.refusal("github.merge", releases.ReleaseFacts(**facts())) is None
     assert releases.refusal("github.comment", None) is None
-    assert releases.session_refusal("github.merge") == releases.SESSION_CODE == "rights_denied"
-    assert releases.session_refusal("github.comment") is None
+    target = releases.MergeTarget.model_validate(MERGE_TARGET)
+    assert releases.refusal("github.merge", releases.ReleaseFacts(**facts())) == "runner_outdated"  # no target
+    assert releases.refusal("github.merge", releases.ReleaseFacts(**facts()), target) is None
+    assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True)), target) == (
+        "merge_release_base"
+    )
+    assert not hasattr(releases, "session_refusal")  # ADR-1905: no refusal of a session for being one
 
 
 def test_other_types_need_no_facts(ops: Ops) -> None:
@@ -111,7 +128,8 @@ def test_the_facts_come_only_with_a_merge_that_passed_the_local_checks(ops: Ops)
 
 def test_the_hub_names_the_release_branches_with_limits_api_5() -> None:
     """The runner sends `merge_release` only to a hub with `limits.api` 5 (4 is ADR-1259's `dispatch_pull`), which names
-    the branches it measures against (`tests/platform/hub/device/test_state.py` reads them in the device state)."""
-    assert API >= 5  # 6: the hand-over of a registration (ADR-538 section 4b point 1)
+    the branches it measures against (`tests/platform/hub/device/test_state.py` reads them in the device state), and
+    `merge_target` only to a hub with 8 (ADR-1905)."""
+    assert API >= 8  # 6: the hand-over of a registration (ADR-538 section 4b point 1); 8: `merge_target`
     assert releases.RELEASE_BASES == ("staging", "main")
     assert releases.RELEASE_HEADS == ("develop", "staging", "main")

@@ -78,6 +78,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   (2026-12-18): the executors cut its answer in the former order (`pulls.readable`), and `without_body_window(answer)`
   leaves the fields out and marks a body or comment that starts later or goes on `truncated`, as such a guest cannot
   ask for the rest, and turns a `comments_next_page` above its former bound of 1000 into null.
+  A guest without `MERGE_REQUESTS` (ADR-1905) knows no merge request as the result of `github.merge`:
+  `without_merge_request(answer)` turns such a succeeded answer into a failed one (`upstream_error`) that names the
+  request and how to see the merge (`OLDER_MERGE`); the hub's executor still carries the request out.
   A guest before `HUB_PULL_STATE` knows no `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
@@ -195,8 +198,8 @@ async def answer_for(
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
-    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_hub_read_at`
-    before `HUB_PULL_STATE`), in the order of
+    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
+    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -233,6 +236,7 @@ def older_forms(
         (APP_LOGINS, without_app_logins),
         (MAC_BOOKING, task_scope),
         (READABLE, without_body_window),
+        (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
     )
 
@@ -616,6 +620,32 @@ def _names_long_id(value: Any, field: str | None = None) -> bool:
     if isinstance(value, list):
         return any(_names_long_id(item, field) for item in value)
     return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
+
+
+MERGE_REQUESTS = Change("ADR-1905")
+"""The guest change that knows the hub's merge request as the result of `github.merge` (`result_github_merge_requested`,
+ADR-1905)."""
+OLDER_MERGE = (
+    "The hub took this merge as its merge request {request} (state {state}); the guest of this session's VM does not"
+    " know that answer yet (an older golden). Read the pull request with github.get_pull_request to see whether the hub"
+    " merged it; a new session gets a guest that shows the request."
+)
+
+
+def without_merge_request(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `MERGE_REQUESTS` accepts: a succeeded `github.merge` whose result
+    is the hub's merge request (`requested`) becomes a failed answer `upstream_error` that names the request and how to
+    see the merge (`OLDER_MERGE`); every other answer stays as it is. The request is not withdrawn: the hub's executor
+    still carries it out."""
+    result = answer.get("result")
+    if not isinstance(result, Mapping) or result.get("requested") is not True:
+        return dict(answer)
+    message = OLDER_MERGE.format(request=result.get("request_id"), state=result.get("state"))
+    return {
+        "operation_id": answer.get("operation_id"),
+        "status": "failed",
+        "error": {"code": "upstream_error", "message": message},
+    }
 
 
 def without_sha256(answer: Mapping[str, Any]) -> dict[str, Any]:
