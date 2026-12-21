@@ -189,7 +189,7 @@ from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.on_demand import OnDemand
-from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields, has_size
+from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, clone_disk_gib, failure_fields, has_size
 from agent_runner.vm.records import GoldenRef, VmRow
 from agent_runner.vm.room import HOLD_S, Room
 
@@ -1187,7 +1187,7 @@ class VmManager:
         """Clone a VM of `cpus` cores with the RAM and disk per core of the device's class (`VmSettings.memory_of`,
         `disk_of`, `agent_runner.vm_size`) on the hot path; its disk must fit the device's disk room (`_take_slot`)."""
         env = self.env
-        disk_gib = env.settings.disk_of(cpus)
+        disk_gib = await clone_disk_gib(env, golden, cpus)  # a larger golden of an older build: its own disk
         memory_mib = env.settings.memory_of(cpus)
         async with self._slot(wg_id, (cpus, memory_mib), evict=evict, disk_gib=disk_gib) as release:
             vm_id, name = env.new_ids()
@@ -1217,7 +1217,7 @@ class VmManager:
                 await env.emit(row)
                 env.tokens.write(vm_id, token)
                 created = await self.provisioner.create(
-                    golden, vm_id=vm_id, token=token, pool=False, before_clone=record_name, cpus=cpus
+                    golden, vm_id=vm_id, token=token, pool=False, before_clone=record_name, cpus=cpus, disk_gib=disk_gib
                 )
                 row = await records.update(env.db, vm_id, assigned_at=env.now())
                 async with env.client_factory(await env.socket_path(created), token) as client:
