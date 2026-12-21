@@ -53,3 +53,12 @@ Each picture is the viewport with the named part in it.
 - `14-void-confirm` - "Void", chosen by keyboard as the last, red entry of the row's menu, asked in the shared
   confirmation dialog of destructive changes: what is voided, by whom and when, and that it cannot be undone (calm pages
   C13; "moves and refusals are announced").
+- `15-add-watcher-closed` - the section "Watchers" of a writer in an organization of 13 people: the button "Add a
+  watcher" only, nobody listed to choose on the landing view (calm pages C3/C6).
+- `16-add-watcher-open` - the picker of a person opened on request by keyboard: the twelve people who read the task's
+  workgroup (the writer left out), the first one focused, "Add" and "Cancel"; Escape and "Cancel" give the focus back
+  to the button (section 9, "Watchers"; "focus is visible").
+
+The pictures 01 to 14 show no picker of a person: the section "Watchers" there is the one of an organization whose
+only person is the writer, so the change to "Add a watcher" (opened on request) leaves them as they were; 15 and 16
+show it in an organization of 13 people.

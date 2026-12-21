@@ -8,6 +8,8 @@
 //   back to its opener.
 // - A mention: the picker offers the people who read the workgroup, inserts the mention, the hub tells the person, and
 //   the person's bell says it; a preference switched off is the hub's stored value.
+// - Add a watcher in an organization of 13 people: the landing view lists nobody to choose; the picker opens on request
+//   by keyboard, closes by Escape and "Cancel", and after an addition with the focus on its opener.
 // - A failed read is said as a failure, never as "nothing there"; the switch off shows nothing of it and reads nothing.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
@@ -20,7 +22,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { axeViolations } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
-import { team } from './helpers/whiteboard.ts';
+import { addReader, team } from './helpers/whiteboard.ts';
 import { seedTaskPage, type TaskPageSeed } from './helpers/work.ts';
 
 test.describe.configure({ timeout: 150_000 });
@@ -272,6 +274,58 @@ test('a mention tells the person, whose bell says it; a preference switched off 
     'aria-checked',
     'false',
   );
+});
+
+/** Eleven more people beside Ada and Bob (13 in the organization): names no other name contains. */
+const READERS = ['Cleo', 'Dana', 'Emil', 'Finn', 'Gina', 'Hugo', 'Ines', 'Jona', 'Kira', 'Lars', 'Mira'];
+
+test('add a watcher in an organization of 13 people: the picker opens on request, by keyboard, and closes', async ({
+  page,
+  baseURL,
+  newContext,
+}, info) => {
+  // thirteen people onboard one after the other
+  test.setTimeout(600_000);
+  const { org, ada } = await team(page, newContext, baseURL!);
+  for (const name of READERS) {
+    const reader = await addReader(page, newContext, baseURL!, org, `${name} Reader`);
+    await reader.page.context().close();
+  }
+  const seed = await seedTaskPage(ada.user, org);
+  await openTask(page, seed, seed.bug);
+  // the landing view lists nobody to choose (calm pages C3/C6): the button "Add a watcher" only
+  const opener = page.getByTestId('task.watchers.add.open');
+  await expect(opener).toHaveText('Add a watcher');
+  await expect(opener).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('task.watchers.add.person.choice')).toHaveCount(0);
+  await picture(page, info, '15-add-watcher-closed', page.getByTestId('task.watchers'));
+  // opened by keyboard: the twelve people who read the workgroup (Ada, the writer, left out), the first one focused
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const choices = page.getByTestId('task.watchers.add.person.choice');
+  await expect(choices).toHaveCount(12);
+  expect(await focused(page)).toBe('task.watchers.add.person.choice');
+  expect(await axeViolations(page)).toEqual([]);
+  await picture(page, info, '16-add-watcher-open', page.getByTestId('task.watchers.add.panel'));
+  // Escape closes it, the opener takes the focus
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('task.watchers.add.panel')).toHaveCount(0);
+  expect(await focused(page)).toBe('task.watchers.add.open');
+  // open, choose, add: the picker closes, the opener keeps the focus, the addition is said
+  await page.keyboard.press('Enter');
+  await page.getByTestId('task.watchers.add.person').getByText('Kira Reader').click();
+  await page.getByTestId('task.watchers.add.submit').click();
+  await expect(page.getByTestId('task.watchers.add.live')).toHaveText(
+    /Kira Reader now watches PAY-5 Login fails on Safari\./,
+  );
+  await expect(page.getByTestId('task.watchers.add.panel')).toHaveCount(0);
+  expect(await focused(page)).toBe('task.watchers.add.open');
+  await expect(page.getByTestId('task.watchers.count')).toHaveText('Watchers: 2');
+  // Cancel closes it as well
+  await page.keyboard.press('Enter');
+  await page.getByTestId('task.watchers.add.cancel').click();
+  await expect(page.getByTestId('task.watchers.add.panel')).toHaveCount(0);
+  expect(await focused(page)).toBe('task.watchers.add.open');
 });
 
 test('with the switch off the task page and the preferences show nothing of it and read nothing new', async ({
