@@ -33,6 +33,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
+- Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M65](#m65) (two rows more held and two fewer not measured than the counts above say).
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -2038,6 +2039,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
+### M65
+
+- Calls of an admin's private organization (ADR-1907, behind `admin_private_accesses`), slowest of 20 each: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` of the private organization.
+- Besides: the decision of a session's access that the start of a session and of a child session run (`agent_hub.models.access.decide`, `sessions/lifecycle.py`, `operations/children.py`), and the job `urgency.sweep`'s figures (`urgency.store.live_figures`).
+- Volume: the owner an active admin of 3 organizations with 60 released subscriptions each, among 40,000 other organizations of three members and 40,000 private ones.
+- The test: `tests/platform/hub/models/test_admin_private_access_timing.py`.
+- `GET /v1/orgs/{org}/models` 20.8 ms, `GET /v1/orgs/{org}/quotas` 8.8 ms, the decision of a session of one of the organizations 28.0 ms and of the private organization 46.7 ms, `live_figures` 29.0 ms; every statement of the rule at most 0.6 ms.
+- `POST /v1/device/outbox` with a `usage` item of such a session took 22.6 ms; the route stays the violation [V2](#v2) for its body.
+- At 5 organizations of 200 released records each the decision of the private organization's session is over the bound: 289 to 456 ms on develop's release statement, 97 to 203 ms with #1930's.
+- The first decision after a restart is the slowest (the signature checks of 1,000 records not yet kept); the cost of about 0.1 ms per candidate is the decision's for a session of any organization with that many candidates and is reported in #1930.
+- Measured: 2026-12-21 by #1907 on a work VM with 1 core and PostgreSQL 16.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2603,7 +2616,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/models` | browser | plain | holds [M65](#m65) |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pr-intents` | browser | plain | holds [M57](#m57) |
 | GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M42](#m42) |
@@ -2620,7 +2633,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |
-| GET | `/v1/orgs/{org}/quotas` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/quotas` | browser | plain | holds [M65](#m65) |
 | GET | `/v1/orgs/{org}/repo-overview` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/repo-watches` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/repo-watches` | browser | plain | not measured |

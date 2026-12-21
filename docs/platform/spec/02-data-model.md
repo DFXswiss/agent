@@ -372,7 +372,9 @@ Size limits from `04-crypto.md` E8.
     CHECK `free_percent` and `measured_at` both NULL or both set; grants SELECT, INSERT, UPDATE (hub migration `20261215092422_urgency_figure`)
   - Notes: the figure of an organization per variant as the hub last computed it for the holds by urgency ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §6 point 5; `agent_hub.urgency.store.keep_figures`):
     `free_percent` and `measured_at` are the figure and the time of its oldest reading (both NULL: the organization has no figure), `computed_at` the time the hub computed it;
-    written only by the job `urgency.sweep`, every 60 s while the switch is on: it computes both variants of every organization with a live main session on its subscriptions or an open hold of a live session without a lock, then stores them in one upsert in a transaction of its own;
+    written only by the job `urgency.sweep`, every 60 s while the switch is on: it computes both variants of every organization with a live main session on its subscriptions or an open hold of a live session without a lock,
+    while the switch `admin_private_accesses` is on also of every organization an admin's private organization among them is served for, by whose figure such a session is judged (ADR-1907),
+    then stores them in one upsert in a transaction of its own;
     a computation older than the stored one changes nothing; a decision never writes it (a row shared across tasks, written in the decision's transaction, would deadlock with the lock of the audit chain);
     the decisions of the urgency rule (`agent_hub.urgency.rule.Kept`), `GET /v1/tasks/{task}` and `GET /v1/me/subscriptions/summary` read it and compute no figure (ADR-1191 §4), so a figure is at most about a minute old; a row computed five minutes ago or earlier (`rule.STALE`) is no figure for any of them;
     the writer may select, insert and overwrite a row with a newer computation, never delete (E-66); exported with the org
@@ -1504,14 +1506,16 @@ board).
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `slot`, `user_id`, `session_id`) PK, `owner_id`, `org_id`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); indexes (`user_id`, `slot`), (`owner_id`), (`session_id`) (hub migration `0078_subscription_usage_session`)
     A further index (`org_id`, `slot`, `credential_id`) served the AI value overview (hub migration `20261214135959_ai_value_settings`).
     The index (`org_id`, `credential_id`, `slot`) replaces it (hub migration `20261215104012_subscription_usage_org_credential`): the AI value overview finds the subscriptions that served an organization in a span, and its settings write whether a named one ever served it, by probes per subscription instead of reading the usage rows.
-  - Notes: the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content.
+  - Notes: the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session
+    (for a session of an admin's private organization while the switch `admin_private_accesses` is on also a record released to an organization its owner is an active admin of, with `org_id` the session's own organization, ADR-1907); the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content.
     Read per session as well (ADR-103 §5): `GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption` and `by_session` of `GET /v1/me/subscriptions/usage` sum the rows of a session per record;
     the runner names the record of a pool session also after its binding was dropped (the stored `model_label`/`model_key`, runner migration `0068_session_model_label`), so its last requests are kept too
 - Table: `token_usage`
   - Columns: (`slot`,`session_id`,`user_id`,`access`,`model_id`) PK; `slot` timestamptz (a five-minute slot), `session_id`, `org_id`, `user_id` uuid, `access` CHECK in (`pool`,`shared`,`own_subscription`,`own_key`,`platform`,`unknown`), `model_id` text (≤ 200, `''`: none known), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (bigint ≥ 0);
     index (`org_id`,`slot`)
   - Notes: the tokens of every session per five-minute slot, person, access kind and model (ADR-896 §8, hub migration `20261212095519_token_usage`):
-    every `usage` item adds its delta, whatever served it - the slot and the person of `subscription_usage`, the access kind from the record it names (pool, the owner's primary record, a record released to the session's organization) else from the runner's `access_origin` and the session's `model_access` (`agent_hub.subscriptions.tokens`);
+    every `usage` item adds its delta, whatever served it - the slot and the person of `subscription_usage`, the access kind from the record it names (pool, the owner's primary record, a record released to the session's organization
+    - or, for a session of an admin's private organization while the switch `admin_private_accesses` is on, to an organization its owner is an active admin of, ADR-1907) else from the runner's `access_origin` and the session's `model_access` (`agent_hub.subscriptions.tokens`);
     the migration took the rows of `subscription_usage` over slot by slot (no cost, the session's model).
     Read per organization and span by `GET /v1/orgs/{org}/usage/hours`
 - Table: `mailbox_use`

@@ -59,13 +59,14 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - That function reads this device's verified logs only: the session's organization is private with the owner as its only active user member, and the owner is an active admin of the other organization, which this device acts in.
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
-- False or absent: the runner and the relay check exactly as before.
+- The field is named only while the switch is on; without it (also from an older hub) the runner and the relay check exactly as before.
 - A session of P runs only on a device that can open the record (`eligible_owners`): a member's record on a device eligible for that member's `CK`, an organization's record on a device that holds the organization's key.
   No key wrap changes.
 
 ### 5. Accounting
 
-- The use stays on the record that served it: a `usage` item of a session of P on a record of X is kept in `hub.subscription_usage` (`agent_hub.subscriptions.outbox`, the condition widened by `shared.serving`), with `credential_id` the record of X and `org_id` the session's organization P.
+- The use stays on the record that served it: a `usage` item of a session of P on a record of X is kept in `hub.subscription_usage` (`agent_hub.subscriptions.outbox`: `UPSERT_SERVED` with P and its organizations X, `shared.admin_orgs`), with `credential_id` the record of X and `org_id` the session's organization P.
+- Every other session, and every session while the switch is off, keeps the former statement and parameters (`UPSERT`, `tokens.RECORD`).
 - So the record's figures, quota estimates and limits count the use exactly as one by a session of X, and P's own figures and its session billing (KOR-31) stay P's: no parallel structure.
 - `hub.token_usage` names it `shared` for P (`agent_hub.subscriptions.tokens`, the same organizations).
 - While the switch is off, or once the admin role is gone, such an item is dropped from `hub.subscription_usage` as before.
@@ -84,9 +85,15 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - One statement per decision reads the rule (`ADMIN_ORGS`, by the primary key of `hub.org_member` and its index `org_member_principal`); none while the switch is off.
 - The usage handler adds that statement only for an item that names a record.
 - No index and no migration: the plans use the existing keys.
-- The statement of the one rule of ADR-788 (`shared.RELEASED`) walks the asked organizations instead of the elements of each record's use: over a thousand released records its estimate passed the JIT thresholds, and JIT compiling took about 80 of 82 ms; now 3 ms with the same answer.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
-- The decision costs about 0.15 ms per candidate in the hub's own code (the verdict of each record), for a session of any organization alike: a private organization served for organizations with more than about 600 released subscriptions together passes 100 ms, as one organization with that many would.
+- At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
+- The decision costs about 0.09 ms per candidate with warm signature checks and about 0.19 ms right after a restart (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization alike; that cost is not changed here and is reported in #1930.
+
+### 8. The private organization's own views and the hold by urgency
+
+- The hold by urgency (ADR-1148) judges a session of P whose order names a subscription of X by X's figure (`agent_hub.models.access.figure_org`), so it is held and released as a session of X on the same subscription; the job `urgency.sweep` keeps X's figures for that (`urgency.store.live_figures`).
+- P's own views follow what its sessions may use, for P's owner only and never the other way: `GET /v1/orgs/{org}/quotas` (the operator's subscriptions granted through X), the figure of P (`summary.org_rows`) and the health state of a configured organization (`agent_hub.health.subscriptions.scope_waiting`).
+- X's views keep counting P's use under P (the costs and value of ADR-1164, the usage per hour).
 
 ## Consequences
 
@@ -96,4 +103,4 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - X's organization subscriptions, its operator's pool and its members' releases are used up faster by the admins' private work, and that use counts in X's quotas and limits like the use of X's sessions; P is billed for its own sessions as before.
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
 - Roll-out: hub first; a runner without this change refuses such an order and the hub decides again, so with the switch on and older runners nothing is used that a runner does not admit.
-  The switch is on in `dev` and `local` and off in `stg` and `prd`; switching it on there is a one-line change each (CONTRIBUTING.md).
+  Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").

@@ -3226,7 +3226,8 @@ the feature `model.access_order`.
   ordered record is opened (`operator.refresh_shared` opens the ordered records and, only to check their sealed use
   while a gateway holds their token, the records its live sessions are bound to; it opens no other listed record),
   its row of
-  `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
+  `subscriptions.shared` names an organization the session is served for (below, "Further subscriptions"), its
+  sealed use allows it, the record
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
   operator's files; the catalog of the access serves the session's model; and a start or resume on DFX access is
   refused (`logs_read`) once the session's task has read production logs - the hub's mark `logs_read` or a query of
@@ -3303,7 +3304,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   session's gateway holds its token, and only the opened record says whether its sealed use still allows the
   session's organization.
   The ordered record is used only when its row's `orgs` names an organization the session is
-  served for (its own; for the hosted orchestrator one of its owner, `model.hosted.served_for`) and the record's
+  served for (its own; for every session of an admin's private organization, while the device state names
+  `subscriptions.admin_private`, each organization of this device's verified logs where the private organization's
+  only user is an active admin, `model.hosted.admin_orgs`, ADR-1907; for the hosted orchestrator one of its owner,
+  `model.hosted.served_for`) and the record's
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
   and the organization may use the operator's files); a record without a token or a use, one that does not verify and
   one whose token expired are refused (`access_refused`).
