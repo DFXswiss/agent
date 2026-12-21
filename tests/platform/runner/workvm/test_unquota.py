@@ -44,6 +44,8 @@ DISK = "wvm00/lima/vm/disk"
 SPARSE = {DISK: 6 * GIB}
 """The allocated bytes of the disk: 6 GiB written of its 30 GiB."""
 APPARENT = {DISK: 30 * GIB}
+CONTROLLED = {accounts.HOME_ROOT, unquota.KEPT, unquota.STAGE}
+"""The only mount points the migration names."""
 STAT = os.lstat("/")
 """A stand-in `lstat` for the entries of the fake's scan."""
 
@@ -83,6 +85,8 @@ class Fake:
     """What `scan` of the homes finds that the copy cannot carry."""
     stage_entries: tuple[tuple[str, os.stat_result], ...] = ()
     """What `scan` of the new volume finds besides `SYSTEM_ENTRIES`."""
+    stage_reasons: tuple[str, ...] = ()
+    """What `scan` of the new volume finds that is no directory of root named in `SYSTEM_ENTRIES`."""
     used: int = 0
     peak: int = 0
     """The bytes the copy holds now and at most."""
@@ -96,6 +100,8 @@ class Fake:
     """The quota a new volume gets (a diskutil that ignored the missing `-quota`)."""
     misplace: set[str] = field(default_factory=set)
     """Mount points a `mount -mountPoint` puts the volume elsewhere for."""
+    rename_moves: bool = False
+    """A rename moves the volume's mount to `/Volumes/<name>`."""
 
     def by_uuid(self, uuid: str) -> Vol:
         return next(v for v in self.volumes if v.uuid == uuid)
@@ -132,8 +138,14 @@ class Fake:
         elif args[:2] == (D, "unmount"):
             self.by_uuid(args[2]).mount = None
         elif args[:2] == (D, "rename"):
-            self.by_uuid(args[2]).name = args[3]
+            renamed = self.by_uuid(args[2])
+            if renamed.mount is None:  # macOS 27.3: diskutil renames only a mounted volume
+                return subprocess.CompletedProcess(list(argv), 1, "", "Volume must be mounted")
+            renamed.name = args[3]
+            if self.rename_moves:  # a rename that moved the mount
+                renamed.mount = f"/Volumes/{args[3]}"
         elif args[:3] == (D, "mount", "-mountPoint"):
+            assert args[3] in CONTROLLED, args  # never where macOS would choose
             assert self.at(args[3]) is None, "two volumes on one mount point"
             self.by_uuid(args[4]).mount = "/Volumes/elsewhere" if args[3] in self.misplace else args[3]
         elif args[0] == unquota.PGREP:
@@ -160,7 +172,7 @@ class Fake:
 
     def scan(self, path: str) -> unquota.Scan:
         if path == unquota.STAGE:
-            return unquota.Scan(self.stage_entries, (".fseventsd",))
+            return unquota.Scan(self.stage_entries, (".fseventsd",), self.stage_reasons)
         found = self.at(path)
         assert found is not None
         return unquota.Scan(tuple((name, STAT) for name in found.tree), (".fseventsd",), self.reasons)
@@ -375,6 +387,89 @@ def test_a_stage_that_holds_more_than_its_system_entries_is_never_written() -> N
     assert caught.value.name == "stage"
     assert fake.peak == 0
     untouched(fake)
+
+
+@pytest.mark.parametrize("reason", ["system_entry", "special", "mount"])
+def test_a_stage_whose_scan_finds_anything_is_never_written(reason: str) -> None:
+    """A new volume whose root holds a macOS name that is no directory of root (or anything else the scan names) is
+    no fresh volume: nothing is copied onto it."""
+    fake = device()
+    fake.stage_reasons = (reason,)
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "stage"
+    assert fake.peak == 0
+    untouched(fake)
+
+
+def test_every_rename_of_the_swap_happens_while_the_volume_is_mounted() -> None:
+    """The isolated run of `migrate` with the real diskutil on macOS 27.3: the swap unmounted the source and then asked
+    diskutil to rename it, which refuses ("Volume must be mounted") - the restore served the source again, but the swap
+    could never succeed. The fake refuses the same way; the swap renames each volume where it hangs, then moves it, and
+    every mount names one of the three mount points of the migration."""
+    fake = device()
+    _, uuid = unquota.migrate(fake.host(), SLOTS)
+    assert (serving(fake).uuid, serving(fake).name) == (uuid, accounts.VOLUME_NAME)
+    kept = fake.at(unquota.KEPT)
+    assert kept is not None
+    assert (kept.uuid, kept.name) == ("OLD", unquota.OLD_NAME)
+    swap = fake.calls[fake.calls.index((D, "rename", "OLD", unquota.OLD_NAME)) :]
+    assert [call[:3] for call in swap if call[0] == D and call[1] in ("rename", "unmount", "mount")] == [
+        (D, "rename", "OLD"),
+        (D, "unmount", "OLD"),
+        (D, "mount", "-mountPoint"),
+        (D, "rename", uuid),
+        (D, "unmount", uuid),
+        (D, "mount", "-mountPoint"),
+    ]
+
+
+def test_a_rename_that_moves_the_mount_is_followed_to_the_right_place() -> None:
+    fake = device()
+    fake.rename_moves = True
+    _, uuid = unquota.migrate(fake.host(), SLOTS)
+    assert (serving(fake).uuid, (fake.at(unquota.KEPT) or Vol("", "", 0, None)).uuid) == (uuid, "OLD")
+    fake.rename_moves = False
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+
+
+def test_a_volume_whose_rename_does_not_hold_stops_the_swap_and_restores() -> None:
+    fake = device()
+    fake.replies[(D, "rename", "OLD", unquota.OLD_NAME)] = (0, "")  # diskutil says yes but renames nothing
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "restored"
+    assert (serving(fake).uuid, serving(fake).name) == ("OLD", accounts.VOLUME_NAME)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ((unquota.OLD_NAME, None), (unquota.NEW_NAME, unquota.STAGE)),  # the source unmounted after its rename
+        ((accounts.VOLUME_NAME, None), (unquota.NEW_NAME, unquota.STAGE)),  # unmounted before its rename
+        ((unquota.OLD_NAME, unquota.KEPT), (unquota.NEW_NAME, None)),  # the copy unmounted before its rename
+        ((unquota.OLD_NAME, unquota.KEPT), (accounts.VOLUME_NAME, None)),  # the copy unmounted after its rename
+        ((unquota.OLD_NAME, None), (accounts.VOLUME_NAME, None)),  # both nowhere
+        ((unquota.OLD_NAME, None), (accounts.VOLUME_NAME, accounts.HOME_ROOT)),
+        ((unquota.OLD_NAME, unquota.KEPT), (accounts.VOLUME_NAME, accounts.HOME_ROOT)),  # the swap completed
+        ((unquota.OLD_NAME, accounts.HOME_ROOT), (unquota.NEW_NAME, unquota.STAGE)),  # renamed where it serves
+    ],
+)
+def test_a_rollback_recovers_from_every_state_also_unmounted_ones(
+    old: tuple[str, str | None], new: tuple[str, str | None]
+) -> None:
+    """Any state a swap cut off can leave: each volume renamed or not, hanging at its place or nowhere. The rollback
+    renames only mounted volumes (a volume that hangs nowhere is first mounted where it belongs), never mounts outside
+    the migration's mount points, and ends with the source serving and the copy at the stage, by UUID."""
+    fake = device()
+    fake.volumes[0].name, fake.volumes[0].mount = old
+    fake.volumes.append(Vol(new[0], "NEW", 0, new[1], tree=dict(TREE)))
+    fake.files[unquota.JOURNAL] = '{"old": "OLD", "new": "NEW"}'
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+    source, copy = serving(fake), fake.at(unquota.STAGE)
+    assert copy is not None
+    assert (source.uuid, source.name, copy.uuid, copy.name) == ("OLD", accounts.VOLUME_NAME, "NEW", unquota.NEW_NAME)
+    assert fake.repairs == 1
 
 
 def test_what_the_copy_cannot_carry_found_only_at_the_copy_stops_it() -> None:

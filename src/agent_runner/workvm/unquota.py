@@ -18,7 +18,8 @@ removes or changes the quota of an existing volume. So its content moves, and th
    the volume root holds (`skipped`): the operating system keeps them per volume, so they are neither copied nor
    compared, and nothing else is left out.
 2. `run` (root, only when `ready`): it adds the volume `NEW_NAME` without a quota at `STAGE`, checks that exactly that
-   new volume hangs there without a quota and holds nothing but entries of `SYSTEM_ENTRIES`, and copies the homes entry
+   new volume hangs there without a quota and holds nothing but directories of root named in `SYSTEM_ENTRIES` (any other
+   entry, and any finding of its scan, is `stage`), and copies the homes entry
    by entry (`copy`), never writing a hole as zeros, so the copy needs the allocated bytes of the plan and never the
    apparent size of a disk:
    - a regular file with a hole (`SEEK_HOLE` before its end) by `copyfile(3)` with `COPYFILE_DATA_SPARSE` and without
@@ -36,14 +37,17 @@ removes or changes the quota of an existing volume. So its content moves, and th
    link target, extended attributes, ACL, hard-link group and, for a regular file, its SHA-256 (`manifest`) -, and
    checks again that no slot account runs a process. Any failure stops before the swap (an `OSError` of the copy as
    `copy`): the source still serves, untouched, and the copy stays at `STAGE`.
-   Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID: the source is renamed `OLD_NAME` and mounted at
-   `KEPT`, the copy is renamed `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`, and the `fstab` entry names it
+   Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID (`_place`, which renames a volume only while it
+   is mounted, as diskutil requires): the source is renamed `OLD_NAME` where it serves and then moved to `KEPT`, the
+   copy is renamed `accounts.VOLUME_NAME` at `STAGE` and then moved to `HOME_ROOT`, and the `fstab` entry names it
    (`volume.repair`). Any failure from the journal on - a command, a check of a step or the `fstab` repair - restores
    the source (`restore`) and reports `restored` or, when that fails too, `restore_failed` with the journal kept.
 3. `rollback` (root): `restore` from the journal - each step only where the state differs (by UUID, so also from any
-   step in between): the copy unmounted and renamed `NEW_NAME`, mounted at `STAGE`; the source renamed
-   `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`; the `fstab` entry names it again. It refuses while a slot account
-   runs a process. Data a work VM wrote after the swap stays on the copy.
+   step in between, a volume that hangs nowhere included): the copy renamed `NEW_NAME` where it hangs (mounted at
+   `STAGE` first when it hangs nowhere) and moved to `STAGE`; then the source renamed `accounts.VOLUME_NAME` where it
+   hangs (mounted at `HOME_ROOT` first when it hangs nowhere) and moved to `HOME_ROOT`; the `fstab` entry names it
+   again. Every mount names its mount point (`-mountPoint`), so nothing is ever mounted where macOS would choose. It
+   refuses while a slot account runs a process. Data a work VM wrote after the swap stays on the copy.
 
 Nothing here deletes, erases or reformats a volume. The source stays as `OLD_NAME` until a person removes it with
 `diskutil apfs deleteVolume` after checking the copy (runbook work-vms.md). After `run` and `rollback`, `workvm install`
@@ -60,8 +64,15 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
   copyfile(3) says that only together with `COPYFILE_DATA` it may fall back to a full copy.
 - verified (du(1)): without `-A` du reports the allocated blocks, `-x` stays on one volume; verified (pgrep(1)): exit
   0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_HOLE` finds the first hole
-  of a file (its end when it has none). Not run on a device yet: the copy of a whole tree by `copy` (the probe
-  `scripts/probes/probe_unquota_copy.py` runs it on disposable volumes) and the migration itself.
+  of a file (its end when it has none); run on macOS 27.3: at offset 0 of an empty file it fails with `ENXIO`, so an
+  empty file is never asked.
+- run on macOS 27.3 on disposable APFS volumes of one disk image (2026-12-21, by a person, never on a device): the
+  copy of a whole tree by `copy`, `scan` and `manifest` (`scripts/probes/probe_unquota_copy.py`, all checks held);
+  and `migrate` with the real diskutil against a temporary home root, which showed that `diskutil rename` refuses an
+  unmounted volume ("Volume must be mounted"; the automatic restore then served the source again), so `_place`
+  renames only mounted volumes. A volume of an external disk image ignores owners until `mount -u -o owners`; the
+  copy then stops safely at `metadata` (a device's volumes are on its internal disk, which keeps owners). Not run on a
+  device yet: the migration itself.
 - verified read-only on macOS 27.3 (2026-12-19, 12 of 12 volumes): the keys `ContainerReference`, `CapacityFree`,
   `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and `CapacityInUse` of `diskutil apfs list -plist`, and
   `VolumeName` and `MountPoint` of `diskutil info -plist` by a volume's UUID (a missing key still refuses:
@@ -603,45 +614,49 @@ def _must(host: Host, argv: Sequence[str], timeout: float = accounts.COMMAND_TIM
         raise RunnerError("workvm_unquota", argv[1] if argv[0] == accounts.DISKUTIL else argv[0].rsplit("/", 1)[-1])
 
 
+def _mount(host: Host, uuid: str, path: str) -> None:
+    """The volume `uuid` mounted at `path`, always with `-mountPoint` (never where macOS would choose, `/Volumes`)."""
+    _must(host, ["/bin/mkdir", "-p", path])
+    _must(host, [accounts.DISKUTIL, "mount", "-mountPoint", path, uuid])
+
+
 def _place(host: Host, uuid: str, name: str, path: str) -> None:
-    """The volume `uuid` named `name` and mounted at `path`, each step only where the state differs (idempotent)."""
+    """The volume `uuid` named `name` and mounted at `path`, each step only where the state differs (idempotent).
+
+    `diskutil rename` renames only a mounted volume (macOS 27.3: "Volume must be mounted"), so the rename comes first,
+    where the volume hangs; one that hangs nowhere (a step of an interrupted swap) is first mounted at `path`, the place
+    it is meant for. Then it is moved to `path` when it hangs elsewhere, and every step is read back by UUID."""
     current, mount = info(host, uuid)
     if current != name:
-        if mount is not None:
-            _must(host, [accounts.DISKUTIL, "unmount", uuid])
-            mount = None
+        if mount is None:
+            _mount(host, uuid, path)
         _must(host, [accounts.DISKUTIL, "rename", uuid, name])
+        current, mount = info(host, uuid)  # a rename may move the mount: read it again
+        if current != name:
+            raise RunnerError("workvm_unquota", "place")
     if mount is not None and not volume.same_place(mount, path):
         _must(host, [accounts.DISKUTIL, "unmount", uuid])
         mount = None
     if mount is None:
-        _must(host, ["/bin/mkdir", "-p", path])
-        _must(host, [accounts.DISKUTIL, "mount", "-mountPoint", path, uuid])
+        _mount(host, uuid, path)
     now, where = info(host, uuid)  # each step is checked, never assumed
     if now != name or where is None or not volume.same_place(where, path):
         raise RunnerError("workvm_unquota", "place")
 
 
-def _away(host: Host, uuid: str) -> None:
-    """The volume `uuid` out of `HOME_ROOT` (unmounted when it hangs there), so the other can be mounted."""
-    mount = info(host, uuid)[1]
-    if mount is not None and volume.same_place(mount, accounts.HOME_ROOT):
-        _must(host, [accounts.DISKUTIL, "unmount", uuid])
-
-
 def _swap(host: Host, old_uuid: str, new_uuid: str) -> None:
-    _away(host, old_uuid)
+    """The source renamed while it still serves, then moved to `KEPT`; only then the copy renamed at `STAGE` and moved
+    to `HOME_ROOT`: no two volumes ever carry `accounts.VOLUME_NAME`."""
     _place(host, old_uuid, OLD_NAME, KEPT)
-    _away(host, new_uuid)
     _place(host, new_uuid, accounts.VOLUME_NAME, accounts.HOME_ROOT)
     host.repair()
 
 
 def restore(host: Host, old_uuid: str, new_uuid: str) -> None:
-    """The source serves again (module docstring, 3), from whatever step the swap reached."""
-    _away(host, new_uuid)
+    """The source serves again (module docstring, 3), from whatever step the swap reached: the copy first gives up
+    `accounts.VOLUME_NAME` and `HOME_ROOT` (renamed where it hangs, mounted at `STAGE` when it hangs nowhere), then
+    the source takes both back."""
     _place(host, new_uuid, NEW_NAME, STAGE)
-    _away(host, old_uuid)
     _place(host, old_uuid, accounts.VOLUME_NAME, accounts.HOME_ROOT)
     host.repair()
 
@@ -667,7 +682,8 @@ def migrate(host: Host, slot_accounts: Sequence[str]) -> tuple[Plan, str]:
     if len(created) != 1 or created[0].quota != 0 or not at(host, created[0].uuid, STAGE):
         raise RunnerError("workvm_unquota", "stage")
     new_uuid = created[0].uuid
-    if host.scan(STAGE).entries:  # the new volume holds only what macOS keeps per volume: nothing is overwritten
+    stage = host.scan(STAGE)
+    if stage.entries or stage.reasons:  # only macOS's own root directories, owned by root: nothing is overwritten
         raise RunnerError("workvm_unquota", "stage")
     homes = host.scan(accounts.HOME_ROOT)
     if homes.reasons:  # changed since the plan
