@@ -34,7 +34,9 @@
 - Every other open pull request of the task (`others`) is decided in the same pass with its own state, kept in the
   driver state's `others` by `key_of` until it is merged or closed; its audit rows name its `number`. When a newer pull
   request becomes the task's, the state of the one before moves there, so it never starts over (the addendum "Every
-  open pull request" of ADR-1417; before it the driver followed only the newest pull request).
+  open pull request" of ADR-1417; before it the driver followed only the newest pull request). One seen for the first
+  time is kept from the first decision that judges its head (`first_seen`); only the newest one is carried over and
+  scoped (`_facts_of`, `own`), and every writer of the newest one's state keeps `others` (`with_others`).
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`), of any pull request of the
   task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
@@ -231,14 +233,30 @@ def others(
         key = key_of(str(pull[1]), int(pull[2]))
         if key not in seen:
             seen.add(key)
-            found.append(_facts_of(connection, task_id, pull, switches, now)[0])
+            found.append(_facts_of(connection, task_id, pull, switches, now, own=False)[0])
     return found
 
 
+def with_others(stored: dict[str, Any] | None, own: dict[str, Any]) -> dict[str, Any]:
+    """The driver state `own` of the task's newest pull request with the `others` of the stored one: every writer of
+    the newest one's state keeps the states of the task's other open pull requests (`carry.keep`, `scope.keep`)."""
+    kept = (stored or {}).get(OTHERS)
+    return {**own, OTHERS: kept} if kept else own
+
+
 def _facts_of(
-    connection: Connection, task_id: UUID, pull: Any, switches: Switches | None, now: datetime
+    connection: Connection,
+    task_id: UUID,
+    pull: Any,
+    switches: Switches | None,
+    now: datetime,
+    *,
+    own: bool = True,
 ) -> tuple[machine.Facts, UUID | None]:
-    """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session."""
+    """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session. Only
+    the task's newest pull request (`own`) is carried over and scoped: the carry-over's and the scope's judges read and
+    write the driver state's own head (`carry.TASK_PULL`), so another open pull request gets no carriable runs and no
+    scope and never waits `CARRY_WAIT` for a judgement that does not come (the addendum "Every open pull request")."""
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
     usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
     built = cast(dict[str, Any] | None, pull[14])
@@ -251,8 +269,8 @@ def _facts_of(
         row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     }
-    carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
-    scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
+    carry_on = own and switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
+    scope_on = own and switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come
     found_runs: frozenset[int] = frozenset()
     if reads and ((carry_on and not private) or scope_on):
@@ -467,9 +485,11 @@ def step(
     for found in others(connection, task_id, switches, now, read[0]) if read is not None else ():
         key = key_of(found.repo, found.number)
         was = machine.State.of(kept.get(key))
-        decided = machine.decide(found, was, now, lambda: UUID(uuid7()))
+        decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
         if key not in kept:
-            decided = first_seen(decided)
+            decided = first_seen(cast(machine.State, decided), found)
+        if decided is None:
+            continue  # seen first while its session's turn runs: kept from the first decision that judges its head
         now_state = _woken(connection, task, decided, now, wakes)
         told = _audited(connection, task, was, now_state, now, extra={"number": found.number}) or told
         others_after[key] = kept[key] if key in kept and now_state == was else now_state.json(now)
@@ -482,16 +502,21 @@ def step(
     return Stepped(after.step, read[1] if read is not None and told else None)
 
 
-def first_seen(state: machine.State) -> machine.State:
-    """An older open pull request the driver sees for the first time - at the rollout of the addendum "Every open pull
-    request", or when a link to it comes later -, never one that moved to `others` from the task's newest: its closing
-    step may have run before, by the hub or by hand (DFXswiss/agent#1899, comment 7921718825), so it gets no closing
-    job for the head it is seen at (`State.closed_head`, a closing job of this first decision becomes `done`); its
-    reviews and checks are followed as for every pull request, and a new head gets its closing job as always."""
+def first_seen(state: machine.State, found: machine.Facts) -> machine.State | None:
+    """The first decision of an older open pull request the driver sees for the first time - at the rollout of the
+    addendum "Every open pull request", or when a link to it comes later -, never one that moved to `others` from the
+    task's newest. Only a first decision that judges the head counts (`found.turn_ended`); while the session's turn runs
+    nothing is kept (None), and the next pass sees the pull request first again. A first decision that finds both
+    reviews of the head clean and its checks green (a closing job) may follow a closing step that ran before, by the
+    hub or by hand (DFXswiss/agent#1899, comment 7921718825): it becomes `done` with `State.closed_head`, no closing
+    job for that head. Every other first decision is kept as decided: a review or a check still missing means the
+    closing step cannot have run for the head, so its closing job comes as always."""
+    if not found.turn_ended:
+        return None
     order = state.order
     if order is not None and order.kind == machine.CLOSING:
         return replace(state, step=machine.DONE, order=None, closed_head=True)
-    return replace(state, closed_head=True)
+    return state
 
 
 def _woken(

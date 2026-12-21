@@ -775,6 +775,52 @@ def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wai
     assert set(_driver(ops, task)[store.OTHERS]) == {store.key_of(REPO, NUMBER)}  # the closed one is not kept
 
 
+def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing_job(ops: Ops) -> None:
+    """Review 1 of #1958 (round 3): an older open pull request seen first while its session's turn runs is not kept and
+    audits nothing, so the next pass sees it first again; seen first with a review missing it gets its review job and,
+    once both reviews are clean and its checks green, its closing job - its closing step cannot have run before. It
+    is never carried over nor scoped: only the task's newest pull request is (`store._facts_of`, `own`)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # the older pull request NUMBER: no review yet
+    second = _second_repo(ops)
+    _another(ops, task, second, NUMBER + 5, "e" * 40)  # the newest pull request
+    _session(ops, session, "working")
+    _sweep(ops, now)
+    assert store.OTHERS not in (_driver(ops, task) or {})  # seen first while the turn runs: not kept
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert not [row for row in hub if row.get("number") == NUMBER]
+    _session(ops, session, "idle")
+    _sweep(ops, now + timedelta(minutes=1))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    assert (older.step, older.order.kind, older.closed_head) == ("review_1", "review_1", False)
+    _post(ops, str(older.order.id), session)
+    _review(ops, repo, 1, "no_defect", comment=970, at=now + timedelta(minutes=2))
+    _review(ops, repo, 2, "no_defect", comment=971, at=now + timedelta(minutes=2))
+    _checks(ops, repo, "success", built=now + timedelta(minutes=2))
+    _sweep(ops, now + timedelta(minutes=3))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    assert older.order.kind == "closing"  # its closing job, which the first decision suppressed for no head
+    # never carried over nor scoped: the facts of another open pull request name no judgement to wait for
+    switches = features.Switches(
+        "local", frozenset({features.COORDINATOR_REVIEW_CARRY, features.COORDINATOR_REVIEW1_SCOPE})
+    )
+    with transaction(ops.hub.pool) as connection:
+        newest = cast(tuple[machine.Facts, Any], store.facts(connection, UUID(task), switches, now))[0]
+        [found] = store.others(connection, UUID(task), switches, now, newest)
+    assert (found.number, found.carry_on, found.scope_on, found.carriable, found.scopable) == (
+        NUMBER,
+        False,
+        False,
+        frozenset(),
+        False,
+    )
+    assert newest.carry_on  # the newest one is
+    assert newest.scope_on
+
+
 def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) -> None:
     """Review 1 of #1958: the device's listing orders the tasks by their oldest undelivered job, their own or one
     under `others`, and the jobs by their time before it cuts to its limit."""

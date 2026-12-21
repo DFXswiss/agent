@@ -6,13 +6,14 @@ ended main sessions and 2,000 hosted orchestrators of other users), measured by 
 whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
 state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs and the outcome finds a
 job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
-the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test)."""
+the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
+the statements and the decision of a task with several open pull requests (the addendum's own test)."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -198,6 +199,11 @@ def test_the_start_reason_stays_below_100_ms(
         ("start_reason_of", reason, kept),
         ("step (start, written)", decision, cleared),
     )
+    _timed(measured)
+
+
+def _timed(measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...]) -> None:
+    """Each call of `measured` `CALLS` times after its reset, outside the timer; every one below `BOUND_S`."""
     for name, call, reset in measured:
         spent: list[float] = []
         for _ in range(CALLS):
@@ -208,3 +214,79 @@ def test_the_start_reason_stays_below_100_ms(
         spent.sort()
         print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
         assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+OPEN = 5
+"""Open pull requests of the measured task (the sweep's timing test of the addendum "Every open pull request")."""
+
+
+@pytest.mark.timing
+def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The sweep's statements of the addendum "Every open pull request" (Review 1 of #1958): the open pull requests of
+    the task (`store.others`, `_OPEN`), the reason of a wait of exactly one of them (`store.start_reason_of` with
+    `pull`, `_WHY` narrowed) and the whole decision of a task with `OPEN` open pull requests whose session's turn has
+    ended, each decided with its own facts and kept under `others` (`store.step`), each below 100 ms in every one of
+    `CALLS` calls,
+    beside `LINKS` links of other tasks in the repository and a reader that cannot read it (no facts: each wait reads
+    its own reason). The state is cleared outside the timer before each measured decision, so each one decides every
+    pull request afresh and writes."""
+    task, session = _on(ops)
+    _session(ops, session, "idle")
+    repo = _tied(ops, task)  # the link of the task's pull request 41
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature',"
+        " lpad(to_hex(n), 40, '0'), now(), now(), 'draft', true, false, false, now(), 'reconcile'"
+        " FROM generate_series(41, %s) n ON CONFLICT DO NOTHING",
+        (ops.desk.org, repo, 40 + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, %s, 'title', now() FROM generate_series(42, %s) n",
+        (ops.desk.org, repo, task, 40 + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode")))
+    pool, task_id, now = ops.hub.pool, UUID(task), _now(ops)
+    with transaction(pool) as connection:
+        newest = cast(tuple[Any, Any], store.facts(connection, task_id, None, now))[0]
+    repo_id = UUID(repo)
+
+    def opened() -> None:
+        with transaction(pool) as connection:
+            assert len(store.others(connection, task_id, None, now, newest)) == OPEN - 1
+
+    def reason() -> None:
+        with transaction(pool) as connection:
+            assert store.start_reason_of(connection, task_id, (repo_id, 42))[:2] == ("read_failed", "not_configured")
+
+    def decision() -> None:
+        with transaction(pool) as connection:
+            stepped = store.step(connection, task_id, now, None)
+        assert stepped is not None
+        assert stepped.step == "review_1"
+
+    def cleared() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = NULL WHERE task_id = %s", task)
+
+    def kept() -> None:
+        return None
+
+    _timed(
+        (
+            ("others (_OPEN)", opened, kept),
+            ("start_reason_of (one pull request)", reason, kept),
+            (f"step ({OPEN} open pull requests, written)", decision, cleared),
+        )
+    )
+    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert len(value[store.OTHERS]) == OPEN - 1  # every older one decided and kept

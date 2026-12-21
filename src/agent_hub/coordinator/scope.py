@@ -198,7 +198,8 @@ def keep(connection: Connection, task_id: UUID, head: str, found: Scope, now: da
     if state.head != head or state.scope is not None:
         return False
     after = replace(state, scope=found)
-    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, after.json(now), now=now, audited=False)
+    kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
+    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, kept, now=now, audited=False)
     return True
 
 
