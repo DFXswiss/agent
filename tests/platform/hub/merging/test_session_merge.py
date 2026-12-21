@@ -19,9 +19,10 @@ from typing import Any
 
 import pytest
 
+from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import policy
+from agent_hub.merging import policy, requests
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.merging.support import (
@@ -212,6 +213,48 @@ def test_only_the_session_s_own_task_and_never_an_opted_out_link(checkpoints: Ch
     assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
     switch_on(checkpoints)
     assert "merge_request" in merge(ops, session)[1]["merge_request"]
+
+
+def involve(ops: Ops, task: str, session: str, number: int, role: str) -> None:
+    """The row a device writes for the session's task when it touches pull request `number` with an operation of
+    `role` (`hub.core_pull_task`, source `operation`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT %s, r.org_id, r.id, %s, %s, %s, %s, %s, 'operation', now() FROM hub.core_repo r"
+        " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
+        uuid7(),
+        number,
+        task,
+        session,
+        uuid7(),
+        role,
+        ops.desk.org,
+    )
+
+
+def test_a_read_or_a_comment_never_makes_another_task_s_pull_request_its_own(
+    checkpoints: Checkpoints, ops: Ops
+) -> None:
+    """Review 2 of 1dc41ba: a session that only read, commented on, reviewed, updated or merged another task's pull
+    request has a `core_pull_task` row of its task for it, but no such row makes the pull request its own: each alone
+    answers `not_found` and queues nothing. A working role (here `pushed`) does, as for the responsible task. Red on
+    1dc41ba, which queued the merge of another task's pull request after a `read`."""
+    assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
+    session = finished(checkpoints, ops)
+    task = task_of(ops, session)
+    for number, role in enumerate(("read", "commented", "reviewed", "updated", "merged"), start=4801):
+        pull(checkpoints, number)  # another task's pull request of the workgroup
+        involve(ops, task, session, number, role)
+        assert merge(ops, session, merge_target=target(number=number))[1]["merge_request"] == {"error": "not_found"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    pull(checkpoints, 4810)
+    involve(ops, task, session, 4810, "pushed")
+    assert "merge_request" in merge(ops, session, merge_target=target(number=4810))[1]["merge_request"]
+
+
+def test_the_owning_roles_are_the_working_roles_of_the_responsible_task() -> None:
+    """`OWN` counts the roles by which `agent_hub.pulls.tasks` makes a task responsible, no more and no fewer."""
+    assert requests.OWNING_ROLES == WORKING_ROLES
 
 
 def test_an_opt_out_under_an_older_key_epoch_still_holds(checkpoints: Checkpoints, ops: Ops) -> None:

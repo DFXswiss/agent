@@ -25,7 +25,8 @@ still refused here (`403 mode_needs_instruction`, also its cancel), because a se
 path: its operation `github.merge` (`for_task`). That path pins the request to the task owner, the person the session
 acts for (KONZEPT E-72), and admits only what an authorized integration-branch merge of the session's own work is:
 
-- the pull request is linked to the session's own task (`OWN`), never another task's of the workgroup (`not_found`);
+- the pull request is the session's own task's - linked by its title or a working role, never by a read or a comment
+  alone (`OWN`) -, never another task's of the workgroup (`not_found`);
 - its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
   a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
@@ -398,12 +399,22 @@ def create(
 
 TASK_REASONS = frozenset({"not_open", "base_mismatch", "stale_head", "frozen", "duplicate", "idempotency_mismatch"})
 """The reasons of a refused request (`conflict`) that the session's operation names (`for_task`)."""
+OWNING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts", "asked")
+"""The roles by which a task works on a pull request: `agent_hub.contexts.watch.WORKING_ROLES`, kept here to import no
+module of the contexts (`tests/platform/hub/merging/test_session_merge.py` keeps both equal)."""
+_OWNING = ", ".join(f"'{role}'" for role in OWNING_ROLES)
 OWN = (
     "SELECT p.base FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
-    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = p.number AND ct.task_id = %(task)s"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = r.id AND ct.number = p.number"
+    f" AND ct.task_id = %(task)s AND (ct.source = 'title' OR ct.role IN ({_OWNING})))"
 )
-"""The base of a pull request the hub keeps linked to exactly the session's task (`for_task`); no row otherwise."""
+"""The base of a pull request that is the session's task's own (`for_task`); no row otherwise. Only a link by which
+the task works on the pull request counts - its title, or a row in a working role (`OWNING_ROLES`: created, adopted,
+pushed, rebased, resolved its conflicts, or a person asked the task to work on it),
+the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
+`merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
+it the task's own (Review 2 of 1dc41ba)."""
 OPT_OUT = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_repo r"
     " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s AND ct.task_id = %(task)s"

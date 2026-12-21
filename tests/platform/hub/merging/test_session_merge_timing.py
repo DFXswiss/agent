@@ -40,6 +40,10 @@ SELECT {V7}, %(org)s, r.id, n, 'Invented change', 'dev-one', false, 'open', 'dev
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
 SELECT {V7}, %(org)s, r.id, n, %(task)s, 'title', %(now)s
   FROM hub.core_repo r, generate_series(1, 1000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, r.id, mod(n, 1000) + 1, %(task)s, {V7}, (ARRAY['read', 'commented', 'reviewed'])[mod(n, 3) + 1],
+  'operation', %(now)s
+  FROM hub.core_repo r, generate_series(1, 20000) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
   policy_version, idempotency_key, state, merge_sha, created_at, updated_at, ended_at)
 SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
