@@ -80,10 +80,10 @@ Of the 78 events, an organization webhook can bring 66 and the webhook of a GitH
 Every GitHub owner the platform works for gets both:
 
 1. an organization webhook with `events: ["*"]`, pointed at the hub's endpoint, and
-2. the webhook of the App "DFX Agent" (6080269), the one App of the Agent ([ADR-1759](1759-one-github-app-for-dfx-agent.md)), with every event its permissions allow, and the permissions raised to read level for every event of section 3 an App can get.
+2. the webhook of the App "DFX Agent" (6080269), the one App of the Agent ([ADR-1759](1759-one-github-app-for-dfx-agent.md)), with every event its permissions allow, and the permissions raised to at least read level for every event of section 3 an App can get.
 
 So each owner sends the 76 events GitHub offers it; that a later event arrives without a change at the hub is expected, not documented.
-The actions of section 3 that need write access to Checks arrive only if the owner grants it; this decision asks for read level.
+"DFX Agent" already holds write access to Checks ([ADR-1759](1759-one-github-app-for-dfx-agent.md), context), so the actions of section 3 that need it arrive as well; for every other event this decision asks for read level.
 An event both kinds bring arrives twice, as two deliveries with two delivery IDs; the hub stores both, because each is a message GitHub sent, and step 2 treats them as one fact.
 Each App with an active webhook sends its own copy: while the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 3 still has its webhook, its deliveries arrive beside those of "DFX Agent" (section 7).
 The changes at GitHub are actions of the owner, listed in section 6.
@@ -151,9 +151,10 @@ Which bound that is follows from the measurement, not from a guess; until it exi
 GitHub does not send a failed delivery again by itself, and offers a redelivery only for 3 days.
 So the hub's background synchronizer ([E-93](../KONZEPT.md#e-93)) compares, per hook, GitHub's list of deliveries with the stored rows and asks GitHub to redeliver each one the hub does not hold.
 It runs at least once a day, so a gap is closed within the 3 days, and an alarm names a delivery that could not be recovered.
-Listing deliveries and asking for a redelivery need the organization's webhook administration (an organization owner, or an App with the Webhooks permission).
-The redelivery is a write at GitHub, so under [E-93](../KONZEPT.md#e-93) point 7 a central executor sends it, with a credential that is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36 for the owner to decide.
-This is an open point of section 7.
+For the organization webhook, listing its deliveries needs the organization permission "Webhooks" at read and a redelivery that permission at write (or an organization owner).
+For the webhook of "DFX Agent" both use the App's JWT, signed with the App's key the hub already holds under KM-36, which is no new credential but a use of it that the operation catalogue of [ADR-1759](1759-one-github-app-for-dfx-agent.md) does not list yet.
+A redelivery is a write at GitHub, so under [E-93](../KONZEPT.md#e-93) point 7 a central executor sends it; the credential for the organization webhook is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36 for the owner to decide.
+Both are open points of section 7.
 The job runs on the hub ([E-88](../KONZEPT.md#e-88)).
 These calls, the listing as a read and the redelivery as a write, are the only requests step 1 makes to GitHub.
 
@@ -196,7 +197,7 @@ W2 widens what arrives, W3 closes the gaps of failed deliveries, W4 makes the gr
 
 No pull request can do these; they are settings of the GitHub App and of each organization.
 
-1. Raise the permissions of the App "DFX Agent" (6080269) to read level for the events of section 3 and subscribe it to every event it can get.
+1. Raise the permissions of the App "DFX Agent" (6080269) to at least read level for the events of section 3 and subscribe it to every event it can get.
 2. Accept the new permissions in every organization that installed the App.
 3. Create in every organization a webhook with `events: ["*"]`, the hub's endpoint and the secret the hub issues for that owner (`agent-platform github webhook create --owner <login>`).
 
@@ -207,7 +208,7 @@ The runbook of W2 lists each step with its check.
 - The size of a payload is not measured; W1 measures it, and sections 4.6 and 4.8 are decided on its figures.
 - Whether one statement stores a body of 25 MB within 100 ms is not measured; W1 measures it before the limit is raised.
 - Whether a body of up to 25 MB is received within 100 ms (E-87 counts the receipt of the body) is not measured; W1 measures the receipt time per size before the limit is raised.
-- The redelivery job of section 4.7 needs the organization's webhook administration and writes at GitHub; which credential it uses, as a new exception to E-62 and KM-36, is for the owner to decide.
+- The redelivery job of section 4.7 writes at GitHub: for the organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to E-62 and KM-36, for the owner to decide; for the webhook of "DFX Agent" it uses the App's JWT, a use of the existing key that ADR-1759's catalogue must add.
 - Whether the webhook of the reader App of ADR-1137 stays active until that App is retired (ADR-1759), and so delivers its own copies, is not decided.
 - Step 2, the use of the stored deliveries, has no decision yet: which jobs stop asking GitHub, in which order, and who may read a stored body.
   [github-events.md](../github-events.md) lists the jobs that still ask GitHub on a timer and the event that reports the same change.
