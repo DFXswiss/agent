@@ -517,6 +517,7 @@ covers that.
   - Kind: admit, policy-check, fallback
   - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
   - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
+  - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
   - Package: WP-20
 - ID: EE-03
   - Risk: high

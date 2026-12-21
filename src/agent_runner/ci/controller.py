@@ -64,9 +64,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    them, `Head.paused`, `_pause`; a command on such a draft starts only what it names); a newer head ends
    them (`superseded`) and queues them anew; a restarted controller restores such a run that had ended as ended and
    starts it again only on a person's new command (`_new_run`); the log line `ci.release_heavy number=<n> sha=<head>
-   checks=<k>` names each such head. A head whose checks are all heavy and that no command named stays followed
-   without a run and without a status. A light check that is still queued when its pull request becomes a draft without
-   the label again waits ("waiting for the label ci or ready for review"); one that runs then is stopped in the runner,
+   checks=<k>` names each such head once, when its heavy checks are first queued (`_log_release`). A head whose
+   checks are all heavy and that no command named stays followed without a run and without a status. A light check
+   that is still queued when its pull request becomes a draft without the label again waits ("waiting for the label
+   ci or ready for review"); one that runs then is stopped in the runner,
    so it keeps no VM, and waits the same way (`_pause`). The label `ci` set or the draft marked ready later queues the
    light checks of the current head on the next poll (they start once its Review 1 comment exists), once per head: a
    head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own Ready starts
@@ -593,6 +594,8 @@ class Head:
     the light checks, they are queued only while the pull request is not a draft or carries the label `ci`
     (`Head.light`, ADR-889 rule 1): a draft without the label queues none, pauses a queued one (`paused`) and stops a
     running one (`Controller._pause`); leaving draft queues them on the next poll."""
+    release_logged: bool = False
+    """`ci.release_heavy` was logged for the head in this start (`Controller._log_release`)."""
 
     @property
     def order(self) -> tuple[int, float]:
@@ -2160,6 +2163,7 @@ class Controller:
             self._take_orders(key, head)
             if await self._grow(head):
                 self.pending.pop(key, None)
+                self._log_release(head)
             return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
         del self.heads[key]
@@ -2177,7 +2181,8 @@ class Controller:
         if head.light:
             return
         for run in head.runs:
-            # a heavy run no command ordered is one of the release rule `RELEASE_HEAVY` (ADR-1929): stopped like a light one
+            # a heavy run no command ordered is one of the release rule `RELEASE_HEAVY` (ADR-1929): stopped like a
+            # light one
             if run.ordered or run.state != "running" or run.check_id is None:
                 continue
             await self._cancel(run.check_id, "stopped")
@@ -2251,13 +2256,21 @@ class Controller:
             return  # the archive failed: the head is accepted again on the next poll, its command still pending
         self.pending.pop(key, None)
         self._store(head)
-        if head.release_heavy and head.light:
-            # restored ends of an earlier start (`_new_run`) do not count: they run no second time
-            heavy = sum(run.check.heavy and run.state not in FINAL for run in head.runs)
-            self.log(f"ci.release_heavy number={pull.number} sha={head.sha} checks={heavy}")
+        self._log_release(head)
         if not head.runs:
             heavy = sum(check.heavy for check in checks)
             self.log(f"ci.head_without_started_checks number={pull.number} heavy={heavy} light={int(head.light)}")
+
+    def _log_release(self, head: Head) -> None:
+        """`ci.release_heavy` once per head and acceptance, when the release rule `RELEASE_HEAVY` first queued its heavy
+        checks (ADR-1929): at the acceptance, or - for a head accepted as a draft without the label `ci` - on the poll
+        that finds it no draft or labelled (`_followed`). Restored ends of an earlier start (`_new_run`) do not count:
+        they run no second time."""
+        if not head.release_heavy or not head.light or head.release_logged:
+            return
+        head.release_logged = True
+        heavy = sum(run.check.heavy and run.state not in FINAL for run in head.runs)
+        self.log(f"ci.release_heavy number={head.number} sha={head.sha} checks={heavy}")
 
     async def _grow(self, head: Head) -> bool:
         """`_grow_runs`, after the head took over what the ledger holds for exactly it (`_adopt`), so no run can start

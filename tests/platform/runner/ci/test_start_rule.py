@@ -1544,6 +1544,10 @@ def test_a_draft_release_head_starts_only_what_a_command_names(tmp_path: Path) -
     for _ in range(3):
         _tick(control)
     assert sorted(_started(link)) == [(9, SHA, "e2e"), (9, SHA, "lint"), (9, SHA, "suite")]
+    # Review 2 of #1929: the log line comes once, when the release rule queues the heavy checks after the draft
+    assert [line for line in logs if line.startswith("ci.release_heavy")] == [
+        f"ci.release_heavy number=9 sha={SHA} checks=2"
+    ]
 
 
 def test_a_release_head_that_becomes_a_draft_stops_its_unordered_heavy_checks(tmp_path: Path) -> None:

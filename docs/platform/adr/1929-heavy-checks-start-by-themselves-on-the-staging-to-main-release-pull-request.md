@@ -43,7 +43,8 @@ The owner decided that the controller starts these checks by itself on that one 
    A person's command on such a draft starts exactly the checks it names, as on every other pull request.
    The release pull requests the release automation opens are no drafts.
 8. **Log.**
-   Each such head logs `ci.release_heavy number=<n> sha=<head> checks=<k>` once per acceptance (`k`: the heavy checks queued or running, 0 after a restart that restored their ends); the head's audit row stays `accepted` with reason `release_rule`.
+   Each such head logs `ci.release_heavy number=<n> sha=<head> checks=<k>` once per start of the controller, when the release rule first queues its heavy checks: at its acceptance, or, for a head accepted as a draft without the label `ci`, on the poll that finds it no draft or labelled (`k`: the heavy checks queued or running, 0 after a restart that restored their ends).
+   The head's audit row stays `accepted` with reason `release_rule`.
 
 ## Consequences
 
