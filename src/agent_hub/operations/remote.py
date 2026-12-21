@@ -150,9 +150,11 @@ _CHILD_COLUMNS = (
     "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
     " created_at"
 )
-_REMOTE_CHILD = "parent_device_id = %(device)s AND parent_device_id IS DISTINCT FROM device_id"
-"""SQL over a session: a child whose parent runs on the device and that itself runs elsewhere, by its own columns -
-the literal predicate of the partial index `session_remote_child`, so every plan, the generic one too, matches it."""
+_REMOTE_CHILD = (
+    "parent_device_id = d.device AND parent_device_id IS NOT NULL AND parent_device_id IS DISTINCT FROM device_id"
+)
+"""SQL over a session: a child whose parent runs on the device `d.device` and that itself runs elsewhere, by its own
+columns - with the literal predicate of the partial index `session_remote_child`, so every plan matches it."""
 LISTING_SQL = (
     "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
     " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
@@ -161,11 +163,12 @@ LISTING_SQL = (
     " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
     f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
     " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
-    f" FROM ((SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD} AND ended_at IS NULL)"
+    " FROM (SELECT %(device)s::uuid AS device OFFSET 0) d"
+    f" CROSS JOIN LATERAL ((SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD} AND ended_at IS NULL)"
     f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD}"
     " AND ended_at > %(since)s AND ended_at <= %(until)s::timestamptz)) c"
     " CROSS JOIN LATERAL (SELECT p.device_id FROM hub.session p WHERE p.id = c.parent_session_id LIMIT 1) p"
-    f" WHERE p.device_id = %(device)s AND {ELSEWHERE}"
+    f" WHERE p.device_id = d.device AND {ELSEWHERE}"
     " ORDER BY c.created_at, c.id"
 )
 """`remote_children` of a device (`listing`): the children whose parent runs on the device and that run elsewhere
@@ -180,12 +183,16 @@ The cost follows the device's own remote children of the hour, never the session
 300,000 ended sessions of the device) and never the other devices' children (the index of 3be63086 over every child's
 end read all of the hub's running and recent children, about 26 ms at 4,000).
 
-Both on purpose for the generic plan a prepared statement keeps after its first runs: the window is a range with two
-parameters, the upper one `infinity` (`UNTIL`), which excludes nothing - with a lower bound alone a generic plan takes a
-third of the index for it (`agent_hub.central.device_state.ROUTED`); and the parent is a lateral subquery with
-`LIMIT 1`, one probe of `session_pkey` per child, which the planner can neither pull up nor turn into a join that
-starts from the device's sessions (`session_device`). The rows, their order and their fields are those of the join
-before."""
+The device comes from a subquery of one row that the planner keeps (`d`, `OFFSET 0`), and the children are a lateral
+subquery over it: their index scans take the device as a parameter of a nested loop, which never runs in parallel.
+With the device as a constant the planner multiplied the device's share of the column with the share of running
+sessions, guessed about 2,000 rows for 1 and chose a Gather Merge of two workers, about 43 ms of worker start for
+0.3 ms of work (the custom plans of the first ten calls of a connection). For the generic plan a prepared statement
+keeps after its first runs: the window is a range with two parameters, the upper one `infinity` (`UNTIL`), which
+excludes nothing - with a lower bound alone a generic plan takes a third of the index for it
+(`agent_hub.central.device_state.ROUTED`); and the parent is a lateral subquery with `LIMIT 1`, one probe of
+`session_pkey` per child, which the planner can neither pull up nor turn into a join that starts from the device's
+sessions (`session_device`). The rows, their order and their fields are those of the join before."""
 UNTIL = "infinity"
 """The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
 

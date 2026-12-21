@@ -186,6 +186,7 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
                 node for node in nodes if node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "session"
             ]
             assert scans == [], nodes
+            assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes  # no worker start
             assert any(node.get("Index Name") == "session_remote_child" for node in nodes), nodes
     with ops.hub.pool.connection() as generic:
         generic.execute("SET plan_cache_mode = force_generic_plan")
