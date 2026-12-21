@@ -722,6 +722,9 @@ class Deps:
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
     ADR-1836 section 4); default: no."""
+    reports_assignment: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
+    """The hub takes the assignment of a work VM in its metric samples (`report_vm_assignment` of the desired state,
+    contracts/changes/FLEET-ASSIGNMENT.md); default: no."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -1085,6 +1088,11 @@ class WorkVms:
         self.claimed: set[str] = set()
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.volumes = TaskVolumes()  # the task volumes of the VMs (ADR-776 section 4)
+        self.ci_checks: dict[str, Mapping[str, str]] = {}
+        """Per CI VM whose check runs now: the check it carries (`check_id`, `check`, and `sha` when the controller named
+        the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
+        (`agent_runner.ci.area`; the samples report it, `metrics.workvm.assignment_of`). In memory: after a restart the
+        work VM reconciliation deletes the CI VMs left over, so no entry outlives its VM."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -1102,6 +1110,11 @@ class WorkVms:
         self.busy_port_slots: set[int] = set()
         """The slots whose SSH port was found taken (`_slot_port_free`): logged once each until the port is free."""
         self._count_in_admission()
+
+    def executing(self, workvm_id: str) -> bool:
+        """A job runs in the VM now: a job of a work VM call or `test.run` (`runs`), or the check of a CI VM
+        (`ci_checks`). Read by the samples (`metrics.workvm.assignment_of`)."""
+        return workvm_id in self.ci_checks or any(run.workvm_id == workvm_id for run in self.runs.values())
 
     def _count_in_admission(self) -> None:
         """The active work, browser and test VMs count for the order of the kinds in the device's admission; the
@@ -3042,6 +3055,7 @@ class WorkVms:
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
+        self.ci_checks.pop(vm.id, None)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))

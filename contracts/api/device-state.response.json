@@ -170,6 +170,11 @@
           "const": true,
           "description": "ADR-1836: this hub takes the purpose of a work VM (work, test_run, ci) in its workvm metric samples; the runner names purpose only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "report_vm_assignment": {
+          "type": "boolean",
+          "const": true,
+          "description": "FLEET-ASSIGNMENT: this hub takes the assignment of a work VM (role, image, executing, the check of a CI VM) in its workvm metric samples; the runner names assignment only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },

@@ -966,6 +966,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         test_rule=lambda: test_rule.of(service.env.desired),
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
+        reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

@@ -40,6 +40,7 @@ Without the daemon's work VMs every value is 0.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -95,6 +96,32 @@ class WorkvmEntry:
     purpose: str | None = None
     """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does
     not take it (`report_vm_purpose`), so an older hub never gets the field."""
+    assignment: dict[str, Any] | None = None
+    """What the work VM is assigned to (`assignment_of`, contracts/changes/FLEET-ASSIGNMENT.md); None while the hub
+    does not take it (`report_vm_assignment`), so an older hub never gets the field."""
+
+
+ROLES = frozenset({"task", "session", "run", "ci", "browser", "login"})
+"""The scopes the runner's own code sets on a work VM (`agent_runner.workvm.records`), reported as its role."""
+IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}")
+"""A work image name the hub takes as the VM's operating system image (`contracts/outbox/objects.json`)."""
+
+
+def assignment_of(workvms: Any, row: records.WorkVm) -> dict[str, Any] | None:
+    """The assignment of a work VM for its sample (contracts/changes/FLEET-ASSIGNMENT.md): its `role` (the scope the
+    runner's own executors set, never a caller's word), its work image as the operating system image (`image`, left
+    out when it does not fit the contract's form), whether a job runs in it now (`executing`, `WorkVms.executing`)
+    and, for the VM of a CI check, the check it carries (`ci`, `WorkVms.ci_checks`). A VM of a scope outside `ROLES`
+    gets none: no role is ever guessed."""
+    if row.scope not in ROLES:
+        return None
+    found: dict[str, Any] = {"role": row.scope, "executing": bool(workvms.executing(row.id))}
+    if IMAGE.fullmatch(row.image or ""):
+        found["image"] = row.image
+    check = workvms.ci_checks.get(row.id) if row.scope == "ci" else None
+    if check is not None:
+        found["ci"] = dict(check)
+    return found
 
 
 async def slots(context: Any) -> SlotState | None:
@@ -161,6 +188,7 @@ async def entries(
     if workvms is None:
         return ()
     named = workvms.deps.reports_purpose()
+    assigned = workvms.deps.reports_assignment()
     ended = await _ended(workvms, at) if named else ()
     rows = await records.live(workvms.deps.db, *SAMPLED_STATES)
     if not rows:
@@ -217,6 +245,7 @@ async def entries(
                 cpu_reading=health.get(row.id),
                 probed=row.id in health,
                 purpose=work_cap.purpose(row.scope) if named else None,
+                assignment=assignment_of(workvms, row) if assigned else None,
             )
         )
     return tuple(found)
