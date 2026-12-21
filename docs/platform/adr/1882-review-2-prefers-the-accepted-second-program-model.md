@@ -84,8 +84,9 @@ Decision 8 left the head of a finished task to the refusal at the merge, which o
 A task that had finished its reviews was idle or ended, so its pull request stood open and nobody learnt why.
 
 - The guard of open pull requests ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), `agent_hub.openpulls.store.review2_due`) finds such a head itself, from the hub's stored rows only.
-- A head is due when the hub now decides the base's preferred model and the newest Review 2 record of the head (`hub.core_review`) is a valid record of another model whose model the reader read.
-- No Review 2 record of the head may name the decided model; such a head is never due.
+- A head is due exactly when the merge gate refuses it with `review2_model`: the hub now decides the base's preferred model, and the Review 2 record the gate counts reports no defect and names another model, read by the reader.
+- The gate counts the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), as the guard selects the second run; an invalid record is skipped for an older valid one.
+- A head whose counted Review 2 names the decided model is never due, and one whose counted Review 2 has defects is the gate's `review2_defects`, fixed first.
 - Once per pull request and head, and at once, the guard tells the task's idle session with a notice, or starts a new main session of a closed or ended task, as for every unattended pull request.
 - The notice names the model and asks for a new Review 2 of exactly this head with it (`agent_hub.notices.pull.text`).
 - The order keeps that model (`hub.core_pull_order.review2_model`, hub migration `20261221221500_core_pull_order_review2`), which marks the once; the guard's hourly repeats name it too while the head stays so.

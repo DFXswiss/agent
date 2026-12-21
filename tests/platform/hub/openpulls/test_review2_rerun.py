@@ -63,12 +63,14 @@ def _review2(
     read: bool = True,
     result: str = "no_defect",
     head: str = HEAD,
+    author: str = "dev-one",
 ) -> None:
-    """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947)."""
+    """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947); by default of
+    the pull request's author (`dev-one`, `_pull`)."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
-        " at, read_at, model, model_read) VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, 'dev-one', %s, %s, %s, %s)",
+        " at, read_at, model, model_read) VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
@@ -77,6 +79,7 @@ def _review2(
         head,
         result,
         defects,
+        author,
         at,
         at,
         model,
@@ -173,10 +176,12 @@ def test_a_notice_that_waits_undelivered_is_handed_first(ops: Ops) -> None:
     assert [row[3] for row in _orders(ops, repo)] == [None, PREFERRED]
 
 
-def test_no_new_review2_for_a_head_with_one_of_the_decided_model(ops: Ops) -> None:
-    """Never for a head that has a Review 2 record of the decided model - newest or not -, never for a record whose
-    model the reader has not read or that is invalid, never without a Review 2, and never while the hub decides the
-    base's own model."""
+def test_a_new_review2_is_due_exactly_when_the_gate_refuses_its_model(ops: Ops) -> None:
+    """Due exactly when the merge gate refuses the head with `review2_model`: the Review 2 record it counts - the
+    newest valid one of the pull request's author at the head, an invalid one skipped for an older valid one - reports
+    no defect and names another model, read by the reader. Never without a Review 2, for a counted record whose model
+    is unread, for one with defects (the gate's `review2_defects`) or for one of the decided model (the gate accepts
+    it); a record of another poster counts for nothing."""
     now = _now(ops)
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
@@ -184,13 +189,19 @@ def test_no_new_review2_for_a_head_with_one_of_the_decided_model(ops: Ops) -> No
     _review2(ops, repo, now, model=None, read=False)
     assert _due(ops, repo) is None  # a row from before the reader read models: its model is unknown
     _review2(ops, repo, now + timedelta(seconds=1), model=None, result="invalid")
-    assert _due(ops, repo) is None  # the newest record is invalid
+    assert _due(ops, repo) is None  # skipped: the unread one still counts
     _review2(ops, repo, now + timedelta(seconds=2), model=OTHER, result="defects")
-    assert _due(ops, repo) == PREFERRED  # a valid record of another model, also with defects
+    assert _due(ops, repo) is None  # the gate refuses its defects first
     _review2(ops, repo, now + timedelta(seconds=3), model=PREFERRED)
-    assert _due(ops, repo) is None
+    assert _due(ops, repo) is None  # the gate accepts it: no second Review 2
     _review2(ops, repo, now + timedelta(seconds=4), model=OTHER)
-    assert _due(ops, repo) is None  # an older Review 2 of the decided model exists
+    assert _due(ops, repo) == PREFERRED  # the newest counts, as the gate refuses it although an older one passed
+    _review2(ops, repo, now + timedelta(seconds=5), model=None, result="invalid")
+    assert _due(ops, repo) == PREFERRED  # an invalid newer record is skipped
+    _review2(ops, repo, now + timedelta(seconds=6), model=PREFERRED, author="someone-else")
+    assert _due(ops, repo) == PREFERRED  # another poster's Review 2 is not the gate's
+    _review2(ops, repo, now + timedelta(seconds=7), model=PREFERRED)
+    assert _due(ops, repo) is None
 
 
 def test_the_base_model_decided_or_no_preferred_model_orders_nothing_new(

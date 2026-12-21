@@ -65,17 +65,18 @@ row of the pull request).
 run with another model than the one the hub decides for its base now is refused at the merge, but a task that finished
 its reviews is idle or ended and learnt it only from that refusal, so its pull request stood open without a word. The
 guard reads it from the hub's own rows: the base names a preferred Review 2 model and the hub decides it now
-(`agent_hub.automerge.rules.policy.decide`, from the release's acceptance), the newest Review 2 record of the current
-head (`hub.core_review`, run 2) is a valid record whose model the reader read and names another model, and no Review 2
-record of the head names the decided one. Then, after rules 1 to 5 and once per pull request and head, it orders at
-once - without waiting for `REPEAT_AFTER` after an earlier order of the head - a `notice` to the session whose turn has
-ended (unless a notice of the head still waits for it undelivered) or a `start` of a new main session of a task that is
-closed or whose session ended, also after a `gave_up` of the head. The order keeps the model in `review2_model`, which
-is the mark of that once, and its notice names the model Review 2 must run with (`agent_hub.notices.pull.text`); the
-repeats of rule "Again" name it as well while the head stays so. It reads only stored rows, so the pass that follows a
-release that changes the decision, and every pass after it, finds the pull requests already in that state; a record
-whose model is unread (`model_read` false) is no ground, and a task in the working mode `coordinator` stays its hub's
-(rule 2).
+(`agent_hub.automerge.rules.policy.decide`, from the release's acceptance), and the Review 2 record of the current head
+the merge gate counts - the newest valid one of the pull request's author (`hub.core_review`, run 2), as the guard
+selects it - reports no defect and names another model, read by the reader: exactly the heads the gate refuses with
+`review2_model`, never one whose counted Review 2 it accepts. Then, after rules 1 to 5 and once per pull request and
+head, it orders at once - without waiting for `REPEAT_AFTER` after an earlier order of the head - a `notice` to the
+session whose turn has ended (unless a notice of the head still waits for it undelivered) or a `start` of a new main
+session of a task that is closed or whose session ended, also after a `gave_up` of the head. The order keeps the
+model in `review2_model`, which is the mark of that once, and its notice names the model Review 2 must run with
+(`agent_hub.notices.pull.text`); the repeats of rule "Again" name it as well while the head stays so. It reads only
+stored rows, so the pass that follows a release that changes the decision, and every pass after it, finds the pull
+requests already in that state; a record whose model is unread (`model_read` false) is no ground, and a task in the
+working mode `coordinator` stays its hub's (rule 2).
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
@@ -233,12 +234,14 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
     return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4], str(row[5]))
 
 
-_REVIEWS2 = (
-    "SELECT result, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
-    " AND run = 2 ORDER BY at DESC, comment_id DESC"
+_REVIEW2 = (
+    "SELECT v.result, v.model, v.model_read FROM hub.core_review v JOIN hub.core_pull p ON p.repo_id = v.repo_id"
+    " AND p.number = v.number WHERE v.repo_id = %s AND v.number = %s AND v.head_sha = %s AND v.run = 2"
+    " AND v.result <> 'invalid' AND v.author = p.author ORDER BY v.at DESC, v.comment_id DESC LIMIT 1"
 )
-"""The Review 2 records of the head, the newest first (by the index of `hub.core_review` on repository, number and
-time)."""
+"""The Review 2 record of the head the merge gate counts: the newest valid one of the pull request's author, as the
+guard selects the second run (`automerge.rules.guard_copy._second_run_selection`: only the author's comments, an
+invalid record skipped for an older valid one); by the index of `hub.core_review` on repository, number and time."""
 _TOLD_REVIEW2 = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND kind = ANY(%s) AND review2_model IS NOT NULL)"
@@ -263,16 +266,19 @@ def decided_preferred(repo: str, base: str) -> str | None:
 
 def review2_due(connection: Connection, pull: Pull) -> str | None:
     """The model a new Review 2 of the pull request's head must run with, None while none is due (module docstring,
-    "Review 2 of another model"): the hub decides the base's preferred model, the newest Review 2 record of the head is
-    a valid one whose model was read and names another model, and no Review 2 record of the head names that one."""
+    "Review 2 of another model"): exactly when the merge gate refuses the head with `review2_model`
+    (`automerge.rules.review._counted`) - the hub decides the base's preferred model, and the Review 2 record the gate
+    counts (`_REVIEW2`) reports no defect and names another model, read by the reader. A counted record with defects is
+    the gate's `review2_defects` (fixed first, then a new Review 2), one of the decided model passes, and a record whose
+    model is unread is no ground until the reader read it."""
     model = decided_preferred(pull.repo, pull.base)
     if model is None:
         return None
-    rows = connection.execute(_REVIEWS2, (pull.repo_id, pull.number, pull.head_sha)).fetchall()
-    if not rows or any(row[1] == model for row in rows):
+    row = connection.execute(_REVIEW2, (pull.repo_id, pull.number, pull.head_sha)).fetchone()
+    if row is None:
         return None
-    result, named, read = rows[0]
-    return model if result != "invalid" and read and named != model else None
+    result, named, read = row
+    return model if result == "no_defect" and read and named != model else None
 
 
 def _told_review2(connection: Connection, pull: Pull) -> bool:
