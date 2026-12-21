@@ -518,8 +518,8 @@ def test_a_record_of_a_certified_platform_device_verifies(rig: Rig) -> None:
 
 def test_an_organizations_key_is_sealed_for_the_platform_key(rig: Rig) -> None:
     """ADR-1892: the credential key of an organization whose verified log the device keeps is sealed for the platform
-    key like a user's, so the central executor renews the organization's subscriptions (the hub stores it only while
-    the switch `org_subscriptions` is on)."""
+    key like a user's, so the central executor renews the organization's subscriptions (the hub takes it only from a
+    platform device that is a member of the organization and hands it only to such devices)."""
 
     async def body() -> None:
         async with rig.env(world_with_other()) as env:
@@ -543,7 +543,7 @@ def test_a_record_of_an_organizations_platform_device_verifies(rig: Rig) -> None
 
     async def body() -> None:
         world = world_with_other()
-        (spec,) = [found for found in world.orgs.values()]
+        (spec,) = list(world.orgs.values())
         seq = len(world.platform.entries) - 1  # the certification of OTHER, the newest platform entry
         spec.log.add("device_assign", spec.founder, device=pid(OTHER), wg=spec.default_wg, platform_seq=seq)
         async with rig.env(world) as env:

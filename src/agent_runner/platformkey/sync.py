@@ -303,8 +303,8 @@ async def plan(run: Any, conn: Any, seen: Seen, held: Held) -> list[Upload]:
         chosen.append((slot, {"epoch": epoch, "device_id": device, "wrap": wrap, "sig": sig}))
     public = b64u_decode(str(seen.certs[epoch]["kem"]), 32)
     # users of a verified log, and (ADR-1892) the organizations whose verified log this device keeps, so the central
-    # executor renews an organization's subscriptions; the hub stores an organization's key only while the switch
-    # `org_subscriptions` is on and refuses it otherwise, which `upload` isolates
+    # executor renews an organization's subscriptions; the hub takes an organization's key only from a platform device
+    # that is a member of it and hands it only to such devices, never to every platform device
     users = {p.id for log in book.logs.values() for p in log.state.principals.values() if p.kind == USER}
     owners = users | set(book.logs)
     for (scope, owner, cred_epoch), source in sorted(held.items()):
