@@ -5,7 +5,8 @@
 // show it and nothing is read or sent. A switch shows the hub's stored value, never the click: while the hub has not
 // answered it keeps its state with the pending mark; a refusal is said in words and the switch keeps the focus. One
 // change is saved at a time: a click on another switch meanwhile waits in line with the mark "Waits to be saved", is
-// said, and is saved when its turn comes (the switch of the last change keeps the focus). A
+// said, and is saved when its turn comes. Once the line is saved, the switch of the last change takes the focus only
+// where it would otherwise sit on the body; a person who moved on to another control keeps it there. A
 // preference of another feature (`conflict_fixes` needs `auto_fix_conflicts`) is shown only while that feature is on.
 import { useRef, useState } from 'react';
 import { PREFERENCES } from '../../../../core/notifications/work-kinds';
@@ -56,7 +57,8 @@ export function WorkNotificationsSection() {
     );
   }
 
-  /** Saves the changes of the line one after the other; the switch of the last one keeps the focus. */
+  /** Saves the changes of the line one after the other; the switch of the last one takes the focus only from the
+   *  body. */
   const run = async () => {
     busy.current = true;
     let first = true;
@@ -77,7 +79,7 @@ export function WorkNotificationsSection() {
         setFailures((was) => ({ ...was, [key]: code }));
         say(`${label}: ${error(code).title}`);
       }
-      if (line.current.length === 0) buttons.current.get(key)?.focus();
+      if (line.current.length === 0 && document.activeElement === document.body) buttons.current.get(key)?.focus();
     }
     setSaving(null);
     busy.current = false;

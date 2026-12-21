@@ -377,7 +377,36 @@ describe('the notification preferences', () => {
         .map((call) => Object.keys((call.body as { work_notifications: object }).work_notifications)),
     ).toEqual([['due'], ['sprint'], ['assigned']]);
     expect(screen.getByTestId('settings.work-notifications.due.error')).toBeInTheDocument();
+    // the focus sat on the body: the switch of the last change takes it
     expect(screen.getByTestId('settings.work-notifications.assigned.switch')).toHaveFocus();
+  });
+
+  it('leaves the focus where the person moved it while the line was saved', async () => {
+    const t = await workWorld();
+    setProfile(t.store, {
+      ...t.store.getState().me.profile,
+      settings: { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { due: true, sprint: true } },
+    });
+    t.client.on('GET /v1/me', () => ({ settings: { model_access: 'auto', model_id: null, locale: 'en' } }));
+    const kept: Record<string, boolean> = { due: true, sprint: true };
+    t.client.on('PUT /v1/me/settings', (body) => {
+      Object.assign(kept, (body as { work_notifications: Record<string, boolean> }).work_notifications);
+      return { model_access: 'auto', model_id: null, locale: 'en', work_notifications: { ...kept } };
+    });
+    mountWork(t, <WorkNotificationsSection />);
+    const due = screen.getByTestId('settings.work-notifications.due.switch');
+    const sprint = screen.getByTestId('settings.work-notifications.sprint.switch');
+    const status = screen.getByTestId('settings.work-notifications.status.switch');
+    act(() => due.focus());
+    fireEvent.click(due);
+    act(() => sprint.focus());
+    fireEvent.click(sprint);
+    // the person moved on to another control while the line is saved
+    act(() => status.focus());
+    await waitFor(() => expect(sprint).toHaveAttribute('aria-checked', 'false'));
+    expect(due).toHaveAttribute('aria-checked', 'false');
+    expect(status).toHaveFocus();
+    expect(t.client.of('PUT /v1/me/settings')).toHaveLength(2);
   });
 
   it('shows no value while the hub answered none', async () => {
