@@ -100,8 +100,15 @@ def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> None:
         ):
             owner.execute(
                 _WORK_SAMPLES,
-                {**samples, "first": first, "count": count, "ago": ago, "state": state, "owners": owners,
-                 "spread": spread},
+                {
+                    **samples,
+                    "first": first,
+                    "count": count,
+                    "ago": ago,
+                    "state": state,
+                    "owners": owners,
+                    "spread": spread,
+                },
             )
         owner.execute(_LATEST)
     owner.execute("ANALYZE " + ", ".join(TABLES))
