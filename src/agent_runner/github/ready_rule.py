@@ -15,7 +15,8 @@ judged it. This module is that check; `ready_shapes` and the GitHub client make 
    any way out but a person's click. `lifecycle.auto_ready` still lets a repository's own guard mark ready as well.
    A person's draft hold still holds, before any review is read: a person's `convert_to_draft` newer than the newest
    Ready of a person (the issue timeline, `hold_of`) refuses `draft_hold`, a timeline that does not read
-   `draft_hold_unavailable`; the platform's own draft events (a bot or app) hold nothing.
+   `draft_hold_unavailable`; the platform's own draft events (a bot or app, and the user account the operation acts
+   as, `own_accounts`) hold nothing, so a session that set its own pull request back to draft can take it out again.
 2. The A38 review comments of the head, read with the merge's own rule (`review_rule.facts` and `review_rule.code`, the
    A38 guard's selection and parser, no parser of this module): a valid Review 1 and a Review 2 with `defects` 0 that
    both name exactly the head (or a head the visual baseline carry of ADR-1525 keeps for it), and, where the approval
@@ -129,13 +130,22 @@ def refusal_text(found: str, model: str | None = None, note: str | None = None) 
 TIMELINE_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
 
 
-def hold_of(events: list[Any]) -> tuple[str, str | None]:
+def own_accounts(client: GitHubClient) -> frozenset[int]:
+    """The GitHub account IDs the platform acts as through `client` - the connected account of the token
+    (`client.account`) and the bot user of a company App (`client.bot_id`) - whose draft events are the platform's own,
+    as the guard skips its own account (`guard_user_id`)."""
+    found = (getattr(client, "account", None), getattr(client, "bot_id", None))
+    return frozenset(one for one in found if isinstance(one, int) and not isinstance(one, bool))
+
+
+def hold_of(events: list[Any], own: frozenset[int] = frozenset()) -> tuple[str, str | None]:
     """A person's draft hold in the timeline `events` (oldest first, as GitHub answers them), read as the A38 guard
     reads it (`agent_cli.a38_guard.load_draft_hold`): newest first, a person's `ready_for_review` ends every older hold,
     a person's `convert_to_draft` newer than it holds (`("held", "<login> at <time>")`), a bot's or an app's draft or
-    ready event - the platform's own - holds nothing (`("none", None)`); an entry that does not read where it could
-    hide a hold is `("unavailable", None)`. Unlike the guard, a review comment never ends a person's hold here: only a
-    person's Ready does (point 0 of the module docstring)."""
+    ready event and one of an account of `own` (`own_accounts`, a user account the platform acts as) - the platform's
+    own - hold nothing (`("none", None)`); an entry that does not read where it could hide a hold is
+    `("unavailable", None)`. Unlike the guard, a review comment never ends a person's hold here: only a person's Ready
+    does (point 1 of the module docstring)."""
     for event in reversed(events):
         if not isinstance(event, Mapping) or not isinstance(event.get("event"), str):
             return "unavailable", None
@@ -144,7 +154,7 @@ def hold_of(events: list[Any]) -> tuple[str, str | None]:
         actor = event.get("actor")
         if not isinstance(actor, Mapping) or not isinstance(actor.get("type"), str):
             return "unavailable", None
-        if actor["type"] != "User":
+        if actor["type"] != "User" or actor.get("id") in own:
             continue
         if event["event"] == "ready_for_review":
             return "none", None
@@ -177,7 +187,7 @@ async def check(client: GitHubClient, repo: str, number: int, pull: Mapping[str,
         if error.kind == "not_found" or error.status in (401, 403):
             raise Denied("draft_hold_unavailable") from None
         raise
-    state, held = hold_of(list(events))
+    state, held = hold_of(list(events), own_accounts(client))
     if state == "held":
         raise Denied("draft_hold", note=held)
     if state != "none":

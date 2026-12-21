@@ -281,6 +281,65 @@ def test_the_hold_of_a_timeline() -> None:
     assert ready_rule.refusal_text("draft_hold", note="p at t1").startswith("ready_rule=draft_hold: A person")
 
 
+def test_the_platform_s_own_user_account_holds_nothing() -> None:
+    """Review 1 of c14d006: a session that sets its own pull request back to draft through a user account (the task
+    owner's connected account, type `User`) does not hold it - only another person's `convert_to_draft` does."""
+    own = timeline_event("convert_to_draft", "machine-user", "User", "t3")  # account ID 7
+    person = {
+        **timeline_event("convert_to_draft", "a-person", "User", "t1"),
+        "actor": {"login": "a-person", "id": 8, "type": "User"},
+    }
+    assert ready_rule.hold_of([own]) == ("held", "machine-user at t3")
+    assert ready_rule.hold_of([own], frozenset({7})) == ("none", None)
+    assert ready_rule.hold_of([person, own], frozenset({7})) == ("held", "a-person at t1")
+    assert ready_rule.hold_of([own, person], frozenset({7})) == ("held", "a-person at t1")
+
+    class Acting:
+        account, bot_id = 7, None
+
+    class App:
+        account, bot_id = None, 77
+
+    assert ready_rule.own_accounts(Acting()) == frozenset({7})  # type: ignore[arg-type]
+    assert ready_rule.own_accounts(App()) == frozenset({77})  # type: ignore[arg-type]
+    assert ready_rule.own_accounts(object()) == frozenset()  # type: ignore[arg-type]
+
+
+def test_the_check_skips_the_draft_event_of_the_account_it_acts_as(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`check` passes the acting account to `hold_of`: the session's own `convert_to_draft` lets the rule go on to the
+    reviews, and another person's still refuses `draft_hold` before them."""
+    from agent_runner.github import automerge  # noqa: PLC0415 - the rule imports it the same way
+
+    class Reached(Exception):
+        pass
+
+    class Client:
+        account, bot_id = 7, None
+
+        def __init__(self, events: list[Any]) -> None:
+            self.events = events
+
+        async def items(self, path: str) -> list[Any]:
+            return self.events
+
+    async def branches(*_args: Any) -> tuple[str, str]:
+        return "develop", "main"
+
+    async def need(*_args: Any) -> Any:
+        raise Reached
+
+    monkeypatch.setattr(automerge, "_branches", branches)
+    monkeypatch.setattr(ready_rule, "need_of", need)
+    pull = {"head": {"sha": "a" * 40, "ref": "f"}, "node_id": "PR_x", "base": {"ref": "develop", "repo": {}}}
+    own = timeline_event("convert_to_draft", "machine-user", "User", "t3")
+    with pytest.raises(Reached):
+        asyncio.run(ready_rule.check(Client([own]), REPO, 1, pull))  # type: ignore[arg-type]
+    other = {**own, "actor": {"login": "a-person", "id": 8, "type": "User"}}
+    with pytest.raises(ready_rule.Denied) as caught:
+        asyncio.run(ready_rule.check(Client([other]), REPO, 1, pull))  # type: ignore[arg-type]
+    assert caught.value.code == "draft_hold"
+
+
 def test_a_timeline_that_does_not_read_keeps_the_draft(monkeypatch: pytest.MonkeyPatch) -> None:
     """A timeline GitHub refuses (403/404) is `draft_hold_unavailable`; another failure is raised as itself."""
 
