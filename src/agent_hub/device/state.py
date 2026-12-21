@@ -21,7 +21,9 @@ provided by one area only. A field no area provides is sent empty: `[]`, `{}` fo
 `dfx_keys` goes to the elected issuer only, `dfx_key_held` to org devices only; so are `limits` (the subagent settings
 of ADR-088, from the operations area), `subscriptions` (KOR-69, from the subscriptions area) and `central` (ADR-538
 step P1, from the central area) while no area provides them. Every provider reads in the same
-transaction as the base fields.
+transaction as the base fields. `decisions` (ADR-820, work package WP-00) is composed last by
+`agent_hub.device.decisions` from the fields areas register in `<area>/decisions.py:FIELDS`: the values a device used
+to take from its own settings.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import decisions
 from agent_hub.device.access import DeviceView, device_view
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
@@ -180,5 +183,8 @@ def active_state(connection: Connection, device: UUID, config: HubConfig, now: d
         if set(provided) != set(section.fields):
             raise RegistryError("a device-state section returned other fields than it declares")
         answer.update(provided)
+    # ADR-820 (WP-00): what the device used to decide from its own settings, from the hub's store and the registered
+    # fields of every area (`agent_hub.device.decisions`); an older runner reads past it
+    answer[decisions.FIELD] = decisions.compose(request)
     answer["hub_time"] = format_time(now)
     return {name: value for name, value in answer.items() if value is not OMIT}

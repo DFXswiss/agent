@@ -243,6 +243,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
+        "device_decision": (Kept(DEVICE, ("id",), watched=("value",)),),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
         "device_presence": (
             Kept(

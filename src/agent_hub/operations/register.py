@@ -177,6 +177,7 @@ from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.device import decisions
 from agent_hub.device.features import (
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
@@ -1354,6 +1355,19 @@ def register(
         request=request,
     )
     outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
+    # ADR-820 (WP-00): the fields later work packages register for the answer (`<area>/operation_decisions.py:FIELDS`)
+    decisions.operation_fields(
+        decisions.OperationDecisionRequest(
+            connection=connection,
+            device_id=device,
+            operation_id=operation,
+            operation_type=request.type,
+            state=state,
+            task_id=task.id,
+            now=now,
+        ),
+        outcome.body,
+    )
     _announce_executor(outcome, executor)
     if (state, error_code) == ("rejected", dispatch.CODE):
         outcome.body.update(dispatch.refused_field(dispatched))

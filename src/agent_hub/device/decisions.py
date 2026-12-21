@@ -1,0 +1,346 @@
+"""The field `decisions` of `GET /v1/device/state`: what a device used to decide from its own settings (ADR-820, rule
+E-76; work package WP-00 of `docs/platform/runner-logic-inventory/work-packages.md`).
+
+A device decides nothing the hub can decide. The former device settings are rows of `hub.device_decision` (migration
+`20261221211500_device_decision`): per field the platform default (no device, no kind), a default of one device kind
+and the override of one device; the most specific row with a value wins (`resolve`), and an override is withdrawn by
+setting its value to null (rule E-66: no row is deleted). `compose` reads them for the requesting device in one
+statement, together with the device's kind and class, and builds `decisions` from the fields every area registers:
+
+- three registries, so that a later work package adds a file of its own area instead of editing a shared one
+  (`agent_hub.registry`): `<area>/decisions.py:FIELDS` - the fields of `decisions`, a mapping field name ->
+  `provide(DecisionRequest)` (this module registers the fields of WP-00 below); `<area>/session_decisions.py:FIELDS` -
+  fields of a `sessions[]` entry, a mapping field name -> `provide(StateRequest, entries)` returning the value per
+  session ID (`session_fields`); `<area>/operation_decisions.py:FIELDS` - fields of the registration answer of an
+  operation, a mapping field name -> `provide(OperationDecisionRequest)` (`operation_fields`). A field is provided by
+  one area only, and a provider that returns `OMIT` leaves its field out.
+- the fields of WP-00: `vm_size` `{cpus, memory_mib, disk_gib}` (the session-VM warm pool and the golden image; RAM and
+  disk follow the cores in the table of the device's class, `agent_hub.vm_size`, and the field is left out for a device
+  without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s,
+  browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size}` (the
+  cores of the largest work VM), `context` `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`,
+  `browser` `{live_max_kbps, search_url}` and `guest_operator_root`. A leaf without a stored value is left out, and so
+  is a group without any leaf: the device then refuses the work that needs it with `decision_missing <field>` and
+  applies no default of its own (`agent_runner.decisions`).
+
+`LEAVES` holds the form of every stored leaf (the bounds the runner held for its settings), which `check` applies to
+every value before it is written (`write`) and `compose` before it is sent, so a value outside them never reaches a
+device. An older runner reads past the field and keeps its own settings, so the hub's minimum runner version does not
+rise for it (ADR-1932). One statement per device state (ADR-1191): an index lookup of at most a few dozen rows.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub import vm_size
+from agent_hub.crypto.ids import uuid7
+from agent_hub.registry import (
+    DECISION_FIELDS,
+    OPERATION_DECISION_FIELDS,
+    SESSION_DECISION_FIELDS,
+    ExtensionPoint,
+    RegistryError,
+    discover,
+)
+
+if TYPE_CHECKING:
+    from agent_hub.device.state import StateRequest
+
+Connection = psycopg.Connection[Any]
+FIELD = "decisions"
+"""The field of the device state."""
+OMIT: Any = object()
+"""The value a provider returns to leave its field out."""
+KINDS = ("platform", "org")
+"""The device kinds a default of one kind may name (`hub.device.kind`)."""
+SEARCH_URL_CHARS = 2048
+"""The longest search URL template (the bound the runner held for `BROWSER_SEARCH_URL`)."""
+
+
+@dataclass(frozen=True)
+class Leaf:
+    """The form of one stored leaf: an integer within `low`..`high`, a boolean, or the search URL template."""
+
+    kind: str
+    low: int = 0
+    high: int = 0
+
+
+def _integer(low: int, high: int) -> Leaf:
+    return Leaf("integer", low, high)
+
+
+LEAVES: Mapping[str, Leaf] = {
+    "vm_size.cpus": _integer(1, 16),
+    "idle.session_s": _integer(60, 604_800),
+    "idle.vm_s": _integer(60, 604_800),
+    "idle.workvm_s": _integer(60, 604_800),
+    "idle.workvm_keep_stopped_s": _integer(600, 2_592_000),
+    "idle.browser_s": _integer(60, 3600),
+    "idle.mac_s": _integer(60, 604_800),
+    "idle.mac_lost_s": _integer(30, 86_400),
+    "queue.workvm_s": _integer(0, 86_400),
+    "queue.mac_s": _integer(0, 86_400),
+    "pool.session": _integer(0, 1),
+    "pool.workvm": _integer(0, 16),
+    "workvm.max_size": _integer(1, 16),
+    "context.interval_s": _integer(30, 86_400),
+    "context.workspace_mib": _integer(0, 999_999_999),
+    "context.transcript_mib": _integer(1, 999_999_999),
+    "context.wait_s": _integer(0, 3600),
+    "log_max_mib": _integer(1, 1_000_000),
+    "browser.live_max_kbps": _integer(100, 100_000),
+    "browser.search_url": Leaf("search_url"),
+    "guest_operator_root": Leaf("boolean"),
+}
+"""Every stored leaf of WP-00 with its form (module docstring)."""
+GROUPS = ("idle", "queue", "pool", "workvm", "context", "browser")
+"""The fields of WP-00 that are objects of leaves (besides `vm_size`, which the class completes)."""
+SCALARS = ("log_max_mib", "guest_operator_root")
+"""The fields of WP-00 that are one leaf."""
+
+
+class DecisionInvalid(ValueError):
+    """A value outside the form of its leaf, or a field no leaf names."""
+
+
+def check(field: str, value: object) -> object:
+    """`value` when it has the form of `field` (`LEAVES`); `DecisionInvalid` otherwise."""
+    leaf = LEAVES.get(field)
+    if leaf is None:
+        raise DecisionInvalid(f"{field} is no decision")
+    if leaf.kind == "boolean" and type(value) is bool:
+        return value
+    if leaf.kind == "integer" and type(value) is int and leaf.low <= value <= leaf.high:
+        return value
+    if leaf.kind == "search_url" and isinstance(value, str) and _search_url(value):
+        return value
+    raise DecisionInvalid(f"{field} is out of its form")
+
+
+def _search_url(value: str) -> bool:
+    """Empty (automated search off) or an http(s) URL template with a host and the placeholder `{q}`."""
+    if value == "":
+        return True
+    try:
+        parts = urlsplit(value.replace("{q}", "q"))
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return False
+    return (
+        "{q}" in value
+        and parts.scheme in ("http", "https")
+        and bool(host)
+        and port != 0
+        and parts.username is None
+        and parts.password is None
+        and len(value) <= SEARCH_URL_CHARS
+        and all(char.isprintable() and not char.isspace() for char in value)
+    )
+
+
+@dataclass(frozen=True)
+class DecisionRequest:
+    """What a provider of a field of `decisions` may use: the device state's request, the stored values of the device
+    (the most specific with a value, by leaf), its kind and its class (None: no class)."""
+
+    state: StateRequest
+    stored: Mapping[str, object]
+    kind: str
+    vm_class: str | None
+
+
+@dataclass(frozen=True)
+class OperationDecisionRequest:
+    """What a provider of a field of an operation's registration answer may use (`operation_fields`)."""
+
+    connection: Connection
+    device_id: UUID
+    operation_id: UUID
+    operation_type: str
+    state: str
+    task_id: UUID
+    now: datetime
+
+
+Provider = Callable[[DecisionRequest], object]
+SessionProvider = Callable[["StateRequest", Sequence[Mapping[str, Any]]], Mapping[str, object]]
+OperationProvider = Callable[[OperationDecisionRequest], object]
+
+
+def resolve(rows: Sequence[tuple[str, object, int]]) -> dict[str, object]:
+    """The stored value of each leaf from `(field, value, rank)` rows: the highest rank wins (2 device, 1 kind,
+    0 platform); a value outside its form counts as none (`check`), so the next less specific one applies."""
+    found: dict[str, tuple[int, object]] = {}
+    for field, value, rank in rows:
+        try:
+            checked = check(field, value)
+        except DecisionInvalid:
+            continue
+        if field not in found or rank > found[field][0]:
+            found[field] = (rank, checked)
+    return {field: value for field, (_rank, value) in found.items()}
+
+
+def _group(name: str) -> Provider:
+    prefix = name + "."
+
+    def provide(request: DecisionRequest) -> object:
+        leaves = {field[len(prefix) :]: value for field, value in request.stored.items() if field.startswith(prefix)}
+        return leaves or OMIT
+
+    return provide
+
+
+def _scalar(name: str) -> Provider:
+    def provide(request: DecisionRequest) -> object:
+        return request.stored.get(name, OMIT)
+
+    return provide
+
+
+def _vm_size(request: DecisionRequest) -> object:
+    """`vm_size` (module docstring): the cores stored, the RAM and disk of that size in the device's class."""
+    cpus = request.stored.get("vm_size.cpus")
+    if not isinstance(cpus, int) or request.vm_class is None or request.vm_class not in vm_size.CLASSES:
+        return OMIT
+    if cpus not in vm_size.CLASSES[request.vm_class].cpus:
+        return OMIT
+    return {
+        "cpus": cpus,
+        "memory_mib": vm_size.memory_mib(cpus, request.vm_class),
+        "disk_gib": vm_size.disk_gib(cpus, request.vm_class),
+    }
+
+
+FIELDS: Mapping[str, Provider] = {
+    "vm_size": _vm_size,
+    **{name: _group(name) for name in GROUPS},
+    **{name: _scalar(name) for name in SCALARS},
+}
+"""The fields of `decisions` of WP-00 (`<area>/decisions.py:FIELDS` of the area `device`)."""
+
+_lock = threading.Lock()
+_registered: dict[str, Mapping[str, Callable[..., Any]]] = {}
+
+
+def collect(found: Sequence[tuple[str, object]], point: ExtensionPoint) -> dict[str, Callable[..., Any]]:
+    """The providers of one registry: a mapping of callables per area, every field by one area only."""
+    providers: dict[str, Callable[..., Any]] = {}
+    owners: dict[str, str] = {}
+    for area, value in found:
+        if not isinstance(value, Mapping):
+            raise RegistryError(f"{area}/{point.module}.py {point.attribute} must be a mapping")
+        for name, provide in value.items():
+            if not isinstance(name, str) or not name or not callable(provide):
+                raise RegistryError(f"{area}/{point.module}.py {point.attribute}: {name!r} needs a name and a provider")
+            if name in owners:
+                raise RegistryError(f"{point.module} field {name!r} is provided by {owners[name]} and {area}")
+            owners[name] = area
+            providers[name] = provide
+    return providers
+
+
+def configure(
+    point: ExtensionPoint, found: Sequence[tuple[str, object]] | None = None
+) -> Mapping[str, Callable[..., Any]]:
+    """Set the providers of the registry `point` (`DECISION_FIELDS`, `SESSION_DECISION_FIELDS`,
+    `OPERATION_DECISION_FIELDS`); None discovers them."""
+    providers = collect(discover(point) if found is None else found, point)
+    with _lock:
+        _registered[point.module] = providers
+    return providers
+
+
+def providers(point: ExtensionPoint) -> Mapping[str, Callable[..., Any]]:
+    """The providers of the registry `point` (discovered on first use)."""
+    current = _registered.get(point.module)
+    return current if current is not None else configure(point)
+
+
+STORED_SQL = (
+    f"SELECT d.kind, {vm_size.class_sql('d')}, COALESCE((SELECT jsonb_agg(jsonb_build_array(c.field, c.value,"
+    " CASE WHEN c.device_id IS NOT NULL THEN 2 WHEN c.device_kind IS NOT NULL THEN 1 ELSE 0 END))"
+    " FROM hub.device_decision c WHERE c.value IS NOT NULL AND (c.device_id = d.id"
+    " OR (c.device_id IS NULL AND (c.device_kind IS NULL OR c.device_kind = d.kind)))), '[]'::jsonb)"
+    " FROM hub.device d WHERE d.id = %s"
+)
+"""The kind, the class and every stored value that applies to one device, in one statement (module docstring)."""
+
+
+def compose(state: StateRequest) -> dict[str, Any]:
+    """`decisions` of the device of `state` (module docstring): every registered field whose provider names a value."""
+    row = state.connection.execute(STORED_SQL, (state.device_id,)).fetchone()
+    if row is None:
+        return {}
+    rows = [(str(item[0]), item[1], int(item[2])) for item in cast(list[list[Any]], row[2])]
+    request = DecisionRequest(state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1])
+    found: dict[str, Any] = {}
+    for name, provide in providers(DECISION_FIELDS).items():
+        value = provide(request)
+        if value is not OMIT:
+            found[name] = value
+    return found
+
+
+def session_fields(state: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """Add the fields of `<area>/session_decisions.py:FIELDS` to the `sessions[]` entries; a provider names the value
+    per session ID (one read for all entries, ADR-1191) and never a field the entry has already."""
+    for name, provide in providers(SESSION_DECISION_FIELDS).items():
+        values = provide(state, sessions)
+        for item in sessions:
+            if item["session_id"] in values and name not in item:
+                item[name] = values[item["session_id"]]
+
+
+def operation_fields(request: OperationDecisionRequest, body: dict[str, Any]) -> None:
+    """Add the fields of `<area>/operation_decisions.py:FIELDS` to an operation's registration answer `body`; never a
+    field the answer has already."""
+    for name, provide in providers(OPERATION_DECISION_FIELDS).items():
+        value = provide(request)
+        if value is not OMIT and name not in body:
+            body[name] = value
+
+
+def write(
+    connection: Connection,
+    field: str,
+    value: object,
+    *,
+    now: datetime,
+    device_id: UUID | None = None,
+    kind: str | None = None,
+    actor: UUID | None = None,
+) -> None:
+    """Store `value` (None withdraws an override) of `field` for one device, one kind, or the platform (neither); a
+    value outside its form is `DecisionInvalid` and nothing is written. The platform default is never withdrawn."""
+    if value is not None:
+        check(field, value)
+    if device_id is not None and kind is not None:
+        raise DecisionInvalid("a decision is for one device or one kind")
+    if kind is not None and kind not in KINDS:
+        raise DecisionInvalid(f"{kind} is no device kind")
+    if value is None and device_id is None and kind is None:
+        raise DecisionInvalid("the platform default is never withdrawn")
+    if device_id is not None:
+        conflict = "(device_id, field) WHERE device_id IS NOT NULL"
+    elif kind is not None:
+        conflict = "(device_kind, field) WHERE device_kind IS NOT NULL"
+    else:
+        conflict = "(field) WHERE device_id IS NULL AND device_kind IS NULL"
+    connection.execute(
+        "INSERT INTO hub.device_decision (id, device_id, device_kind, field, value, updated_at, updated_by)"
+        f" VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT {conflict}"
+        " DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
+        (UUID(uuid7()), device_id, kind, field, None if value is None else Jsonb(value), now, actor),
+    )
