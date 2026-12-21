@@ -344,8 +344,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
-            # the image an external rule published (ADR-538 section 4c, amendment of #1632): its signed digest and its
-            # immutable revision tag, which a consumer pins
             "digest": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"}],
         },
@@ -569,6 +567,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "records": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "owner_kind": [{"type": "string", "enum": ["org"]}],
         },
         "required": ["epoch", "records"],
     },
@@ -581,6 +580,46 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "sources": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
         },
         "required": ["kind", "amount_micro_usd", "balance_micro_usd", "actor"],
+    },
+    "deploy.auth_refused": {
+        "properties": {
+            "target": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["time_skew", "signature_invalid", "nonce_replayed"]}],
+        },
+        "required": ["target", "reason"],
+    },
+    "deploy.entry": {
+        "properties": {
+            "target": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "seq": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "kind": [{"type": "string", "enum": ["proposal", "signature", "status"]}],
+            "request": [{"type": "string", "pattern": "^([0-9a-f]{64})?$"}],
+            "fingerprint": [{"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"}],
+            "by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "string", "enum": ["device"]},
+            ],
+        },
+        "required": ["target", "seq", "kind", "request", "by"],
+    },
+    "deploy.target": {
+        "properties": {
+            "target": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "wg": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "action": [{"type": "string", "enum": ["created", "people_changed", "retired"]}],
+            "by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["target", "wg", "action", "by"],
     },
     "device.certify": {
         "properties": {"platform_seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
@@ -2926,7 +2965,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
-            "origin": [{"type": "string", "enum": ["api", "auto_merge", "merge_order", "coordinator"]}],
+            "origin": [{"type": "string", "enum": ["api", "auto_merge", "merge_order", "coordinator", "release"]}],
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
             "attempts": [{"type": "integer", "minimum": 0, "maximum": 10}],
@@ -2939,6 +2978,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
         },
         "required": ["epoch", "outcome"],
+    },
+    "pr.release_approval": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["approved", "ordered", "void"]}],
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "ordered", "void"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
+            "count": [{"type": "integer", "minimum": 0, "maximum": 16}],
+        },
+        "required": ["event", "pull", "state", "reason", "count"],
     },
     "pr.unattended": {
         "properties": {
@@ -2967,6 +3016,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.moderators": {"properties": {}, "required": []},
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
+    "read.deploy_target.entries": {"properties": {}, "required": []},
+    "read.deploy_target": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
@@ -3073,13 +3124,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
-    "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
+    "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
+    "read.org.pull_open_history": {"properties": {}, "required": []},
+    "read.org.pull_open_list": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
@@ -3091,6 +3144,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.sprint.health": {"properties": {}, "required": []},
     "read.org.sprint": {"properties": {}, "required": []},
+    "read.org.subscription_transfer": {"properties": {}, "required": []},
+    "read.org.subscription_transfers": {"properties": {}, "required": []},
+    "read.org.subscriptions": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
@@ -3362,6 +3418,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
     "read.workgroup.auto_merge": {"properties": {}, "required": []},
     "read.workgroup.charges": {"properties": {}, "required": []},
+    "read.workgroup.deploy_targets": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
@@ -3374,6 +3431,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
+    "read.workgroup.release_approvals": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
     "relay_grant.put": {
@@ -4031,6 +4089,35 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["board_id"],
     },
+    "subscription.transfer_item": {
+        "properties": {
+            "transfer_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "subscription_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "from_owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "to_owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "failed": [{"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}],
+        },
+        "required": ["transfer_id", "subscription_id"],
+    },
+    "subscription.transfer_start": {
+        "properties": {
+            "transfer_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "direction": [{"type": "string", "enum": ["to_org", "to_user"]}],
+            "items": [{"type": "integer", "minimum": 1, "maximum": 200}],
+        },
+        "required": ["transfer_id", "direction", "items"],
+    },
     "support.name": {"properties": {}, "required": []},
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
@@ -4278,6 +4365,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "reason": [
+                {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
+            ],
+            "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
+            "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
+            "read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "read_remaining": [{"type": "integer", "minimum": 0}],
+            "read_reset_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
         },
         "required": ["mode", "step"],
     },
@@ -4814,6 +4925,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["enabled", "identity_id"],
     },
+    "workgroup.merge_constraints": {
+        "properties": {
+            "scope_seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "passed_verdicts": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "verdict_profile": [{"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$"}],
+            "checks_green": [{"type": "boolean"}],
+            "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "separate_duties": [{"type": "boolean"}],
+            "protected_count": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "disputed": [{"type": "boolean"}],
+        },
+        "required": [
+            "scope_seq",
+            "passed_verdicts",
+            "verdict_profile",
+            "checks_green",
+            "github_approvals",
+            "separate_duties",
+            "protected_count",
+        ],
+    },
     "workgroup.merge_grant": {
         "properties": {
             "person_id": [
@@ -4851,27 +4983,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["person_id", "release", "until"],
-    },
-    "workgroup.merge_constraints": {
-        "properties": {
-            "scope_seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
-            "passed_verdicts": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
-            "verdict_profile": [{"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$"}],
-            "checks_green": [{"type": "boolean"}],
-            "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
-            "separate_duties": [{"type": "boolean"}],
-            "protected_count": [{"type": "integer", "minimum": 0, "maximum": 100}],
-            "disputed": [{"type": "boolean"}],
-        },
-        "required": [
-            "scope_seq",
-            "passed_verdicts",
-            "verdict_profile",
-            "checks_green",
-            "github_approvals",
-            "separate_duties",
-            "protected_count",
-        ],
     },
     "workgroup.merge_order": {
         "properties": {

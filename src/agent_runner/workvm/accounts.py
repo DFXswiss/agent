@@ -13,8 +13,10 @@ choose any home, including another slot's Lima home). This replaces the `sudo ..
 line of spec section 6.1 by `sudo -n -u <account> WRAPPER limactl-args...` (open point for the spec).
 
 macOS facts (verified = read in the man pages of macOS 27 on the build device; assumed = not run):
-- verified (diskutil(8)): `diskutil apfs addVolume CONTAINER APFS NAME -quota SIZE -mountpoint PATH`; a size without
-  suffix is an exact byte count; a custom mount point must already exist and needs root.
+- verified (diskutil(8)): `diskutil apfs addVolume CONTAINER APFS NAME -mountpoint PATH`; a custom mount point must
+  already exist and needs root. Without `-quota` the volume shares the whole container (owner order of 2026-12-19,
+  #1855: no aggregate disk quota; the hub allocates by the measured free space). diskutil has no command that removes
+  the quota of an existing volume: `agent_runner.workvm.unquota` moves such a volume's content to a new one.
 - verified (`diskutil info -plist /`): the key `APFSContainerReference` names the boot volume's container.
 - verified (visudo(8)): `visudo -c -f -` checks a sudoers text read from standard input.
 - assumed: the `dscl . -create` attribute names (`UserShell`, `RealName`, `UniqueID`, `PrimaryGroupID`,
@@ -237,6 +239,13 @@ an older installation passes the word to `limactl`, which refuses it: the deleti
 next `workvm install`."""
 PARTIAL_REMOVED = "removed"
 PARTIAL_ABSENT = "absent"
+ALLOCATED_VERB = "--agent-allocated"
+"""First argument of the wrapper that reports the allocated KiB of instance directories in the slot's own Lima home
+(`wrapper_script`, #1855): `du -skx` of each named directory, run as the slot account, so the runner learns what a work
+VM and its clone base hold without reading the 0700 home itself and without reading any file's content. It prints one
+line `<name> <KiB>` per named directory that exists (a name outside Lima's rule, a missing directory, a symbolic link
+or a failed `du` prints nothing) and exits 0. A wrapper of an older installation passes the word to `limactl`, which
+refuses it: the runner then knows nothing of that slot and counts its disks in full (`shell.SlotCommand.allocated`)."""
 DISK_VERB = "--agent-disk-blocks"
 """First argument of the wrapper that reads the allocated blocks and the size of one work VM's disk file in the slot's
 own Lima home, as the slot account (#1865): the runner account may not traverse a slot home (0700), and a read from the
@@ -251,10 +260,11 @@ DISK_ABSENT = "absent"
 def wrapper_script(
     accounts: Sequence[str], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
 ) -> str:
-    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, removes the
-    leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
-    remove nothing the account could not remove itself), and reads the allocated blocks of one work VM's disk file
-    there (`DISK_VERB`, a fixed metadata read)."""
+    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, removes
+    the leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
+    remove nothing the account could not remove itself), reports the allocated KiB of instance directories there
+    (`ALLOCATED_VERB`, read-only, the directories' block counts alone) and reads the allocated blocks of one work VM's
+    disk file there (`DISK_VERB`, a fixed metadata read)."""
     if not accounts:
         raise _invalid("accounts")
     names = "|".join(_account(a) for a in accounts)
@@ -311,6 +321,26 @@ if [ "${{1-}}" = '{DISK_VERB}' ]; then
   if [ ! -e "$disk" ] && [ ! -L "$disk" ]; then echo {DISK_ABSENT}; exit 0; fi
   if [ -L "$disk" ] || [ ! -f "$disk" ]; then refuse not_a_file; fi
   exec /usr/bin/stat -f '%b %z' -- "$disk"
+fi
+if [ "${{1-}}" = '{ALLOCATED_VERB}' ]; then
+  shift
+  for name in "$@"; do
+    case "$name" in
+      [a-z0-9]*) ;;
+      *) continue ;;
+    esac
+    case "$name" in
+      *[!a-z0-9._-]*|*[._-]|*[._-][._-]*) continue ;;
+    esac
+    dir="$home/lima/$name"
+    if [ -L "$dir" ] || [ ! -d "$dir" ]; then continue; fi
+    kib=$(/usr/bin/du -skx "$dir" 2>/dev/null | /usr/bin/awk '{{print $1}}') || kib=
+    case "$kib" in
+      ''|*[!0-9]*) ;;
+      *) echo "$name $kib" ;;
+    esac
+  done
+  exit 0
 fi
 exec /usr/bin/env -i HOME="$home" LIMA_HOME="$home/lima" PATH='{bindir}:/usr/bin:/bin' '{limactl}' "$@"
 """
@@ -370,20 +400,18 @@ def apfs_container(run: Run) -> str:
 
 
 def apfs_volume_commands(
-    container: str, quota_gib: int, volume_name: str = VOLUME_NAME, mountpoint: str = HOME_ROOT
+    container: str, volume_name: str = VOLUME_NAME, mountpoint: str = HOME_ROOT
 ) -> list[list[str]]:
-    """Commands adding the quota-bounded APFS volume of the work VM homes, mounted at `mountpoint`."""
+    """Commands adding the APFS volume of the work VM homes, mounted at `mountpoint`, without a quota: it shares the
+    container's whole free space (#1855)."""
     if not _CONTAINER_RE.fullmatch(container):
         raise _invalid("container")
-    if not 0 < quota_gib <= 1_000_000:
-        raise _invalid("quota_gib")
     if not _VOLUME_RE.fullmatch(volume_name):
         raise _invalid("volume_name")
     _path(mountpoint, "mountpoint")
-    quota = str(quota_gib * 2**30)
     return [
         ["/bin/mkdir", "-p", mountpoint],
-        [DISKUTIL, "apfs", "addVolume", container, "APFS", volume_name, "-quota", quota, "-mountpoint", mountpoint],
+        [DISKUTIL, "apfs", "addVolume", container, "APFS", volume_name, "-mountpoint", mountpoint],
         ["/usr/sbin/chown", "root:wheel", mountpoint],
         ["/bin/chmod", "0755", mountpoint],
     ]

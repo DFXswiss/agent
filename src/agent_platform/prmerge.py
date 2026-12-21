@@ -7,9 +7,21 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
 `--wait` seconds passed, and answers either the merge commit or every blocker, one line each.
 
 - **Who may.** The hub decides: a person with write rights in the workgroup and a merge grant of that repository and
-  base (`merge grant-set`, set by a merge manager), never a session (`mode_needs_instruction`); the person's hosted
-  orchestrator asks for its person (ADR-1528, ADR-1750). A refusal of the hub is a blocker line (`no_grant`,
-  `forbidden`, `mode_needs_instruction`, `frozen`, ...), and nothing is merged.
+  base (`merge grant-set`, set by a merge manager), through the web, the agent tool, a local agent or the person's
+  hosted orchestrator (ADR-1528, ADR-1750). An agent acting as a platform session is refused this route
+  (`mode_needs_instruction`): it asks for its own task's pull request with its operation `github.merge` (ADR-1905). A
+  refusal of the hub is a blocker line (`no_grant`, `forbidden`, `mode_needs_instruction`, `frozen`, ...), and nothing
+  is merged.
+- **A draft.** The hub merges no draft. `pr merge` reports a draft as blocked (`draft`) without a request, with the
+  step that takes it out of draft (`remediation`): `pr ready`, which hands the step to the pull request's task. `pr
+  ready <pull>` sends that task's session one Ready order (`READY_TEXT`) for exactly the head the hub keeps (ADR-1905):
+  the session first checks that the pull request is still a draft at that head, then requests
+  `github.update_pull_request` with `draft` false, and reports Ready or the refusal; the platform's Ready rule takes it
+  out of draft only with Review 1 and a clean Review 2 of exactly that head and no person's draft hold (ADR-1298). The
+  order asks for no merge: a merge needs its own authorized order (`pr merge`, or the session's `github.merge` on an
+  instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
+  calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
+  takes a draft out of draft.
 - **What the hub checks.** At the current head, right before its single write: not a draft, the base is the
   integration branch, Review 1 and Review 2 of exactly the head without defects, the required checks green, no
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
@@ -39,6 +51,17 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   answer.
 - **The hub's rows** are read in the form `merge target` reads them (`pullstate.valid_pull`, the base and the full
   head); a row out of form is `response_invalid`.
+- **Provisioning after a refused `no_grant`** (amendment of ADR-1822, 2026-12-20). Only when the hub itself refused the
+  request with `no_grant`, the blocked result carries `remediation`: the supported steps that provide the right
+  (ADR-1660 section 1 and its amendment of 2026-12-18), each with its exact command - an admin's `merge manager-set`
+  when the hub lists no live merge manager of the organization (`GET /v1/orgs/{org}/merge-managers`), then a merge
+  manager's `merge grant-set` for exactly the caller, the repository and the base. The tool judges no right
+  and no blocker itself: the hub decided the refusal, and the managers' list only chooses which steps to show; a list
+  that cannot be read shows both. The tool never grants, appoints or writes anything for it.
+- **Completion.** A `merged` answer is confirmed against the hub's own synchronized row of the pull request
+  (`verified`, KONZEPT E-93): true only when that row is merged at exactly the head the request pinned. While that row
+  does not show it merged yet, cannot be read, or shows it merged at another head (`verification` `head_mismatch`),
+  the answer stays `merged` with `verified` false and one line that says what to check.
 
 The tool never calls GitHub, never merges and decides nothing (KONZEPT E-58): every line comes from the hub.
 """
@@ -47,10 +70,11 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergerequests, pulls, pullstate, sessions
+from agent_platform import mergerequests, pulls, pullstate, sessions, tasks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -81,9 +105,13 @@ LOCAL_TEXTS = {
     "no_task": "The hub links the pull request to no task, and it merges only a pull request of a task.",
     "task_unreadable": "The workgroup of the pull request's task could not be read; name it with --wg.",
     "forbidden": "You have no write rights in the workgroup.",
-    "mode_needs_instruction": "A session never asks for a merge; a person or their hosted orchestrator does.",
+    "mode_needs_instruction": (
+        "An agent acting as a session asks for no merge here: it asks for its own task's merge with the operation"
+        " github.merge (ADR-1905)."
+    ),
     "frozen": "The organization's merges are frozen (merge freeze).",
     "not_found": "The hub links the pull request to no task of this workgroup.",
+    "not_draft": "The pull request is no draft: nothing to take out of draft.",
 }
 """One sentence per blocker the tool reports before a request exists: a fact of the hub's row, or the hub's refusal of
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
@@ -93,6 +121,16 @@ UNANSWERED = (
 )
 """The text of an `unclear` outcome (with the error's code): a request may exist (the call may have reached the hub),
 so it is never reported `blocked`; the other pull requests go on."""
+UNVERIFIED = (
+    "The hub merged it, but its synchronized row of the pull request does not show it merged yet: confirm with"
+    " pr show <owner>/<name>#<n> once the hub read it."
+)
+"""The line of a `merged` answer whose hub row does not show the merge yet (module docstring, "Completion")."""
+HEAD_MISMATCH = (
+    "The hub's row of the pull request shows it merged at another head than the one asked for: this merge is not"
+    " confirmed; check merge show <request_id> --wg <wg_id> and pr show <owner>/<name>#<n>."
+)
+"""The line of a `merged` answer whose hub row is merged at another head (module docstring, "Completion")."""
 
 
 def _blocker(code: str, text: str | None = None) -> dict[str, str]:
@@ -104,13 +142,89 @@ def _blocked(ref: str, codes: list[dict[str, str]], **fields: Any) -> dict[str, 
 
 
 def lines_of(result: dict[str, Any]) -> list[str]:
-    """The answer in lines (module docstring): the merge commit, or one line per blocker, or that it still waits."""
+    """The answer in lines (module docstring): the merge commit, or one line per blocker and one per remediation step,
+    or that it still waits."""
     head = f"{result['outcome']}: {result['pull']}"
     if result["outcome"] == "merged":
-        return [f"{head} -> {result['merge_sha']}"]
+        if result.get("verified") is not False:
+            return [f"{head} -> {result['merge_sha']}"]
+        note = HEAD_MISMATCH if result.get("verification") == "head_mismatch" else UNVERIFIED
+        return [f"{head} -> {result['merge_sha']}", f"  ! {note}"]
     if result["outcome"] == "pending":
         return [f"{head} (request {result.get('request_id')} still {result.get('state')}; merge show --follow)"]
-    return [head, *(f"  - {item['code']}: {item['text']}" for item in result.get("blockers") or [])]
+    lines = [head, *(f"  - {item['code']}: {item['text']}" for item in result.get("blockers") or [])]
+    for remedy in result.get("remediation") or []:
+        lines.extend(f"  > {step['who']}: {step['command']}" for step in remedy["steps"])
+    return lines
+
+
+# --- provisioning after the hub's `no_grant` ---
+
+
+@dataclass
+class Provisioning:
+    """The supported steps that provide a merge right the hub refused (`no_grant`, module docstring): the organization's
+    merge managers are read at most once per command, only after such a refusal."""
+
+    account: Account
+    org: str
+    managers: dict[str, Any] | None = None
+    managers_read: bool = False
+
+    def _managers(self) -> dict[str, Any] | None:
+        if not self.managers_read:
+            self.managers_read = True
+            try:
+                self.managers = mergerequests.merge_managers(self.account, self.org)
+            except PlatformError:
+                self.managers = None
+        return self.managers
+
+    def grant_remedy(self, wg: str, repo: str, base: str) -> dict[str, Any]:
+        """The steps after the hub's `no_grant`, with the exact supported commands (ADR-1660 section 1 and its amendment
+        of 2026-12-18): a live merge manager of the organization sets the grant; when the hub lists none (or the list
+        cannot be read) an admin first appoints one. The tool sets nothing."""
+        person = self.account.user_id
+        listed = self._managers()
+        live = None if listed is None else [m["person_id"] for m in listed["managers"] if m.get("ended_at") is None]
+        steps: list[dict[str, str]] = []
+        if not live:
+            appoint = "an admin of the organization appoints a merge manager (never a session)"
+            steps.append(
+                {
+                    "who": appoint if live == [] else f"{appoint}, if the organization has none",
+                    "command": f"agent-platform merge manager-set --org {self.org} --person <user_id>",
+                }
+            )
+        steps.append(
+            {
+                "who": "a merge manager of the organization grants it (never a session)",
+                "command": f"agent-platform merge grant-set --wg {wg} --person {person}"
+                f" --repo {repo.lower()} --base {base}",
+            }
+        )
+        return {
+            "missing": "merge_grant",
+            "org_id": self.org,
+            "wg_id": wg,
+            "person_id": person,
+            "repo": repo.lower(),
+            "base": base,
+            "can_manage": None if listed is None else listed.get("can_manage"),
+            "managers": live,
+            "steps": steps,
+        }
+
+
+@dataclass
+class Run:
+    """The parts of one command: the account, the hub's reads, the workgroups and the provisioning steps."""
+
+    account: Account
+    hub: Hub
+    org: str
+    places: _Places
+    provisioning: Provisioning
 
 
 # --- the hub's row ---
@@ -187,8 +301,10 @@ def _live(account: Account, wg: str, repo: str, number: int) -> dict[str, Any] |
     return None
 
 
-def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
-    """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result."""
+def _ask(run: Run, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result (a refused
+    `no_grant` with its remediation, module docstring "Provisioning after a refused `no_grant`")."""
+    account = run.account
     repo, number = str(row["repo"]), int(row["number"])
     body = {
         "repo": repo.lower(),
@@ -211,7 +327,11 @@ def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, 
             if live is not None:
                 return {"request": live}
             raise
-        return _blocked(ref, [_blocker(reason if isinstance(reason, str) else code)], wg_id=wg)
+        refused = reason if isinstance(reason, str) else code
+        if refused == "no_grant":
+            remedy = run.provisioning.grant_remedy(wg, repo, str(row["base"]))
+            return _blocked(ref, [_blocker(refused)], wg_id=wg, remediation=[remedy])
+        return _blocked(ref, [_blocker(refused)], wg_id=wg)
     found = mergerequests.request_of(answer.get("request", answer))
     if (found["repo"].lower(), found["number"], found["head_sha"]) != (repo.lower(), number, row["head_sha"]):
         raise unverified("response_invalid")
@@ -261,17 +381,42 @@ def _wait(wait: int | None) -> int:
     return chosen
 
 
-def _run(account: Account, places: _Places, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[dict[str, Any]]:
-    """Ask for every `(ref, row)` that the row does not block, follow the requests and report each pull request."""
+def _verified(run: Run, ref: str, result: dict[str, Any]) -> dict[str, Any]:
+    """A `merged` result confirmed against the hub's own synchronized row of the pull request (module docstring,
+    "Completion"), read by the same name the command read it: `verified` true only when that row is merged at exactly
+    the head the request pinned (`verification` `merged`); false while it is not merged yet (`not_merged`), when it
+    cannot be read (`unreadable`), and when it is merged at another head (`head_mismatch`) - a merge of another head is
+    never confirmed."""
+    if result["outcome"] != "merged":
+        return result
+    repo, number = pulls.parse_ref(ref)
+    try:
+        found = run.hub.row(run.org, repo, number)
+    except PlatformError:
+        found = None
+    if found is None:
+        verification = "unreadable"
+    elif found.get("state") != "merged":
+        verification = "not_merged"
+    elif found.get("head_sha") != result.get("head_sha"):
+        verification = "head_mismatch"
+    else:
+        verification = "merged"
+    return {**result, "verified": verification == "merged", "verification": verification}
+
+
+def _run(run: Run, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[dict[str, Any]]:
+    """Ask for every `(ref, row)` that the row does not block, follow the requests and report each
+    pull request; a merged one is confirmed against the hub's row."""
     results: dict[str, dict[str, Any]] = {}
     waiting: dict[str, tuple[str, str]] = {}
     for ref, row in items:
-        results[ref], live = _one(account, places, ref, row)
+        results[ref], live = _one(run, ref, row)
         if live is not None:
             waiting[live] = (str(results[ref]["wg_id"]), ref)
     if waiting and wait > 0:
         try:
-            followed = _follow(account, waiting, wait)
+            followed = _follow(run.account, waiting, wait)
         except PlatformError:
             followed = {}  # the requests stay `pending` with their IDs: `merge show --follow` reads them again
         for ident, request in followed.items():
@@ -280,7 +425,8 @@ def _run(account: Account, places: _Places, items: list[tuple[str, dict[str, Any
                 results[ref] = _settled(ref, wg, request)
             except PlatformError as error:
                 results[ref] = _unclear(ref, wg, error, request_id=ident)
-    return [{**result, "lines": lines_of(result)} for result in results.values()]
+    done = [_verified(run, ref, result) for ref, result in results.items()]
+    return [{**result, "lines": lines_of(result)} for result in done]
 
 
 def _unclear(ref: str, wg: str, error: PlatformError, **fields: Any) -> dict[str, Any]:
@@ -302,25 +448,27 @@ def _recovered(
     return _settled(ref, wg, live), str(live["id"])
 
 
-def _one(account: Account, places: _Places, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _one(run: Run, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """The result of one pull request and the ID of its live request to follow (None: nothing to follow). A failure of
     one pull request is its own blocker line; the others go on (no refusal wider than its cause)."""
     code = _precheck(row)
     wg: str | None = None
     if code is None:
         try:
-            wg = places.of(row)
+            wg = run.places.of(row)
         except PlatformError:
             code = "task_unreadable"
+    if code == "draft":
+        return _blocked(ref, [_blocker(code)], remediation=[ready_remedy(ref)]), None
     if code is not None or wg is None:
         return _blocked(ref, [_blocker(code or "no_task")]), None
     try:
-        asked = _ask(account, wg, ref, row)
+        asked = _ask(run, wg, ref, row)
         if "request" not in asked:
             return asked, None
         settled = _settled(ref, wg, asked["request"])
     except PlatformError as error:
-        return _recovered(account, wg, ref, row, error)
+        return _recovered(run.account, wg, ref, row, error)
     live = asked["request"]["state"] in mergerequests.LIVE
     return settled, str(asked["request"]["id"]) if live else None
 
@@ -332,6 +480,10 @@ def _failure(error: PlatformError) -> str:
     return code if mergerequests.CODE.fullmatch(code) else "unanswered"
 
 
+def _prepared(account: Account, hub: Hub, org: str, wg: str | None) -> Run:
+    return Run(account, hub, org, _Places(account, wg), Provisioning(account, org))
+
+
 def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) -> dict[str, Any]:
     """`pr merge <pull>`: ask the hub to merge one pull request now and report the merge commit or every blocker."""
     seconds = _wait(wait)
@@ -340,10 +492,10 @@ def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) ->
     hub = Hub(account)
     org = _org_of(hub, _orgs(account, wg), repo)
     row = None if org is None else hub.row(org, repo, number)
-    if row is None:
+    if org is None or row is None:
         result = _blocked(shown, [_blocker("not_kept")])
         return {**result, "lines": lines_of(result)}
-    [result] = _run(account, _Places(account, wg), [(shown, _checked(row))], seconds)
+    [result] = _run(_prepared(account, hub, org, wg), [(shown, _checked(row))], seconds)
     return result
 
 
@@ -376,7 +528,7 @@ def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | Non
         raise PlatformError("hub_refused", hub_error="not_found", reason="not_kept")
     rows = sorted(_open_rows(account, org, repo), key=lambda item: int(item.get("number", 0)))
     items = [(f"{repo.lower()}#{int(item['number'])}", item) for item in rows]
-    results = _run(account, _Places(account, wg), items, seconds)
+    results = _run(_prepared(account, hub, org, wg), items, seconds)
     names = ("merged", "blocked", "pending", "unclear")
     groups = {name: [r for r in results if r["outcome"] == name] for name in names}
     others = [r for r in results if r["outcome"] not in groups]
@@ -388,6 +540,81 @@ def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | Non
         "counts": {name: len(found) for name, found in {**groups, "ended": others}.items()},
         "lines": [line for result in results for line in result["lines"]],
     }
+
+
+# --- a draft: the hand-off to its task's session ---
+
+
+def ready_remedy(ref: str) -> dict[str, Any]:
+    """The step that takes a draft out of draft (module docstring, "A draft"): `pr ready`, which hands it to the pull
+    request's task."""
+    return {
+        "missing": "ready",
+        "steps": [
+            {
+                "who": "the pull request's task takes it out of draft once both reviews name its head (ADR-1905)",
+                "command": f"agent-platform pr ready {ref}",
+            }
+        ],
+    }
+
+
+READY_TEXT = (
+    "Platform hand-off (agent-platform pr ready, ADR-1905), a Ready order only: pull request {ref} is a draft at head"
+    " {head}. First read the pull request (github.get_pull_request): when its head is no longer {head} or it is no"
+    " longer a draft, change nothing and answer that. Otherwise request github.update_pull_request with repo {repo},"
+    " number {number} and draft false. The platform grants it only with Review 1 and a clean Review 2 of exactly the"
+    " current head and no person's draft hold (ADR-1298); if it refuses, change nothing else and answer the refusal and"
+    " its reason. Then answer whether the pull request is ready, and stop. This order asks for no merge: do not request"
+    " github.merge for it; a merge needs its own authorized instruction, and your task's own instructions stay binding."
+)
+"""The one instruction `pr ready` sends to the pull request's task (module docstring, "A draft"): a Ready order only,
+checked against the head it names before anything is sent; it never orders a merge (ADR-1905)."""
+
+
+def pr_ready(account: Account, ref: str) -> dict[str, Any]:
+    """`pr ready <pull>`: hand the step out of draft to the session of the pull request's task (module docstring, "A
+    draft"): `handed` with the task and the prompt the hub took, or `blocked` with the one reason no instruction was
+    sent (`not_kept`, `not_open`, `release_pull`, `not_draft`, `no_task`)."""
+    repo, number = pulls.parse_ref(ref)
+    shown = f"{repo}#{number}"
+    hub = Hub(account)
+    org = _org_of(hub, _orgs(account, None), repo)
+    row = None if org is None else hub.row(org, repo, number)
+    code: str | None = "not_kept" if org is None or row is None else None
+    if row is not None:
+        checked = _checked(row)
+        code = _precheck(checked)
+        if code == "draft":
+            code = None
+        elif code is None:
+            code = "not_draft"
+        task = _task_of(checked)
+        if code is None and task is None:
+            code = "no_task"
+    if code is not None or row is None:
+        result = _blocked(shown, [_blocker(code or "not_kept")])
+        return {**result, "lines": lines_of(result)}
+    text = READY_TEXT.format(ref=shown, head=row["head_sha"], repo=repo, number=number)
+    sent = tasks.task_prompt(account, str(task), text)
+    result = {
+        "pull": shown,
+        "outcome": "handed",
+        "task_id": sent["task_id"],
+        "session_id": sent.get("session_id"),
+        "head_sha": row["head_sha"],
+        "url": sent.get("url"),
+    }
+    lines = [
+        f"handed: {shown} -> task {sent['task_id']}",
+        "  > a Ready order only: its session checks the head, requests github.update_pull_request draft false and"
+        " reports; the Ready rule decides (ADR-1298); a merge needs its own order (pr merge)",
+    ]
+    return {**result, "lines": lines}
+
+
+def _ready(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return pr_ready(account, args.pull)
 
 
 # --- the command ---
@@ -423,3 +650,15 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--wait", type=int, help=f"seconds to wait for the hub's merge, 0-{WAIT_MAX} (default {WAIT_DEFAULT})"
     )
+    ready = tree.command(
+        group,
+        "ready",
+        _ready,
+        "hand a finished draft to its task's session to take it out of draft (ADR-1905); the platform's Ready rule"
+        " grants it only with both reviews of exactly the head and no person's draft hold",
+        writes=True,
+        example="agent-platform pr ready <owner>/<name>#<n>",
+        words="bereit ready entwurf draft aus dem entwurf nehmen leave draft handoff",
+        then="agent-platform pr merge <owner>/<name>#<n>",
+    )
+    ready.add_argument("pull", help=pulls.PULL_HELP)

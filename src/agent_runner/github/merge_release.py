@@ -1,4 +1,10 @@
-"""The release facts of `github.merge` (ADR-695 addendum of 2026-12-14; the pattern of ADR-983).
+"""The release facts and the merge target of `github.merge` (ADR-695 addendum of 2026-12-14; the pattern of ADR-983;
+ADR-1905).
+
+Since ADR-1905 a `github.merge` of a session is the hub's merge request: the registration names the pull request and
+head (`target_of`, `TARGET`) towards a hub that takes them (`hub_takes_target`), the hub asks its own merge request of
+the person the session acts for and answers it (`ANSWER`), and the executor returns that answer; the device merges
+nothing itself.
 
 The hub refuses a merge into a release base or of a release pull request (`merge_release_base`,
 `agent_hub.operations.releases`); the device only measures against the release branches the hub names:
@@ -23,6 +29,31 @@ BRANCHES = "merge_pull"
 on the device, the hub gets only the facts (`release_facts`)."""
 FACTS = "merge_release"
 """The key of the release facts in the registration (`agent_hub.operations.releases`)."""
+TARGET = "merge_target"
+"""The key of the pull request and head a `github.merge` asks the hub to merge (ADR-1905, `target_of`)."""
+ANSWER = "merge_request"
+"""The key of the hub's answer to an accepted `github.merge` in the registration answer and in the operation's
+`checked` (ADR-1905): the hub's merge request, which the executor returns (`agent_runner.github.merge_answer`)."""
+HUB_API = 8
+"""The `limits.api` of a hub that takes `TARGET` and answers `ANSWER` (`agent_hub.operations.device_state`)."""
+
+
+def hub_takes_target(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `TARGET` and asks its own merge request for it (`limits.api` 8 or more, ADR-1905)."""
+    found = None if desired is None else desired.get("limits")
+    api = found.get("api") if isinstance(found, Mapping) else None
+    return type(api) is int and api >= HUB_API
+
+
+def target_of(params: Mapping[str, Any]) -> dict[str, Any]:
+    """`merge_target` of the registration (ADR-1905): the repository, number and head of the operation's parameters as
+    the formal checks admitted them, the head in lower case. Read only, it decides nothing: the hub checks them against
+    its own records."""
+    return {
+        "repo": str(params["repo"]),
+        "number": int(params["number"]),
+        "head_sha": str(params["head_sha"]).lower(),
+    }
 
 
 def _branch(value: object) -> str | None:

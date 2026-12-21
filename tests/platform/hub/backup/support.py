@@ -83,6 +83,10 @@ class Estate:
     """The ID of the writer's `telegram_bot` record (mirrored in `telegram_bot_use`)."""
     vault_item: str = "01930028-0000-7000-8000-0000000000c6"
     """The ID of an item of the writer's personal vault collection (ADR-904 S1a)."""
+    org_subscription: str = "01930028-0000-7000-8000-0000000000c7"
+    """The ID of a subscription the org owns (ADR-1892)."""
+    transfer: str = "01930028-0000-7000-8000-0000000000c8"
+    """The ID of a transfer job of the org (ADR-1892)."""
 
     @property
     def org(self) -> str:
@@ -292,7 +296,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
-        merge_obligation = new_id()
+        merge_obligation, release_id = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         board, board_column = new_id(), new_id()
@@ -861,6 +865,12 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
             ),
             (
+                # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
+                "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
+                " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
+                (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
@@ -870,6 +880,27 @@ class Estate:
                 "INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 (new_id(), org, writer.id, writer.id, now, writer.id, now),
+            ),
+            (
+                # a void release request of DFXswiss/agent with its approval and the facts of its pull request
+                # (ADR-1821, migration 20261219170459_release_approvals)
+                "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq,"
+                " text, proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at) VALUES (%s,"
+                " repeat('a', 64), %s, %s, 1830, repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 1, 'text',"
+                " 'sig', %s, %s, 'void', 'stale_head', %s, %s, %s)",
+                (release_id, org, wg, new_id(), now, now + timedelta(hours=1), writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id,"
+                " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
+                " 'SHA256:' || repeat('A', 43), 'sig', %s)",
+                (new_id(), release_id, org, wg, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
+                " tree, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
+                " repeat('e', 40), repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 'http_502', %s)",
+                (org, now, now),
             ),
             (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
@@ -890,6 +921,17 @@ class Estate:
                 # the organization's list of the open pull request overview (ADR-1516 section 1)
                 "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
                 (org, ["example-org/app", "example-org/docs"], writer.id, now),
+            ),
+            (
+                # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)
+                "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
+                " unattributed) VALUES (%s, %s, date_trunc('hour', %s::timestamptz), %s, %s, 3, 0, true, 1)",
+                (new_id(), org, now, now, ["example-org/app", "example-org/docs"]),
+            ),
+            (
+                "INSERT INTO hub.core_pull_open_person (snapshot_id, org_id, slot, person_id, wg_id, open)"
+                " SELECT s.id, s.org_id, s.slot, %s, %s, 2 FROM hub.core_pull_open_snapshot s WHERE s.org_id = %s",
+                (writer.id, wg, org),
             ),
             (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
@@ -1329,6 +1371,28 @@ class Estate:
                 " requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
                 " VALUES (%s, %s, %s, %s, %s, %s, 2, 100, 20, 1000, 30)",
                 (self.subscription, writer.id, writer.id, org, self.session, now),
+            ),
+            # a subscription the org owns with its release, and a transfer job of it (ADR-1892)
+            (
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary, owner_kind)"
+                " VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false, 'org')",
+                (self.org_subscription, org, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+            ),
+            (
+                "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                (self.org_subscription, org, Jsonb([org]), now),
+            ),
+            (
+                "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+                " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'domain=example.com', 1, 1, 0, %s, %s)",
+                (self.transfer, org, writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
+                (self.transfer, self.org_subscription, writer.id, org, now),
             ),
             # a further mailbox of the writer and its release (KOR-74, ADR-099)
             (

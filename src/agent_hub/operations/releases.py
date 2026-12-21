@@ -1,5 +1,6 @@
-"""Only a person merges a release: the hub's refusal of `github.merge` (ADR-695, addendum of 2026-12-14 "github.merge
-refuses every release"; check H3c of `agent_hub.operations.register`).
+"""A release is never merged through `github.merge`: the hub's refusal of a release (ADR-695, addendum of 2026-12-14
+"github.merge refuses every release"; check H3c of `agent_hub.operations.register`), and the facts every other
+`github.merge` needs to become the hub's merge request (`MergeTarget`, ADR-1905, check H3d).
 
 The release pull request #1223 (`develop` -> `staging`) was merged by the platform's GitHub identity. The owner
 ordered that the platform refuses every such merge. A release is a pull request whose base is one of `RELEASE_BASES`,
@@ -28,8 +29,12 @@ merged. The hub's own auto-merge never orders a release either (`agent_hub.autom
 
 from __future__ import annotations
 
+from typing import Annotated
+
+from pydantic import Field, StringConstraints
+
 from agent_hub import compat
-from agent_hub.auth.fields import Strict
+from agent_hub.auth.fields import B64u32, Strict
 
 CODE = "merge_release_base"
 OUTDATED_CODE = compat.CODE
@@ -49,25 +54,40 @@ class ReleaseFacts(Strict):
     head_release: bool | None
 
 
-SESSION_CODE = "rights_denied"
-"""The refusal of every other `github.merge` of a session (`session_refusal`): a code every runner knows."""
+class PullTag(Strict):
+    """The link tag of a pull request under the workgroup's key of `epoch` (`crypto.pr_link_tag`), as a link row names
+    it (`hub.pr_link`)."""
+
+    epoch: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    tag: B64u32
 
 
-def session_refusal(operation_type: str) -> str | None:
-    """Sessions never merge (ADR-1433, the owner's words of 2026-12-16: "der claude session selbst sollte es nicht
-    zustehen zu mergen, eigentlich ist das agent hub arbeit"): every `github.merge` that passed the release checks
-    (`refusal`) is `denied` with `SESSION_CODE`, whatever the session's profile (also `merge` and the orchestrator
-    session's). The hub merges a finished pull request itself (`agent_hub.automerge`), under a person's merge order
-    (`agent_hub.automerge.orders`) or by its class; everything else a person merges."""
-    return SESSION_CODE if operation_type == MERGE_TYPE else None
+class MergeTarget(Strict):
+    """`merge_target` of a registration (ADR-1905): the pull request and the exact head a session's `github.merge` asks
+    the hub to merge, in plaintext because the hub never sees the parameters, and the pull request's link tag, by which
+    the hub reads the person's opt-out of the link. The hub asks its own merge request for them
+    (`agent_hub.merging.requests.for_task`); the device decides nothing."""
+
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$", max_length=201)]
+    number: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    pull: PullTag
 
 
-def refusal(operation_type: str, facts: ReleaseFacts | None) -> str | None:
-    """The error code of the hub's refusal of a release merge, None when it does not refuse (module docstring)."""
+def refusal(operation_type: str, facts: ReleaseFacts | None, target: MergeTarget | None = None) -> str | None:
+    """The error code of the hub's refusal of a `github.merge` before it asks its merge request, None when it does not
+    refuse (module docstring): `OUTDATED_CODE` without the release facts or without `target` (a runner before ADR-1905,
+    which would merge on the device itself: fail closed), `CODE` for a release.
+
+    A session is no longer refused for being a session (ADR-1905, the owner's decision of 2026-12-21, superseding the
+    session refusal of ADR-1433): a `github.merge` that passes these checks becomes the hub's merge request of the
+    person the session acts for (check H3d of `agent_hub.operations.register`), and only the hub's executor merges."""
     if operation_type != MERGE_TYPE:
         return None
     if facts is None:
         return OUTDATED_CODE
     if facts.base_release is not False or facts.head_release is not False:
         return CODE
+    if target is None:
+        return OUTDATED_CODE
     return None

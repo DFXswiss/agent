@@ -251,7 +251,8 @@ TABLES = {
     ],
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
-    "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at"],
+    # 20261219210959_workvm_pool_disk: the disk its clone really got
+    "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at", "disk_gib"],
     # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
@@ -661,8 +662,11 @@ TABLES = {
         "due",
         "kept_at",
         "ended_at",
+        "version",
     ],
     "central_kept_params": ["operation_id", "session_id", "type", "items", "kept_at"],
+    # the migration of ADR-538 P4 part 6: the operations a central executor ended without running them
+    "central_ended": ["operation_id", "session_id", "error_code", "ended_at"],
     # 0035 (KOR-51, ADR-094 section 3): the rights profiles of the device's sessions
     "profile_state": ["id", "section", "received_at"],
     "session_profile": ["session_id", "profile", "created_at"],

@@ -156,11 +156,22 @@ def gate_prefixes(name: str) -> tuple[str, ...] | None:
 
 
 def test_the_path_filters_are_those_of_the_workflows() -> None:
-    # platform-static.yml runs on pull requests only after Review 1 (ADR-902): the gate dispatches it for the prefixes
-    # of its table, a directory as `dir/`, which GitHub's `paths` wrote `dir/**`
-    prefixes = gate_prefixes("platform-static.yml")
-    assert prefixes is not None
-    assert list(ci.STATIC_PATHS) == [prefix + "**" if prefix.endswith("/") else prefix for prefix in prefixes]
+    # platform-static.yml runs on pull requests only after Review 1 (ADR-902), and the gate dispatches it for every
+    # change since its job `static` is a required check of the develop merge gate (ADR-1921); the platform check
+    # `static` of .agent/ci.json keeps the paths the gate's table had until then
+    assert gate_prefixes("platform-static.yml") is None
+    assert gate_prefixes("platform-pr-check.yml") is None
+    assert ci.STATIC_PATHS == (
+        "src/**",
+        "scripts/**",
+        "deploy/monitoring/**",
+        "tests/platform/**",
+        "native/**",
+        "pyproject.toml",
+        "Makefile",
+        ".agent/migrations.json",
+        ".github/workflows/platform-static.yml",
+    )
     # no trigger of platform-static.yml has a paths filter (no pull_request trigger at all since ADR-957)
     assert all("paths" not in (spec or {}) for spec in workflow("platform-static.yml")[True].values())
     # platform-web.yml runs only by hand since ADR-889, or called by the release suites on staging (ADR-1065 section 9);

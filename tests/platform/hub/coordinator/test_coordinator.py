@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -58,8 +58,9 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _pull(ops: Ops, task: str, **columns: Any) -> str:
-    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137)."""
+def _tied(ops: Ops, task: str) -> str:
+    """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
+    reader has not read yet (ADR-1137)."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -68,6 +69,22 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
         ops.desk.org,
         REPO,
     )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+    )
+    return repo
+
+
+def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> str:
+    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137); in the
+    repository `repo` of `_tied` when given."""
+    repo = repo or _tied(ops, task)
     pull = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -79,15 +96,6 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
         repo,
         NUMBER,
         HEAD,
-    )
-    ops.desk.execute(
-        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
-        " 'title', now())",
-        str(uuid7()),
-        ops.desk.org,
-        repo,
-        NUMBER,
-        task,
     )
     _set(ops, repo, **columns)
     return repo
@@ -182,7 +190,81 @@ def test_the_mode_is_offered_opt_in_and_does_nothing_without_a_pull_request(ops:
     assert (entry["version"], entry["drivers"], entry["test"], entry["needs_all"]) == (1, [], False, [])
     task, _session = _on(ops)
     assert _sweep(ops, _now(ops)) == 0
-    assert _state(ops, task) == machine.State()  # no pull request the hub keeps: start, nothing written
+    # no pull request the hub keeps: start, with why (the second live test of the mode, 2026-12-21)
+    assert _state(ops, task) == machine.State(start_reason="not_tied")
+    assert _sweep(ops, _now(ops)) == 0
+    reasons = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert reasons == [{"mode": "coordinator", "step": "start", "reason": "not_tied"}]  # once per reason
+
+
+def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None:
+    """The reasons of auto-merge's link without facts (`agent_hub.automerge.reads`), each audited once."""
+    task, session = _on(ops)
+    _session(ops, session, "working")
+    repo = _tied(ops, task)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).step, _state(ops, task).start_reason) == ("start", "not_read_yet")
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_failed", "not_configured")
+    # throttled with a failed read (E-88): GitHub's code, status, time and the quota, never GitHub's message
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL,"
+        " reader_reset_at = '2026-12-21T08:00:00Z', read_failure = 'rate_limited', read_failure_status = 403,"
+        " read_failure_words = 'API rate limit exceeded for installation', read_failure_at = '2026-12-21T07:40:00Z',"
+        " read_failure_remaining = 0, read_failure_reset_at = '2026-12-21T07:59:00Z' WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    throttled = {
+        "read_at": "2026-12-21T07:40:00.000Z",
+        "read_remaining": 0,
+        "read_reset_at": "2026-12-21T08:00:00.000Z",  # the reader's own reset wins, as in auto-merge's reason
+        "read_status": 403,
+    }
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code) == ("read_throttled", "rate_limited")
+    assert dict(state.start_read) == throttled
+    # the same throttle with a later reset: kept on the state, no new audit row
+    ops.desk.execute("UPDATE hub.core_repo SET reader_reset_at = '2026-12-21T08:10:00Z' WHERE id = %s", repo)
+    _sweep(ops, _now(ops))
+    assert dict(_state(ops, task).start_read)["read_reset_at"] == "2026-12-21T08:10:00.000Z"
+    _sweep(ops, _now(ops))  # nothing changed: nothing written
+    # a failed read of another code: a new row
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL,"
+        " read_failure = 'unavailable', read_failure_status = 503, read_failure_at = '2026-12-21T08:20:00Z',"
+        " read_failure_remaining = 4000, read_failure_reset_at = NULL WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    failed = {"read_at": "2026-12-21T08:20:00.000Z", "read_remaining": 4000, "read_status": 503}
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code, dict(state.start_read)) == ("read_failed", "unavailable", failed)
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_failure = NULL, read_failure_status = NULL, read_failure_words = NULL,"
+        " read_failure_at = NULL, read_failure_remaining = NULL, coordinated = false WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code, state.start_read) == ("not_core", None, ())
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
+    _pull(ops, task, repo=repo)
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.step, state.start_reason, state.start_read) == ("observe", None, ())
+    audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    start = {"mode": "coordinator", "step": "start"}
+    assert audited == [
+        {**start, "reason": "not_read_yet"},
+        {**start, "reason": "read_failed", "read_code": "not_configured"},
+        {**start, "reason": "read_throttled", "read_code": "rate_limited", **throttled},  # once, at the transition
+        {**start, "reason": "read_failed", "read_code": "unavailable", **failed},
+        {**start, "reason": "not_core"},
+        {"mode": "coordinator", "step": "observe"},
+    ]
+    assert not any("message" in str(key) for row in audited for key in row)
 
 
 def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:
@@ -403,6 +485,76 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         raised.append(error)
         assert run(switches)["failure"] == code
     assert asked == list(answers)
+
+
+def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1778: the reader hands `build_due` only the repositories of its organization's scope (`org_of`). A due pull
+    request of any other repository - one the installation no longer reaches, one listed by another organization -
+    takes no place of the pass, is not built, is asked of no client and gets no facts row and no failure; the pass
+    ends normally (no `KeyError` that would end the reader's pass), and the in-scope one is built as before."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task)
+    other_task, _other_session = _on(ops)
+    other = str(uuid7())  # organization B's listed repository with a due pull request, outside the scope handed over
+    org_b = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'synthetic-other/gamma', now(), 'ok', 60, false)",
+        other,
+        org_b,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        str(uuid7()),
+        org_b,
+        other,
+        NUMBER,
+        HEAD,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        org_b,
+        other,
+        NUMBER,
+        other_task,
+    )
+    with ops.hub.pool.connection() as connection:
+        assert {str(item.repo_id) for item in hubfacts.due(connection, now, 100)} == {repo, other}
+        assert [str(item.repo_id) for item in hubfacts.due(connection, now, 1, repos=[UUID(repo)])] == [repo]
+    built: list[str] = []
+
+    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+        built.append(name)
+        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+
+    class App:
+        async def rest(self, path: str, params: Any = None) -> Any:
+            raise AssertionError(path)  # nothing outside the scope is asked of GitHub
+
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=None))
+    org = UUID(str(ops.desk.org))
+    # nothing in scope (a failed first read of the installation): nothing built, the pass ends normally
+    assert asyncio.run(hubfacts.build_due(context, cast(Any, App()), {})) == 0
+    # a scope that names no repository with a due pull request: neither A's nor B's due pull is touched
+    assert asyncio.run(hubfacts.build_due(context, cast(Any, App()), {UUID(str(uuid7())): UUID(org_b)})) == 0
+    assert built == []
+    # the scope holds `repo` only: it is built; `other` gets neither facts nor a failure row
+    assert asyncio.run(hubfacts.build_due(context, cast(Any, App()), {UUID(repo): org})) == 1
+    assert built == [REPO]
+    rows = ops.desk.rows(
+        "SELECT repo_id::text, failure FROM hub.core_pull_facts WHERE repo_id = ANY(%s::uuid[])", [repo, other]
+    )
+    assert rows == [(repo, None)]
 
 
 def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:

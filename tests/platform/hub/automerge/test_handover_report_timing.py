@@ -3,9 +3,9 @@ single report within 100 ms while auto-merge hands its links to the hub's merge 
 `tests/platform/hub/automerge/reasons_timing.py` (its module docstring) and with the figures of #1751:
 
 - `HANDED` links of the report's 50 candidates are finished (passing kept facts of their current head) and of a
-  repository of the executor's mandate (`agent_hub.merging.MERGE_REPOS`), and the hand-over is on: the reports that
-  hand them over (two per report, `HAND_OVERS_PER_REPORT`) run first, outside the measurement, until every one of them
-  waits in the executor's queue; then each measured report reads the executor's requests and leaves them waiting.
+  repository in its organization's kept and coordinated scope (`Kept.in_scope`), and the hand-over is on: the reports
+  that hand them over (two per report, `HAND_OVERS_PER_REPORT`) run first, outside the measurement, until every one of
+  them waits in the executor's queue; then each measured report reads the executor's requests and leaves them waiting.
 - `STOPPED` such links are handed, then the hand-over ends: each measured report stops all of them (the queued
   requests are cancelled, nothing is counted against the head, the device gets the order again); before each call,
   outside the measurement, the links' states and the requests are set back to the handed snapshot (`Restore`).
@@ -38,7 +38,8 @@ from tests.platform.hub.quiet import quiet
 HANDED = 25
 STOPPED = 22
 MANDATE = "dfxswiss/agent"
-"""A repository of the executor's mandate (`agent_hub.merging.MERGE_REPOS`): the seed's repository is renamed to it."""
+"""The full name the seed's repository is renamed to; it stays kept, listed and coordinated, so it is in its
+organization's scope for the hub's merges (`Kept.in_scope`)."""
 PASSING = """
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)

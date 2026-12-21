@@ -19,8 +19,9 @@
   since the work VM was created (null while it does not run); `reachable` true, `state` the work VM state (a stopped
   work VM is reported too, with its sizes only); the CPU health measured inside the work VM over its control channel,
   with `cpu_job_busy_ratio` (the busy share of its job limit, vCPUs - 1). `purpose` (`work`, `test_run`, `ci`, by
-  the VM's scope) only while the hub takes it (`report_vm_purpose`, ADR-1836 section 4); then a test or CI VM that
-  ended since the previous round gets one more sample of state `deleted` with its sizes only.
+  the VM's scope) only while the hub takes it (`report_vm_purpose`, ADR-1836 section 4); then every work VM but a
+  login VM whose deletion the runner confirmed since the previous round gets one more sample of state `deleted` with
+  its sizes only (`agent_runner.metrics.workvm._ended`, task 01a297b9).
 - session: cgroup CPU delta, `memory.current` / `memory.max`, workspace bytes (no limit), model response / request
   bytes as received / sent, seconds since created; `reachable` = the guest reported it; `state` = the session state.
 

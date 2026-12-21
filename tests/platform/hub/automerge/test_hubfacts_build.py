@@ -348,6 +348,96 @@ def test_the_default_branch_of_the_repository_and_a_fork_and_a_release_head(rule
     assert build(read).facts["head_release"] is True
 
 
+FORK_CONFIG = {
+    **CONFIG,
+    "a38": {"enforce": ["develop"], "exclude": ["main"], "default": "exclude"},
+    "public_ci_on_github": True,
+    "one_review_authors": ["dev-one"],
+    "workflow_approval": {"enabled": True, "workflows": [".github/workflows/check.yml"]},
+    "lifecycle": {**CONFIG["lifecycle"], "enabled": True},  # type: ignore[dict-item]
+}
+"""A trusted file under which the held runs of a fork's head may be approved (ADR-1661 step 5)."""
+
+
+def _fork(**change: Any) -> dict[str, Any]:
+    found = pull(head={"sha": HEAD, "ref": "feature", "repo": {"full_name": "fork/r"}}, user={"login": "Dev-One"})
+    found["base"] = {"ref": "develop", "repo": {"default_branch": "develop", "private": False}}
+    found.update(change)
+    return found
+
+
+def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Rules) -> None:
+    """`fork_approval` (ADR-1661 step 5): only for a fork's head, every flag from the trusted file, the opener, the
+    repository's visibility and the changed paths; auto-merge's own facts stay as they are."""
+    assert hubfacts.FORK_APPROVAL not in build(world()).facts  # a head of the repository itself
+    rules.config = dict(FORK_CONFIG)
+    read = world()
+    read.pulls = [_fork()]
+    built = build(read)
+    assert built.facts[hubfacts.FORK_APPROVAL] == {
+        "workflow_approval": True,
+        "one_review_author": True,
+        "public_ci": True,
+        "ci_unchanged": True,
+        "enforced": True,
+    }
+    assert {name: value for name, value in built.facts.items() if name != hubfacts.FORK_APPROVAL} == {
+        **EXPECTED,
+        "fork": True,
+        "head_release": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("config", "change", "files", "flags"),
+    [
+        # no trusted file: the guard enforces every base, and nothing else is enabled
+        (None, {}, None, {"workflow_approval": False, "one_review_author": False, "public_ci": False}),
+        # the guard's scope decides the base, not only `a38.exclude`
+        ({"a38": {"enforce": [], "exclude": [], "default": "exclude"}}, {}, None, {"enforced": False}),
+        ({"a38": {"enforce": [], "exclude": [], "default": "enforce"}}, {}, None, {}),
+        ({"a38": {"enforce": [], "exclude": ["develop"], "default": "enforce"}}, {}, None, {"enforced": False}),
+        ({"a38": {"exclude": ["main"]}}, {}, None, {"enforced": False}),  # a scope out of form decides nothing
+        ({"workflow_approval": {"enabled": False, "workflows": []}}, {}, None, {"workflow_approval": False}),
+        ({"public_ci_on_github": False}, {}, None, {"public_ci": False}),
+        ({"lifecycle": {"enabled": False, "required_workflows": [".github/workflows/check.yml"]}}, {}, None,
+         {"public_ci": False}),
+        ({}, {"base": {"ref": "develop", "repo": {"default_branch": "develop", "private": True}}}, None,
+         {"public_ci": False}),
+        ({}, {"base": {"ref": "develop", "repo": {"default_branch": "develop"}}}, None, {"public_ci": False}),
+        ({}, {"user": {"login": "someone-else"}}, None, {"one_review_author": False}),
+        ({}, {"user": None}, None, {"one_review_author": False}),
+        ({}, {}, [{"filename": "src/a.py"}, {"filename": ".github/workflows/check.yml"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": ".github/actions/x/action.yml", "previous_filename": "src/x"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": "src/b.py", "previous_filename": ".github/workflows/old.yml"}], {"ci_unchanged": False}),
+        # the guard's own configuration: changed, renamed to it or renamed from it (Review 2)
+        ({}, {}, [{"filename": ".github/pr-guard.json"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": ".github/pr-guard.json", "previous_filename": "x.json"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": "x.json", "previous_filename": ".github/pr-guard.json"}], {"ci_unchanged": False}),
+        ({}, {}, [{"filename": ".github/auto-merge.json"}, {"filename": "docs/.github/pr-guard.json"}], {}),
+        ({}, {}, GitHubAppError("unavailable", 502), {"ci_unchanged": False}),
+    ],
+)  # fmt: skip
+def test_each_flag_of_the_fork_approval_fails_closed(
+    rules: Rules, config: dict[str, Any] | None, change: dict[str, Any], files: Any, flags: dict[str, bool]
+) -> None:
+    """`config` None: the repository has no trusted file; else what it changes of `FORK_CONFIG`."""
+    rules.config = {} if config is None else {**FORK_CONFIG, **config}
+    read = world()
+    read.pulls = [_fork(**change)]
+    if files is not None:
+        read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
+        read.pulls = [_fork(changed_files=1, **change)]
+    expected = {
+        "workflow_approval": True,
+        "one_review_author": True,
+        "public_ci": True,
+        "ci_unchanged": True,
+        "enforced": True,
+    }
+    assert build(read).facts[hubfacts.FORK_APPROVAL] == {**expected, **flags}
+
+
 @pytest.mark.parametrize(
     ("change", "facts"),
     [

@@ -14,6 +14,7 @@ from typing import Any
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
@@ -350,6 +351,20 @@ def _row(table: str) -> dict[str, Any]:
             "review1": None,
             "review2": None,
         },
+        # the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)
+        "merge_operation": {
+            "operation_id": new(),
+            "wg_id": new(),
+            "task_id": new(),
+            "actor_id": new(),
+            "repo": "o/r",
+            "number": 1,
+            "head_sha": "a" * 40,
+            "epoch": 1,
+            "tag": "t" * 43,
+            "answer": Jsonb({"error": "rights_denied", "reason": "no_grant"}),
+            "at": NOW,
+        },
         # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
         "task_supervision": {
             "id": new(),
@@ -360,8 +375,57 @@ def _row(table: str) -> dict[str, Any]:
             "key": "0" * 64,
             "at": NOW,
         },
+        # one entry of a deploy target's sealed mailbox (ADR-849, migration 20261219165955_deploy_mailbox)
+        "deploy_entry": {
+            "target_id": new(),
+            "seq": 1,
+            "id": new(),
+            "org_id": new(),
+            "wg_id": new(),
+            "kind": "status",
+            "deployed": "",
+            "entry": "{}",
+            "received_at": NOW,
+        },
+        # one verified release approval (ADR-1821, migration 20261219170459_release_approvals)
+        "release_approval": {
+            "id": new(),
+            "org_id": new(),
+            "wg_id": new(),
+            "person_id": new(),
+            "credential_id": b"\x01",
+            "fingerprint": "SHA256:" + "A" * 43,
+            "signature": "s",
+            "at": NOW,
+        },
     }
     return rows[table]
+
+
+def _release_request(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """A release request row: what a release approval refers to (ADR-1821, foreign key)."""
+    request = uuid.uuid4()
+    connection.execute(
+        "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
+        " proposal_sig, issued, not_after, state, created_by, created_at, updated_at) VALUES (%s, %s, %s, %s, 1, %s,"
+        " %s, %s, %s, 1, 't', 's', %s, %s, 'open', %s, %s, %s)",
+        (
+            request,
+            HASH,
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "b" * 40,
+            "c" * 40,
+            "d" * 40,
+            uuid.uuid4(),
+            NOW,
+            NOW,
+            uuid.uuid4(),
+            NOW,
+            NOW,
+        ),
+    )
+    return request
 
 
 def _core_repo(connection: psycopg.Connection[Any]) -> uuid.UUID:
@@ -405,6 +469,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["milestone_id"] = _milestone(connection)
     if table in ("core_pull_change", "core_pull_task", "core_pull_revert"):
         row["repo_id"] = _core_repo(connection)
+    if table == "release_approval":
+        row["release_id"] = _release_request(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),

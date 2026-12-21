@@ -98,6 +98,8 @@ def helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.SimpleNames
     monkeypatch.setattr(module, "DEVICE", calls.device)
     monkeypatch.setattr(module, "MOUNT", str(root / "task" / "mnt"))
     monkeypatch.setattr(module, "BOUND", bound)
+    (root / "usr").mkdir()
+    monkeypatch.setattr(module, "SYSTEM", (str(root / "usr"), str(root / "opt")))  # the image has no /opt here
     monkeypatch.setattr(module, "_run_quiet", calls.quiet)
     monkeypatch.setattr(module, "_mounted", calls.is_mounted)
     monkeypatch.setattr(module, "_allocate", allocate)
@@ -239,10 +241,10 @@ def test_a_volume_leaves_room_beside_it_and_a_disk_without_room_is_refused(
 ) -> None:
     helper.free.bytes = 30 * GIB
     crypt(helper, monkeypatch, secrets.token_bytes(64), "50")
-    assert helper.allocated == [24 * GIB]  # the free space less a fifth (more than the 4 GiB reserve)
-    helper.free.bytes = 5 * GIB + 1024**2 + 1
-    assert helper.module.volume_bytes(50) == GIB + 1024**2  # less the 4 GiB reserve, in whole MiB
-    helper.free.bytes = 5 * GIB - 1
+    assert helper.allocated == [30 * GIB - 1536 * 1024**2]  # the free space less the 1.5 GiB reserve, no share
+    helper.free.bytes = 2560 * 1024**2 + 1024**2 + 1
+    assert helper.module.volume_bytes(50) == GIB + 1024**2  # less the reserve, in whole MiB
+    helper.free.bytes = 2560 * 1024**2 - 1
     with pytest.raises(SystemExit) as refused:
         helper.module.volume_bytes(50)
     assert refused.value.code == helper.module.CRYPT_FAILED
@@ -303,6 +305,40 @@ def test_a_bind_that_fails_refuses_and_starts_the_stopped_services_again(
     with pytest.raises(SystemExit):
         crypt(helper, monkeypatch, secrets.token_bytes(64))
     assert ("systemctl", "start", "containerd.service") in helper.calls.run
+
+
+def test_what_the_task_installs_is_overlaid_on_the_volume_also_after_a_restart(
+    helper: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """15 GiB per vCPU (2026-12-19): the trees the task installs into lie on the volume as overlays - the image's tree
+    below, the upper layer on the volume -, mounted at the first opening and again after a restart; a tree the image
+    does not have is left alone, and an open volume with its overlays answers `open` at once."""
+    key = secrets.token_bytes(64)
+    crypt(helper, monkeypatch, key)
+    usr = str(helper.root / "usr")
+    layers = f"{helper.module.MOUNT}/system/{usr.strip('/').replace('/', '_')}"
+    options = f"lowerdir={usr},upperdir={layers}/upper,workdir={layers}/work"
+    overlay = ("mount", "-t", "overlay", "overlay", "-o", options, usr)
+    assert helper.calls.run.count(overlay) == 1
+    assert Path(layers, "upper").is_dir()
+    assert Path(layers, "work").is_dir()
+    assert not any(str(helper.root / "opt") in argv for argv in helper.calls.run)
+    before = len(helper.calls.run)
+    crypt(helper, monkeypatch, key)
+    assert not any(argv[:3] == ("mount", "-t", "overlay") for argv in helper.calls.run[before:])  # `open`
+    helper.calls.restart()
+    crypt(helper, monkeypatch, key)
+    assert helper.calls.run.count(overlay) == 2
+
+
+def test_an_overlay_that_fails_refuses_the_opening(
+    helper: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    helper.calls.fail.add("mount -t")
+    with pytest.raises(SystemExit) as refused:
+        crypt(helper, monkeypatch, secrets.token_bytes(64))
+    assert refused.value.code == helper.module.CRYPT_FAILED
+    assert "crypt: overlay" in capsys.readouterr().err
 
 
 def test_the_runner_and_the_helper_agree() -> None:
@@ -370,6 +406,9 @@ def test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk(
     monkeypatch.setattr(module, "DEVICE", "/dev/mapper/workvm-task-test")
     monkeypatch.setattr(module, "MOUNT", str(root / "task" / "mnt"))
     monkeypatch.setattr(module, "BOUND", bound)
+    installed = root / "usr"  # never the VM's own trees: an overlay over the running system's /usr stays mounted
+    installed.mkdir(parents=True)
+    monkeypatch.setattr(module, "SYSTEM", (str(installed),))
     monkeypatch.setattr(module, "SERVICES", ())
     key = secrets.token_bytes(64)
     reader = types.SimpleNamespace(buffer=types.SimpleNamespace(read=lambda _n: key))
@@ -381,8 +420,46 @@ def test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk(
         ).stdout
         assert key.hex() in table  # the device key is the derived key itself, never a hash of it
         (Path(bound[0]) / "notes.txt").write_text("SECRET OF THE TASK\n" * 5000)
+        (installed / "tool").write_text("INSTALLED BY THE TASK\n" * 5000)  # through the overlay, onto the volume
+        assert (
+            "INSTALLED BY THE TASK"
+            in (
+                Path(module.MOUNT)
+                / "system"
+                / installed.relative_to("/").as_posix().replace("/", "_")
+                / "upper"
+                / "tool"
+            ).read_text()
+        )
     finally:
-        for path in (*bound, module.MOUNT):
+        for path in (str(installed), *bound, module.MOUNT):
             subprocess.run(["umount", path], check=False)
         subprocess.run(["cryptsetup", "close", module.MAPPER], check=False)
-    assert b"SECRET OF THE TASK" not in Path(module.VOLUME).read_bytes()
+    disk = Path(module.VOLUME).read_bytes()
+    assert b"SECRET OF THE TASK" not in disk
+    assert b"INSTALLED BY THE TASK" not in disk
+    assert not (installed / "tool").exists()  # the image's tree itself never got it
+
+
+IMAGES = HELPER.parents[5]
+
+
+def test_the_journal_beside_the_volume_is_capped_by_the_image() -> None:
+    """Review 1 of #1858: the reserve of 1.5 GiB beside the task volume holds what grows outside it - the journal
+    first -, so the image caps the journal (`SystemMaxUse=256M`) and `provision.sh` installs that drop-in."""
+    conf = (IMAGES / "workvm" / "files" / "etc" / "systemd" / "journald.conf.d" / "workvm.conf").read_text()
+    lines = [line.strip() for line in conf.splitlines() if line.strip() and not line.startswith("#")]
+    assert lines[0] == "[Journal]"
+    assert "SystemMaxUse=256M" in lines
+    provision = (IMAGES / "workvm" / "provision.sh").read_text()
+    assert '"$FILES/etc/systemd/journald.conf.d/workvm.conf" /etc/systemd/journald.conf.d/workvm.conf' in provision
+    assert load_helper().RESERVE_BYTES > 256 * 1024**2  # the capped journal fits the reserve with room to spare
+
+
+def test_the_work_image_is_built_at_15_gib_the_smallest_disk_of_every_class() -> None:
+    """Review 1 of #1858: a work VM of 1 vCPU gets exactly 15 GiB only while the work image is built at 15 GiB (Lima
+    never shrinks a clone); the golden has the same pin (`test_golden_template.py`)."""
+    import yaml  # noqa: PLC0415 - only this test reads a template
+
+    template = yaml.safe_load((IMAGES / "workvm.yaml").read_text())
+    assert template["disk"] == "15GiB"

@@ -44,7 +44,7 @@ jobs:
     name: release source branch
     runs-on: ubuntu-latest
     # the checkout of the history takes longer than the event check alone
-    timeout-minutes: 5
+    timeout-minutes: 1
     steps:
       - name: The head is the branch before the base on the release path
         env:

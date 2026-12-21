@@ -169,9 +169,53 @@
           ],
           "additionalProperties": false
         },
+        "merge_target": {
+          "type": "object",
+          "description": "for github.merge, only to a hub with limits.api >= 8 (ADR-1905): the pull request and the exact head the session asks the hub to merge, in plaintext because the hub never sees the parameters - repo (owner/name), number and head_sha of the operation's parameters, and the pull request's link tag. The hub asks its own merge request of the person the session acts for (the task owner) under that person's merge grant, for a pull request of the session's own task that is no release and not opted out, pins its answer with the operation and answers it as merge_request (a repetition answers the pinned answer); it refuses a github.merge without merge_target with rights_denied (fail closed: the device merges nothing itself)",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "pull": {
+              "type": "object",
+              "description": "the pull request as its link tag: crypto.pr_link_tag of repository and number under the workgroup key of epoch, as a link row names it; the hub reads the person's opt-out of the link (hub.pr_link_auto_merge) by it",
+              "properties": {
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "tag": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "epoch",
+                "tag"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "pull"
+          ],
+          "additionalProperties": false
+        },
         "review_once": {
           "type": "object",
-          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the head the review's machine block names (else the pull request's current head); defects: the new review's number of defects; blocks_merge: for a second run the boolean blocks_merge of its block (null when it names none, always null for a first run, whose result is its defects alone); posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID, its defects (null: its block names none) and its blocks_merge (as above); null where a fact was not read. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and result (defects, and for a second run blocks_merge), or a posted review has the same result or an unknown number of defects, and refuses such a type without review_once with params_invalid only from a device that announced the feature review.once (fail closed, with a code every runner knows; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)",
+          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the head the review's machine block names (else the pull request's current head); defects: the new review's number of defects; blocks_merge: for a second run the boolean blocks_merge of its block (null when it names none, always null for a first run, whose result is its defects alone); model (optional, only to a hub with limits.api >= 7, ADR-1145 as amended 2026-12-19): for a second run the model_number every pass lane of its block names alike (null when the lanes name none or not one alike, always null for a first run); posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID, its defects (null: its block names none), its blocks_merge and its optional model (as above); null where a fact was not read. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and result (defects, and for a second run blocks_merge), or a posted review has the same result or an unknown number of defects - a second run of another model is no repetition only when both models are known and differ -, and refuses such a type without review_once with params_invalid only from a device that announced the feature review.once (fail closed, with a code every runner knows; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)",
           "properties": {
             "review": {
               "type": "boolean"
@@ -222,6 +266,19 @@
                 }
               ]
             },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "posted": {
               "anyOf": [
                 {
@@ -251,6 +308,19 @@
                         "anyOf": [
                           {
                             "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "model": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
                           },
                           {
                             "type": "null"

@@ -20,11 +20,13 @@ announced a central function.
 - **D-538-2, which host runs the central executor - decided 2026-12-12, changed by the owner on 2026-12-16:** the hub host, never a runner device.
   In the owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
   Whoever controls the hub host reaches the central executor's keys and the credentials they open (ADR-538 §8, "Compromised hub host").
-- **The login sandbox on the hub host - the owner's words of 2026-12-16 and a proposal open for the owner's confirmation** (ADR-538 §2).
+- **The login sandbox on the hub host - the owner's words of 2026-12-16 and a proposal confirmed by the orchestrator on 2026-12-19 under the owner's standing rule** (ADR-538 §2).
   The owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
   They decide two things only: the owner doubts that a login needs a VM of its own, and if one is needed, it runs in a separate Lima VM next to the hub host.
-  The container per login below is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way; the owner has not confirmed it yet.
-  Proposed: the logins of the central executor do not run in nested VMs inside the hub host's VM.
+  The container per login below is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way.
+  The orchestrator confirmed it on 2026-12-19 under the owner's standing rule of that day that the agents choose the professional option on technical questions themselves and bring only business decisions (money, production, irreversible steps) to the owner.
+  The owner may reverse it.
+  Decided: the logins of the central executor do not run in nested VMs inside the hub host's VM.
   Each login runs in its own container on the hub host, which already runs Docker: one container per login, removed with the login, under its own unprivileged user.
   The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
   The token is still created by the login program in the central executor, never in the container.
@@ -32,7 +34,7 @@ announced a central function.
   What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
   Only if that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested; that needs its own VM definition in the operator's infrastructure records.
   The container mode is built as an opt-in setting, `LOGIN_SANDBOX=container` (pull request #1860, §2); nothing switches it on by itself.
-  Building it confirms nothing: the proposal stays open for the owner's confirmation, and the hub host's hold (§2) stays until then.
+  Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above, and the hub host's hold (§2) stays until a person has approved the activation of the container mode on the hub host.
 - **D-538-4, still open:** whether Claude Code of the two login ways runs as a process of that host (as built today)
   or in a login VM, like the login's browser.
 - **D-538-1, still open - devices of an organization.**
@@ -51,7 +53,8 @@ announced a central function.
   For the container mode of the logins the runner's service account needs a rootless Docker engine of its own (the host's rootful engine is never used for it), the `login` extra's Playwright and the local image of `src/agent_runner/login/image` built in that rootless engine for that Playwright version (§2).
   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
-  The hub host is itself a vz VM, so login VMs inside it would need nested virtualization, which neither the owner's words of 2026-12-16 nor the proposal above uses: the logins run in containers on the hub host (the proposal, open for the owner's confirmation), or, if a VM is needed, in a separate Lima VM next to it on the Mac that runs it (the owner's words).
+  The hub host is itself a vz VM, so login VMs inside it would need nested virtualization, which neither the owner's words of 2026-12-16 nor the proposal above uses.
+  The logins run in containers on the hub host (the proposal, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule), or, if a VM is needed, in a separate Lima VM next to it on the Mac that runs it (the owner's words).
   The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
   The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate
@@ -67,13 +70,13 @@ On a host of a central executor that is not itself a VM, keep
 process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
 The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
-The hub host is itself a VM: there no login runs in a nested VM, and by the proposal above, open for the owner's confirmation, the logins run in a container each.
+The hub host is itself a VM: there no login runs in a nested VM, and by the proposal above, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, the logins run in a container each.
 That mode of `LOGIN_SANDBOX` is built (pull request #1860) and is used only where a person sets it (below).
-Until the owner has confirmed the proposal and a person has approved its activation on the hub host, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
+Until the proposal is confirmed (the orchestrator's confirmation of 2026-12-19 above) and a person has approved its activation on the hub host, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
 For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait for that confirmation and approval, and step 3 is done only when step 4 can follow at once.
 The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without an approved sandbox it has none to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
-This hold is the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation; it is no decision of the owner.
-Pull request #1860 keeps it in force after the container mode was built, so that only a person's approval releases it.
+This hold is the decision of pull request #1448 in reply to a review finding, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule; the owner may reverse it.
+Pull request #1860 keeps it in force after the container mode was built, so that only a person's approval releases it; that approval is not given yet.
 Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6).
 So until the hold ends the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host.
 The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
@@ -497,3 +500,76 @@ Checks after the hub release, each read-only:
 
 Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
 No device changes by it, and the channel tags stay on the last image pushed.
+
+## 11. Operations of P4: the protocol and the execution (part 6)
+
+The runner program carries the central executor's part of the operation protocol (`agent_runner.central.operations`) and its execution (`agent_runner.central.execution`, [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4b point 8) in the reconcile step `central_operations`.
+The step acts only while a valid central certificate names the installation and the hub lists `central.api` 3: it then answers the pre-checks, posts and re-delivers results, and ends every operation the hub routed to it with the hand-over.
+No type is executed yet: each such operation ends `failed`, once, with its result event and its step in the executor's outbox, `params_lost` (retryable) without kept items of its pre-check, `params_invalid` for a boot key that does not verify or items that do not belong to it, `upstream_error` (retryable) otherwise.
+
+**In production it is inert.**
+By the hold of section 2 (confirmed by the orchestrator on 2026-12-19 under the owner's standing rule) the hub host is neither enrolled nor certified until a person has approved the activation of the container mode of the logins there (built by pull request #1860), so no installation acts as a central executor there and the step makes no call of the hub and writes nothing.
+Nothing in this section is switched on by a setting; there is nothing to do after the release.
+
+**Before the first certification of an executor** (step 3 and 4 above), besides the container mode: the routes the step calls (`POST /v1/device/central-transfers/peek` and `/answer`) are the violation V20 of the hub-call inventory (`docs/platform/hub-call-inventory.md`), above 100 ms on GitHub's runners.
+Their repair must be confirmed first, so the first executor adds no call over 100 ms (rule E-87).
+
+- Check (read-only): the log of a certified executor shows `runner.central operation_ended operation=<id> type=<type> code=<code>` once per routed operation, and `operation_waiting … reason=device_unknown` while its platform log does not certify the session's device yet (it resolves with its next reconcile).
+- Check: `SELECT count(*) FROM runner.central_ended` in the executor's store counts the operations it ended within the last 30 minutes after the hub stopped listing them; on a runner device of the platform it stays 0 (doctor `hardware_only`).
+- Way back: decertify the executor (section 7); the step stops at once, and an operation the hub routed to it waits until the session's device reports it `expired`, as before this part.
+
+## 12. Update with every release
+
+The central executor's runner follows the release like every runner device ([platform-release.md](platform-release.md)): a hub release that expects a higher runner version gives a device below it no work (KONZEPT E-89), and on 2026-12-21 the installation on the hub host stayed on runner version 6 while production expected 7, because nothing updated it.
+Its device side is the same script as on the runner devices, `scripts/release/runner_update.py` of the release commit.
+On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of §2 instead of a LaunchDaemon (`--unit`) and runs the same phases with these differences:
+
+- `systemctl` stops, starts and reads the unit.
+  Every start loads the unit on disk first (`systemctl daemon-reload`, red `bootstrap` when it fails), and a rewrite of the unit whose reload fails puts the former text back.
+- The script reads `Environment=` and `ExecStart=` only in the form the runner writes them: every word in double quotes with `\` and `"` escaped by a backslash and `%` doubled, or without quotes and without `"`, `'`, `\` and `%`, and in `ExecStart=` without `$`.
+  It refuses any other form before anything changes (`unit_invalid`), because systemd would read it with its own unquoting, escapes and specifiers: keep that form when you edit the unit by hand.
+- The store is copied with `cp -a --reflink=auto`; `pg_ctl` is found as the runner finds it (`AGENT_PG_BIN`, the unit's `PATH`, `/usr/lib/postgresql/16/bin`, `/usr/lib/postgresql/15/bin`).
+- No image and no work VM: `release.images … state=unchanged`, `workvm=not_installed`.
+- The `login` extra stays, without a Chromium on the host.
+- Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing.
+- The second agent program's login is `program=not_pinned` while `scripts/macos-package/lock.json` pins no Linux build of it.
+- A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions); without an image there is nothing to check.
+- A release that changes that Playwright version names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
+  The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=<new> former=<old|none>`).
+  Only that assignment changes, also on an `Environment=` line shared with other variables.
+  Its way back puts the former image back (`login_image_back=…`): neither release ever runs with an image of another version, which its doctor would refuse (`login_container` fail `image_version`).
+  Never put a new image into the unit by hand before the release: the old daemon (`Restart=always`) and the preflight's doctor would refuse it.
+
+**The release command.**
+It lives in the operator's infrastructure repository (platform-release.md §1).
+The hub host is one more entry of its device list, reached over SSH as an administrator with `sudo` without a password like a runner device (platform-release.md §2.1), and is updated in the phase `runners` with the runner devices.
+A release that raises the hub's minimum runner version releases it before the hub, as every runner device (platform-release.md §1.2).
+Until that entry exists, an operator runs the steps below by hand with every release whose plan switches the runner (`release.plan runner=switch`), right after the runner devices.
+
+**By hand, on the hub host** (an administrator's shell; `<commit>` is the release commit, 40 hex):
+
+1. Only when the release changes the `login` extra's Playwright version: build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine.
+   Without it, step 2 ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`, and nothing changed.
+   Take the image's ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`).
+   Leave the unit as it is: step 2 writes the ID into it at the right moment.
+2. The update itself, the script of the release commit piped to Python as root as the release command does (never a file in a directory another account can write):
+
+   ```sh
+   curl -fsSL "https://raw.githubusercontent.com/DFXswiss/agent/<commit>/scripts/release/runner_update.py" \
+     | sudo -n python3 - all --commit <commit>
+   ```
+
+   With the image of step 1, add `--set LOGIN_CONTAINER_IMAGE=<image ID>` to the second line.
+
+   The first run switches the installation over to the release layout by itself (`release.adopt … state=switched_over`: the unit's `ExecStart=` then starts `<base>/current/.venv/bin/python`, with a `systemctl daemon-reload` and without a restart; base: `agent-release` beside the runner home), as on a runner device (platform-release.md §2.1).
+   `adopt` refuses an installation that does not run from a clean checkout (`adopt_source`, `adopt_dirty`) and changes nothing: then install the runner of `<commit>` from a clean checkout as in §2 and run step 2 again.
+3. Green is `release.green phase=all`; the exit codes are those of platform-release.md §2 (1: nothing changed, 2: the previous release runs again, 3: look at the host, 4: the new runner runs and a host part failed); the log is `/var/log/agent-runner-release.log`.
+
+- Check: as the service account, `agent-runner doctor` of `<base>/current` shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
+- Check (read-only, the hub's owner connection): `SELECT runner_version FROM hub.device WHERE id = '<executor id>'` names the release's runner version, the one the hub expects (`agent_hub.device.runner_version`).
+- Check: the platform's device list shows no central executor (pull request #1945): a runner of a release with #1945 announces `host.central_executor`, and such a device - or one a central certificate names - is in no list and no total there.
+- Way back by hand: platform-release.md §2.3, with `sudo systemctl restart agent-runner.service` instead of `launchctl kickstart`.
+  When the switch named a new login image (the line `release.switch login_image_set=<new> former=<old|none>` in `/var/log/agent-runner-release.log`), first put the former image ID of that line back into the unit, and for `none` remove the assignment.
+  Do it with `sudo systemctl edit --full agent-runner.service` (`AGENT_RUNNER_LOGIN_CONTAINER_IMAGE`), then `sudo systemctl daemon-reload`, then restart.
+  The way back is green only once `agent-runner doctor` shows `login_container` ok `ready` as well.
+  The script's own way back (exit 2) does this by itself (`login_image_back=…`).

@@ -4,9 +4,10 @@
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
-# (tests/platform/light-consistency.json: test files that check repository files and need no PostgreSQL, browser,
-# Docker or internet), in a few minutes; lint, format and types of the platform's Python are platform-static.yml (its
-# paths), those of the web client and the E2E harness run here (`make platform-static-web`, on every run). When
+# (on pushes platform-static takes the web tests of tests/platform/light-consistency.json; no PostgreSQL, browser,
+# Docker or internet), in a few minutes; lint, format and types of the platform's Python are platform-static.yml, the
+# second required check (ADR-1921). Web and E2E static checks run here for PRs and in platform-static on long-lived
+# pushes. When
 # the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on every push run and every run of the merge queue of develop (ADR-1458)
@@ -32,7 +33,7 @@
 # dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that tip
 # keeps it. Changes to workflow files need a person's review.
 name: platform-pr-check
-
+run-name: ${{ format('platform-pr-check for {0}', inputs.head || github.sha) }}
 on:
   workflow_dispatch:
     inputs:
@@ -40,6 +41,11 @@ on:
         description: Pull request number (empty for a branch)
         required: false
         type: string
+      extended:
+        description: Allow extra time for a manually started light check on this exact head
+        required: false
+        type: boolean
+        default: false
       head:
         description: The head SHA to check; the job fails in its first step when it is no longer the tip of the chosen branch
         required: true
@@ -49,7 +55,7 @@ on:
   # The merge queue of develop (ADR-1458): GitHub checks each queued pull request on its merge result with the newest
   # develop (and the entries ahead of it) on a branch gh-readonly-queue/develop/..., and merges it only when this
   # required check passed there, so two pull requests that pass `check` alone cannot turn `check` on develop red
-  # together (platform-static stays outside the queue, ADR-1458 section 5).
+  # together (platform-static runs on the queue too, ADR-1921).
   merge_group:
     types: [checks_requested]
     branches: [develop]
@@ -58,15 +64,15 @@ permissions:
   contents: read
 
 concurrency:
-  # One group per branch (a dispatched run and the canceller of a push share it): a newer commit cancels the run of the
-  # older one at once.
+  # Develop only: finish the current sample and keep one replaceable pending run per workflow.
+  # Feature pushes still cancel old checks immediately. No merge waits for this group.
   group: platform-pr-check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
   check:
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
-    # the merge queue of develop (ADR-1458; only platform-pr-check names the event merge_group). A
+    # the merge queue of develop (ADR-1458, ADR-1921; both light workflows name the event merge_group). A
     # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
     # would count as passed); that costs seconds of a runner, only in that race.
     if: >-
@@ -75,7 +81,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -139,18 +145,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
-      - run: npm ci --prefix web
-      - name: The fast consistency tests of the web client
-        run: python3 -I scripts/light_consistency.py web
-      # The static checks of the web client and the E2E harness (Makefile `platform-static-web`: eslint, prettier and
-      # tsc of web/ and e2e/platform, ruff and mypy of e2e/platform; no build, test, service or browser). Those of web/
-      # ran only in the heavy suite platform-web, those of e2e/platform in no workflow at all (only the local
-      # `make platform-e2e`), so formatting and type errors reached develop unnoticed and turned the release red
-      # (#1434, #1482). Every run runs them, without a condition. Their four parts run side by side on the runner's
-      # four cores (`-j4`): one after the other they took 120 s and pushed the job over the five minutes of a light
-      # check.
+      # On a feature PR check runs the web and E2E static checks; on a long-lived push static runs them.
+      # Every event runs both jobs, so the work sits on the runner with time to spare for that event.
       - name: The static checks of the web client and the E2E harness
-        run: make -j4 --output-sync=target PYTHON=python3 platform-static-web
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            npm ci --prefix web
+            python3 -I scripts/light_consistency.py web
+            python3 -I scripts/light_consistency.py ui
+            make -j4 --output-sync=target PYTHON=python3 platform-static-web
+          fi
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
       # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
       # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the push

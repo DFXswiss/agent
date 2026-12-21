@@ -8,10 +8,15 @@ judged it. This module is that check; `ready_shapes` and the GitHub client make 
 
 **What it asks** (`check`), at exactly the current head of the pull request, the first refusal that holds:
 
-1. `guard_owns_ready`: the repository's trusted `.github/pr-guard.json` on the default branch's tip (read as auto-merge
-   reads it, `automerge.trusted_config`) has `lifecycle.enabled` and `lifecycle.auto_ready`: its A38 guard owns Ready,
-   so the platform never marks such a pull request ready, also with both reviews - the guard or a person does.
-   A file that does not read in the guard's schema is `guard_unreadable`.
+1. Who asks is no condition (ADR-1905, the owner's decision of 2026-12-21): an authorized agent's session takes a
+   finished draft out of draft like a person. The former refusal `guard_owns_ready` - where the trusted
+   `.github/pr-guard.json` sets `lifecycle.auto_ready`, only the guard or a person marked ready - is withdrawn: it left
+   finished drafts of repositories whose guard no longer runs (DFXswiss/agent since ADR-871 phase 3, #1893) without
+   any way out but a person's click. `lifecycle.auto_ready` still lets a repository's own guard mark ready as well.
+   A person's draft hold still holds, before any review is read: a person's `convert_to_draft` newer than the newest
+   Ready of a person (the issue timeline, `hold_of`) refuses `draft_hold`, a timeline that does not read
+   `draft_hold_unavailable`; the platform's own draft events (a bot or app, and the user account the operation acts
+   as, `own_accounts`) hold nothing, so a session that set its own pull request back to draft can take it out again.
 2. The A38 review comments of the head, read with the merge's own rule (`review_rule.facts` and `review_rule.code`, the
    A38 guard's selection and parser, no parser of this module): a valid Review 1 and a Review 2 with `defects` 0 that
    both name exactly the head (or a head the visual baseline carry of ADR-1525 keeps for it), and, where the approval
@@ -47,19 +52,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.github import ops, ready_shapes, review_rule
-from agent_runner.github.client import GitHubClient
+from agent_runner.github.client import GitHubClient, GitHubError
 
 PREFIX = "ready_rule="
 NODE_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{1,128}$")
 """The form of a pull request's node id as GitHub answers it (also `pull_update`)."""
 CODES: Mapping[str, str] = {
-    "guard_owns_ready": (
-        "The trusted .github/pr-guard.json of this repository gives Ready to its A38 guard (lifecycle.auto_ready): the"
-        " platform never marks its pull requests ready for review; the guard or a person does."
+    "draft_hold": (
+        "A person set this pull request to draft ({note}) after its newest Ready by a person: the hold keeps it a draft"
+        " until a person marks it ready; the platform does not take it out of draft."
     ),
-    "guard_unreadable": (
-        "The trusted .github/pr-guard.json of this repository could not be read in the guard's form, so who owns Ready"
-        " is not known; the pull request stays a draft."
+    "draft_hold_unavailable": (
+        "The pull request's timeline could not be read, so a person's draft hold is not known; the pull request stays"
+        " a draft."
     ),
     "review_unreadable": "The A38 review comments of the head could not be read; the pull request stays a draft.",
     "review1_missing": (
@@ -93,10 +98,12 @@ CODES: Mapping[str, str] = {
 class Denied(Exception):
     """The Ready rule refuses: `code` of `CODES` and the model of Review 2 the base names (`review2_model`)."""
 
-    def __init__(self, code: str, model: str | None = None) -> None:
+    def __init__(self, code: str, model: str | None = None, note: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.model = model
+        self.note = note
+        """A sentence the refusal adds to its code's (`decision_missing review2_models`, ADR-1882); None for none."""
 
 
 _SEAL = object()
@@ -112,15 +119,50 @@ class Permit:
     seal: object = field(default=None, repr=False, compare=False)
 
 
-def refusal_text(found: str, model: str | None = None) -> str:
-    """`ready_rule=<code>: <sentence>` of a code of `CODES`."""
-    return f"{PREFIX}{found}: " + CODES[found].format(model=model or "-")
+def refusal_text(found: str, model: str | None = None, note: str | None = None) -> str:
+    """`ready_rule=<code>: <sentence>` of a code of `CODES`, with `note` in parentheses after it when given."""
+    if found == "draft_hold":
+        return f"{PREFIX}{found}: " + CODES[found].format(note=note or "-")
+    text = f"{PREFIX}{found}: " + CODES[found].format(model=model or "-")
+    return text if note is None else f"{text} ({note})"
 
 
-def guard_owns(config: Mapping[str, Any]) -> bool:
-    """Whether the trusted file gives Ready to the A38 guard (module docstring, point 1)."""
-    lifecycle = config.get("lifecycle")
-    return isinstance(lifecycle, Mapping) and lifecycle.get("enabled") is True and lifecycle.get("auto_ready") is True
+TIMELINE_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
+
+
+def own_accounts(client: GitHubClient) -> frozenset[int]:
+    """The GitHub account IDs the platform acts as through `client` - the connected account of the token
+    (`client.account`) and the bot user of a company App (`client.bot_id`) - whose draft events are the platform's own,
+    as the guard skips its own account (`guard_user_id`)."""
+    found = (getattr(client, "account", None), getattr(client, "bot_id", None))
+    return frozenset(one for one in found if isinstance(one, int) and not isinstance(one, bool))
+
+
+def hold_of(events: list[Any], own: frozenset[int] = frozenset()) -> tuple[str, str | None]:
+    """A person's draft hold in the timeline `events` (oldest first, as GitHub answers them), read as the A38 guard
+    reads it (`agent_cli.a38_guard.load_draft_hold`): newest first, a person's `ready_for_review` ends every older hold,
+    a person's `convert_to_draft` newer than it holds (`("held", "<login> at <time>")`), a bot's or an app's draft or
+    ready event and one of an account of `own` (`own_accounts`, a user account the platform acts as) - the platform's
+    own - hold nothing (`("none", None)`); an entry that does not read where it could hide a hold is
+    `("unavailable", None)`. Unlike the guard, a review comment never ends a person's hold here: only a person's Ready
+    does (point 1 of the module docstring)."""
+    for event in reversed(events):
+        if not isinstance(event, Mapping) or not isinstance(event.get("event"), str):
+            return "unavailable", None
+        if event["event"] not in TIMELINE_KINDS:
+            continue
+        actor = event.get("actor")
+        if not isinstance(actor, Mapping) or not isinstance(actor.get("type"), str):
+            return "unavailable", None
+        if actor["type"] != "User" or actor.get("id") in own:
+            continue
+        if event["event"] == "ready_for_review":
+            return "none", None
+        login, at = actor.get("login"), event.get("created_at")
+        if not isinstance(login, str) or not isinstance(at, str):
+            return "unavailable", None
+        return "held", f"{login} at {at}"
+    return "none", None
 
 
 async def need_of(client: GitHubClient, repo: str, base_ref: str) -> review_rule.Requirement:
@@ -134,19 +176,26 @@ async def need_of(client: GitHubClient, repo: str, base_ref: str) -> review_rule
 async def check(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> Permit:
     """The Ready rule for pull request `number` of `repo` as GitHub answered it (`GET /pulls/{n}`, `pull`): its
     `Permit`, or `Denied` with the first code that holds (module docstring). `GitHubError` for a transient failure."""
-    from agent_runner.github import approval_policy, automerge  # noqa: PLC0415 - auto-merge imports the merge
+    from agent_runner.github import approval_policy, automerge, review2_decision  # noqa: PLC0415 - see the merge
 
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE).lower()
     node = ops.text(pull.get("node_id"), NODE_ID_RE)
-    base_ref, default = await automerge._branches(client, repo, pull)
+    base_ref, _default = await automerge._branches(client, repo, pull)
     try:
-        config = await automerge.trusted_config(client, repo, default)
-    except automerge.Unread:
-        raise Denied("guard_unreadable") from None
-    if guard_owns(config):
-        raise Denied("guard_owns_ready")
+        events = await client.items(f"/repos/{repo}/issues/{number}/timeline")
+    except GitHubError as error:
+        if error.kind == "not_found" or error.status in (401, 403):
+            raise Denied("draft_hold_unavailable") from None
+        raise
+    state, held = hold_of(list(events), own_accounts(client))
+    if state == "held":
+        raise Denied("draft_hold", note=held)
+    if state != "none":
+        raise Denied("draft_hold_unavailable")
     try:
         need = await need_of(client, repo, base_ref)
+    except review2_decision.DecisionMissing:  # the hub's decision is not known yet: refused visibly (ADR-820 §4, §5)
+        raise Denied("review_unreadable", note=review2_decision.MISSING) from None
     except approval_policy.PolicyInvalid:
         raise Denied("review_unreadable") from None
     found = review_rule.code(await review_rule.facts(client, repo, number, head, need))
@@ -163,7 +212,7 @@ async def refusal(
     try:
         return await check(client, repo, number, pull)
     except Denied as denied:
-        raise failure("rights_denied", message=refusal_text(denied.code, denied.model)) from None
+        raise failure("rights_denied", message=refusal_text(denied.code, denied.model, denied.note)) from None
 
 
 @contextmanager
