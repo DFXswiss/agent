@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["target_id", "uuid"],
+    ["user_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["request", "text"],
+    ["not_after", "timestamp with time zone"],
+    ["since", "timestamp with time zone"]
+  ],
+  "primary_key": ["target_id", "user_id"],
+  "indexes": [
+    "(user_id, org_id, since, target_id)",
+    "(not_after)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the attention records of open deploy requests (migration 20261221150000_deploy_attention, ADR-849 section 7), a",
+      "projection: one per target and person asked while the target has an open request"
+    ],
+    "primary_key": [
+      "ADR-849 section 7: one record per target and person"
+    ],
+    "indexes": [
+      "ADR-849 section 7 (20261221150000_deploy_attention): a person's records and the expired ones"
+    ]
+  }
+}

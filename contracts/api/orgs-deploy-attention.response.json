@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/orgs-deploy-attention.response.json",
+  "title": "GET /v1/orgs/{org}/deploy-attention response",
+  "description": "The caller's attention records of open deploy requests (ADR-849 section 7), each needs_decision/approval with the reference deploy:<target>:<request ID> and the link to the approval page; next_before null on the last page.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "request": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "wg": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "category": {
+            "const": "needs_decision"
+          },
+          "reason": {
+            "const": "approval"
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$"
+          },
+          "link": {
+            "type": "string",
+            "pattern": "^/deploy/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/[0-9a-f]{64}$",
+            "description": "the path of the approval page /deploy/<target>/<request ID>"
+          },
+          "since": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "not_after": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "target",
+          "request",
+          "wg",
+          "category",
+          "reason",
+          "ref",
+          "link",
+          "since",
+          "not_after"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/q_before"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "items",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

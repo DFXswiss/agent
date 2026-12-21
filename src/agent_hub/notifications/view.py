@@ -28,6 +28,7 @@ values and split nothing themselves.
 | `model.access_none` | the release of the org's subscriptions, none if unknown | `{until}` (null without one) |
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
+| `deploy.attention` | `deploy:<target>:<request ID>` | `{target, request}` (ADR-849 section 7) |
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
 `agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
@@ -38,7 +39,8 @@ such a kind names its task and opens it (`task`). The first four are those of `a
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the
 conversation with the sender of a direct message, ADR-1050 C5), `milestone` (`org`, `milestone`: its detail page,
-ADR-1049) and `org_skills` (`org`: the page
+ADR-1049), `deploy` (`org`, `deploy_target`, `request`: the approval page `/deploy/<target>/<request ID>` of a
+`deploy.attention`, ADR-849 section 7) and `org_skills` (`org`: the page
 "Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
 active one first, ADR-433 section 6). Only the viewer's own check stays in
 the client: a support person who is no member of the row's organization opens the support area instead (the client
@@ -206,6 +208,18 @@ def _until(ref: str | None) -> Detail | None:
     return {"until": ref} if _time(ref) else None
 
 
+REQUEST_RE = re.compile(r"[0-9a-f]{64}")
+DEPLOY_PREFIX = "deploy"
+"""The first part of a `deploy.attention` reference (`agent_hub.deploy.attention.reference`)."""
+
+
+def _deploy(ref: str | None) -> Detail | None:
+    parts = _split(ref, 3)
+    if parts is None or parts[0] != DEPLOY_PREFIX or not is_uuid7(parts[1]) or not REQUEST_RE.fullmatch(parts[2]):
+        return None
+    return {"target": parts[1], "request": parts[2]}
+
+
 def _direct(ref: str | None) -> Detail | None:
     parts = _split(ref, 2)
     if parts is None or not is_uuid7(parts[0]) or not is_uuid7(parts[1]):
@@ -248,6 +262,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "host.waiting": _id("operation"),
     "model.access_none": _until,
     "message.direct": _direct,
+    "deploy.attention": _deploy,
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
 
@@ -282,6 +297,9 @@ def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | N
         return {"kind": "messages", "org": str(org_id), "with": direct["from"]}
     if kind in MILESTONE_KINDS:
         return _milestone_target(str(org_id), ref)
+    deploy = _deploy(ref) if kind == "deploy.attention" else None
+    if deploy is not None:  # the approval page of the request (ADR-849 section 7); another form opens the org's home
+        return {"kind": "deploy", "org": str(org_id), "deploy_target": deploy["target"], "request": deploy["request"]}
     return _org_target(kind, str(org_id), _text(wg_id), _text(task_id), ref)
 
 
