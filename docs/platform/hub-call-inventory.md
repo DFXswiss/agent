@@ -81,6 +81,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1632: `POST /v1/platform/build-rules`, until then the held entry M24, is the violation [V45](#v45), and `POST /v1/platform/central-secrets`, until then M22, the violation [V46](#v46) (each one request over 100 ms on that disk without overlapping load, its commit's flush).
 - Since #1807: `PUT /v1/github-identities/{id}/installation` is the violation [V52](#v52), until then held in [M59](#m59), because two of its calls in production on 2026-12-19 went over 100 ms in the audit lock statement `42389f250fe9`.
 - Since #1807: `PUT /v1/orgs/{org}/pull-overview` is the violation [V51](#v51) (#1807 named it V50, which #1844 took on develop first), until then the held entry M43, because it went over 100 ms on a work VM beside the read log's sweep (the sweep held the audit lock for its repeat rows) and, after #1807's repair, under a saturated disk; #1807 repairs the first.
+- Since #1889: [V51](#v51) also holds the production figure of a wait for the audit lock or the lock of the reader's list, and #1889 repairs both waits; the call stays a violation until CI measures it.
 - Since #1697: `GET /v1/orgs/{org}/pulls/open-counts` is the violation [V47](#v47), until then the held entry M41, because it went over 100 ms in production behind device work and the audit lock; #1697 and #1653 repair it.
 - #1632 had named its three entries V22 to V24 and #1697 its entry V24, IDs #1729, #1732 and #1734 had taken first; #1745 gave them V44 to V47.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
@@ -1539,6 +1540,23 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-19 by #1807 at the hub (`agent_hub.http.timing`, ADR-1191 section 2) on a work VM with 4 cores and PostgreSQL 16; the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 - Repair: #1807 for the wait behind the read log's sweep; none yet for the flush of a saturated disk.
 - #1807 named this entry V50, which #1844 took on develop first; the ID is V51.
+- Production, figures the owner gave (on an older main, before #1807 reached it): a change of the core organization's list from 8 to 9 entries took 3383.5 ms at the hub with 41 statements, 3372.9 ms of them in statements, of which one `SELECT pg_advisory_xact_lock(%s)` (shape `a7d32fa8d7cc`) waited 3335.4 ms; pool wait 0.1 ms, thread wait 2.1 ms, no outbound call.
+  - That shape is the statement of the save's audit lock (`overview.put`) and of the lock of the reader's list (`sync.sync_in`, `sync._locked_setting`) alike, so the figure names a wait for either lock, not which one or its holder.
+- Reproduced by #1889 (`tests/platform/hub/pulls/routes/test_pull_overview_lock_timing.py`), another transaction holding the lock 500 ms at a time, 20 saves per cell, on develop fcdce54e with the test alone (work VM with 1 core and 2 GiB, PostgreSQL 16):
+  - Audit lock held, changing: slowest 528.6 ms, 16 of 20 over 100 ms; the statement `SELECT pg_advisory_xact_lock(%s)` slowest 509.2 ms.
+  - Audit lock held, unchanged (first of its write-log key): slowest 519.2 ms, 11 of 20 over.
+  - Lock of the list held, changing: slowest 529.2 ms, 8 of 20 over, the same statement.
+- Repair by #1889: the save takes neither lock and waits for no other transaction's.
+  - The reader's list is written by the job `pulls.sync_overview` (every second, the lock of the list only with a try), a removal is out of effect at the save's commit (`github_access.IN_EFFECT`), and `list_pending` in the answer says whether the list lags.
+  - The save's audit row `org.pull_overview` and the write log's first row of a key of this route (`request.write`, `request.refused`) are appended at once while the audit lock is free, else committed to `hub.audit_read_wait` before the answer leaves.
+  - The rows of one organization keep the order of their saves.
+  - This is for this route only, proposed for the owner's confirmation in #1889; every other route is unchanged.
+  - After, at #1889's head 4d727d0b on the same work VM, all within 100 ms with every statement of the route and of the background work: audit lock held, changing 2.6 ms, unchanged in an open window 3.2 ms, unchanged first of its window 2.8 ms, refused first of its window 4.1 ms; lock of the list held 4.2 ms; beside the job and the read log's passes 22.0 ms, 0 of 120 requests over.
+- At volume, by #1889 (`tests/platform/hub/pulls/routes/test_pull_overview_timing.py`, the scene's organization as the core organization, 50 repositories with 1,000 pull requests each, 100,000 rows waiting in `hub.audit_read_wait` and 1,000 waiting overview rows of other organizations, 200 calls each, the same work VM):
+  - Slowest request: `GET` of the setting with `list_pending` 5.9 ms, an unchanged save 2.4 ms, a changing save of the core organization 3.2 ms, `open-counts` 3.5 ms.
+  - Slowest run of each statement #1889 adds or changes: `github_access.AUTHORIZED` 0.3 ms, `store.listed` 0.4 ms, `handoff.listed_repos` (the webhook delivery's hand-off) 0.2 ms, `sync.pending` 0.1 ms.
+  - The webhook delivery route `POST /v1/github/webhooks` ([V50](#v50)) was not measured whole for this change; only its changed statement was.
+- The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19); the flush of a saturated disk (above) is not repaired by #1889.
 
 ### V52
 

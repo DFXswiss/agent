@@ -60,11 +60,21 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 _KEY_RE = re.compile(r"[0-9a-f]{64}")
 RECORD_FIELDS = ("origin", "org", "key", "api", "writer")
 _REPO_PATH_RE = re.compile(r"/repos/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100})(?:/|$)")
-AUTHORIZED = (
-    "SELECT lower(full_name) FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
+IN_EFFECT = (
+    "(r.coordinated OR EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+    " WHERE o.org_id = r.org_id AND lower(s.name) = r.full_name))"
 )
-"""What one organization lists: its listed core repositories (module docstring); keyed by `org_id`, one statement per
-pass."""
+"""A listed row `r` of `hub.core_repo` that is in effect: one of `core_repos.json` (`coordinated`), or one the list
+holds only for the organization's overview setting (ADR-1516 section 2) while that setting, as committed, still names
+it. The job `pulls.sync_overview` writes the list after a save of the setting (ADR-1191 V51), so a repository the save
+removes stays listed until its pass; this condition makes the removal effective at the save's commit, fail closed. The
+setting never adds anything by itself: a name of it counts only for a row that is listed already."""
+AUTHORIZED = (
+    "SELECT lower(r.full_name) FROM hub.core_repo r WHERE r.org_id = %s AND r.unlisted_at IS NULL"
+    " AND r.full_name IS NOT NULL AND " + IN_EFFECT
+)
+"""What one organization lists: its listed core repositories in effect (`IN_EFFECT`, module docstring); keyed by
+`org_id`, one statement per pass."""
 INSTALLED_SECONDS = 300.0
 """How long the repositories GitHub reports for the installation are kept before they are read again."""
 INSTALLED_RETRY_SECONDS = 30.0
