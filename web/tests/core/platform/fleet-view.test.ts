@@ -18,6 +18,7 @@ import {
   NUMERIC_SORTS,
   shortLabel,
   VM_STATES,
+  vmCount,
   vmNeedsAttention,
   vmStateKey,
 } from '../../../src/core/platform/fleet-view';
@@ -178,26 +179,29 @@ const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0
 const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
 
 describe('the figures of the page', () => {
-  it("are the hub's (rule E-58): its summary – no count or sum of the listed devices", () => {
+  it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
     // the hub's count of VMs with a memory alarm (3) is VM monitoring: no figure of the device lists (08-monitoring.md
     // section 1.2); the three VMs set aside count in the VMs only
-    expect(fleetCounts(fleet)).toEqual({
+    expect(fleetCounts(fleet)).toMatchObject({
       devices: 12,
       online: 11,
       paused: 2,
       vms: 40,
       activeVms: 9,
       activeSessions: 14,
+      low: 1,
     });
     // an older hub counts no paused devices and no active work: not known, never zero
-    expect(fleetCounts(parseFleet(EMPTY))).toEqual({
+    expect(fleetCounts(parseFleet(EMPTY))).toMatchObject({
       devices: 0,
       online: 0,
       paused: null,
       vms: 0,
       activeVms: null,
       activeSessions: null,
+      low: 0,
     });
+    expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });
 
   it('keep the inventory apart from the work: stopped, pool and set aside VMs are counted in the VMs only', () => {
@@ -212,6 +216,7 @@ describe('the figures of the page', () => {
       ],
       summary: { devices: 1, online: 1, paused: 0, vms: 11, memory_alarms: 0, active_vms: 1, active_sessions: 2 },
     });
+    expect(vmCount(counted.devices[0]!)).toBe(11);
     expect(counted.devices[0]!.group_counts).toMatchObject({ agent: 1, pool: 5, stopped: 3, broken: 2 });
     expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1 });
     expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });
@@ -223,11 +228,12 @@ describe('the orders of the devices', () => {
   const order = (column: (typeof DEVICE_SORTS)[number]) =>
     [...fleet.devices].sort(deviceOrder(column, name, 'en')).map((device) => device.device_id);
 
-  it('are ascending: by name, by state with the ones that need attention first and by the shares', () => {
+  it('are ascending: by name, by state with the ones that need attention first, by VMs and by the shares', () => {
     expect(order('name')).toEqual([OTHER, DEVICE, THIRD]);
     // only the offline host needs attention; the device with a VM set aside and a VM's memory alarm is ordered like the
     // device that is fine (08-monitoring.md section 1.2), both in the hub's order
     expect(order('state')).toEqual([OTHER, DEVICE, THIRD]);
+    expect(order('vms')).toEqual([THIRD, OTHER, DEVICE]);
     // a device without a share before every other
     expect(order('cpu')).toEqual([OTHER, DEVICE, THIRD]);
     expect(order('memory')).toEqual([OTHER, THIRD, DEVICE]);
@@ -248,12 +254,12 @@ describe('the orders of the devices', () => {
       'disk',
       'state',
       'active',
+      'vms',
       'cpu',
       'memory',
       'disk_use',
     ]);
-    // no order by a device's VMs: the hub sends no total per device, and the page adds up none (rule E-58)
-    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'cpu', 'memory', 'disk_use']);
+    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory', 'disk_use']);
   });
 
   it('orders by the parts of the hardware name and by its figures, a device without them first', () => {

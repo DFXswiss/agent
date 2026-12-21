@@ -250,9 +250,15 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   // whole line would win and push the menu down to the second line)
   const beside = column.kind === 'title' && menu;
   const kind = beside ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU) : KIND_CELL[column.kind ?? 'plain'];
-  // an `extra` column keeps its own breakpoint (1181 px), which a priority must not bring forward
+  // an `extra` column keeps its own breakpoint (1181 px), which a priority must not bring forward; a column of priority 2
+  // is left out of a phone's two lines and stands in the table from `md` (the hardware of the fleet table)
+  const ranked = column.kind !== 'menu' && column.kind !== 'extra';
   const wide =
-    column.priority === 3 && column.kind !== 'menu' && column.kind !== 'extra' ? ' hidden lg:table-cell' : '';
+    ranked && column.priority === 3
+      ? ' hidden lg:table-cell'
+      : ranked && column.priority === 2
+        ? ' hidden md:table-cell'
+        : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
   // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded);
