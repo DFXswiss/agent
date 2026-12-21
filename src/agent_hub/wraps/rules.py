@@ -127,14 +127,6 @@ def _is_device(log: VerifiedLog, principal: str) -> bool:
     return found is not None and found.kind == DEVICE
 
 
-def _person_of_org_scope(connection: Connection, loaded: _Logs, slot: WrapSlot) -> bool:
-    """The wrap is one of an org's `cred` scope for a person (an admin or an admin's agent), not for a device."""
-    if slot.scope != CRED:
-        return False
-    org = scope_org(connection, ORG, slot.scope_id)
-    return org is not None and not _is_device(loaded.of(org), slot.recipient)
-
-
 def store_wraps(
     connection: Connection,
     wraps: Sequence[object],
@@ -143,12 +135,12 @@ def store_wraps(
     now: datetime,
     root_key: bytes,
     known: Mapping[UUID, VerifiedLog] | None = None,
-    org_admins: bool = False,
 ) -> Stored:
     """Check every wrap (W3) and store the new ones; refusals as `HubError`. `known` maps an org to its verified log
-    appended in the same transaction (used instead of the stored log, which is not cached before the commit).
-    Without `org_admins` (the switch `org_subscriptions` off, ADR-1892) a valid wrap of an org's `cred` scope for a
-    person is not stored and counted in `ignored`, so no admin receives the org's credential key."""
+    appended in the same transaction (used instead of the stored log, which is not cached before the commit). A wrap of
+    an org's `cred` scope for an active admin or an admin's agent is stored like one for a device (KM-35 as amended by
+    ADR-1892), whatever the switch `org_subscriptions`: `ignored` counts only wraps that exist already, so a runner that
+    takes it for done never misses a wrap the hub dropped."""
     loaded = _Logs(connection, root_key, known or {})
     try:
         slots = [check_one(connection, loaded, wrap, wrapper) for wrap in wraps]
@@ -157,8 +149,6 @@ def store_wraps(
         raise HubError(code if code in ("header_invalid", "signature_invalid") else "wrap_unauthorized") from None
     stored, recipients = 0, set()
     for slot, wrap in zip(slots, wraps, strict=True):
-        if not org_admins and _person_of_org_scope(connection, loaded, slot):
-            continue
         data = cast(dict[str, Any], wrap)
         inserted = connection.execute(
             "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"

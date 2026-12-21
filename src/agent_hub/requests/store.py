@@ -361,8 +361,21 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
         closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
 
 
-def fail_ineligible(connection: Connection, now: datetime) -> int:
-    """Fail the active requests whose device is no longer eligible for their user; the number failed."""
+def _serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
+    """The device still serves the request: for an admin's request about an organization's subscription (ADR-1892) a
+    device that holds the organization's credential key while the sender is still an active admin of it - the rule
+    `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
+    user's `CK`."""
+    org = request_org(connection, row.id) if row.kind in ORG_SUBSCRIPTION_KINDS else None
+    if org is not None:
+        return rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org) and holds(
+            connection, device_id, org, root_key
+        )
+    return is_eligible(connection, device_id, row.user_id)
+
+
+def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
+    """Fail the active requests whose device no longer serves them (`_serves`); the number failed."""
     failed = 0
     rows = [
         _row(record)
@@ -372,7 +385,7 @@ def fail_ineligible(connection: Connection, now: datetime) -> int:
         )
     ]
     for row in rows:
-        if not is_eligible(connection, row.device_id, row.user_id):
+        if not _serves(connection, row.device_id, row, root_key):
             _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
             failed += 1
     return failed
@@ -678,7 +691,7 @@ def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_k
     if found is not None and found.follows:
         load(connection, found.root, lock=True)
     row = load(connection, request_id, lock=True)
-    if row is None or row.device_id != device_id or not is_eligible(connection, device_id, row.user_id):
+    if row is None or row.device_id != device_id or not _serves(connection, device_id, row, root_key):
         raise HubError("not_found")
     if row.kind in CENTRAL_ONLY and not central.is_executor(connection, device_id, root_key):
         raise HubError("not_found")
@@ -790,8 +803,10 @@ def add_response(
     return Responded(user_id=row.user_id, seq=seq, stored=True)
 
 
-def active_for_device(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, str]]:
-    """The active requests addressed to the device (oldest first) whose user it still serves."""
+def active_for_device(
+    connection: Connection, device_id: UUID, now: datetime, root_key: bytes = b""
+) -> list[dict[str, str]]:
+    """The active requests addressed to the device (oldest first) that it still serves (`_serves`)."""
     rows = [
         _row(record)
         for record in connection.execute(
@@ -800,7 +815,7 @@ def active_for_device(connection: Connection, device_id: UUID, now: datetime) ->
             (device_id, now),
         )
     ]
-    return [{"request_id": str(row.id)} for row in rows if is_eligible(connection, device_id, row.user_id)]
+    return [{"request_id": str(row.id)} for row in rows if _serves(connection, device_id, row, root_key)]
 
 
 def authorizes_write(
