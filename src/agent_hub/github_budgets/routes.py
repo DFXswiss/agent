@@ -33,9 +33,9 @@ longest hold per lane (`capacity` module docstring). The agent tool's `github ca
 **The breakdown** (`GET /v1/platform/github-capacity/breakdown?identity=<id>&resource=<r>&hours=<1-24>&top=<1-25>`,
 defaults `core`, 24 and 10; ADR-1914 addendum): one credential's requests per hour and over the window by outcome
 (the savings of the response cache), the `top` endpoints, callers and tasks, the counted requests of no task and the
-share of background work (`breakdown` module docstring). A report's `calls` and `session_calls` fill it
-(`store.record_breakdown`); the answer to a report names `breakdown: true`, which tells the executor to send them. The
-agent tool's `github capacity --identity <id>` prints it.
+share of background work (`breakdown` module docstring). A report's `calls` and `session_calls` fill it (folded by
+the job `github_budgets.fold`, `store.fold`); the answer to a report names `breakdown: true`, which tells the executor
+to send them. The agent tool's `github capacity --identity <id>` prints it.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ class Lanes(BaseModel):
 
 MAX_CALLS = 400
 """The breakdown items a report may carry in all its budgets together, and so in one (`agent_runner.github.budgets.
-MAX_CALLS`): the hub writes them in one statement (`store.CALL_UPSERT`), which stays within 100 ms at this number
+MAX_CALLS`): the fold writes them in one statement (`store.CALL_UPSERT`), which stays within 100 ms at this number
 (ADR-1191; 3,200 took 126 ms on a work VM). Production reports about a dozen budgets with a few dozen labels each."""
 MAX_SESSION_CALLS = 200
 """The session counts a report may carry in all its budgets together (`agent_runner.github.budgets.MAX_SESSION_CALLS`),

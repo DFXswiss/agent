@@ -4,10 +4,10 @@ The owner's words: "es darf nicht sein dass uns das github kontigent ausbremst, 
 The hub records each wait it learns of as a defect, in two places, and the operator's monitoring alarms on it:
 
 - **The audit row** `github.quota_wait` (content-free): who waited, for which credential and how long.
-  - A budget report (`POST /v1/device/github-budgets`, `store.record`) that names requests held in any lane
-    (`write`, `read`, `background`, `view.LANES`): one row per budget and lane of the report, actor the reporting
-    device, target `github_budget`/`<identity>.<resource>`, detail `source: budget`, the lane, the requests held and
-    the longest hold in seconds.
+  - A budget report (`POST /v1/device/github-budgets`, folded by the job `github_budgets.fold`, `store.fold`) that
+    names requests held in any lane (`write`, `read`, `background`, `view.LANES`): one row per budget and lane of the
+    report, as of its receipt, actor the reporting device, target `github_budget`/`<identity>.<resource>`, detail
+    `source: budget`, the lane, the requests held and the longest hold in seconds.
   - A pass of the hub's own meter (`hub_meter`, job `github_budgets.hub_meter`, `store.record_hub`) that names
     requests the hub's own clients held: the same row with actor `hub` and `source: hub`.
   - The runner's report that operations of a session wait for GitHub's quota (outbox item `session_wait` with
@@ -53,13 +53,13 @@ COUNT = (
 )
 COUNTS = (
     "INSERT INTO hub.github_quota_wait AS w (identity, resource, lane, waits, longest_s, first_at, last_at)"
-    " SELECT i, r, l, n, s, %s, %s FROM unnest(%s::text[], %s::text[], %s::text[], %s::bigint[], %s::integer[])"
-    " AS t(i, r, l, n, s)"
+    " SELECT i, r, l, n, s, f, a FROM unnest(%s::text[], %s::text[], %s::text[], %s::bigint[], %s::integer[],"
+    " %s::timestamptz[], %s::timestamptz[]) AS t(i, r, l, n, s, f, a)"
     " ON CONFLICT (identity, resource, lane) DO UPDATE SET waits = w.waits + EXCLUDED.waits,"
     " longest_s = GREATEST(w.longest_s, EXCLUDED.longest_s), last_at = GREATEST(w.last_at, EXCLUDED.last_at)"
 )
-"""`COUNT` for every lane of a report or pass in one statement (ADR-1191: a report names up to `routes.MAX_BUDGETS`
-budgets with three lanes each), a lane named twice added up first."""
+"""`COUNT` for every lane of a pass in one statement, its keys sorted (ADR-1191: a pass folds up to
+`store.FOLD_WEIGHT` of reports), a lane named twice added up first, with the first and last time of its holds."""
 TOTALS = "SELECT identity, resource, lane, waits FROM hub.github_quota_wait ORDER BY identity, resource, lane"
 
 
@@ -92,27 +92,32 @@ def count(connection: Any, identity: str, resource: str, lane: str, *, waits: in
     connection.execute(COUNT, (identity, resource, lane, waits, _seconds(longest), now, now))
 
 
-def budget_holds(connection: Any, device: UUID, found: Sequence[Held], now: datetime) -> None:
-    """The defects of a budget report (module docstring): every lane with a hold is counted and gets its audit row;
-    nothing for a report without a hold."""
-    _holds(connection, found, now, source="budget", device=device)
+@dataclass(frozen=True)
+class HeldAt:
+    """A hold as a pass writes it (`store._Pass`): reported by `device` (`source: budget`) or measured by the hub's own
+    clients (None, `source: hub`, actor `hub`), as of `at` (the report's receipt or the meter's pass)."""
+
+    held: Held
+    device: UUID | None
+    at: datetime
 
 
-def hub_holds(connection: Any, found: Sequence[Held], now: datetime) -> None:
-    """The defects of a pass of the hub's own meter (`hub_meter`, module docstring): as `budget_holds`, actor `hub`."""
-    _holds(connection, found, now, source="hub", device=None)
-
-
-def _holds(connection: Any, found: Sequence[Held], now: datetime, *, source: str, device: UUID | None) -> None:
+def write_holds(connection: Any, found: Sequence[HeldAt]) -> None:
+    """The defects of one pass of the fold or of the hub's meter (module docstring): every lane with a hold is counted
+    - one statement for the whole pass, its keys sorted (`COUNTS`) - and gets its audit row, all appended in one
+    `append_audits`. The caller writes every other row of the pass before (`store._Pass.write`): the append takes the
+    global audit lock, which is held until the commit and is the last lock a transaction of the hub takes
+    (ADR-1452). Nothing for a pass without a hold."""
     rows: list[AuditRow] = []
-    lanes: dict[tuple[str, str, str], tuple[int, int]] = {}
-    for item in found:
+    lanes: dict[tuple[str, str, str], tuple[int, int, datetime, datetime]] = {}
+    for found_at in found:
+        item, device, at = found_at.held, found_at.device, found_at.at
         key = (item.identity, item.resource, item.lane)
-        waits, longest = lanes.get(key, (0, 0))
-        lanes[key] = (waits + item.held, max(longest, _seconds(item.longest)))
+        waits, longest, first, last = lanes.get(key, (0, 0, at, at))
+        lanes[key] = (waits + item.held, max(longest, _seconds(item.longest)), min(first, at), max(last, at))
         rows.append(
             AuditRow(
-                at=now,
+                at=at,
                 actor_kind="hub" if device is None else "device",
                 actor_id=device,
                 action=ACTION,
@@ -121,7 +126,7 @@ def _holds(connection: Any, found: Sequence[Held], now: datetime, *, source: str
                 target_kind="github_budget",
                 target_id=f"{item.identity}.{item.resource}",
                 detail={
-                    "source": source,
+                    "source": "hub" if device is None else "budget",
                     "lane": item.lane,
                     "identity": item.identity,
                     "resource": item.resource,
@@ -133,8 +138,8 @@ def _holds(connection: Any, found: Sequence[Held], now: datetime, *, source: str
     if lanes:
         keys = sorted(lanes)
         columns = [[key[index] for key in keys] for index in range(3)]
-        figures = [[lanes[key][index] for key in keys] for index in range(2)]
-        connection.execute(COUNTS, (now, now, *columns, *figures))
+        figures = [[lanes[key][index] for key in keys] for index in range(4)]
+        connection.execute(COUNTS, (*columns, *figures))
     if rows:
         append_audits(connection, rows)
 

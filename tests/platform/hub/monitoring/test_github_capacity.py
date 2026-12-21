@@ -10,6 +10,8 @@ view.
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -91,6 +93,84 @@ def test_a_pass_folds_within_its_weight_each_report_as_of_its_receipt(
     test_github_budgets.report(watch, watch.shared, item(watch, 5000, identity="account:8"))
     assert [jobs.fold_reports(watch.hub) for _ in range(4)] == [2, 2, 1, 0]
     assert _hours(watch) == [(6750, 3900, 3, 0), (6750, 6000, 4, 0)]
+
+
+def test_a_fold_and_a_meter_pass_with_holds_on_one_hour_both_commit(watch: Watch) -> None:
+    """Review 1 of 4994c25, finding 1: a fold pass takes the global audit lock only after every row of the pass, so it
+    never holds it while it waits for a row the hub's meter holds. The meter's transaction holds the hour row of
+    `installation:2` (as `record_hub` does before its own audit append), the fold of two reports with holds waits for
+    that row, and the meter then writes its own hold and audit row and commits; then the fold commits. Red before: the
+    fold held the audit lock after the first report and waited for the hour row, the meter waited for the audit lock
+    - a deadlock, one of them aborted."""
+    _hour(watch, 0)
+    test_github_budgets.report(watch, watch.shared, item(watch, 4000, identity="installation:2"))
+    fold(watch)  # the hour row of installation:2 exists
+    for identity in ("installation:1", "installation:2"):
+        held = item(watch, 3900, identity=identity, counted={"read": 1}, held={"read": 1}, longest={"read": 2})
+        test_github_budgets.report(watch, watch.shared, held)
+    hour = watch.now().replace(minute=0, second=0, microsecond=0)
+    failures: list[BaseException] = []
+
+    def run_fold() -> None:
+        try:
+            jobs.fold_reports(watch.hub)
+        except BaseException as error:  # the test reports it
+            failures.append(error)
+
+    meter = hub_meter.Meter()
+    reset = int(watch.now().timestamp()) + 600
+    meter.reading("installation:2", "core", limit=6750, remaining=3800, reset=reset, lane="read", counted=True)
+    meter.held("installation:2", "core", lane="read", seconds=5)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "SELECT 1 FROM hub.github_budget_hour WHERE identity = 'installation:2' AND hour = %s FOR UPDATE", (hour,)
+        )
+        folding = threading.Thread(target=run_fold)
+        folding.start()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not watch.desk.rows(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE %s", "%github_budget_hour%"
+        ):
+            time.sleep(0.001)
+        store.record_hub(connection, meter.drain(), watch.hub.clock())
+    folding.join(10)
+    assert not folding.is_alive()
+    assert failures == []
+    waits = watch.desk.rows("SELECT identity, lane, waits FROM hub.github_quota_wait ORDER BY identity")
+    assert waits == [("installation:1", "read", 1), ("installation:2", "read", 2)]
+    assert watch.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(3,)]
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(0,)]
+
+
+def test_an_idle_report_keeps_no_report_row_and_the_hours_stay_the_same(watch: Watch) -> None:
+    """Review 1 of 4994c25, finding 2: the kept reports grow with use, not with time. A report whose words did not move
+    and that counted, held and broke down nothing keeps no row; a lower remaining, another window, another limit, the
+    device's first word in an hour or any count does - and the hours show what they showed before."""
+    _hour(watch, 0)
+    kept = "SELECT count(*) FROM hub.github_budget_report"
+    first = item(watch, 4000, counted={"read": 2})
+    idle = {**first, "counted": {"write": 0, "read": 0, "background": 0}}
+    report(watch, watch.shared, first)
+    assert watch.desk.rows(kept) == [(1,)]
+    watch.hub.clock.advance(10)
+    report(watch, watch.shared, idle)  # the same word, nothing counted
+    assert watch.desk.rows(kept) == [(1,)]
+    assert watch.desk.rows("SELECT counted_read FROM hub.github_budget_count") == [(2,)]  # the minute (ADR-1051)
+    lower = {**idle, "remaining": 3990}  # another consumer took 10
+    report(watch, watch.shared, lower)
+    assert watch.desk.rows(kept) == [(2,)]
+    raised = {**lower, "limit": 12500}  # another limit
+    report(watch, watch.shared, raised)
+    assert watch.desk.rows(kept) == [(3,)]
+    window = {**raised, "reset": first["reset"] + 1800}  # a new window
+    report(watch, watch.shared, window)
+    assert watch.desk.rows(kept) == [(4,)]
+    report(watch, watch.shared, window)  # the same again: idle
+    assert watch.desk.rows(kept) == [(4,)]
+    _hour(watch, 1)
+    report(watch, watch.shared, window)  # the device's first word in the new hour
+    assert watch.desk.rows(kept) == [(5,)]
+    assert [row[:2] for row in _hours(watch)] == [(12500, 3990), (12500, 3990)]
 
 
 def test_each_report_adds_to_its_hour_and_the_view_names_peak_p95_and_margin(watch: Watch) -> None:

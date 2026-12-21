@@ -31,7 +31,7 @@ from typing import Any
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_hub.github_budgets import capacity, hub_meter, jobs, routes
+from agent_hub.github_budgets import capacity, defects, hub_meter, jobs, routes
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -168,6 +168,8 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     reader, device = admin(watch).browser, watch.fleet.client(watch.shared)
     sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(routes.MAX_SESSIONS)]
     reports = _largest_reports(watch, sessions)
+    monkeypatch.setattr(defects, "append_audits", _timed_append(defects.append_audits))
+    LOCKED.clear()
     gc.collect()  # the garbage of the seeding, noise the routes do not cause (as `autofix/test_autofix_timing.py`)
     folds: list[float] = []
     for _run in range(RUNS):
@@ -184,6 +186,8 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     assert len(folds) >= RUNS * len(reports)  # every report folded, one report at the contract's maximum per pass
     assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(0,)]
     _figures("job github_budgets.fold", folds)
+    assert len(LOCKED) == len(folds)  # every pass appended its holds' audit rows once, after its other rows
+    _figures("job github_budgets.fold audit lock held", LOCKED)
     over = [f"#{index} {value * 1000:.1f} ms" for index, value in enumerate(folds) if value > BOUND_S]
     assert not over, f"github_budgets.fold: {len(over)} passes over 100 ms: {over}"
     for method, path in MEASURED:
@@ -198,15 +202,35 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     assert not over, f"github_budgets.hub_meter: {len(over)} passes over 100 ms: {over}"
 
 
+APPENDS: list[float] = []
+"""When the audit append of the running fold pass began (`_timed_append`)."""
+LOCKED: list[float] = []
+"""How long each fold pass held the global audit lock: from the start of its audit append, which takes the lock, to
+the end of its commit, which releases it (ADR-1914 section 2b, Review 1 of 4994c25)."""
+
+
+def _timed_append(append: Any) -> Any:
+    def timed(connection: Any, rows: Any) -> Any:
+        APPENDS.append(time.perf_counter())
+        return append(connection, rows)
+
+    return timed
+
+
 def _fold_passes(watch: Watch) -> list[float]:
-    """The passes of the job `github_budgets.fold` until no report is left, each timed as a whole (its transaction)."""
+    """The passes of the job `github_budgets.fold` until no report is left, each timed as a whole (its transaction),
+    and the time each held the audit lock (`LOCKED`)."""
     passes: list[float] = []
     while True:
+        APPENDS.clear()
         begun = time.perf_counter()
         folded = jobs.fold_reports(watch.hub)
+        ended = time.perf_counter()
         if not folded:
             return passes
-        passes.append(time.perf_counter() - begun)
+        passes.append(ended - begun)
+        if APPENDS:
+            LOCKED.append(ended - APPENDS[0])
 
 
 BODY_BYTES = 1024 * 1024

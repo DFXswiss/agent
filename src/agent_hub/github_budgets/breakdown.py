@@ -4,7 +4,7 @@ The owner's addition of 2026-12-21: the capacity view also shows where the reque
 by caller (an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`) and by task -,
 the share of background work, and what the response cache already saved.
 
-**The source**: the executors' reports (`store.record_breakdown`), kept per identity, resource and hour in
+**The source**: the executors' reports (folded by `store.fold`), kept per identity, resource and hour in
 `hub.github_call_hour` (requests by type, endpoint and outcome) and `hub.github_task_hour` (counted requests per task);
 the lanes of `hub.github_budget_hour` give the share of background work.
 
