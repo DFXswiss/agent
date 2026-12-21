@@ -16,7 +16,7 @@ from agent_hub.device import state
 from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
-from agent_hub.sessions import test_rule, work_cap
+from agent_hub.sessions import review2, test_rule, work_cap
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
 
@@ -181,6 +181,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
+        # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
+        "review2_models": review2.models(),
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)
