@@ -22,6 +22,9 @@
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/stepconfirm/person.py": {
+   "LIST_LIMIT": "page"
+  },
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
@@ -2684,6 +2687,9 @@
   }
  },
  "contracts": {
+  "contracts/api/me-step-confirmations.response.json": {
+   "/properties/confirmations/maxItems": "page"
+  },
   "contracts/api/org-credentials-rotate.request.json": {
    "/properties/records/maxItems": "answer",
    "/properties/wraps/maxItems": "answer"

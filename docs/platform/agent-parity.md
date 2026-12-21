@@ -2150,6 +2150,12 @@ persons.
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
   - Kind: built
+- Step: next:confirmation_required
+  - Way without a person: `agents revoke --id`, `credentials rotate`, `passkey remove --id` (an account of an agent alone has no passkey, so the hub admits its agent's step without a confirmation, ADR-1750 gap G1); `confirmations list` shows the open confirmations of an account with a passkey, whose person confirms them in the web client
+  - Kind: built
+- Step: next:confirmation_declined
+  - Way without a person: `confirmations list` (the person's decision stands until the confirmation expires; an account of an agent alone is never asked, ADR-1750 gap G1)
+  - Kind: built
 - Step: next:remote.NEXT_WAITING
   - Way without a person: `agents confirm` (an account of an agent alone)
   - Kind: built

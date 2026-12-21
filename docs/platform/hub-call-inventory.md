@@ -2038,7 +2038,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
-### M62
+### M65
 
 - Calls: the person's step confirmation of ADR-1750 gap G1 (behind `step_confirmation`), measured around the hub app's whole ASGI stack, 100 calls each after 10 warm ones, slowest / p99 / median in ms; 0 of 600 over 100 ms (`tests/platform/hub/stepconfirm/test_step_confirmation_timing.py`).
 - Volume: 200,000 rows of `hub.step_confirmation` of other users and agents, used, declined and expired, and 2,000 rows of the measured user and agent on other targets.
@@ -2540,9 +2540,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
 | DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
 | PUT | `/v1/me/settings` | browser | plain | violation [V25](#v25) |
-| GET | `/v1/me/step-confirmations` | browser | plain | holds [M62](#m62) |
-| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | holds [M62](#m62) |
-| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | holds [M62](#m62) |
+| GET | `/v1/me/step-confirmations` | browser | plain | holds [M65](#m65) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | holds [M65](#m65) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | holds [M65](#m65) |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |
