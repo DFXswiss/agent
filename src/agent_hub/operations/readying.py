@@ -344,7 +344,8 @@ def failed(connection: Connection, repo_id: UUID, number: int, head_sha: str, no
       write, or the transaction of the outcome failed);
     - `ORPHANED` when there is no hub Ready of the head at all while the reader's row shows the draft at that head and
       the hub can write for the organization now: an older hub's order to a device that no longer writes Ready, or a
-      Ready the hub had no writer for (`automerge.store._readied`).
+      Ready the hub had no writer for (`automerge.store._readied`); auto-merge wants it again only for a reporting
+      device that announced `READY_HUB` (`automerge.store._ready_failed`).
 
     Auto-merge tells the task and wants the Ready again (`agent_hub.automerge.store._ready_failed`). One statement on
     `core_pull_intent_pull`, and the reader's row of the pull request only when it found no written Ready."""

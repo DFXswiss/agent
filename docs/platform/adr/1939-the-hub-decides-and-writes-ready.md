@@ -110,6 +110,8 @@ so the link's state marks the head readied while no hub Ready of it exists; the 
 (`readying.failed`: `orphaned` - no hub Ready of the head, the reader's row shows the draft at that head, and the hub
 can write for the organization) and wants the Ready again in the same report, once, after which the bound above
 applies.
+It does so only when the reporting device announced `ready.hub`: a runner before this change carried out the older
+hub's order itself and told its own failure, so its head stays as it was.
 The same holds for a head the hub had no writer for (section 3) once the writer is there.
 `MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932).
 `agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which

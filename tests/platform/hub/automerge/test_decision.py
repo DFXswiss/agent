@@ -2465,8 +2465,11 @@ def test_a_readied_head_the_hub_never_recorded_is_wanted_again(
 ) -> None:
     """Review 2 of #1939: a head the state marks readied with no hub Ready at all (`readying.ORPHANED`: an older hub
     ordered a device of WP-29b, which ignores the order, or the hub had no writer then) is wanted again at once once
-    the hub can write; once recorded, the bound of the hub's Ready applies."""
+    the hub can write and the reporting device announced `ready.hub`; once recorded, the bound of the hub's Ready
+    applies. A runner before WP-29b carried out the older hub's order itself and is left untouched (Review 2 of #1939,
+    item 3)."""
     by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", [])
     recorded: list[str] = []
 
     def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
@@ -2483,6 +2486,9 @@ def test_a_readied_head_the_hub_never_recorded_is_wanted_again(
     # the state as an older hub left it: the head readied, its order to the device, no hub Ready recorded
     head = recorded.pop()
     found[0] = readying.ORPHANED
+    [older] = full(checkpoints, merge_item(draft))  # a runner before WP-29b: nothing wanted again for the head
+    assert (older["tell"], older["ready"], recorded) == (None, None, [])
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
     [again] = full(checkpoints, merge_item(draft))
     assert again["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
     assert again["ready"] is None

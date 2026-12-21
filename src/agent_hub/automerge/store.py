@@ -1574,7 +1574,7 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
-            _ready_failed(connection, decision, prefetched.kept.get(key), now)
+            _ready_failed(connection, decision, prefetched.kept.get(key), now, device=scope.device)
             _readied(connection, decision, before, prefetched.kept.get(key), now, device=scope.device)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
@@ -1633,7 +1633,9 @@ has no writer for the organization: told once per head, a person marks it ready,
 can (`_readied`, `readying.ORPHANED`)."""
 
 
-def _ready_failed(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
+def _ready_failed(
+    connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime, *, device: UUID
+) -> None:
     """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
     `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
 
@@ -1642,12 +1644,15 @@ def _ready_failed(connection: Connection, decision: Decision, kept: hubfacts.Kep
       a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
       tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
       auto-merge;
-    - no hub Ready of the head at all while the hub can write it now (`orphaned`: an older hub's order to a device of
-      WP-29b, which writes no Ready, or a Ready the hub had no writer for): wanted again in this decision, once
-      recorded the rule above bounds it.
+    - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
+      write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
+      had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` - a
+      runner before WP-29b carried out the older hub's order itself and stays untouched -, once recorded the rule
+      above bounds it.
 
-    One statement on `core_pull_intent_pull` (and one count after a failure), only while the state marks the head
-    readied."""
+    One statement on `core_pull_intent_pull` (and one count after a failure, or one probe of the device's primary key
+    for an orphaned head), only while the state marks the head readied."""
+    from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     state = decision.state
@@ -1659,6 +1664,10 @@ def _ready_failed(connection: Connection, decision: Decision, kept: hubfacts.Kep
     if found is None:
         return
     if found == readying.ORPHANED:
+        if not announced(connection, device, READY_HUB):
+            # a runner before WP-29b carried out the older hub's order itself (and told its own failure): untouched,
+            # nothing is wanted again for that head (Review 2 of #1939, item 3)
+            return
         decision.ready = state.head_key
         decision.events.append((READIED, None, state.reason, None))
         return
