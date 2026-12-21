@@ -203,7 +203,9 @@ SPEC_RULES = {
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
-    "agent-hub-github-budget-person-held": "0m",  # ADR-1051: one hold of a step a person waits for is enough
+    # ADR-1914: every wait for a GitHub quota is a defect, one is enough (replaces agent-hub-github-budget-person-held)
+    "agent-hub-github-quota-wait": "0m",
+    "agent-hub-github-quota-wait-background": "0m",
     "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
     "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
@@ -586,7 +588,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
         "agent-hub-github-budget-low",
-        "agent-hub-github-budget-person-held",
+        "agent-hub-github-quota-wait",
+        "agent-hub-github-quota-wait-background",
         "agent-hub-github-app-events-missing",
         "agent-hub-github-hook-silent",
         "agent-hub-github-handoff-failed",

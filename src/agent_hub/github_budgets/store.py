@@ -5,7 +5,9 @@
   minute of the receipt together with the lowest remaining of the minute (`hub.github_budget_count`, an update only
   adds), the same added to the hour of the receipt (`hub.github_budget_hour`, `HOUR_UPSERT`, for the capacity view of
   ADR-1914), and its sessions added to the window's (`hub.github_budget_window`, an update only adds). Every hold the
-  report names is a defect (`defects.budget_holds`: the counter, and an audit row for a lane a person waits for).
+  report names is a defect (`defects.budget_holds`: the counter and an audit row, in every lane).
+- `record_hub`: one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a) into the same minute, hour and
+  limit changes, and its holds as defects with `source: hub`.
 - `record_apps`, `record_owners`, `apps`, `owners`: the webhook alarms (`view` module docstring) - each executor's
   newest word on its Apps' events and on the open pull requests of the owners with an active hook, and what is missing
   or silent.
@@ -15,13 +17,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.github_budgets import defects, view
+from agent_hub.github_budgets import defects, hub_meter, view
 
 LANES = view.LANES
 
@@ -158,58 +160,58 @@ def _time(seconds: float) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+MINUTE_UPSERT = (
+    "INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min,"
+    " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
+    " longest_write, longest_read, longest_background)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (identity, resource, minute) DO UPDATE SET rate_limit = EXCLUDED.rate_limit,"
+    " remaining_min = LEAST(hub.github_budget_count.remaining_min, EXCLUDED.remaining_min),"
+    " counted_write = hub.github_budget_count.counted_write + EXCLUDED.counted_write,"
+    " counted_read = hub.github_budget_count.counted_read + EXCLUDED.counted_read,"
+    " counted_background = hub.github_budget_count.counted_background + EXCLUDED.counted_background,"
+    " held_write = hub.github_budget_count.held_write + EXCLUDED.held_write,"
+    " held_read = hub.github_budget_count.held_read + EXCLUDED.held_read,"
+    " held_background = hub.github_budget_count.held_background + EXCLUDED.held_background,"
+    " longest_write = GREATEST(hub.github_budget_count.longest_write, EXCLUDED.longest_write),"
+    " longest_read = GREATEST(hub.github_budget_count.longest_read, EXCLUDED.longest_read),"
+    " longest_background = GREATEST(hub.github_budget_count.longest_background, EXCLUDED.longest_background)"
+)
+"""The counts, holds and longest holds added to the minute (`hub.github_budget_count`), the lowest remaining wins."""
+
+
+def _add(
+    connection: Any,
+    name: tuple[str, str],
+    word: tuple[int, int],
+    lanes: tuple[Mapping[str, int], Mapping[str, int], Mapping[str, int]],
+    now: datetime,
+) -> None:
+    """The minute, the hour and a change of the limit of one budget `(identity, resource)` with GitHub's word
+    `(limit, remaining)` (module docstring), three statements by key."""
+    (identity, resource), (limit, remaining) = name, word
+    minute = now.replace(second=0, microsecond=0)
+    counted, held, longest = lanes
+    figures = (
+        *(int(counted.get(lane, 0)) for lane in LANES),
+        *(int(held.get(lane, 0)) for lane in LANES),
+        *(int(longest.get(lane, 0)) for lane in LANES),
+    )
+    connection.execute(MINUTE_UPSERT, (identity, resource, minute, limit, remaining, *figures))
+    connection.execute(HOUR_UPSERT, (identity, resource, minute.replace(minute=0), limit, remaining, *figures))
+    connection.execute(LIMIT_CHANGE, (identity, resource, now, limit, limit, identity, resource))
+
+
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
     """Store one report of `device` (module docstring)."""
-    minute = now.replace(second=0, microsecond=0)
-    hour = minute.replace(minute=0)
+    hour = now.replace(minute=0, second=0, microsecond=0)
     held: list[defects.Held] = []
     for item in items:
         reset, seen = _time(item.reset), _time(min(item.seen, now.timestamp()))
         word = (device, item.identity, item.resource, item.limit, item.remaining, reset, seen, now)
         connection.execute(WORD_UPSERT, word)
-        connection.execute(
-            "INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min,"
-            " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
-            " longest_write, longest_read, longest_background)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-            " ON CONFLICT (identity, resource, minute) DO UPDATE SET rate_limit = EXCLUDED.rate_limit,"
-            " remaining_min = LEAST(hub.github_budget_count.remaining_min, EXCLUDED.remaining_min),"
-            " counted_write = hub.github_budget_count.counted_write + EXCLUDED.counted_write,"
-            " counted_read = hub.github_budget_count.counted_read + EXCLUDED.counted_read,"
-            " counted_background = hub.github_budget_count.counted_background + EXCLUDED.counted_background,"
-            " held_write = hub.github_budget_count.held_write + EXCLUDED.held_write,"
-            " held_read = hub.github_budget_count.held_read + EXCLUDED.held_read,"
-            " held_background = hub.github_budget_count.held_background + EXCLUDED.held_background,"
-            " longest_write = GREATEST(hub.github_budget_count.longest_write, EXCLUDED.longest_write),"
-            " longest_read = GREATEST(hub.github_budget_count.longest_read, EXCLUDED.longest_read),"
-            " longest_background = GREATEST(hub.github_budget_count.longest_background, EXCLUDED.longest_background)",
-            (
-                item.identity,
-                item.resource,
-                minute,
-                item.limit,
-                item.remaining,
-                *(item.counted.get(lane, 0) for lane in LANES),
-                *(item.held.get(lane, 0) for lane in LANES),
-                *(item.longest.get(lane, 0) for lane in LANES),
-            ),
-        )
-        connection.execute(
-            HOUR_UPSERT,
-            (
-                item.identity,
-                item.resource,
-                hour,
-                item.limit,
-                item.remaining,
-                *(item.counted.get(lane, 0) for lane in LANES),
-                *(item.held.get(lane, 0) for lane in LANES),
-                *(item.longest.get(lane, 0) for lane in LANES),
-            ),
-        )
-        connection.execute(
-            LIMIT_CHANGE, (item.identity, item.resource, now, item.limit, item.limit, item.identity, item.resource)
-        )
+        lanes = (item.counted, item.held, item.longest)
+        _add(connection, (item.identity, item.resource), (item.limit, item.remaining), lanes, now)
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
         if item.sessions:
             connection.execute(
@@ -221,6 +223,20 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
             )
     defects.budget_holds(connection, device, held, now)
     record_breakdown(connection, items, hour)
+
+
+def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime) -> None:
+    """Store one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a): every identity and resource with a
+    word of GitHub goes into the minute, the hour and the changes of the limit as a report does; every hold is a defect
+    (`defects.hub_holds`), also one of a client that has no word of GitHub yet (it then has no hour row to add to). No
+    word of a device: the platform's view of the executors' budgets (`views`) stays theirs."""
+    held: list[defects.Held] = []
+    for item in taken:
+        if item.limit is not None and item.remaining is not None:
+            lanes = (item.counted, item.held, item.longest)
+            _add(connection, (item.identity, item.resource), (item.limit, item.remaining), lanes, now)
+        held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
+    defects.hub_holds(connection, held, now)
 
 
 def record_apps(connection: Any, device: UUID, apps: Sequence[tuple[str, tuple[str, ...]]], now: datetime) -> None:

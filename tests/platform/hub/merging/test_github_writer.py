@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from agent_hub.config import ConfigError, load_config
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ, WRITE, AppWriter, WriterError
 from agent_hub.merging.policy import Pinned, TokenUnavailable
 from tests.platform.hub.conftest import hub_environ
@@ -362,6 +363,37 @@ def test_there_is_no_separate_merge_app() -> None:
     for name in ("AGENT_HUB_MERGE_APP_ID", "AGENT_HUB_MERGE_APP_INSTALLATION_ID", "AGENT_HUB_MERGE_APP_KEY"):
         with pytest.raises(ConfigError, match=name):
             load_config({**environ, name: "11"})
+
+
+class MeteredTokens(Tokens):
+    """The fake provider with the installation the hub's meter names (`HubTokens.meter_identity`)."""
+
+    meter_identity = "installation:6080269"
+
+
+def test_every_answer_and_every_rate_limit_of_the_writer_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1914 section 2a (review finding 1): the writer's credential appears in the capacity view and a rate limit of
+    its merge is a held write, a defect; red before, when the hub's own clients were measured nowhere."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github = GitHub()
+    reset = "1800000900"
+    limited = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}
+    github.on("PUT", MERGE, httpx.Response(403, headers={**limited, "x-ratelimit-resource": "core"}, json={}))
+    assert writer(github, MeteredTokens()).merge(REQUEST, "squash").code == "rate_limited"
+    github.on("POST", "/graphql", httpx.Response(200, headers={"x-ratelimit-remaining": "40"}, json=LIMIT))
+    with pytest.raises(WriterError, match="rate_limited"):
+        writer(github, MeteredTokens()).queued(REQUEST)
+    taken = {(item.identity, item.resource): item for item in meter.drain()}
+    core = taken[("installation:6080269", "core")]
+    assert (core.limit, core.remaining, core.reset) == (5000, 0, int(reset))
+    assert (dict(core.counted), dict(core.held)) == ({"write": 1}, {"write": 1})
+    graphql = taken[("installation:6080269", "graphql")]
+    assert (dict(graphql.counted), dict(graphql.held)) == ({"write": 1}, {"write": 1})
+    # a token source without an installation (a test's fake) is measured nowhere
+    github.on("PUT", MERGE, httpx.Response(200, json={"sha": MERGED}))
+    writer(github).merge(REQUEST, "squash")
+    assert meter.drain() == []
 
 
 @pytest.mark.parametrize("status", [405, 409])

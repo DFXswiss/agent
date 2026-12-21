@@ -4141,7 +4141,9 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
 - `POST /v1/device/github-budgets` (ADR-1914 addendum): a budget item may carry `calls:[{kind, endpoint, outcome, count}]` (at most 500) and `session_calls:[{session, count}]` (at most 200), and the answer names `breakdown: true`, after which the executor sends them.
 
-Every wait for a GitHub quota is a defect (ADR-1914): a budget report with held requests of the lane `write` or `read`, and a `session_wait` with `cause: github_quota` that names a new end, each write the audit row `github.quota_wait` and add to `hub.github_quota_wait` (metric `agent_hub_github_quota_waits_total`, rule `agent-hub-github-quota-wait`).
+Every wait for a GitHub quota is a defect (ADR-1914): a budget report with held requests of any lane, a hold of the hub's own GitHub clients (`hub_meter`, ADR-1914 section 2a) and a `session_wait` with `cause: github_quota` that names a new end each write the audit row `github.quota_wait` and add to `hub.github_quota_wait`.
+They raise the metric `agent_hub_github_quota_waits_total` and the rules `agent-hub-github-quota-wait` and, for `background`, `agent-hub-github-quota-wait-background`.
+The hub's own clients' consumption appears in `GET /v1/platform/github-capacity` beside the executors' identities.
 
 The event `issues` is stored as well (ADR-1035: the count of open issues of the repository overview).
 

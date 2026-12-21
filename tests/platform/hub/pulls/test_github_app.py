@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from agent_hub.config import ConfigError, load_config
+from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 from agent_hub.pulls import github_app
 from agent_hub.pulls.github_app import (
@@ -718,6 +719,38 @@ def test_graphql_rate_limited_holds_until_the_known_reset(app: GitHubApp, github
     again = failure(app)
     assert (again.code, again.reset_at, again.status, again.message) == ("throttled", NOW + 900, None, None)
     assert github.paths() == [TOKEN_PATH, "/graphql"]
+
+
+def test_every_answer_and_every_hold_of_the_reader_is_in_the_hub_meter(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a (review finding 1): the reader's installation reaches the capacity view and every request
+    its guard holds - the rate limit GitHub named and every query refused `throttled` after it - is a held read, so a
+    throttled reader that makes auto-merge wait `read_throttled` is a recorded defect; red before, when the hub's own
+    clients were measured nowhere."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github.token()
+    github.queue(
+        "/graphql",
+        httpx.Response(
+            200,
+            headers={
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": str(int(NOW) + 900),
+                "x-ratelimit-resource": "graphql",
+            },
+            json={"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]},
+        ),
+    )
+    assert failure(app).code == "rate_limited"
+    assert failure(app).code == "throttled"
+    [taken] = meter.drain()
+    assert (taken.identity, taken.resource) == ("installation:77", "graphql")
+    assert (taken.limit, taken.remaining, taken.reset) == (5000, 0, int(NOW) + 900)
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 1}, {"read": 2}, {"read": 900})
+    assert meter.known() == [("installation:77", "graphql")]
 
 
 def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(

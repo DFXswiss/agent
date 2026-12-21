@@ -6,7 +6,8 @@ Status: Proposed (2026-12-21)
 - Deviates from DESIGN.md: no
 - Summary: The owner's rule of 2026-12-21 makes every wait for a GitHub quota a bug.
   The hub measures the consumption of every GitHub credential per hour against the limit GitHub names and shows the margin (`GET /v1/platform/github-capacity`, the agent tool's `github capacity`).
-  Every wait it learns of is recorded as a defect: an audit row `github.quota_wait`, a counter in the hub's textfile and a critical alert rule on any increase.
+  The hub's own GitHub clients are measured as well (section 2a).
+  Every wait it learns of, in every lane, is recorded as a defect: an audit row `github.quota_wait`, a counter in the hub's textfile and an alert rule on any increase (critical, warning for background work).
   The target: the peak hour of each credential stays below 60 % of its limit.
   Amends [ADR-1051](1051-github-budget-shared-across-the-executors.md).
 
@@ -28,7 +29,8 @@ What existed before this decision:
 
 ### 1. The rule
 
-Every wait for a GitHub quota is a defect, whichever credential, lane or operation it concerns.
+Every wait for a GitHub quota is a defect, whichever credential, lane or operation it concerns: a central executor's, a client of the hub itself, a session's operation, a step a person waits for and background work alike.
+Background work carries auto-merge and the outcomes, so its wait delays a task's merge or outcome as well.
 A defect is repaired by giving the credential enough margin (spreading the load, another credential, fewer requests), never by hiding the wait.
 
 ### 2. The measurement
@@ -44,6 +46,16 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - The agent tool's `github capacity [--hours N]` prints the same answer, so a local agent and the hosted orchestrator have the same action (E-91).
 - The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within 100 ms (ADR-1191).
 
+### 2a. The hub's own clients
+
+- The hub uses GitHub credentials of its own: the pull reader (`pulls.github_app.GitHubApp`) or the reader over the DFX App (`dfx_app.reader_app.ReaderApp`), the DFX App provider (`dfx_app.provider.DfxAppProvider`, its mints and the reads of its roles) and the merge writer (`merging.github_writer.AppWriter`).
+- They report no budget to themselves; each guards its quota itself (`RateGuard`, ADR-1137 section 3), and a throttled reader makes auto-merge wait `read_throttled`.
+- Each of them measures into one meter of the hub process (`agent_hub.github_budgets.hub_meter`): every answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`) and one counted request of its lane, and every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`) as a held one with the seconds of the wait.
+- The lanes follow the job a request is for: the readers and the provider are `read`, the merge writer is `write`.
+- The job `github_budgets.hub_meter` writes the meter every 10 seconds in one transaction into the minute, the hour and the limit changes, as a report does (`store.record_hub`), and every hold into the signal of section 4 with `source: hub`.
+- So the hub's installations appear in `GET /v1/platform/github-capacity` beside the executors' identities, and an installation that both use is one budget with both their counts.
+- No runner changes; the clients run in the hub's jobs, never in an Agent API request, and the job's statements are the report's own statements by key (ADR-1191).
+
 ### 3. The target
 
 The peak hour of each credential stays below 60 % of its limit (`capacity.TARGET_SHARE`).
@@ -53,11 +65,14 @@ A credential whose summary shows `over_target` needs an action of the operator b
 ### 4. The signal
 
 - A budget report that names requests held in a lane is counted in `hub.github_quota_wait` per identity, resource and lane.
-- A hold of the lane `write` or `read` - a step a person waits for - also writes one audit row `github.quota_wait` per budget and lane of the report, actor the reporting executor, target `github_budget`/`<identity>.<resource>`, with the requests held and the longest hold in seconds.
+- Every such hold, in every lane, also writes one audit row `github.quota_wait` per budget and lane of the report, actor the reporting executor, target `github_budget`/`<identity>.<resource>`, with the requests held and the longest hold in seconds (`source: budget`).
+- A hold of the hub's own clients (section 2a) is counted and audited the same way, actor `hub` (`source: hub`).
 - A runner's `session_wait` with `cause: github_quota` that names a new end writes one audit row for the session and its task (lane `operation`, the seconds from the report to that end) and counts in the lane `operation`.
-- The hub's textfile carries `agent_hub_github_quota_waits_total` per identity, resource and lane, with a zero line for every lane of each current budget and for `operation`, so the first wait is an increase.
+- The hub's textfile carries `agent_hub_github_quota_waits_total` per identity, resource and lane, with a zero line for every lane of each current budget, of each identity the hub's meter measured and for `operation`, so the first wait is an increase.
 - The alert rule `agent-hub-github-quota-wait` (critical) fires on any increase of the lanes `write`, `read` and `operation` within 15 minutes; its text says that the wait is a defect by the owner's rule.
-- The lane `background` is counted and shown as unmet demand but alarms nobody: background work yields to the steps a person waits for by design (ADR-1051 section 3).
+- The alert rule `agent-hub-github-quota-wait-background` (warning) fires on any increase of the lane `background`: background work yields to the steps a person waits for by design (ADR-1051 section 3), so its wait is less urgent, but it is a defect as well (section 1).
+- The two rules replace the gauge rule `agent-hub-github-budget-person-held` of ADR-1051, which fired on the same holds of a read or a write: one hold raises one critical alert, never two.
+  The gauge `agent_hub_github_budget_held` stays for the view.
 - ADR-1191 records its violations the same way, a counter in the textfile and an alert rule per violation without a record table of its own; this signal follows that mechanism and adds the audit row the owner's rule asks for.
 
 ### 5. Where it runs
@@ -99,7 +114,9 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 ### Gaps of the addendum
 
-- G3: the hub's own GitHub requests (the pull reader, the merge writer, the DFX App's reads) do not reach these tables; they count on the hub's own guards and are a change of their own.
+- G3: the hub's own GitHub requests (section 2a) are in the capacity view per lane and every hold of theirs is a recorded defect, but they are not broken down by endpoint, caller or task: they reach `hub.github_budget_hour`, not `hub.github_call_hour` or `hub.github_task_hour`.
+  The breakdown's endpoint set (`agent_runner.github.quota.endpoint_of`) is the runner's, which the hub does not import; a breakdown of the hub's clients needs a fixed endpoint set of the hub and is a change of its own.
+  Until then the breakdown's `background_share` and callers cover the executors' requests only, and the capacity view's `counted` of an hour includes the hub's.
 - G4: Git fetches (`git-upload-pack`) do not count against the REST quota and are left out.
 
 ## Consequences
@@ -107,3 +124,4 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 - Every wait for a GitHub quota leaves a record that names who waited and for how long, and the operator is alarmed at once.
 - The operator sees per credential how close its peak hour comes to the limit and acts before a wait.
 - A report costs one more statement per budget for the hour, and a statement per lane with a hold.
+- The hub's job writes its own clients' figures every 10 seconds with the same statements, one transaction per pass.

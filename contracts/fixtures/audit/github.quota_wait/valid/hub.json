@@ -1,0 +1,8 @@
+{
+  "source": "hub",
+  "lane": "read",
+  "identity": "installation:6080269",
+  "resource": "graphql",
+  "held": 3,
+  "seconds": 900
+}

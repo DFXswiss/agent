@@ -59,8 +59,8 @@ The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only 
 is on (`urgency_holds`; switched off the rule is not asked). No alert: a hold is the intended behaviour.
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
-minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
-waits for - was held for the quota in the last 15 minutes (ADR-1051 section 5); `agent-hub-github-app-events-missing`
+minutes before its reset (ADR-1051 section 5); a hold is alarmed by the counter rules of ADR-1914 below, which replace
+the former gauge rule `agent-hub-github-budget-person-held`; `agent-hub-github-app-events-missing`
 (critical) while a GitHub App does not send an event the hub routes, `agent-hub-github-hook-silent` while an owner's
 active hook has been silent for 30 minutes and the owner has open pull requests; `agent-hub-github-handoff-failed`
 while the hand-off of a stored delivery to the pull reader failed within 15 minutes (`agent_hub.pulls.handoff`; the
@@ -68,9 +68,11 @@ log line `pulls.handoff event= seq= failed` names the delivery). Every handed-of
 the first failure is an increase of the counter.
 
 The alert rule `agent-hub-github-quota-wait` (critical) fires on any increase of `agent_hub_github_quota_waits_total`
-of the lanes `write`, `read` or `operation` within 15 minutes: by the owner's rule of 2026-12-21 every wait for a
-GitHub quota is a defect (ADR-1914, `agent_hub.github_budgets.defects`). The file always carries the counter, with a
-zero line for every lane of each budget of the view and for `operation`, so the first wait is an increase.
+of the lanes `write`, `read` or `operation` within 15 minutes, and `agent-hub-github-quota-wait-background` (warning)
+on any increase of the lane `background`: by the owner's rule of 2026-12-21 every wait for a GitHub quota is a defect
+(ADR-1914, `agent_hub.github_budgets.defects`), the executors' and the hub's own clients' alike (`hub_meter`). The file
+always carries the counter, with a zero line for every lane of each budget of the view, of each identity the hub's
+meter measured and for `operation`, so the first wait is an increase.
 
 The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
@@ -101,7 +103,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.github_budgets import defects, view
+from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
@@ -406,7 +408,9 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
             budgets=budgets,
-            quota_waits=defects.totals(connection, [(item.identity, item.resource) for item in budgets]),
+            quota_waits=defects.totals(
+                connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]
+            ),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],

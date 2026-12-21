@@ -72,6 +72,13 @@ class HubTokens:
             raise TokenUnavailable(shared.refusal())
         return provider
 
+    @property
+    def meter_identity(self) -> str | None:
+        """The provider's installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`), None while
+        the process has no provider."""
+        provider = self._source()
+        return None if provider is None else provider.meter_identity
+
     def _operation(self, permissions: Mapping[str, str]) -> str:
         name = self._operations.get(tuple(sorted((str(k), str(v)) for k, v in permissions.items())))
         if name is None:

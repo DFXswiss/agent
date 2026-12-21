@@ -199,6 +199,8 @@ needs a second installation or Enterprise Cloud - no scheduler makes the reads a
 - Rules (`deploy/monitoring/alerting/agent-platform.yaml`): `agent-hub-github-budget-low` (warning) while less than
   30 % is left more than 15 minutes before the reset; `agent-hub-github-budget-person-held` (critical) on any hold of a
   read or a write in the last 15 minutes.
+  Amended by [ADR-1914](1914-every-github-quota-wait-is-a-defect.md) section 4: `agent-hub-github-budget-person-held` is retired and replaced by the counter rule `agent-hub-github-quota-wait` (critical) on the lanes `write`, `read` and `operation`.
+  `agent-hub-github-quota-wait-background` (warning) covers `background`, so one hold raises one critical alert; the gauge `agent_hub_github_budget_held` stays for the view.
 - The platform: `GET /v1/platform/github-budgets` (platform admins) shows every budget with its rates, floors, holds
   and both alarms; the executor writes the outbox audit `runner.alert` (target `github_budget`, alerts
   `github_person_held` and `github_budget_low`), once per identity, resource and window, where the platform's other

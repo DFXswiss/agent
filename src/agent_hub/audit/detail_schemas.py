@@ -933,8 +933,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "github.quota_wait": {
         "properties": {
-            "source": [{"type": "string", "enum": ["budget", "session"]}],
-            "lane": [{"type": "string", "enum": ["write", "read", "operation"]}],
+            "source": [{"type": "string", "enum": ["budget", "hub", "session"]}],
+            "lane": [{"type": "string", "enum": ["write", "read", "background", "operation"]}],
             "identity": [
                 {"type": "string", "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"},
                 {"type": "null"},

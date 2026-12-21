@@ -43,7 +43,7 @@ window:
 
 - `github_person_held` (target `github_budget`/`<identity>.<resource>`, `value`: the longest hold in seconds; per window
   of the budget): a request of a read or a write - a step a person waits for - was held for the quota. Rule
-  `agent-hub-github-budget-person-held` alarms the operator on the same fact from the hub's figures.
+  `agent-hub-github-quota-wait` alarms the operator on the same fact from the hub's counter (ADR-1914).
 - `github_budget_low` (same target, `value`: the share left in percent): the hub's view says less than 30 % of the
   budget is left while the reset is more than 15 minutes away (rule `agent-hub-github-budget-low`).
 - `github_app_events` (target `github_app`/`<slug>`, `value`: the events missing; per hour): the App's webhook does not

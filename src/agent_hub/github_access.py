@@ -324,6 +324,13 @@ class _AppHttp:
             headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
         )
 
+    @property
+    def meter_identity(self) -> str | None:
+        """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a)."""
+        from agent_hub.github_budgets.hub_meter import identity_of  # noqa: PLC0415 - as the client module above
+
+        return identity_of(self._installation.credentials.installation_id)
+
     def _jwt(self) -> str:
         from agent_hub.pulls.github_app import app_jwt  # noqa: PLC0415 - the client module imports the configuration
 

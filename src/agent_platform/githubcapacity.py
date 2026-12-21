@@ -9,8 +9,8 @@ credentials (ADR-1914).
   `--top` 1 to 25, default 10; ADR-1914 addendum) - that credential's requests per hour and over the window by
   outcome (what the response cache saved), the top endpoints, callers and tasks, and the share of background work.
 
-The same routes serve the web client and the hosted orchestrator, which runs this command for its user (KONZEPT
-E-91). The hub refuses anybody without the platform role (`forbidden`).
+The hosted orchestrator runs this command for its user (KONZEPT E-91); no page of the web client reads these routes
+yet (ADR-1914 gap G2). The hub refuses anybody without the platform role (`forbidden`).
 """
 
 from __future__ import annotations

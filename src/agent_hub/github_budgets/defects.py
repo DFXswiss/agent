@@ -4,20 +4,24 @@ The owner's words: "es darf nicht sein dass uns das github kontigent ausbremst, 
 The hub records each wait it learns of as a defect, in two places, and the operator's monitoring alarms on it:
 
 - **The audit row** `github.quota_wait` (content-free): who waited, for which credential and how long.
-  - A budget report (`POST /v1/device/github-budgets`, `store.record`) that names requests held in a lane a person
-    waits for (`write`, `read`, `view.PERSON_LANES`): one row per budget and lane of the report, actor the reporting
+  - A budget report (`POST /v1/device/github-budgets`, `store.record`) that names requests held in any lane
+    (`write`, `read`, `background`, `view.LANES`): one row per budget and lane of the report, actor the reporting
     device, target `github_budget`/`<identity>.<resource>`, detail `source: budget`, the lane, the requests held and
     the longest hold in seconds.
+  - A pass of the hub's own meter (`hub_meter`, job `github_budgets.hub_meter`, `store.record_hub`) that names
+    requests the hub's own clients held: the same row with actor `hub` and `source: hub`.
   - The runner's report that operations of a session wait for GitHub's quota (outbox item `session_wait` with
     `cause: github_quota`, HOT-52, `agent_hub.models.outbox.session_wait`) whenever it names a new end: one row with
     the session, its task, workgroup and organization, target `session`/`<id>`, detail `source: session`, lane
     `operation` and the seconds from the report to that end. That report names neither the operation nor the
     credential (ADR-1914 section 4, gap G1): identity and resource are null.
 - **The counter** `hub.github_quota_wait` per identity, resource and lane, written in the same transaction; the
-  textfile carries it as `agent_hub_github_quota_waits_total` (`agent_hub.storage.textfile`), and the critical alert
-  rule `agent-hub-github-quota-wait` fires on any increase of a person lane or of `operation`. The lane `background`
-  is counted but alarms nobody: background work yields to the steps a person waits for by design (ADR-1051 section 3),
-  and the capacity view shows its held requests as unmet demand.
+  textfile carries it as `agent_hub_github_quota_waits_total` (`agent_hub.storage.textfile`). The critical alert
+  rule `agent-hub-github-quota-wait` fires on any increase of a person lane (`write`, `read`) or of `operation`; it
+  replaces the former gauge rule `agent-hub-github-budget-person-held` of ADR-1051, so one hold raises one critical
+  alert. The warning rule `agent-hub-github-quota-wait-background` fires on any increase of `background`: background
+  work yields to the steps a person waits for by design (ADR-1051 section 3), but it carries auto-merge and the
+  outcomes, so its wait delays a task's merge or outcome and is a defect as well (ADR-1914 section 1).
 
 ADR-1191 records its violations the same way - a counter in the textfile and an alert rule per violation, no record
 of its own - so this signal follows that mechanism and adds the audit row the owner's rule asks for.
@@ -80,17 +84,24 @@ def count(connection: Any, identity: str, resource: str, lane: str, *, waits: in
 
 
 def budget_holds(connection: Any, device: UUID, found: Sequence[Held], now: datetime) -> None:
-    """The defects of a budget report (module docstring): every lane with a hold is counted, every person lane gets
-    its audit row; nothing for a report without a hold."""
+    """The defects of a budget report (module docstring): every lane with a hold is counted and gets its audit row;
+    nothing for a report without a hold."""
+    _holds(connection, found, now, source="budget", device=device)
+
+
+def hub_holds(connection: Any, found: Sequence[Held], now: datetime) -> None:
+    """The defects of a pass of the hub's own meter (`hub_meter`, module docstring): as `budget_holds`, actor `hub`."""
+    _holds(connection, found, now, source="hub", device=None)
+
+
+def _holds(connection: Any, found: Sequence[Held], now: datetime, *, source: str, device: UUID | None) -> None:
     rows: list[AuditRow] = []
     for item in found:
         count(connection, item.identity, item.resource, item.lane, waits=item.held, longest=item.longest, now=now)
-        if item.lane not in view.PERSON_LANES:
-            continue
         rows.append(
             AuditRow(
                 at=now,
-                actor_kind="device",
+                actor_kind="hub" if device is None else "device",
                 actor_id=device,
                 action=ACTION,
                 result="ok",
@@ -98,7 +109,7 @@ def budget_holds(connection: Any, device: UUID, found: Sequence[Held], now: date
                 target_kind="github_budget",
                 target_id=f"{item.identity}.{item.resource}",
                 detail={
-                    "source": "budget",
+                    "source": source,
                     "lane": item.lane,
                     "identity": item.identity,
                     "resource": item.resource,

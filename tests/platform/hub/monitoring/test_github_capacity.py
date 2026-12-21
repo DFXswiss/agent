@@ -2,9 +2,10 @@
 
 The owner's rule of 2026-12-21: no task may ever be slowed by a GitHub quota, and every wait for one is a bug. The
 hub adds the executors' budget reports up per hour and answers each credential's consumption against the limit GitHub
-names (`GET /v1/platform/github-capacity`); every hold a report names is counted, a hold of a lane a person waits for
-writes the audit row `github.quota_wait`, and the textfile carries the counter the critical alert fires on. Red on the
-old state: there was no hour table, no capacity route, no audit action and no counter - only the current view.
+names (`GET /v1/platform/github-capacity`); every hold a report or the hub's own clients name (`hub_meter`) is counted
+and writes the audit row `github.quota_wait`, in every lane, and the textfile carries the counter the alerts fire on.
+Red on the old state: there was no hour table, no capacity route, no audit action and no counter - only the current
+view.
 """
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from agent_hub.github_budgets import capacity
+import pytest
+
+from agent_hub.github_budgets import capacity, hub_meter, jobs
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.monitoring.support import Watch
@@ -130,7 +133,9 @@ def test_every_hold_of_a_report_is_a_recorded_defect(watch: Watch, tmp_path: Pat
         " WHERE action = 'github.quota_wait' ORDER BY seq"
     )
     device = str(watch.shared.id)
-    assert [row[:4] for row in rows] == [("device", device, "github_budget", "installation:31.core")] * 3
+    # every lane is a defect (ADR-1914 section 1): background holds delay auto-merge and the outcomes, so they are
+    # audited too - red before review finding 2, when only write and read got a row
+    assert [row[:4] for row in rows] == [("device", device, "github_budget", "installation:31.core")] * 4
     assert [row[4] for row in rows] == [
         {
             "source": "budget",
@@ -150,6 +155,14 @@ def test_every_hold_of_a_report_is_a_recorded_defect(watch: Watch, tmp_path: Pat
         },
         {
             "source": "budget",
+            "lane": "background",
+            "identity": "installation:31",
+            "resource": "core",
+            "held": 5,
+            "seconds": 900,
+        },
+        {
+            "source": "budget",
             "lane": "read",
             "identity": "installation:31",
             "resource": "core",
@@ -166,3 +179,95 @@ def test_every_hold_of_a_report_is_a_recorded_defect(watch: Watch, tmp_path: Pat
     assert f'{metric}{{identity="account:7",resource="core",lane="write"}} 0' in written
     assert f'{metric}{{identity="any",resource="any",lane="operation"}} 0' in written
     assert metric not in textfile.render(Sizes(1, ()), 1, 0.0)
+
+
+HUB_APP = "installation:6080269"
+
+
+def test_the_hub_s_own_clients_reach_the_capacity_view_and_every_hold_of_theirs_is_a_defect(
+    watch: Watch, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a (review finding 1): the pull reader's and the merge writer's installation appears in
+    `GET /v1/platform/github-capacity` with GitHub's limit, the counted and held requests of its lanes and its margin,
+    and each hold writes the audit row with `source: hub`, the counter and the textfile line the alert fires on. Red
+    before: the hub's own clients were measured nowhere, so a throttled reader made auto-merge wait unseen."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    _hour(watch, 0)
+    reset = int(watch.now().timestamp()) + 1800
+    for remaining in (4000, 3900, 3800):
+        meter.reading(HUB_APP, "graphql", limit=5000, remaining=remaining, reset=reset, lane="read", counted=True)
+    meter.held(HUB_APP, "graphql", lane="read", seconds=600)
+    meter.held(HUB_APP, "graphql", lane="read", seconds=900)
+    meter.reading(HUB_APP, "core", limit=15000, remaining=14990, reset=reset, lane="write", counted=True)
+    meter.held("installation:9", "core", lane="read", seconds=30)  # held before GitHub named any limit
+    assert jobs.flush_hub_meter(watch.hub, meter) == 3
+    assert jobs.flush_hub_meter(watch.hub, meter) == 0  # nothing new: the next pass writes nothing
+    found = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
+    shown = {(entry["identity"], entry["resource"]): entry for entry in found}
+    assert set(shown) == {(HUB_APP, "core"), (HUB_APP, "graphql")}  # no hour row without a limit GitHub named
+    [hour] = shown[(HUB_APP, "graphql")]["hours"]
+    assert (hour["limit"], hour["used"], hour["margin"]) == (5000, 1200, 3800)
+    assert (hour["counted"], hour["held"]) == (
+        {"write": 0, "read": 3, "background": 0},
+        {"write": 0, "read": 2, "background": 0},
+    )
+    assert hour["longest"]["read"] == 900
+    assert shown[(HUB_APP, "graphql")]["summary"]["person_held_hours"] == 1
+    assert shown[(HUB_APP, "core")]["hours"][0]["counted"]["write"] == 1
+    assert sorted(_waits(watch)) == [(HUB_APP, "graphql", "read", 2, 900), ("installation:9", "core", "read", 1, 30)]
+    rows = watch.desk.rows(
+        "SELECT actor_kind, actor_id, device_id, target_id, detail FROM hub.audit"
+        " WHERE action = 'github.quota_wait' ORDER BY seq"
+    )
+    assert [row[:4] for row in rows] == [
+        ("hub", None, None, f"{HUB_APP}.graphql"),
+        ("hub", None, None, "installation:9.core"),
+    ]
+    assert rows[0][4] == {
+        "source": "hub",
+        "lane": "read",
+        "identity": HUB_APP,
+        "resource": "graphql",
+        "held": 2,
+        "seconds": 900,
+    }
+    with watch.hub.pool.connection() as connection:
+        written = textfile.write(connection, tmp_path, watch.now().timestamp()).read_text(encoding="utf-8")
+    metric = "agent_hub_github_quota_waits_total"
+    assert f'{metric}{{identity="{HUB_APP}",resource="graphql",lane="read"}} 2' in written
+    # a hub identity without a wait yet has its zero line, so its first wait is an increase
+    assert f'{metric}{{identity="{HUB_APP}",resource="core",lane="write"}} 0' in written
+
+
+def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -> None:
+    meter = hub_meter.Meter()
+    meter.held(HUB_APP, "core", lane="write", seconds=5)
+
+    class Broken:
+        """A context whose database does not answer."""
+
+        pool = None
+
+    with pytest.raises(AttributeError):
+        jobs.flush_hub_meter(Broken(), meter)
+    [kept] = meter.drain()
+    assert (dict(kept.held), dict(kept.longest)) == ({"write": 1}, {"write": 5})
+
+
+def test_the_meter_keeps_github_s_newest_word_and_names_only_installations() -> None:
+    meter = hub_meter.Meter()
+    meter.reading(HUB_APP, "core", limit=5000, remaining=10, reset=200, lane="read", counted=True)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=50, reset=100, lane="read", counted=False)  # earlier window
+    meter.reading(HUB_APP, "core", limit=5000, remaining=20, reset=200, lane="read", counted=False)  # higher, same
+    meter.reading(None, "core", limit=5000, remaining=1, reset=300, lane="read", counted=True)  # no identity
+    meter.reading(HUB_APP, "core", limit=5000, remaining=1, reset=300, lane="other", counted=True)  # no lane
+    [taken] = meter.drain()
+    assert (taken.remaining, taken.reset, dict(taken.counted)) == (10, 200, {"read": 1})
+    meter.reading(HUB_APP, "core", limit=None, remaining=None, reset=None, lane="read", counted=False)
+    [again] = meter.drain()
+    assert (again.limit, again.remaining, again.counted) == (5000, 10, {})  # the word stays, the counts start again
+    assert hub_meter.identity_of(77) == "installation:77"
+    assert [hub_meter.identity_of(value) for value in (0, "07", "x", None, "1" * 21)] == [None] * 5
+    assert hub_meter.resource_of("graphql", "core") == "graphql"
+    assert [hub_meter.resource_of(value, "core") for value in (None, "", "Core", "a" * 33)] == ["core"] * 4

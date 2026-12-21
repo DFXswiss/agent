@@ -20,6 +20,10 @@
   exchange (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
   `reset_at`. Readings of concurrent answers are monotonic (`RateGuard.observe`): within one window the lowest
   `remaining` counts, a later window replaces it and an earlier one is ignored.
+- The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every answer's rate headers (one
+  counted request of the lane `read`, a `304` none) and every held request - refused `throttled` by the guard or
+  `rate_limited` by GitHub - are measured there, so the installation appears in the capacity view and each hold is a
+  recorded defect.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
@@ -53,6 +57,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
 from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
+from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
@@ -421,6 +426,9 @@ class GitHubApp:
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
+        self.meter_identity = hub_meter.identity_of(app.installation_id)
+        """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a):
+        every answer and every hold of this client is measured there, in the lane `read`."""
         self.etags: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, Any, str]] = OrderedDict()
         """The ETag, JSON and `Link` header of every REST address read (`rest`), the least recently used first."""
 
@@ -479,12 +487,20 @@ class GitHubApp:
         except httpx.DecodingError:
             raise GitHubAppError("invalid_answer") from None
 
-    def _refusal(self, status: int, headers: httpx.Headers, body: bytes) -> GitHubAppError:
+    def _held(self, resource: str, until: float | None, now: float) -> None:
+        """A request held for the quota, measured (`hub_meter`, ADR-1914 section 2a)."""
+        wait = 0.0 if until is None else until - now
+        hub_meter.METER.held(getattr(self, "meter_identity", None), resource, lane=hub_meter.READ, seconds=wait)
+
+    def _refusal(
+        self, status: int, headers: httpx.Headers, body: bytes, resource: str = hub_meter.CORE
+    ) -> GitHubAppError:
         now = self._clock()
         until = _hold_until(status, headers, body, now)
         message = _rest_message(body)
         if until is not None:
             self.guard.hold(until)
+            self._held(resource, until, now)
             return GitHubAppError("rate_limited", status, reset_at=until, message=message)
         return GitHubAppError(_code(status), status, message=message)
 
@@ -520,11 +536,14 @@ class GitHubApp:
                 self._token = await self._exchange()
             return self._token.value
 
-    def _admitted(self) -> None:
-        """Refuse `throttled` while the guard holds every query (the last check before a request is sent)."""
+    def _admitted(self, resource: str = hub_meter.CORE) -> None:
+        """Refuse `throttled` while the guard holds every query (the last check before a request is sent); the refused
+        request is measured as held (`hub_meter`)."""
         now = self._clock()
         if not self.guard.admits(now):
-            raise GitHubAppError("throttled", reset_at=self.guard.paused_until(now))
+            until = self.guard.paused_until(now)
+            self._held(resource, until, now)
+            raise GitHubAppError("throttled", reset_at=until)
 
     async def _drop(self, failed: str) -> None:
         """Forget the token GitHub refused, under the lock and only if no other call has renewed it meanwhile."""
@@ -532,7 +551,12 @@ class GitHubApp:
             if self._token is not None and self._token.value == failed:
                 self._token = None
 
-    def _observe(self, headers: httpx.Headers) -> None:
+    def _observe(self, headers: httpx.Headers, *, counted: bool = True, resource: str = hub_meter.CORE) -> None:
+        """Take the rate headers of an answer into the guard and the hub's meter (`hub_meter`: one counted request of
+        the lane `read` unless `counted` is False, a `304` that costs no quota)."""
+        hub_meter.METER.headers(
+            getattr(self, "meter_identity", None), headers, lane=hub_meter.READ, counted=counted, default=resource
+        )
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
         self.guard.limit = _int(headers.get("x-ratelimit-limit")) or self.guard.limit
         if remaining is not None and reset is not None:
@@ -553,6 +577,7 @@ class GitHubApp:
             reset_at = self.guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
             self.guard.hold(until)
+            self._held(hub_meter.GRAPHQL, until, now)
             raise GitHubAppError("rate_limited", status, reset_at=until, types=types, message=_first_message(issues))
         if isinstance(data, dict):
             return GraphQLAnswer(data, issues)
@@ -568,16 +593,16 @@ class GitHubApp:
         if READY in re.sub(r"\s+", "", query).casefold():
             raise ValueError("the reader never takes a pull request out of draft (ADR-1298)")
         self._scoped(repo_of_variables(variables))
-        self._admitted()
+        self._admitted(hub_meter.GRAPHQL)
         token = await self.token()
-        self._admitted()  # another call may have been refused with a rate limit while this one waited
+        self._admitted(hub_meter.GRAPHQL)  # another call may have met a rate limit while this one waited
         payload = {"query": query, "variables": dict(variables or {})}
         status, headers, body = await self._send("/graphql", f"Bearer {token}", payload)
-        self._observe(headers)
+        self._observe(headers, resource=hub_meter.GRAPHQL)
         if not 200 <= status < 300:
             if status == 401:
                 await self._drop(token)
-            raise self._refusal(status, headers, body)
+            raise self._refusal(status, headers, body, hub_meter.GRAPHQL)
         return self._answer(status, body)
 
     async def rest(self, path: str, params: Mapping[str, str | int] | None = None, *, keep: bool = True) -> RestAnswer:
@@ -600,7 +625,7 @@ class GitHubApp:
         status, headers, body = await self._send(
             path, f"Bearer {token}", None, method="GET", params=params, etag=None if kept is None else kept[0]
         )
-        self._observe(headers)
+        self._observe(headers, counted=status != 304)
         if status == 304 and kept is not None:
             self.etags.move_to_end(key)
             return RestAnswer(kept[1], kept[2], cached=True)

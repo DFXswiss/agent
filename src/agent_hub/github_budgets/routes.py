@@ -22,7 +22,8 @@ alarms").
 **The platform's view** (`GET /v1/platform/github-budgets`): every budget a central executor reported within
 `view.FRESH_S` - limit, remaining, reset, sessions, devices, the rates and floors of the lanes, the holds of the last
 `view.HELD_S` and the two alarms (`low`, `person_held`). The same figures go to the operator's monitoring
-(`agent_hub.storage.textfile`, rules `agent-hub-github-budget-low` and `agent-hub-github-budget-person-held`).
+(`agent_hub.storage.textfile`, rule `agent-hub-github-budget-low`; a hold is alarmed by the counter rules of ADR-1914,
+`agent-hub-github-quota-wait` and `agent-hub-github-quota-wait-background`, `defects` module docstring).
 
 **The capacity** (`GET /v1/platform/github-capacity?hours=<1-168>`, default 168; ADR-1914): per identity and resource
 reported in the last `hours` hours, the summary (peak hour, 95th percentile hour, margin at the peak, hours with a hold
@@ -254,8 +255,8 @@ async def get_budgets(context: Context, principal: CurrentPrincipal) -> dict[str
 
 
 HOURS_PATTERN = r"^([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])$"
-"""`hours` of `GET /v1/platform/github-capacity` and its breakdown: 1 to `capacity.MAX_HOURS` (168), without sign or
-leading zero."""
+"""`hours` of `GET /v1/platform/github-capacity`: 1 to `capacity.MAX_HOURS` (168), without sign or leading zero; the
+breakdown takes `DAY_PATTERN`."""
 IDENTITY_PATTERN = r"^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
 RESOURCE_PATTERN = r"^[a-z_]{1,32}$"
 DAY_PATTERN = r"^([1-9]|1[0-9]|2[0-4])$"

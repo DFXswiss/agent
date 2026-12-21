@@ -1,0 +1,197 @@
+"""The hub's own GitHub requests in the capacity view and the defect signal (ADR-1914 section 2a).
+
+The central executors report their budgets (`POST /v1/device/github-budgets`, `store.record`); the hub's own clients
+use GitHub credentials as well and report nothing there. Each of them guards its quota itself (`RateGuard` of
+`agent_hub.pulls.github_app`, ADR-1137 section 3), and a held request of theirs is a wait for a GitHub quota like any
+other - a throttled pull reader makes auto-merge wait `read_throttled` (`agent_hub.automerge.reads`). So every such
+client measures into this one meter of the hub process, and the job `github_budgets.hub_meter` writes it every
+`FLUSH_SECONDS` into the same tables and the same defect signal as a report (`store.record_hub`):
+
+- `reading`: one answer of GitHub with its rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`):
+  the newest word of the window (a later reset replaces it, the same window keeps the lowest remaining, as
+  `RateGuard.observe` does) and, for an answer that cost a request of the quota, one counted request of the lane.
+- `held`: a request the client's guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`):
+  one held request of the lane and the seconds until the time the guard waits for.
+
+The lanes are those of ADR-1051 by the job a request is for: the pull reader and the reader over the DFX App
+(`pulls.github_app.GitHubApp`, `dfx_app.reader_app.ReaderApp`), whose reads auto-merge, the outcomes and the pull
+request pages wait for, and the DFX App provider's own requests (`dfx_app.provider.DfxAppProvider`: the mints and the
+reads of its roles) are `read`; the merge writer's requests (`merging.github_writer.AppWriter`) are `write`.
+
+The identity is the credential's (`installation:<id>`, the form of the executors' reports), the resource the one GitHub
+names (`x-ratelimit-resource`; `core` for a REST answer and `graphql` for a GraphQL answer that names none). The meter
+holds only figures in memory, never a token, a header or a body; a hub restart loses at most the last
+`FLUSH_SECONDS`. Nothing of it runs in an Agent API request: the clients run in the hub's jobs, and the job writes one
+transaction per pass (ADR-1191).
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from agent_hub.github_budgets import view
+
+FLUSH_SECONDS = 10.0
+"""How often the job `github_budgets.hub_meter` writes the meter, as often as an executor reports (`view.NEXT_S`)."""
+READ, WRITE = "read", "write"
+CORE, GRAPHQL = "core", "graphql"
+COUNT_MAX = 1_000_000_000
+TIMESTAMP_MAX = 4_102_444_800
+"""The latest reset a reading may name (2100-01-01T00:00:00Z), the bound of a report's `reset`."""
+_RESOURCE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz_")
+
+
+@dataclass
+class _Budget:
+    """What the meter holds of one identity and resource since the last `drain`."""
+
+    limit: int | None = None
+    remaining: int | None = None
+    reset: int | None = None
+    counted: dict[str, int] = field(default_factory=dict)
+    held: dict[str, int] = field(default_factory=dict)
+    longest: dict[str, int] = field(default_factory=dict)
+    fresh: bool = False
+
+
+@dataclass(frozen=True)
+class Taken:
+    """One identity and resource as `drain` hands it to the store: the newest word (None before GitHub named one) and
+    the counted and held requests and the longest hold per lane since the last drain."""
+
+    identity: str
+    resource: str
+    limit: int | None
+    remaining: int | None
+    reset: int | None
+    counted: Mapping[str, int]
+    held: Mapping[str, int]
+    longest: Mapping[str, int]
+
+
+def identity_of(installation_id: object) -> str | None:
+    """`installation:<id>` for an installation's ID, None for anything else (the form of `routes.Identity`)."""
+    text = str(installation_id)
+    return f"installation:{text}" if text.isdigit() and 0 < len(text) <= 20 and text[0] != "0" else None
+
+
+def resource_of(value: str | None, default: str) -> str:
+    """The resource GitHub named, `default` when it named none or one outside `^[a-z_]{1,32}$`."""
+    if value is None or not 0 < len(value) <= 32 or not set(value) <= _RESOURCE_CHARS:
+        return default
+    return value
+
+
+def _number(value: str | None) -> int | None:
+    return int(value) if value is not None and value.isdigit() and len(value) <= 15 else None
+
+
+class Meter:
+    """The meter of the hub process (module docstring); safe for the hub's threads and its event loop."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._budgets: dict[tuple[str, str], _Budget] = {}
+        self._known: set[tuple[str, str]] = set()
+
+    def reading(
+        self,
+        identity: str | None,
+        resource: str,
+        *,
+        limit: int | None,
+        remaining: int | None,
+        reset: int | None,
+        lane: str,
+        counted: bool,
+    ) -> None:
+        """One answer of GitHub (module docstring); nothing without an identity."""
+        if identity is None or lane not in view.LANES:
+            return
+        with self._lock:
+            budget = self._budgets.setdefault((identity, resource), _Budget())
+            self._known.add((identity, resource))
+            budget.fresh = True
+            if limit is not None and 0 < limit <= COUNT_MAX:
+                budget.limit = limit
+            if remaining is not None and reset is not None and 0 <= remaining <= COUNT_MAX and reset <= TIMESTAMP_MAX:
+                if budget.reset is None or reset > budget.reset:
+                    budget.remaining, budget.reset = remaining, reset
+                elif reset == budget.reset:
+                    budget.remaining = remaining if budget.remaining is None else min(budget.remaining, remaining)
+            if counted:
+                budget.counted[lane] = min(budget.counted.get(lane, 0) + 1, COUNT_MAX)
+
+    def headers(
+        self, identity: str | None, headers: Mapping[str, str], *, lane: str, counted: bool, default: str
+    ) -> None:
+        """`reading` from an answer's rate headers (`x-ratelimit-*`); `default` is the resource of an answer that names
+        none."""
+        self.reading(
+            identity,
+            resource_of(headers.get("x-ratelimit-resource"), default),
+            limit=_number(headers.get("x-ratelimit-limit")),
+            remaining=_number(headers.get("x-ratelimit-remaining")),
+            reset=_number(headers.get("x-ratelimit-reset")),
+            lane=lane,
+            counted=counted,
+        )
+
+    def held(self, identity: str | None, resource: str, *, lane: str, seconds: float) -> None:
+        """One request held for the quota (module docstring); nothing without an identity."""
+        if identity is None or lane not in view.LANES:
+            return
+        wait = min(max(int(seconds), 0), 2_147_483_647)
+        with self._lock:
+            budget = self._budgets.setdefault((identity, resource), _Budget())
+            self._known.add((identity, resource))
+            budget.fresh = True
+            budget.held[lane] = min(budget.held.get(lane, 0) + 1, COUNT_MAX)
+            budget.longest[lane] = max(budget.longest.get(lane, 0), wait)
+
+    def drain(self) -> list[Taken]:
+        """Everything measured since the last drain, ordered by identity and resource; the newest word stays for the
+        next pass, the counts start again at zero."""
+        with self._lock:
+            taken = [
+                Taken(
+                    identity,
+                    resource,
+                    budget.limit,
+                    budget.remaining,
+                    budget.reset,
+                    dict(budget.counted),
+                    dict(budget.held),
+                    dict(budget.longest),
+                )
+                for (identity, resource), budget in sorted(self._budgets.items())
+                if budget.fresh
+            ]
+            for budget in self._budgets.values():
+                budget.counted, budget.held, budget.longest, budget.fresh = {}, {}, {}, False
+            return taken
+
+    def restore(self, taken: list[Taken]) -> None:
+        """Put back what a failed write took (`drain`), so the next pass writes it."""
+        with self._lock:
+            for item in taken:
+                budget = self._budgets.setdefault((item.identity, item.resource), _Budget())
+                budget.fresh = True
+                for lane, value in item.counted.items():
+                    budget.counted[lane] = min(budget.counted.get(lane, 0) + value, COUNT_MAX)
+                for lane, value in item.held.items():
+                    budget.held[lane] = min(budget.held.get(lane, 0) + value, COUNT_MAX)
+                for lane, value in item.longest.items():
+                    budget.longest[lane] = max(budget.longest.get(lane, 0), value)
+
+    def known(self) -> list[tuple[str, str]]:
+        """Every identity and resource the meter measured in this process, for the zero lines of the textfile's
+        counter (`defects.totals`)."""
+        with self._lock:
+            return sorted(self._known)
+
+
+METER = Meter()
+"""The one meter of the hub process."""

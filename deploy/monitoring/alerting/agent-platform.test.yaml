@@ -1013,25 +1013,34 @@ tests:
           - exp_labels:
               { severity: warning, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }
 
-  # A read or a write held for a GitHub budget (ADR-1051): one hold of a write fires at once; holds of background work
-  # never do.
+  # Every wait for a GitHub quota is a defect (ADR-1914): one counted wait of a write from minute 2 fires the critical
+  # rule once, one of background work the warning rule; a read lane that never waits fires nothing. The critical rule
+  # replaces agent-hub-github-budget-person-held of ADR-1051, so the write raises one critical alert, not two.
   - interval: 15s
     input_series:
-      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="write"}'
+      - series: 'agent_hub_github_quota_waits_total{server="hub-host", identity="installation:1", resource="core", lane="write"}'
         values: '0x7 1x32'
-      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="read"}'
+      - series: 'agent_hub_github_quota_waits_total{server="hub-host", identity="installation:1", resource="core", lane="read"}'
         values: '0x40'
-      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="background"}'
-        values: '50x40'
+      - series: 'agent_hub_github_quota_waits_total{server="hub-host", identity="installation:1", resource="core", lane="background"}'
+        values: '0x7 3x32'
     alert_rule_test:
       - eval_time: 1m
-        alertname: agent-hub-github-budget-person-held
+        alertname: agent-hub-github-quota-wait
         exp_alerts: []
       - eval_time: 5m
-        alertname: agent-hub-github-budget-person-held
+        alertname: agent-hub-github-quota-wait
         exp_alerts:
           - exp_labels:
-              { severity: critical, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }
+              { severity: critical, component: agent-platform, server: hub-host, identity: "installation:1", resource: core, lane: write }
+      - eval_time: 1m
+        alertname: agent-hub-github-quota-wait-background
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-quota-wait-background
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, identity: "installation:1", resource: core, lane: background }
 
   # A GitHub App without all routed webhook events (ADR-1051): dfx-agent lacks two events from minute 2 and fires;
   # other-app lacks none and never fires.

@@ -2,7 +2,8 @@
 `GET /v1/platform/github-capacity?hours=168`, of `GET /v1/platform/github-capacity/breakdown` over 24 hours with the
 top 25 (addendum) and of `POST /v1/device/github-budgets` with held reads and a breakdown (the hour row, the defect's
 counter and audit rows and the breakdown's rows besides the minute row) holds the bound of 100 ms at a volume above
-production's.
+production's; so does every pass of the job `github_budgets.hub_meter`, which writes the hub's own clients' figures
+and holds with the same statements (ADR-1914 section 2a).
 
 The tables the routes read and write are seeded first: `hub.github_budget_hour` with `BUDGETS` identities and
 resources of `HOURS` hours each (a year; production reports about a dozen budgets since 2026-12-12),
@@ -25,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_hub.github_budgets import capacity
+from agent_hub.github_budgets import capacity, hub_meter, jobs
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -185,3 +186,36 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
         assert len(seconds) == RUNS
         over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
         assert not over, f"{method} {path}: {len(over)} requests over 100 ms: {over}"
+    passes = _hub_meter_passes(watch)
+    _figures("job github_budgets.hub_meter", passes)
+    over = [f"{value * 1000:.1f} ms" for value in passes if value > BOUND_S]
+    assert not over, f"github_budgets.hub_meter: {len(over)} passes over 100 ms: {over}"
+
+
+HUB_IDENTITIES = 4
+"""The hub's own installations a pass writes (ADR-1914 section 2a): the reader's, the DFX App's and two more."""
+
+
+def _hub_meter_passes(watch: Watch) -> list[float]:
+    """`RUNS` passes of the job `github_budgets.hub_meter` (review finding 1), each with `HUB_IDENTITIES` installations
+    in both resources, counted requests and holds in every lane (each hold an audit row and a counter row) against
+    the seeded hour, minute and audit tables; each whole pass - one transaction - measured, and its statements by the
+    suite's guard."""
+    reset = int(watch.now().timestamp()) + 1800
+    seconds: list[float] = []
+    for run in range(RUNS):
+        meter = hub_meter.Meter()
+        for number in range(1, HUB_IDENTITIES + 1):
+            identity = f"installation:{number}"
+            for resource in ("core", "graphql"):
+                for lane in ("read", "write"):
+                    remaining = 4000 - run
+                    meter.reading(
+                        identity, resource, limit=5000, remaining=remaining, reset=reset, lane=lane, counted=True
+                    )
+                    meter.held(identity, resource, lane=lane, seconds=30 + run)
+                meter.held(identity, resource, lane="background", seconds=5)
+        begun = time.perf_counter()
+        assert jobs.flush_hub_meter(watch.hub, meter) == HUB_IDENTITIES * 2
+        seconds.append(time.perf_counter() - begun)
+    return seconds

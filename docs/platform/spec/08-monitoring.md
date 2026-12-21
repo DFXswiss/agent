@@ -821,12 +821,13 @@ The rules:
 - Rule: `agent-hub-statement-over-budget` (warning, ADR-1191 section 7)
   - Expression (sketch): `max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m])) * on (server, statement) group_left (sql) agent_hub_statement_info > 0.1` - one alert per statement shape and owner of a request; it also shows the runs over 100 ms of the window
   - For: 0m
-- Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
-  - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
-  - For: 0m
 - Rule: `agent-hub-github-quota-wait` (critical, ADR-1914)
-  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21
+  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21: a central executor's, a hub client's (`agent_hub.github_budgets.hub_meter`) or a session's wait
   - Where to look: the audit rows `github.quota_wait` name the credential or the session and the seconds; `GET /v1/platform/github-capacity` shows the consumption per hour against the limit
+  - Replaces: `agent-hub-github-budget-person-held` (ADR-1051), retired by ADR-1914, so one hold raises one critical alert
+  - For: 0m
+- Rule: `agent-hub-github-quota-wait-background` (warning, ADR-1914)
+  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane="background"}[15m])) > 0` - background work (auto-merge, the outcomes) waited for a GitHub quota, a defect as well (ADR-1914 section 1)
   - For: 0m
 - Rule: `agent-runner-reads-slow` (critical, HOT-46)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage)

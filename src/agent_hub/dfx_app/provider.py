@@ -44,7 +44,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `RateGuard` (the reader's rule of ADR-1137 section 3) for every mint and every request of its clients; a rate-limit
   answer holds every operation until the time GitHub names, and nothing is retried here - the callers keep their own
   retry rules (the merge executor never retries an unclear write, ADR-1660 section 4). The merge executor's writer
-  sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints.
+  sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints. Every
+  answer's rate headers (one counted request of the lane `read`, a `304` none) and every held request go into the
+  hub's meter as well (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): the installation appears in the
+  capacity view and each hold is a recorded defect.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -69,6 +72,7 @@ from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
+from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 from agent_hub.pulls.github_app import (
     API_URL,
@@ -302,6 +306,8 @@ class DfxAppProvider:
             },
         )
         self.guard = RateGuard()
+        self.meter_identity = hub_meter.identity_of(self._app.installation_id)
+        """The installation as the hub's meter names it (`hub_meter`, ADR-1914 section 2a)."""
         self._lock = threading.RLock()
         self._tokens: dict[TokenKey, _Token] = {}
         self._verified: Verified | None = None
@@ -350,12 +356,22 @@ class DfxAppProvider:
 
     # --- the calls -------------------------------------------------------------------------------------------------
 
-    def _admitted(self) -> None:
+    def _admitted(self, resource: str = hub_meter.CORE) -> None:
         now = self._clock()
         if not self.guard.admits(now):
-            raise DfxAppError("throttled", reset_at=self.guard.paused_until(now))
+            until = self.guard.paused_until(now)
+            self.held(resource, until, now)
+            raise DfxAppError("throttled", reset_at=until)
 
-    def _observe(self, headers: httpx.Headers) -> None:
+    def held(self, resource: str, until: float | None, now: float) -> None:
+        """A request of the installation held for the quota, measured in the hub's meter (`hub_meter`, lane `read`,
+        ADR-1914 section 2a); the reader over this provider (`reader_app.ReaderApp`) measures its holds here too."""
+        wait = 0.0 if until is None else until - now
+        hub_meter.METER.held(self.meter_identity, resource, lane=hub_meter.READ, seconds=wait)
+
+    def _observe(self, headers: httpx.Headers, *, counted: bool = True, resource: str = hub_meter.CORE) -> None:
+        hub_meter.METER.headers(self.meter_identity, headers, lane=hub_meter.READ, counted=counted, default=resource)
+
         def number(name: str) -> int | None:
             value = headers.get(name)
             return int(value) if value is not None and value.isdigit() and len(value) <= 15 else None
@@ -414,15 +430,18 @@ class DfxAppProvider:
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
-        self._admitted()
+        resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
+        self._admitted(resource)
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
         status, answer_headers, body = self._exchange(method, path, headers, json, params)
-        self._observe(answer_headers)
-        until = _hold_until(status, answer_headers, body, self._clock())
+        self._observe(answer_headers, counted=status != 304, resource=resource)
+        now = self._clock()
+        until = _hold_until(status, answer_headers, body, now)
         if until is not None and status in (403, 429):
             self.guard.hold(until)
+            self.held(resource, until, now)
             raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
         return status, answer_headers, body
 
