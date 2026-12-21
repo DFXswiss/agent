@@ -333,3 +333,18 @@ def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: C
     assert hosted.delete(path).status_code == 200
     created = rows(hub, "SELECT expires_at - created_at FROM hub.step_confirmation WHERE id = %s", UUID(mine))
     assert created == [(timedelta(minutes=5),)]
+
+
+def test_a_step_is_bound_to_its_query_and_a_target_too_long_is_refused() -> None:
+    """The target a confirmation is bound to is the path with its query; one over `TARGET_BYTES` is refused before a
+    row exists (`400 request_invalid`), so no confirmation is stored for a target the person could not read."""
+    route = "/v1/me/agents/{agent_id}"
+    plain = gate.Step.of("DELETE", route, "/v1/me/agents/a", b"", b"")
+    queried = gate.Step.of("DELETE", route, "/v1/me/agents/a", b"all=1", b"")
+    assert (plain.target, queried.target) == ("/v1/me/agents/a", "/v1/me/agents/a?all=1")
+    assert plain.request_sha256 == queried.request_sha256 != gate.Step.of("DELETE", route, "/x", b"", b"{}").request_sha256
+    longest = "/v1/me/agents/" + "a" * (gate.TARGET_BYTES - len("/v1/me/agents/"))
+    assert gate.Step.of("DELETE", route, longest, b"", b"").target == longest
+    with pytest.raises(HubError) as refused:
+        gate.Step.of("DELETE", route, longest + "a", b"", b"")
+    assert refused.value.code == "request_invalid"

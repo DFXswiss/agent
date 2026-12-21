@@ -1,0 +1,132 @@
+// The settings section "Confirmations" (ADR-1750 gap G1): the open requests of the user's agents on a step of the
+// person, each with the step in words, the agent, its target and its expiry; the person confirms one with the passkey
+// or declines it. It reads and writes only the Agent API, through the signed client of the app.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CeremonyCancelled } from '../../src/core/account/ceremony';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { createStore } from '../../src/core/store';
+import { I18nProvider } from '../../src/ui/i18n';
+import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { appStandIn } from './app-stand-in';
+
+const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
+vi.mock('../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
+
+const EN = createI18n('en');
+const KNOWN = {
+  confirmation_id: '0193d5c4-8f00-7000-8000-000000000001',
+  agent_id: '0193d5c4-8f00-7000-8000-000000000002',
+  method: 'DELETE',
+  route: '/v1/passkeys/{credential_id}',
+  target: '/v1/passkeys/Y3JlZA',
+  created_at: '2026-12-19T17:00:00.000Z',
+  expires_at: '2026-12-19T17:05:00.000Z',
+};
+const UNKNOWN = { ...KNOWN, confirmation_id: '0193d5c4-8f00-7000-8000-000000000004', route: '/v1/me/other' };
+
+type Answer = unknown | Error;
+
+/** The section under a stand-in of the app whose signed client answers `answers` by `METHOD path`. */
+function mountSection(answers: Record<string, Answer | (() => Answer)>) {
+  const calls: [string, string, unknown][] = [];
+  const request = vi.fn(async (method: string, target: string, options?: { body: unknown }) => {
+    calls.push([method, target, options?.body]);
+    const found = answers[`${method} ${target}`];
+    const answer = typeof found === 'function' ? (found as () => Answer)() : found;
+    if (answer instanceof Error) throw answer;
+    return answer ?? {};
+  });
+  const parts = { client: { request } as never, store: createStore() };
+  const app = appStandIn(parts);
+  render(
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={EN}>
+        <ConfirmationsSection />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+  return calls;
+}
+
+afterEach(() => {
+  cleanup();
+  fresh.assertion.mockReset();
+});
+
+describe('the confirmations section', () => {
+  it('is a section of the account page behind the switch step_confirmation', () => {
+    expect(section).toMatchObject({ id: 'confirmations', page: 'account', feature: 'step_confirmation' });
+    expect(section.Component).toBe(ConfirmationsSection);
+  });
+
+  it('says so when no agent waits', async () => {
+    const calls = mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [], cut: false } });
+    expect(await screen.findByTestId('confirmations.none')).toHaveTextContent(EN.t('confirmations.none'));
+    expect(screen.queryByTestId('confirmations.item')).toBeNull();
+    expect(calls.every(([, target]) => target.startsWith('/v1/'))).toBe(true);
+  });
+
+  it('names each open request with its step in words, or as is when the step is unknown', async () => {
+    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [KNOWN, UNKNOWN], cut: false } });
+    const items = await screen.findAllByTestId('confirmations.item');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent(EN.t('confirmations.step.passkey-remove'));
+    expect(items[0]).toHaveTextContent(KNOWN.target);
+    expect(items[0]).toHaveTextContent(EN.t('confirmations.agent', { agent: KNOWN.agent_id }));
+    expect(items[1]).toHaveTextContent('DELETE /v1/me/other');
+  });
+
+  it('confirms one request with a fresh passkey assertion and reads the list again', async () => {
+    fresh.assertion.mockResolvedValue({ ceremony_id: 'c' });
+    let open = [KNOWN];
+    const calls = mountSection({
+      'GET /v1/me/step-confirmations': () => ({ confirmations: open, cut: false }),
+      [`POST /v1/me/step-confirmations/${KNOWN.confirmation_id}/confirm`]: () => {
+        open = [];
+        return {};
+      },
+    });
+    const item = await screen.findByTestId('confirmations.item');
+    await act(async () => {
+      fireEvent.click(within(item).getByTestId('confirmations.confirm'));
+    });
+    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.confirmed'));
+    await waitFor(() => expect(screen.queryByTestId('confirmations.item')).toBeNull());
+    expect(calls).toContainEqual([
+      'POST',
+      `/v1/me/step-confirmations/${KNOWN.confirmation_id}/confirm`,
+      { assertion: { ceremony_id: 'c' } },
+    ]);
+  });
+
+  it('declines one request without a passkey', async () => {
+    const calls = mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [KNOWN], cut: false } });
+    fireEvent.click(await screen.findByTestId('confirmations.decline'));
+    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.declined'));
+    expect(fresh.assertion).not.toHaveBeenCalled();
+    expect(calls).toContainEqual(['POST', `/v1/me/step-confirmations/${KNOWN.confirmation_id}/decline`, {}]);
+  });
+
+  it('confirms nothing when the passkey gesture is cancelled', async () => {
+    fresh.assertion.mockRejectedValue(new CeremonyCancelled());
+    const calls = mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [KNOWN], cut: false } });
+    fireEvent.click(await screen.findByTestId('confirmations.confirm'));
+    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.cancelled'));
+    expect(calls.some(([method]) => method === 'POST')).toBe(false);
+  });
+
+  it("names the hub's refusal of a decision and of the list", async () => {
+    mountSection({
+      'GET /v1/me/step-confirmations': { confirmations: [KNOWN], cut: false },
+      [`POST /v1/me/step-confirmations/${KNOWN.confirmation_id}/decline`]: new HubError('conflict', 409),
+    });
+    fireEvent.click(await screen.findByTestId('confirmations.decline'));
+    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.error('conflict').title);
+    cleanup();
+    mountSection({ 'GET /v1/me/step-confirmations': new HubError('unavailable', 503) });
+    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.error('unavailable').title);
+  });
+});
