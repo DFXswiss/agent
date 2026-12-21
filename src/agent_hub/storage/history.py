@@ -984,6 +984,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "github_budget_report": (
+            "kept",
+            "never deleted; the writer inserts a report and the job github_budgets.fold sets folded_at once"
+            " (20261221151506_github_capacity)",
+        ),
         "github_limit_change": (
             "kept",
             "a change of a GitHub limit is appended and never changed (20261221151506_github_capacity)",

@@ -1,9 +1,11 @@
 """E-87 / ADR-1191 for the routes ADR-1914 adds or changes: every single request of
 `GET /v1/platform/github-capacity?hours=168`, of `GET /v1/platform/github-capacity/breakdown` over 24 hours with the
-top 25 (addendum) and of `POST /v1/device/github-budgets` with held reads and a breakdown (the hour row, the defect's
-counter and audit rows and the breakdown's rows besides the minute row) holds the bound of 100 ms at a volume above
-production's; so does every pass of the job `github_budgets.hub_meter`, which writes the hub's own clients' figures
-and holds with the same statements (ADR-1914 section 2a).
+top 25 (addendum) and of `POST /v1/device/github-budgets` at the contract's maximum (the words, minutes and windows
+and the kept report, ADR-1914 section 2b) holds the bound of 100 ms at a volume above production's; so does every pass
+of the job `github_budgets.fold`, which folds each report into the hour, the changes of the limit, the breakdown and
+the defects of its holds, run after each report until none is left, and every pass of the job
+`github_budgets.hub_meter`, which writes the hub's own clients' figures and holds with the same statements (ADR-1914
+section 2a).
 
 The tables the routes read and write are seeded first: `hub.github_budget_hour` with `BUDGETS` identities and
 resources of `HOURS` hours each (a year; production reports about a dozen budgets since 2026-12-12),
@@ -167,6 +169,7 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(routes.MAX_SESSIONS)]
     reports = _largest_reports(watch, sessions)
     gc.collect()  # the garbage of the seeding, noise the routes do not cause (as `autofix/test_autofix_timing.py`)
+    folds: list[float] = []
     for _run in range(RUNS):
         answer = reader.get(CAPACITY, params={"hours": "168"})
         assert answer.status_code == 200, answer.text
@@ -177,6 +180,12 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
         for budgets in reports:
             sent = device.post(PATH, json={"budgets": budgets})
             assert sent.status_code == 200, sent.text
+            folds.extend(_fold_passes(watch))  # the job's passes after the report, as it runs every second
+    assert len(folds) >= RUNS * len(reports)  # every report folded, one report at the contract's maximum per pass
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(0,)]
+    _figures("job github_budgets.fold", folds)
+    over = [f"#{index} {value * 1000:.1f} ms" for index, value in enumerate(folds) if value > BOUND_S]
+    assert not over, f"github_budgets.fold: {len(over)} passes over 100 ms: {over}"
     for method, path in MEASURED:
         seconds = hub_time.seconds[(method, path)]
         _figures(f"{method} {path}", seconds)
@@ -187,6 +196,17 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     _figures("job github_budgets.hub_meter", passes)
     over = [f"{value * 1000:.1f} ms" for value in passes if value > BOUND_S]
     assert not over, f"github_budgets.hub_meter: {len(over)} passes over 100 ms: {over}"
+
+
+def _fold_passes(watch: Watch) -> list[float]:
+    """The passes of the job `github_budgets.fold` until no report is left, each timed as a whole (its transaction)."""
+    passes: list[float] = []
+    while True:
+        begun = time.perf_counter()
+        folded = jobs.fold_reports(watch.hub)
+        if not folded:
+            return passes
+        passes.append(time.perf_counter() - begun)
 
 
 BODY_BYTES = 1024 * 1024

@@ -13,8 +13,8 @@ from typing import Any
 
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.monitoring.test_github_budgets import PATH, item, report
-from tests.platform.hub.monitoring.test_github_capacity import _hour
+from tests.platform.hub.monitoring.test_github_budgets import PATH, item
+from tests.platform.hub.monitoring.test_github_capacity import _hour, report
 
 BREAKDOWN = "/v1/platform/github-capacity/breakdown"
 NO_CONTRACT = {"contract": False}

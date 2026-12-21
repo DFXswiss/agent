@@ -1,11 +1,14 @@
 """The reported GitHub budgets in the hub database (ADR-1051 section 2; migration `20261212160512_github_budgets`).
 
-- `record`: one report of a device - its newest word on each budget (`hub.github_budget_word`, the device's row
-  replaced as GitHub's word moves, `WORD_UPSERT`), the counts, holds and longest holds of each lane added to the
-  minute of the receipt together with the lowest remaining of the minute (`hub.github_budget_count`, an update only
-  adds), the same added to the hour of the receipt (`hub.github_budget_hour`, `HOUR_UPSERT`, for the capacity view of
-  ADR-1914), and its sessions added to the window's (`hub.github_budget_window`, an update only adds). Every hold the
-  report names is a defect (`defects.budget_holds`: the counter and an audit row, in every lane).
+- `record`: one report of a device, in its request - its newest word on each budget (`hub.github_budget_word`, the
+  device's row replaced as GitHub's word moves, `WORD_UPSERT`), the counts, holds and longest holds of each lane added
+  to the minute of the receipt together with the lowest remaining of the minute (`hub.github_budget_count`, an update
+  only adds), its sessions added to the window's (`hub.github_budget_window`, an update only adds), and the report
+  itself in one row of `hub.github_budget_report` for the fold.
+- `fold`: one pass of the job `github_budgets.fold` (ADR-1914 section 2b), out of every request: the reports not
+  folded yet, each as of its receipt, into the hour (`hub.github_budget_hour`, `HOUR_UPSERT`, for the capacity view of
+  ADR-1914), the changes of the limit, the breakdown and the defects of its holds (`defects.budget_holds`: the counter
+  and an audit row, in every lane), then marked folded.
 - `record_hub`: one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a) into the same hour and limit
   changes - never into the minute rows of the executors' view -, and its holds as defects with `source: hub`.
 - `record_apps`, `record_owners`, `apps`, `owners`: the webhook alarms (`view` module docstring) - each executor's
@@ -22,6 +25,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
+
+from psycopg.types.json import Jsonb
 
 from agent_hub.github_budgets import defects, hub_meter, view
 
@@ -261,10 +266,12 @@ def _hour_columns(hour: datetime, rows: Mapping[tuple[str, str], tuple[int, int,
     )
 
 
-def _add(connection: Any, words: Sequence[_Word], now: datetime, *, minute_row: bool = True) -> None:
-    """The minutes (unless `minute_row` is False), the hour and the changes of the limit of the budgets of one report
-    or pass (module docstring), one statement each for all budgets (ADR-1191), a budget named twice merged first as
-    the upserts would add it up one after the other:
+def _add(
+    connection: Any, words: Sequence[_Word], now: datetime, *, minute_row: bool = True, hour_row: bool = True
+) -> None:
+    """The minutes (unless `minute_row` is False), the hour and the changes of the limit (unless `hour_row` is False)
+    of the budgets of one report or pass (module docstring), one statement each for all budgets (ADR-1191), a budget
+    named twice merged first as the upserts would add it up one after the other:
 
     - a word whose window touches the hour (`touches`) goes into the hour with its counts (`HOUR_UPSERT`), the hour
       keeping the limit and remaining of the one word with the highest consumption;
@@ -304,6 +311,8 @@ def _add(connection: Any, words: Sequence[_Word], now: datetime, *, minute_row: 
             limits.setdefault(name, word.limit)
     if minute_row and minutes:
         connection.execute(MINUTE_UPSERT, _hour_columns(minute, minutes))
+    if not hour_row:
+        return
     if live:
         connection.execute(HOUR_UPSERT, _hour_columns(hour, live))
     if old:
@@ -328,13 +337,69 @@ of the report (ADR-1191): one row per window, its sessions sorted and without du
 session matches the contract's UUID pattern), so the database neither groups nor sorts them."""
 
 
+REPORT_INSERT = "INSERT INTO hub.github_budget_report (device_id, received_at, budgets) VALUES (%s, %s, %s)"
+"""A report kept for the fold (`hub.github_budget_report`, ADR-1914 section 2b): one row, never deleted (E-66)."""
+FOLD_ROWS = (
+    "SELECT id, device_id, received_at, budgets FROM hub.github_budget_report WHERE folded_at IS NULL"
+    " ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED"
+)
+"""The oldest reports not folded yet, through the partial index on them; a second pass skips the rows one holds."""
+FOLDED = "UPDATE hub.github_budget_report SET folded_at = %s WHERE id = ANY(%s::bigint[])"
+FOLD_REPORTS = 32
+"""The reports one pass of `fold` reads at most."""
+FOLD_WEIGHT = 1000
+"""The work one pass of `fold` takes at most, counted as budgets, held lanes, labels and session counts (`_weight`):
+a report at the contract's maximum weighs 856 (64 budgets, 192 held lanes, 400 labels, 200 session counts), so a pass
+folds at least one report and stays within 100 ms (ADR-1191, hub-call-inventory.md M65)."""
+
+
+def _kept(item: Item) -> list[Any]:
+    """The form of one budget in `hub.github_budget_report.budgets` (`_item` reads it back)."""
+    return [
+        item.identity,
+        item.resource,
+        item.limit,
+        item.remaining,
+        item.reset,
+        item.seen,
+        [int(lanes.get(lane, 0)) for lanes in (item.counted, item.held, item.longest) for lane in LANES],
+        [list(call) for call in item.calls],
+        [list(call) for call in item.session_calls],
+    ]
+
+
+def _item(kept: Sequence[Any]) -> Item:
+    identity, resource, limit, remaining, reset, seen, figures, calls, session_calls = kept
+    lanes = [dict(zip(LANES, figures[index : index + 3], strict=True)) for index in (0, 3, 6)]
+    return Item(
+        identity=identity,
+        resource=resource,
+        limit=limit,
+        remaining=remaining,
+        reset=reset,
+        seen=seen,
+        counted=lanes[0],
+        held=lanes[1],
+        longest=lanes[2],
+        calls=tuple((str(k), str(e), str(o), int(c)) for k, e, o, c in calls),
+        session_calls=tuple((str(s), int(c)) for s, c in session_calls),
+    )
+
+
+def _weight(items: Sequence[Item]) -> int:
+    return sum(
+        1 + sum(1 for value in item.held.values() if value > 0) + len(item.calls) + len(item.session_calls)
+        for item in items
+    )
+
+
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
-    """Store one report of `device` (module docstring). The minutes, hours, windows, changes of the limit and wait
-    counters of all budgets are one statement each, so a report at the contract's maximum (`routes.MAX_BUDGETS`
-    budgets) stays within 100 ms (ADR-1191; one statement per budget took up to 107.9 ms). Pipeline mode was measured
-    too and left out: with these large statements it stalled single reports to 139 ms."""
-    hour = now.replace(minute=0, second=0, microsecond=0)
-    held: list[defects.Held] = []
+    """Store one report of `device` (module docstring): in the request only what the executors' view needs and what
+    ADR-1051 wrote before - each budget's word, the minutes and the windows' sessions, the latter two one statement
+    each for all budgets - and the report itself in one row of `hub.github_budget_report` (`REPORT_INSERT`). The hours,
+    the changes of the limit, the breakdown and the defects of its holds are written by the job
+    `github_budgets.fold` (`fold`, ADR-1914 section 2b), out of the request (ADR-1191: a report at the contract's
+    maximum that wrote them itself took up to 151 ms on a 1-core work VM)."""
     words: list[_Word] = []
     windows: dict[tuple[str, str, datetime], set[str]] = {}
     for item in items:
@@ -343,16 +408,51 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
         connection.execute(WORD_UPSERT, word)
         figures = _figures((item.counted, item.held, item.longest))
         words.append(_Word(item.identity, item.resource, item.limit, item.remaining, float(item.reset), figures))
-        held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
         if item.sessions:
             windows.setdefault((item.identity, item.resource, reset), set()).update(item.sessions)
     if windows:
         keys = sorted(windows)
         literals = ["{" + ",".join(sorted(windows[key])) + "}" for key in keys]
         connection.execute(WINDOW_UPSERT, (*([key[index] for key in keys] for index in range(3)), literals))
-    _add(connection, words, now)
-    defects.budget_holds(connection, device, held, now)
-    record_breakdown(connection, items, hour)
+    _add(connection, words, now, hour_row=False)
+    if items:
+        connection.execute(REPORT_INSERT, (device, now, Jsonb([_kept(item) for item in items])))
+
+
+def fold(connection: Any, now: datetime) -> int:
+    """One pass of the job `github_budgets.fold` (ADR-1914 section 2b): the oldest reports not folded yet, at most
+    `FOLD_REPORTS` and `FOLD_WEIGHT` (always at least one), each folded as of its receipt - its words and counts into
+    the hour and the changes of the limit (`_add`), its holds into the defect signal (`defects.budget_holds`: counter
+    and audit rows, actor the reporting device) and its breakdown into the hour (`record_breakdown`) -, then marked
+    folded (`folded_at`, never deleted, E-66); the reports it folded."""
+    taken: list[int] = []
+    weight = 0
+    for report, device, received, budgets in connection.execute(FOLD_ROWS, (FOLD_REPORTS,)).fetchall():
+        items = [_item(kept) for kept in budgets]
+        weight += _weight(items)
+        if taken and weight > FOLD_WEIGHT:
+            break
+        words = [
+            _Word(
+                item.identity,
+                item.resource,
+                item.limit,
+                item.remaining,
+                float(item.reset),
+                _figures((item.counted, item.held, item.longest)),
+            )
+            for item in items
+        ]
+        held = [
+            found for item in items for found in defects.held_of(item.identity, item.resource, item.held, item.longest)
+        ]
+        _add(connection, words, received, minute_row=False)
+        defects.budget_holds(connection, device, held, received)
+        record_breakdown(connection, items, received.replace(minute=0, second=0, microsecond=0))
+        taken.append(int(report))
+    if taken:
+        connection.execute(FOLDED, (now, taken))
+    return len(taken)
 
 
 def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime) -> None:

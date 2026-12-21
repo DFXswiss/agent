@@ -19,12 +19,28 @@ import pytest
 from agent_hub.github_budgets import capacity, hub_meter, jobs, store
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
+from tests.platform.hub.monitoring import test_github_budgets
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.monitoring.test_github_budgets import SESSION_A, SESSION_B, item, report
+from tests.platform.hub.monitoring.test_github_budgets import SESSION_A, SESSION_B, item
 
 CAPACITY = "/v1/platform/github-capacity"
 NO_CONTRACT = {"contract": False}
+
+
+def fold(watch: Watch) -> int:
+    """The passes of the job `github_budgets.fold` until no report is left (ADR-1914 section 2b); the reports."""
+    total = 0
+    while folded := jobs.fold_reports(watch.hub):
+        total += folded
+    return total
+
+
+def report(watch: Watch, device: Any, *items: dict[str, Any]) -> Any:
+    """A report of `device`, then the job's folds of it, as the hub does within seconds (ADR-1914 section 2b)."""
+    answer = test_github_budgets.report(watch, device, *items)
+    fold(watch)
+    return answer
 
 
 def _hour(watch: Watch, hours: int) -> None:
@@ -32,6 +48,49 @@ def _hour(watch: Watch, hours: int) -> None:
     now = watch.now()
     target = (now + timedelta(hours=hours)).replace(minute=5, second=0, microsecond=0)
     watch.hub.clock.advance((target - now).total_seconds())
+
+
+def test_the_request_keeps_the_report_and_the_job_folds_it_once(watch: Watch) -> None:
+    """ADR-1914 section 2b (Review 2 of b0fee99: a report at the contract's maximum took 151 ms): the request writes
+    only the word, the minute and the window, as ADR-1051 did, and keeps the report in one row; the job
+    `github_budgets.fold` writes the hour, the change of the limit and the defect of the hold, once."""
+    _hour(watch, 0)
+    sent = item(watch, 4000, counted={"read": 5}, held={"read": 1}, longest={"read": 3}, sessions=[SESSION_A])
+    assert test_github_budgets.report(watch, watch.shared, sent).status_code == 200
+    rows = watch.desk.rows
+    assert rows("SELECT counted_read, held_read FROM hub.github_budget_count") == [(5, 1)]
+    assert rows("SELECT cardinality(sessions) FROM hub.github_budget_window") == [(1,)]
+    assert rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NULL") == [(1,)]
+    for table in ("hub.github_budget_hour", "hub.github_limit_change", "hub.github_quota_wait"):
+        assert rows(f"SELECT count(*) FROM {table}") == [(0,)], table
+    assert rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(0,)]
+    assert fold(watch) == 1
+    assert _hours(watch) == [(6750, 4000, 5, 1)]
+    assert rows("SELECT rate_limit FROM hub.github_limit_change") == [(6750,)]
+    assert rows("SELECT lane, waits, longest_s FROM hub.github_quota_wait") == [("read", 1, 3)]
+    audits = rows("SELECT actor_kind, device_id::text FROM hub.audit WHERE action = 'github.quota_wait'")
+    assert audits == [("device", str(watch.shared.id))]
+    assert rows("SELECT count(*) FROM hub.github_budget_report WHERE folded_at IS NOT NULL") == [(1,)]
+    assert fold(watch) == 0  # a folded report is never folded again, and stays (E-66)
+    assert _hours(watch) == [(6750, 4000, 5, 1)]
+    assert rows("SELECT count(*) FROM hub.github_budget_report") == [(1,)]
+
+
+def test_a_pass_folds_within_its_weight_each_report_as_of_its_receipt(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One pass takes at most `store.FOLD_WEIGHT` of work (always one report at least), and each report goes into the
+    hour of its receipt, however late the pass runs."""
+    monkeypatch.setattr(store, "FOLD_WEIGHT", 2)
+    _hour(watch, 0)
+    test_github_budgets.report(watch, watch.shared, item(watch, 4000, counted={"read": 1}))
+    test_github_budgets.report(watch, watch.shared, item(watch, 3900, counted={"read": 2}))
+    _hour(watch, 2)
+    test_github_budgets.report(watch, watch.shared, item(watch, 6000, counted={"read": 4}))
+    test_github_budgets.report(watch, watch.shared, item(watch, 5000, identity="account:7", counted={"read": 8}))
+    test_github_budgets.report(watch, watch.shared, item(watch, 5000, identity="account:8"))
+    assert [jobs.fold_reports(watch.hub) for _ in range(4)] == [2, 2, 1, 0]
+    assert _hours(watch) == [(6750, 3900, 3, 0), (6750, 6000, 4, 0)]
 
 
 def test_each_report_adds_to_its_hour_and_the_view_names_peak_p95_and_margin(watch: Watch) -> None:

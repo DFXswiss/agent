@@ -70,6 +70,22 @@ CREATE TABLE hub.github_limit_change (
 );
 CREATE INDEX github_limit_change_at ON hub.github_limit_change (at);
 
+-- `hub.github_budget_report` keeps each executor report for the fold (ADR-1914 section 2b): the request of
+-- `POST /v1/device/github-budgets` writes only what ADR-1051 wrote and this one row; the job `github_budgets.fold`
+-- folds it into the hours, the changes of the limit, the breakdown and the defects of its holds, and sets `folded_at`.
+-- No row is deleted (E-66); `budgets` holds each budget's word, figures and breakdown in a compact list form
+-- (`store._kept`).
+CREATE TABLE hub.github_budget_report (
+  id           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  device_id    uuid        NOT NULL REFERENCES hub.device (id),
+  received_at  timestamptz NOT NULL,
+  budgets      jsonb       NOT NULL CHECK (jsonb_typeof(budgets) = 'array'),
+  folded_at    timestamptz NULL
+);
+CREATE INDEX github_budget_report_unfolded ON hub.github_budget_report (id) WHERE folded_at IS NULL;
+
+REVOKE ALL ON hub.github_budget_report FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.github_budget_report TO {writer};
 REVOKE ALL ON hub.github_limit_change FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.github_limit_change TO {writer};
 REVOKE ALL ON hub.github_budget_hour FROM PUBLIC;
