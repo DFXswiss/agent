@@ -573,6 +573,16 @@ def test_a_conflict_is_resolved_by_the_session_or_left_to_auto_fix() -> None:
     left = step(facts(mergeable="conflict", fixer=True), State())
     assert (left.step, left.order, left.rounds) == ("conflict", None, 0)
     assert step(facts(mergeable="conflict", fixer=True), left) == left
+    # Review 1 of #1944: the conflict job is out and auto-fix goes on, then off again: the job is the reason, no other
+    handed = delivered(conflict)
+    fixer = step(facts(mergeable="conflict", fixer=True), handed, timedelta(minutes=1))
+    assert fixer.wait_reason == "auto_fix"
+    off = step(facts(mergeable="conflict"), fixer, timedelta(minutes=2))
+    assert (off.step, off.order, off.wait_reason) == ("conflict", handed.order, None)
+    busy = step(facts(mergeable="conflict", turn_ended=False), fixer, timedelta(minutes=3))
+    assert busy.wait_reason == "turn_open"
+    ended = step(facts(mergeable="conflict"), busy, timedelta(minutes=4))  # the turn ended, auto-fix off
+    assert (ended.step, ended.order, ended.wait_reason) == ("conflict", handed.order, None)
 
 
 def test_a_conflict_job_names_the_files_of_both_sides_and_waits_for_them_a_while() -> None:

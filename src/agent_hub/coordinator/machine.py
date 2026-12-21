@@ -862,9 +862,11 @@ def _rerun_began(state: State) -> datetime:
 
 
 def _waited(state: State, now: datetime, limit: timedelta, reason: str, make_id: MakeId) -> State:
-    """Wait in the step until `limit` after it began (`_began`), then ask the person."""
+    """Wait in the step until `limit` after it began (`_began`), then ask the person. While it waits, a wait reason
+    from before is gone: a fix job's wait has its job as the reason (`conflict`, `fixing`), and `checks` names its own
+    reason right after (`_checks`)."""
     if now - _began(state) <= limit:
-        return state
+        return _waiting(state, NO_WHY)
     return _ask(state, now, make_id, reason)
 
 
