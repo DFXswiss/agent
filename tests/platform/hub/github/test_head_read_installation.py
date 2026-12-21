@@ -304,6 +304,57 @@ def _setting(studio: Studio, repos: list[str]) -> None:
     )
 
 
+_WAIT_ROW = (
+    "INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail) VALUES (now(), 'user', %s, 'ok', %s)"
+)
+OVERVIEW_TEMPLATE = "/v1/orgs/{org}/pull-overview"
+HEAD_READ_TEMPLATE = "/v1/github-identities/{id}/head-read-installation"
+
+
+@pytest.mark.parametrize(
+    ("action", "detail", "admitted"),
+    [
+        ("request.write", {"method": "PUT", "route": OVERVIEW_TEMPLATE}, True),
+        ("request.refused", {"method": "PUT", "route": HEAD_READ_TEMPLATE}, True),
+        ("request.write", {"method": "PUT", "route": HEAD_READ_TEMPLATE}, True),
+        ("github.head_read_installation", {"app_id": 1, "installation_id": None, "account_id": None}, True),
+        ("request.write", {"route": HEAD_READ_TEMPLATE}, False),  # no method
+        ("request.write", {"method": "PUT"}, False),  # no route
+        ("request.refused", {"method": None, "route": HEAD_READ_TEMPLATE}, False),  # JSON null
+        ("request.write", {"method": "PUT", "route": None}, False),
+        ("request.write", {}, False),
+        ("request.write", {"method": "POST", "route": HEAD_READ_TEMPLATE}, False),
+        ("request.write", {"method": "PUT", "route": "/v1/github-identities/{id}/installation"}, False),
+        ("request.write", {"method": "PUT", "route": "/v1/github-identities/{id}"}, False),
+        ("github.installation", {"app_id": 1, "installation_id": None, "account_id": None}, False),
+    ],
+)
+def test_the_wait_table_admits_exactly_the_two_routes(
+    studio: Studio, action: str, detail: dict[str, Any], admitted: bool
+) -> None:
+    """Migration `20261221113000_audit_wait_head_read`: the check of `hub.audit_read_wait` admits a write log row only
+    for exactly the method and route template of the overview's save or of this route, never one whose `method` or
+    `route` is missing or JSON null (a CHECK would accept UNKNOWN; the clause is required to be TRUE), and the route's
+    own action beside `org.pull_overview`; synthetic rows, rolled back."""
+    import psycopg  # noqa: PLC0415
+    from psycopg.types.json import Jsonb  # noqa: PLC0415
+
+    with studio.hub.pool.connection() as connection:
+        try:
+            with connection.transaction():
+                connection.execute(_WAIT_ROW, (action, Jsonb(detail)))
+                raise _RolledBack
+        except _RolledBack:
+            found = True
+        except psycopg.errors.CheckViolation:
+            found = False
+    assert found is admitted
+
+
+class _RolledBack(Exception):
+    """Leaves the transaction of an admitted row without keeping it."""
+
+
 def test_the_head_read_follows_the_current_setting_and_authorization_not_the_projection(studio: Studio) -> None:
     """The projected list (`hub.core_repo`) may lag the setting while its sync job has not run (ADR-1191 V51): the
     head read is decided from the setting and the authorization as they are now, so a repository taken off the setting
