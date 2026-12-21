@@ -72,7 +72,7 @@ The review does not change files.
   generic platform operations get theirs only through the platform's existing per-task and per-job releases, and DFX's own credentials follow DFX's sole per-device process (age files for the device's attested YubiKey behind its secrets socket), which needs no vault;
   the frontend reads only the Agent API; every hub request and statement within 100 ms ([E-87](docs/platform/KONZEPT.md#e-87)).
   Moving the session, a smaller disk image or a binding to the session's device is no solution, and the rule chooses no technology.
-  Today's bindings are the gaps V1 to V9 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
+  Today's bindings are the gaps V1 to V10 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
 - **Only the central synchronizer reads GitHub; the Agent database is the sole source of GitHub data** ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): a binding rule of the owner for the whole platform, in outline.
   Only the central, independent background synchronizer reads GitHub; every other service, flow and client takes GitHub facts from the Agent database, and clients (the frontend, the CLI) only through the Agent API.
   No direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, before, during or after a check, a final authorization, an execution, a retry or a verification.
@@ -305,6 +305,7 @@ The review does not change files.
   The one carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
+  Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused with `review2_model`, and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.

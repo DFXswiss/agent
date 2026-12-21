@@ -36,7 +36,21 @@ REVIEW_PROMPT = (
     " review.verdict passed for exactly this head. If the pull request's head is no longer {head}, stop and say so."
 )
 """The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
-(images/harness/RULES.md before ADR-1417); the same holds for Review 2."""
+(images/harness/RULES.md before ADR-1417). Review 2 runs the same way under the rights profile `review` (ADR-1882):
+that profile writes nothing on GitHub, so its subagent answers with the comment and the session posts it
+(`REVIEW2_POSTING`, `REVIEW2_LOOP`)."""
+REVIEW2_POSTING = (
+    ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
+    " review.verdict passed for exactly this head."
+)
+REVIEW2_ANSWER = (
+    " review comment of run {run} for exactly this head as your whole answer, unchanged, and give review.verdict passed"
+    " for exactly this head; post nothing on GitHub yourself (your rights profile review writes nothing there)."
+)
+"""Review 2's replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` (ADR-1882)."""
+REVIEW2_PROFILE = "review"
+"""The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
+and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination."""
 SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the pull request (ADR-1476)"
 """The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
 Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
@@ -223,6 +237,10 @@ def review_prompt(order: Order, repo: str, number: int) -> str:
     (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
     run = cast(int, order.run)
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
+    if run == 2 and review2_model(repo, order.base) is not None:
+        # ADR-1882, only where the central policy governs Review 2 of the base: the subagent of the profile `review`
+        # answers with the comment, the session posts it
+        prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
     scope = order.scope
     if scope is None:
         return prompt
@@ -273,6 +291,21 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
     return ", ".join(calls)
 
 
+def review2_model(repo: str, base: str | None) -> str | None:
+    """The model Review 2 of a pull request into `base` must name now (ADR-1882: the preferred model of the base while
+    its program is ready, else its `review2_model`, `agent_hub.automerge.rules.policy`); None where the policy names
+    none for the base, does not serve the repository, the base is unknown or the policy does not load - the job then
+    asks for an explicit model as before."""
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    if base is None:
+        return None
+    try:
+        return policy.load().review2_model(repo, base)
+    except ValueError:
+        return None
+
+
 def _review(order: Order, repo: str, number: int) -> list[str]:
     run = cast(int, order.run)
     prompt = review_prompt(order, repo, number)
@@ -309,14 +342,21 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
                 " a clone of github.bundle)."
             )
+    # ADR-1882: the model, the profile `review` and the session's posting only where the central policy governs Review 2
+    # of the base; everywhere else the job is the one before
+    model = review2_model(repo, order.base) if run == 2 else None
+    if model is None:
+        chosen = "an explicit model_id"
+    else:
+        chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
     steps.extend(
         (
-            f'1. Request subagent.request with an explicit model_id, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
+            f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
             f' at {_short(order.head)}" and, as its prompt, the text between the two lines below, unchanged.',
             "---",
             prompt,
             "---",
-            *REVIEW_LOOP,
+            *(REVIEW_LOOP if model is None else REVIEW2_LOOP),
         )
     )
     return steps
@@ -328,6 +368,13 @@ REVIEW_LOOP = (
     " changed, commit and push to the same branch: the hub orders the review of the new head.",
     "4. When it posted the review comment, there is nothing more to do: the hub reads the comment.",
 )
+REVIEW2_LOOP = (
+    *REVIEW_LOOP[:-1],
+    '4. When it answers with the review comment, post that text unchanged with github.comment and "a38_review": true'
+    " on the pull request; the hub reads the comment.",
+)
+"""The loop of Review 2 (ADR-1882): its subagent of the profile `review` answers with the comment, the session posts
+it; the platform checks every pass lane against the model it recorded for that subagent (KONZEPT E-80)."""
 
 
 def _ask(order: Order, repo: str, number: int) -> list[str]:

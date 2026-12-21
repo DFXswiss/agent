@@ -186,6 +186,8 @@ Every other triple is refused (`400 request_invalid`).
 
 ### 6. Pinned for the task's whole life, and placement
 
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin.
+
 - The combination is stored with the task and copied to every session of it: main sessions, resumes, restarts,
   re-placements, failover successors (`failover_of`) and subagents.
   A subagent request that names another program,

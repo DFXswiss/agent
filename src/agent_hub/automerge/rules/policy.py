@@ -16,6 +16,13 @@ make a switch change a second line. Nothing of the hub's facts reads it.
 `own_verdicts` give the device's answers for the same GitHub answers. A change of the runner's file outside
 `environments` therefore fails that test until `SHIPPED` follows.
 
+**The decision of the Review 2 model** (ADR-1882, rule E-76): the copy reads a base's preferred model and its program
+(`review2_model_preferred`) as the device reads them, and the hub alone decides which model Review 2 must name now
+(`decide`): the preferred model while the release's acceptance artifact names its program accepted
+(`agent_hub.agents.acceptance.accepted`), else the base's `review2_model`. Every reader of the hub takes the decided
+model (`Policy.review2_model`), and the device takes it from the device state (`decisions`,
+`agent_hub.sessions.review2`; `agent_runner.github.review2_decision`).
+
 Failures of a read: `guard_of` turns a failed read into `failure` exactly where the device's `automerge.guard_of` did,
 except the codes of `read.HOLDING`, which it re-raises (`read.is_holding`).
 """
@@ -25,9 +32,9 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
@@ -43,6 +50,11 @@ GUARD_CHECK = "A38 / report ({base})"
 """The guard's status in `required_checks`; its base is `BASE_TOKEN`."""
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 MODEL_KEY = "review2_model"
+PREFERRED_KEY = "review2_model_preferred"
+PREFERRED_FIELDS = frozenset({"model", "program"})
+PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
+ACCEPTANCE = "acceptance"
+"""Why a preferred Review 2 model is pending (`decide`): the acceptance artifact does not name its program."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -82,7 +94,13 @@ SHIPPED: Mapping[str, Any] = {
         "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"],
     },
     "bases": {
-        "develop": {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": "claude-fable-5-2"},
+        "develop": {
+            "heads": "feature",
+            "reviews": "a38",
+            "merge": "agent",
+            "review2_model": "claude-fable-5-2",
+            "review2_model_preferred": {"model": "gpt-6.3-astra", "program": "codex-app-server"},
+        },
         "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},
         "main": {"heads": ["staging"], "reviews": "none", "merge": "human"},
     },
@@ -104,6 +122,40 @@ class BaseRule:
     reviews: str
     merge: str
     review2_model: str | None = None
+    """The base's `review2_model` as the file names it: the model of Review 2 while its preferred model is pending."""
+    review2_preferred: str | None = None
+    review2_program: str | None = None
+
+
+Accepted = Callable[[str], bool]
+
+
+class Decidable(Protocol):
+    """What `decide` reads of a base: a `BaseRule`, or the device's base the review rule's copy judges
+    (`agent_hub.automerge.rules.review.Base`)."""
+
+    @property
+    def review2_model(self) -> str | None: ...
+
+    @property
+    def review2_preferred(self) -> str | None: ...
+
+    @property
+    def review2_program(self) -> str | None: ...
+
+
+def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | None, str | None]:
+    """`(model, pending)`: the model Review 2 into `base` must name now and why the preferred one does not apply
+    (ADR-1882 section 1, module docstring): the preferred model while its program is accepted
+    (`agent_hub.agents.acceptance.accepted`, or `accepted`), else the base's `review2_model` with the reason
+    `ACCEPTANCE`; never both, so a Review 2 of the other model never counts at the same time."""
+    from agent_hub.agents import acceptance  # noqa: PLC0415 - kept out of the module's import graph
+
+    if base.review2_preferred is None or base.review2_program is None:
+        return base.review2_model, None
+    if (acceptance.accepted if accepted is None else accepted)(base.review2_program):
+        return base.review2_preferred, None
+    return base.review2_model, ACCEPTANCE
 
 
 @dataclass(frozen=True)
@@ -157,7 +209,17 @@ class Policy:
         """The model of Review 2 the policy names for `base_ref` of `repo` (`review_rule.central_model`); None where it
         names none or does not serve the repository."""
         base = self.rule.base(base_ref) if self.serves(repo) else None
-        return None if base is None else base.review2_model
+        return None if base is None else decide(base)[0]
+
+    def decisions(self) -> dict[str, str]:
+        """`review2_models` of the device state (ADR-1882): the decided Review 2 model of every base that names a
+        preferred one; the device takes the base's `review2_model` for every other base itself."""
+        found: dict[str, str] = {}
+        for name, base in self.rule.bases.items():
+            model = decide(base)[0]
+            if base.review2_preferred is not None and model is not None:
+                found[name] = model
+        return found
 
 
 def _object(value: Any, keys: frozenset[str], where: str, required: frozenset[str] | None = None) -> dict[str, Any]:
@@ -188,6 +250,24 @@ def _strings(value: Any, pattern: re.Pattern[str], where: str, *, empty: bool) -
     return tuple(value)
 
 
+def _parse_next_model(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
+    if raw is None:
+        return None, None
+    entry = _object(raw, PREFERRED_FIELDS, f"bases.{name}.{PREFERRED_KEY}")
+    model, program = entry["model"], entry["program"]
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY}.model must be a model number")
+    if program not in PREFERRED_PROGRAMS:
+        raise PolicyInvalid(
+            f"bases.{name}.{PREFERRED_KEY}.program must be one of {', '.join(sorted(PREFERRED_PROGRAMS))}"
+        )
+    if fallback is None:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} needs {MODEL_KEY}, the model while its program is pending")
+    if model == fallback:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} must name another model than {MODEL_KEY}")
+    return model, program
+
+
 def _bases(value: Any) -> dict[str, BaseRule]:
     if not isinstance(value, dict) or not value or len(value) > MAX_ITEMS:
         raise PolicyInvalid("bases must be a non-empty object")
@@ -195,7 +275,7 @@ def _bases(value: Any) -> dict[str, BaseRule]:
     for name, raw in value.items():
         if not BRANCH_RE.fullmatch(name):
             raise PolicyInvalid(f"bases: {name!r} is no branch name")
-        entry = _object(raw, BASE_KEYS | {MODEL_KEY}, f"bases.{name}", required=BASE_KEYS)
+        entry = _object(raw, BASE_KEYS | {MODEL_KEY, PREFERRED_KEY}, f"bases.{name}", required=BASE_KEYS)
         heads = entry["heads"]
         allowed = None if heads == FEATURE else _strings(heads, BRANCH_RE, f"bases.{name}.heads", empty=False)
         if entry["reviews"] not in REVIEWS:
@@ -207,7 +287,8 @@ def _bases(value: Any) -> dict[str, BaseRule]:
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
         if model is not None and entry["reviews"] != "a38":
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
-        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model)
+        preferred, program = _parse_next_model(entry.get(PREFERRED_KEY), name, model)
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model, preferred, program)
     return found
 
 

@@ -21,15 +21,15 @@ const raw = (height: number, fullList = false) => ({
 describe('calm guard: C3 without exception', () => {
   it('names no landing page that may show more than 10 rows, and the open pull request overview nowhere', () => {
     expect(Object.keys(calm)).not.toContain('C3_ACCEPTED');
-    expect(Object.keys(C2_ACCEPTED)).not.toContain('route:/o/:org/open-pulls');
+    expect(Object.keys(C2_ACCEPTED)).not.toContain('route:/o/:org/pulls');
   });
 
   it.each(['desktop', 'phone'] as const)('checks C3 and C2 of the open pull request overview at %s', (size) => {
-    for (const id of ['route:/o/:org/open-pulls', 'route:/o/:org/repos']) {
+    for (const id of ['route:/o/:org/pulls', 'route:/o/:org/repos']) {
       expect(problemsOf(size, raw(CALM[size].max), null, id)).toEqual(['C3 list list shows 50 rows > 10']);
       expect(problemsOf(size, raw(CALM[size].max + 1), null, id)[0]).toMatch(/^C2 height /);
     }
     // its sub-page of the whole table is a full list (C4): long and with every row
-    expect(problemsOf(size, raw(CALM[size].max + 1, true), null, 'route:/o/:org/open-pulls/all')).toEqual([]);
+    expect(problemsOf(size, raw(CALM[size].max + 1, true), null, 'route:/o/:org/pulls/repos')).toEqual([]);
   });
 });
