@@ -620,7 +620,8 @@ def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
 
 def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
     """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
-    auto-merge's read reason, fresh facts name `light_missing` or `checks_pending`; each new reason is audited once."""
+    auto-merge's read reason, fresh facts name `light_missing`, `checks_held` or `checks_pending`; each new reason is
+    audited once."""
     now = _now(ops)
     task, session = _on(ops)
     repo = _pull(ops, task)

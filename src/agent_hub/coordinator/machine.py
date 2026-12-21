@@ -48,9 +48,9 @@ and offers again (`store.step`), and the hub starts a main session for it when t
 **Silent waits** (item 6b of the second live test, 2026-12-21: the driver sat about 4 hours in `checks` with no reason
 recorded): a step that waits without a job names why (`State.wait_reason`, `_waiting`), as `start` does with
 `start_reason`. In `checks` it is auto-merge's read reason of facts the hub cannot decide on, with its code and failed
-read (`Facts.wait`), else `light_missing` or `checks_pending`; in `conflict` it is `auto_fix` or `conflict_list`; after
-the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the step names its own
-reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
+read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in `conflict` it is `auto_fix` or
+`conflict_list`; after the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the
+step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
@@ -299,8 +299,8 @@ class Facts:
     """The base branch of the pull request, the input `base` of a light workflow that takes it (`light.takes_base`)."""
     wait: tuple[str | None, str | None, ReadFacts] = (None, None, ())
     """Why the checks of the head are not decided yet while `ci` is `pending` (`store.facts`, a `Why`): auto-merge's
-    read reason of facts the hub cannot decide on, with its code and failed read, else `light_missing` or
-    `checks_pending`; none otherwise."""
+    read reason of facts the hub cannot decide on, with its code and failed read, else `light_missing`, `checks_held`
+    or `checks_pending` (`store.wait_of`); none otherwise."""
 
     @property
     def labelled(self) -> bool:
