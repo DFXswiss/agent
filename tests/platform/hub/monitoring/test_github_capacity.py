@@ -144,6 +144,24 @@ def test_an_idle_reporter_s_word_of_an_ended_window_names_no_consumption_of_late
     assert (found["summary"]["hours"], found["summary"]["p95_used"]) == (2, 4500)
 
 
+def test_a_live_word_replaces_the_higher_limit_an_old_word_set_in_its_hour(watch: Watch) -> None:
+    """GitHub lowered the limit: an older word (its window ended before the hour) with the higher limit creates the
+    hour's row first with its counts; the live word with the lower limit then sets the hour's limit and remaining, and
+    a later old word adds only its counts again. Red before: the hour kept 12500 against the live 4000 remaining, so
+    used, share and margin were measured against a limit GitHub no longer gave."""
+    _hour(watch, 0)
+    old = {**item(watch, 12000, reset_in=-600, counted={"read": 2}), "limit": 12500}
+    report(watch, watch.shared, old)
+    assert _hours(watch) == [(12500, 12500, 2, 0)]  # no consumption from the old word
+    report(watch, watch.shared, {**item(watch, 4000, counted={"read": 3}), "limit": 5000})
+    assert _hours(watch) == [(5000, 4000, 5, 0)]
+    report(watch, watch.shared, old)
+    assert _hours(watch) == [(5000, 4000, 7, 0)]  # the old word adds its counts, never its limit
+    [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
+    [hour] = budget["hours"]
+    assert (hour["limit"], hour["used"], hour["margin"], hour["share"]) == (5000, 1000, 4000, 0.2)
+
+
 def test_the_hub_meter_takes_an_old_word_into_no_later_hour_and_no_limit_from_a_hold(watch: Watch) -> None:
     """The same for the hub's meter: a pass with only holds carries the newest word of a window that ended; the hour
     takes the holds, not the old remaining, and no change of the limit comes from it (Review 2 findings 1 and 2)."""

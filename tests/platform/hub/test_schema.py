@@ -1574,6 +1574,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_write", INT),
         ("longest_read", INT),
         ("longest_background", INT),
+        ("limit_live", BOOL),
     ],
     "github_limit_change": [("identity", T), ("resource", T), ("at", TS), ("rate_limit", INT)],
     # the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151507_github_breakdown)

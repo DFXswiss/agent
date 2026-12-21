@@ -38,6 +38,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - The hub adds every budget report up per identity, resource and hour (`hub.github_budget_hour`, migration `20261221151506_github_capacity`), as it does per minute.
 - A report's word (limit, remaining) counts for an hour only while its window touches the hour (its reset lies after the hour's start, `store.touches`): an executor reports every budget it ever saw, also one whose window ended long ago, and that word must not read as consumption of every later hour.
   An older word adds only its counts and holds, and without any it writes no hour row.
+  An hour row an older word created keeps its limit only until a word whose window touches the hour arrives (`limit_live`), which replaces it, so the hour shows the limit GitHub lowered within it and that word's remaining.
 - The table starts empty: the minute rows kept since 2026-12-12 keep no reset, so they cannot tell an ended window's word from a live one and are not copied.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
 - An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the lowest remaining.

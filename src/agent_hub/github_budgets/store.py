@@ -115,21 +115,28 @@ replaces a newer, lower one), and a word of an earlier window changes no figure.
 device is alive."""
 
 
-_HOUR_ROWS = (
-    "INSERT INTO hub.github_budget_hour AS h (identity, resource, hour, rate_limit, remaining_min,"
-    " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
-    " longest_write, longest_read, longest_background)"
-    " SELECT i, r, %s, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb FROM unnest(%s::text[], %s::text[], %s::integer[],"
-    " %s::integer[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[],"
-    " %s::integer[], %s::integer[], %s::integer[]) AS t(i, r, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb)"
-)
-"""The rows of one report or pass for the hour, one per identity and resource (`_add`), in one statement (ADR-1191:
-a report names up to `routes.MAX_BUDGETS` budgets)."""
+def _hour_rows(live: bool) -> str:
+    """The rows of one report or pass for the hour, one per identity and resource (`_add`), in one statement (ADR-1191:
+    a report names up to `routes.MAX_BUDGETS` budgets); `limit_live` whether their word touches the hour."""
+    return (
+        "INSERT INTO hub.github_budget_hour AS h (identity, resource, hour, rate_limit, remaining_min,"
+        " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
+        " longest_write, longest_read, longest_background, limit_live)"
+        " SELECT i, r, %s, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb, " + ("true" if live else "false") + " FROM"
+        " unnest(%s::text[], %s::text[], %s::integer[], %s::integer[], %s::bigint[], %s::bigint[], %s::bigint[],"
+        " %s::bigint[], %s::bigint[], %s::bigint[], %s::integer[], %s::integer[], %s::integer[])"
+        " AS t(i, r, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb)"
+    )
+
 
 HOUR_UPSERT = (
-    _HOUR_ROWS + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
-    " rate_limit = GREATEST(h.rate_limit, EXCLUDED.rate_limit),"
-    " remaining_min = LEAST(h.remaining_min, EXCLUDED.remaining_min),"
+    _hour_rows(True) + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
+    # a limit and remaining only an older word set (`limit_live` false) are replaced, never kept or compared
+    " rate_limit = CASE WHEN h.limit_live THEN GREATEST(h.rate_limit, EXCLUDED.rate_limit)"
+    " ELSE EXCLUDED.rate_limit END,"
+    " remaining_min = CASE WHEN h.limit_live THEN LEAST(h.remaining_min, EXCLUDED.remaining_min)"
+    " ELSE EXCLUDED.remaining_min END,"
+    " limit_live = true,"
     " counted_write = h.counted_write + EXCLUDED.counted_write,"
     " counted_read = h.counted_read + EXCLUDED.counted_read,"
     " counted_background = h.counted_background + EXCLUDED.counted_background,"
@@ -142,10 +149,12 @@ HOUR_UPSERT = (
 )
 """The report added to the hour of its receipt (`hub.github_budget_hour`, migration `20261221151506_github_capacity`):
 as the minute row, but the higher limit of the hour wins, so the capacity view measures against the largest budget
-GitHub named in it (`capacity`). Only for a word whose window touches the hour (`_add`)."""
+GitHub named in it (`capacity`) among the words whose window touches the hour; a limit and remaining an older word
+set (`HOUR_ADD`) are replaced by the first such word, so GitHub's lowered limit is the hour's. Only for a word whose
+window touches the hour (`_add`)."""
 
 HOUR_ADD = (
-    _HOUR_ROWS + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
+    _hour_rows(False) + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
     " counted_write = h.counted_write + EXCLUDED.counted_write,"
     " counted_read = h.counted_read + EXCLUDED.counted_read,"
     " counted_background = h.counted_background + EXCLUDED.counted_background,"
@@ -157,7 +166,8 @@ HOUR_ADD = (
     " longest_background = GREATEST(h.longest_background, EXCLUDED.longest_background)"
 )
 """The counts and holds of a word whose window does not touch the hour (`_add`): they add up, the hour's limit and
-remaining stay; a new row takes the old word's limit as both, so it names no consumption it did not see."""
+remaining stay; a new row takes the old word's limit as both with `limit_live` false, so it names no consumption it
+did not see and the first word whose window touches the hour replaces them (`HOUR_UPSERT`)."""
 
 
 LIMIT_CHANGE = (

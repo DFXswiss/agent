@@ -13,7 +13,10 @@
 -- A report's word (limit, remaining) counts for an hour only while its window touches the hour (`store.record`): an
 -- executor reports every budget it ever saw, also one whose window ended long ago, and that old word must not read as
 -- consumption of every later hour. The table starts empty: the minute rows kept since 2026-12-12 cannot tell a word
--- of an ended window from a live one (they keep no reset), so they are not copied.
+-- of an ended window from a live one (they keep no reset), so they are not copied. `limit_live` says whether the
+-- hour's limit and remaining come from a word whose window touches the hour: a row an older word created (with its
+-- counts and holds only) has false, and the first such word replaces its limit and remaining, so an old, higher
+-- limit never stays as the hour's limit when GitHub lowered it (`store.HOUR_UPSERT`).
 --
 -- `hub.github_quota_wait` counts the waits per identity, resource and lane: the requests a report names as held per
 -- lane (`write`, `read`, `background`), and the waits a runner reports for the operations of a session
@@ -35,6 +38,7 @@ CREATE TABLE hub.github_budget_hour (
   longest_write       integer     NOT NULL DEFAULT 0 CHECK (longest_write >= 0),
   longest_read        integer     NOT NULL DEFAULT 0 CHECK (longest_read >= 0),
   longest_background  integer     NOT NULL DEFAULT 0 CHECK (longest_background >= 0),
+  limit_live          boolean     NOT NULL DEFAULT true,
   PRIMARY KEY (identity, resource, hour)
 );
 CREATE INDEX github_budget_hour_hour ON hub.github_budget_hour (hour);
