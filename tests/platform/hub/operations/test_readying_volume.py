@@ -12,6 +12,10 @@ for the measured pull request's head, every `HUB_EVERY`-th one a `ready` of mode
 `live` statuses -, six in seven of them run (`hub.core_pull_intent_run`), and `FACTS` kept facts of other pull requests
 of the repository (`hub.core_pull_facts`) beside the fresh facts of the measured one, which the real assessor reads
 (`prflow.facts.FactsAssessor`, Review 1 of #1939: no replaced assessor, so its statement `facts._FACTS` is measured).
+Since Review 1 of c1d150c also the reader's rows and change feed and the links' auto-merge states (`feed`): `PULLS`
+pull requests with node IDs (`hub.core_pull`), `ROWS` changes of them over a week and `OWN_CHANGES` draft and head
+changes of the measured one (`hub.core_pull_change`), `STATES` auto-merge states (`hub.auto_merge_state`) beside one of
+each link of the measured pull request. No measured statement reads a table of `SCANNED` by a sequential scan.
 Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percentile:
 
 - the statements of H3e: the task's own pull request by the hub's records (`readying.OWN`, as H3d reads it, under every
@@ -19,7 +23,8 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   (`features_of`);
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
   (`ordered`), and the compensation's `readying.READIED_BEFORE` and `readying.SEEN_READY` (`revert`);
-- the job's page of pending intents (`prflow.ready._PENDING`, with its cursor);
+- the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), the node ID it hands the writer
+  (`prflow.ready.NODE`) and the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`);
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
   and the assessor as a whole (`FactsAssessor.assess`).
 
@@ -36,6 +41,7 @@ import functools
 import json
 import os
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -68,7 +74,28 @@ HUB_EVERY = 100
 `store.LIVE_WINDOW`, six in seven of them run) - far above production's Ready writes of an hour; the others are the
 orchestration's `live` statuses. The job's page steps over the run ones of the window: its time grows with them,
 about 1 ms per 1 000 (printed with the figures)."""
-SEEDED = ("hub.pr_link", "hub.pr_involvement", "hub.core_pull_task", "hub.core_pull_intent", "hub.core_pull_intent_run")
+SEEDED = (
+    "hub.pr_link",
+    "hub.pr_involvement",
+    "hub.core_pull_task",
+    "hub.core_pull_intent",
+    "hub.core_pull_intent_run",
+    "hub.core_pull",
+    "hub.core_pull_change",
+    "hub.auto_merge_state",
+)
+SCANNED = (
+    "pr_link",
+    "pr_involvement",
+    "core_pull_task",
+    "core_pull_intent ",
+    "core_pull_facts",
+    "core_pull_change",
+    "auto_merge_state",
+    "core_pull ",
+)
+"""The tables no measured statement may read by a sequential scan (the trailing space keeps `core_pull_intent` and
+`core_pull` apart from the tables they prefix)."""
 
 
 def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str) -> None:
@@ -110,8 +137,64 @@ def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str) -> Non
         " FROM generate_series(1, %s) AS n WHERE n %% 7 <> 0",
         ops.desk.org, INTENTS,
     )  # fmt: skip
+    feed(ops, repo)
     for table in SEEDED:
         execute(f"ANALYZE {table}")
+
+
+PULLS = 50_000
+"""Other pull requests of the repository in the reader's rows (`hub.core_pull`), each with its node ID."""
+STATES = 200_000
+"""Auto-merge states of links (`hub.auto_merge_state`) beside the measured pull request's."""
+OWN_CHANGES = 200
+"""Draft and head changes of the measured pull request #7, one every ten minutes back from now (about 33 hours)."""
+SINCE_HOURS = 24
+"""How far back the measured compensation statements look (the hub's run, the intent's record): they walk the
+measured pull request's changes of that day."""
+
+
+def feed(ops: Ops, repo: UUID) -> None:
+    """The reader's rows and change feed and the links' auto-merge states (Review 1 of c1d150c): `PULLS` pull requests
+    of the repository with their node IDs, `ROWS` changes of them - heads, draft changes both ways, checks, reviews,
+    mergeability - over a week, `OWN_CHANGES` draft and head changes of #7, `STATES` auto-merge states of links and
+    one of each link of #7, so `SEEN_READY`, `DRAFT_SINCE`, `MARK` and `NODE` are measured on full tables."""
+    execute = ops.desk.execute
+    execute("UPDATE hub.core_pull SET node_id = 'PR_measured' WHERE repo_id = %s AND number = 7", repo)
+    execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, node_id)"
+        " SELECT md5('pull-' || n)::uuid, %s, %s, 1000 + n, 'Invented change', 'dev-one', n %% 3 = 0, 'open',"
+        " 'develop', 'feature-' || n, md5('ph-' || n) || 'abcdefab', now() - make_interval(secs => n), now(), 'draft',"
+        " true, false, false, now(), 'reconcile', 'PR_' || n FROM generate_series(1, %s) AS n",
+        ops.desk.org, repo, PULLS,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT md5('chg-' || n)::uuid, %s, %s, 1000 + n %% %s, now() - make_interval(secs => n %% 604800),"
+        " (ARRAY['head', 'draft', 'ci', 'review', 'mergeable', 'draft'])[1 + n %% 6],"
+        " CASE WHEN n %% 2 = 0 THEN 'true' ELSE 'false' END, CASE WHEN n %% 2 = 0 THEN 'false' ELSE 'true' END,"
+        " 'read' FROM generate_series(1, %s) AS n",
+        ops.desk.org, repo, PULLS, ROWS,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT md5('own-' || n)::uuid, %s, %s, 7, now() - make_interval(mins => 10 * n),"
+        " CASE WHEN n %% 3 = 0 THEN 'head' ELSE 'draft' END,"
+        " CASE WHEN n %% 2 = 0 THEN 'true' ELSE 'false' END, CASE WHEN n %% 2 = 0 THEN 'false' ELSE 'true' END,"
+        " 'read' FROM generate_series(1, %s) AS n",
+        ops.desk.org, repo, OWN_CHANGES,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
+        " SELECT wg_id, epoch, tag, 'waiting', 0, now() FROM hub.pr_link LIMIT %s",
+        STATES,
+    )
+    execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
+        " SELECT i.wg_id, i.epoch, i.tag, 'waiting', 0, now() FROM hub.core_pull_task ct"
+        " JOIN hub.pr_involvement i ON i.id = ct.id WHERE ct.repo_id = %s AND ct.number = 7 ON CONFLICT DO NOTHING",
+        repo,
+    )
 
 
 FACTS = 200_000
@@ -177,23 +260,32 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])  # the coordinator role's writer of every organization
     task, session, repo, wg = seeded
+    since = ops.hub.clock() - timedelta(hours=SINCE_HOURS)
     try:
         statements: dict[str, tuple[str, Any]] = {
             "OWN": (readying.OWN, {"org": UUID(ops.desk.org), "repo": REPO, "number": 7, "task": UUID(task)}),
-            "MARK": (readying.MARK, {"head": "h" * 43, "repo": repo, "number": 7, "task": UUID(task)}),
+            "MARK": (
+                readying.MARK,
+                {"head": hubfacts.head_key(repo, 7, HEAD), "repo": repo, "number": 7, "task": UUID(task)},
+            ),
             "NEWEST": (readying.NEWEST, (repo, 7, HEAD)),
             "COUNT": (readying.COUNT, (repo, 7, HEAD)),
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
             "FACTS": (prflow_facts._FACTS, (repo, 7)),
-            "READIED_BEFORE": (readying.READIED_BEFORE, (repo, 7, HEAD)),
-            "SEEN_READY": (readying.SEEN_READY, {"repo": repo, "number": 7, "ran": ops.hub.clock()}),
+            "READIED_BEFORE": (readying.READIED_BEFORE, (repo, 7, "c" * 40)),
+            "SEEN_READY": (
+                readying.SEEN_READY,
+                {"repo": repo, "number": 7, "ran": since, "until": since + readying.CLAIM_WINDOW},
+            ),
+            "DRAFT_SINCE": (ready_job.DRAFT_SINCE, (repo, 7, since)),
+            "NODE": (ready_job.NODE, (repo, 7)),
         }
         over: list[str] = []
         with ops.hub.pool.connection() as connection:
             for name, (statement, params) in statements.items():
                 text = plan(connection, statement, params)
-                for table in ("pr_link", "pr_involvement", "core_pull_task", "core_pull_intent ", "core_pull_facts"):
+                for table in SCANNED:
                     assert f"Seq Scan on {table}" not in text, (name, text)
                 run: Callable[[], Any] = functools.partial(connection.execute, statement, params)
                 found = figures(f"statement {name}", timed(run))
