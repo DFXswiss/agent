@@ -2695,7 +2695,7 @@ still name a creator until the hub is updated - nothing is lost, the runner goes
 **D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request` is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
 The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller.
-The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link (`outbox/handlers_metrics.session_of_workvm`;
+The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link (`outbox/handlers_metrics.workvm_session_allowed`, over the row `session_of_workvm` reads for a `job_memory` item and the rows `owners` reads for all samples of a `metrics` item;
 the hub finds such a link by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
 No log is uploaded any more (ADR-080, addendum of 2026-12-12), and no check is handed to another device (ADR-631, addendum of 2026-12-12).
 

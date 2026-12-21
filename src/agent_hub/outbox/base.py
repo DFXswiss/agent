@@ -134,6 +134,12 @@ def session_on_device(item: ItemContext, session_id: str | UUID) -> tuple[UUID, 
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[4] != item.device:
-        raise HubError("forbidden")
+    on_device(item, row[4])
     return row[0], row[1], row[2], row[3]
+
+
+def on_device(item: ItemContext, device: UUID | None) -> None:
+    """The rule of `session_on_device` over the session's device as read: another device's session, or one without a
+    device, is `403 forbidden`."""
+    if device != item.device:
+        raise HubError("forbidden")

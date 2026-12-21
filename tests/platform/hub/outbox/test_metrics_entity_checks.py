@@ -1,11 +1,18 @@
-"""U-HUB-outbox (task 01a298c9): the set-based entity checks of a `metrics` item (`handlers_metrics.owners` and
-`check_entity`) decide exactly as the checks one statement per entity did (develop 6d9ffc6, `reference_check` below).
+"""U-HUB-outbox (task 01a298c9): the entity checks of a `metrics` item (`handlers_metrics.owners`, `check_entity`).
 
-Every `metrics` item of these tests runs both inside the real push, in the item's own transaction and before any of
-its writes (`Differential`): the outcome of each sample in body order - kept or dropped, or the first refusal that
-ends the item (`forbidden`, `not_found`, `request_invalid` of its time) - must be the same. The scenarios cover valid
-and invalid entities, a foreign device, workgroup, organization and session, unknown entities, repeats, the work VM
-that changes hands, a random mix over a growing store, and pushes of two devices racing for one work VM.
+The set-based reads decide as reads one statement per entity do: every `metrics` item of these tests runs both inside
+the real push, in the item's own transaction and before any of its writes (`Differential`), and the outcome of each
+sample in body order - kept or dropped, or the first refusal that ends the item (`forbidden`, `not_found`,
+`request_invalid` of its time) - must be the same. The reference (`reference_check`) reads one row per entity with the
+statements of develop 6d9ffc6 and applies the session rules written out on its own, so a change of the shared rules
+(`on_device`, `workvm_session_allowed`) shows here too.
+
+Every work VM sample is checked with its own session, and a work VM stays with one device and session within an item
+and across items (module docstring of `handlers_metrics`): a later sample that names another session is never stored
+under it, nor recorded as a test VM. The scenarios cover valid and invalid entities, a foreign device, workgroup,
+organization and session, a linked session outside the device's workgroups, unknown entities, repeats, mixed ownership
+within one item, the rollback of a refused item, work VMs that change hands, a random mix over a growing store, and a
+push that is in flight while another device's push claims the same work VMs.
 """
 
 from __future__ import annotations
@@ -19,50 +26,69 @@ import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.outbox import handlers_metrics
-from agent_hub.outbox.base import ItemContext, moment, session_on_device
+from agent_hub.outbox.base import ItemContext, moment
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
-from agent_hub.outbox.handlers_metrics import session_of_workvm
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item, new_vm, sample
 
 Outcome = tuple[Any, ...]
+Claims = dict[str, tuple[Any, str]]
 
 
-def reference_check(item: ItemContext, sample: MetricSample) -> bool:
-    """`check_entity` of develop 6d9ffc6, unchanged: one or two statements per entity."""
+def reference_check(item: ItemContext, sample: MetricSample, claims: Claims) -> bool:
+    """One or two statements per entity, as develop 6d9ffc6 read them, with the rules written out here: a VM or session
+    of the pushing device; a work VM session on the device, or in a workgroup the device reads with a pull-request
+    link; a work VM staying with the device and session of its newest stored sample, else of its first sample here."""
+    connection = item.connection
     if sample.entity_kind == "device":
         if sample.entity_id != str(item.device):
             raise HubError("forbidden")
     elif sample.entity_kind == "vm":
-        row = item.connection.execute("SELECT device_id FROM hub.vm WHERE id = %s", (sample.entity_id,)).fetchone()
+        row = connection.execute("SELECT device_id FROM hub.vm WHERE id = %s", (sample.entity_id,)).fetchone()
         if row is None:
             raise HubError("not_found")
         if row[0] != item.device:
             raise HubError("forbidden")
     elif sample.entity_kind == "workvm":
         assert sample.session_id is not None
-        session_of_workvm(item, sample.session_id)
-        row = item.connection.execute(
-            "SELECT device_id, session_id FROM hub.metric_sample WHERE entity_kind = 'workvm' AND entity_id = %s"
-            " ORDER BY ts DESC LIMIT 1",
-            (sample.entity_id,),
+        found = connection.execute(
+            "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+            " FROM hub.session s WHERE s.id = %s",
+            (sample.session_id,),
         ).fetchone()
-        return row is None or (row[0] == item.device and str(row[1]) == sample.session_id)
+        if found is None:
+            raise HubError("not_found")
+        if found[1] != item.device and not (item.view().reads_wg(found[0]) and found[2]):
+            raise HubError("forbidden")
+        if sample.entity_id not in claims:
+            row = connection.execute(
+                "SELECT device_id, session_id FROM hub.metric_sample WHERE entity_kind = 'workvm' AND entity_id = %s"
+                " ORDER BY ts DESC LIMIT 1",
+                (sample.entity_id,),
+            ).fetchone()
+            claims[sample.entity_id] = (item.device, sample.session_id) if row is None else (row[0], str(row[1]))
+        return claims[sample.entity_id] == (item.device, sample.session_id)
     else:
-        session_on_device(item, sample.entity_id)
+        row = connection.execute("SELECT device_id FROM hub.session WHERE id = %s", (sample.entity_id,)).fetchone()
+        if row is None:
+            raise HubError("not_found")
+        if row[0] != item.device:
+            raise HubError("forbidden")
     return True
 
 
 def outcomes(body: MetricsBody, check: Any) -> list[Outcome]:
-    """The loop of `handlers_metrics.handle` up to its writes: per sample its key and whether it is kept, until the
-    first refusal (its code) - the entity checked once, at its first sample, then the time of a kept sample."""
-    checked: dict[tuple[str, str], bool] = {}
+    """The loop of `handlers_metrics.handle` up to its writes: per sample its kind, ID, session and whether it is kept,
+    until the first refusal (its code) - each entity, for a work VM each of its sessions, checked once at its first
+    sample, then the time of a kept sample."""
+    claims: Claims = {}
+    checked: dict[tuple[str, str, str | None], bool] = {}
     found: list[Outcome] = []
     for one in body.samples:
-        key = (one.entity_kind, one.entity_id)
+        key = (one.entity_kind, one.entity_id, one.session_id)
         try:
             if key not in checked:
-                checked[key] = check(one)
+                checked[key] = check(one, claims)
             if checked[key]:
                 moment(one.ts)
         except HubError as error:
@@ -74,15 +100,22 @@ def outcomes(body: MetricsBody, check: Any) -> list[Outcome]:
 
 @dataclass
 class Differential:
-    """Both checks over every `metrics` item the hub handles (module docstring)."""
+    """Both checks over every `metrics` item the hub handles (module docstring); `gates` holds a device's items, inside
+    their push's transaction and before their checks, until the second event is set, and sets the first one when an
+    item arrived there (a push in flight)."""
 
     compared: list[list[Outcome]] = field(default_factory=list)
+    gates: dict[str, tuple[threading.Event, threading.Event]] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __call__(self, item: ItemContext, body: MetricsBody) -> handlers_metrics.Owners:
-        reference = outcomes(body, lambda one: reference_check(item, one))
+        gate = self.gates.get(str(item.device))
+        if gate is not None:
+            gate[0].set()
+            assert gate[1].wait(30)
+        reference = outcomes(body, lambda one, claims: reference_check(item, one, claims))
         known = ORIGINAL_OWNERS(item, body)
-        mine = outcomes(body, lambda one: handlers_metrics.check_entity(item, one, known))
+        mine = outcomes(body, lambda one, claims: handlers_metrics.check_entity(item, one, known, claims))
         assert mine == reference
         with self.lock:
             self.compared.append(mine)
@@ -103,8 +136,27 @@ def refusal(compared: list[Outcome]) -> str | None:
     return compared[-1][1] if compared and compared[-1][0] == "refused" else None
 
 
+def kept(compared: list[Outcome]) -> list[bool]:
+    return [entry[3] for entry in compared]
+
+
 IMPOSSIBLE = "2026-02-31T00:00:00.000Z"
 """A time of the contract's form that is no date: `moment` refuses it (`request_invalid`) only for a kept sample."""
+STORED = (
+    "SELECT entity_id, session_id::text, count(*) FROM hub.metric_sample WHERE entity_kind = 'workvm'"
+    " GROUP BY 1, 2 ORDER BY 1, 2"
+)
+LATEST = "SELECT entity_id, device_id::text, session_id::text FROM hub.metric_latest WHERE entity_kind = 'workvm'"
+
+
+def link(outbox: Outbox, session: str) -> None:
+    """A pull-request link of `session` (spec 16 section 18.6)."""
+    outbox.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE id = %s",
+        new_id().replace("-", "")[:22] + "A" * 21,
+        session,
+    )
 
 
 def alien_session(outbox: Outbox, org: Any, device: str | None) -> str:
@@ -135,7 +187,7 @@ def alien_session(outbox: Outbox, org: Any, device: str | None) -> str:
     return session
 
 
-def test_valid_mixed_items_are_kept_as_before(outbox: Outbox, differential: Differential) -> None:
+def test_valid_mixed_items_are_kept(outbox: Outbox, differential: Differential) -> None:
     _task, session = outbox.session()
     vm = new_vm()
     assert outbox.statuses(outbox.vm(1, vm)) == [(1, "ok", None)]
@@ -150,12 +202,12 @@ def test_valid_mixed_items_are_kept_as_before(outbox: Outbox, differential: Diff
     ]
     assert outbox.statuses(item(2, "metrics", {"samples": samples})) == [(2, "ok", None)]
     assert differential.compared[-1] == [
-        (one["entity_kind"], one["entity_id"], True) for one in samples
-    ]  # every sample kept
+        (one["entity_kind"], one["entity_id"], one.get("session_id"), True) for one in samples
+    ]
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(len(samples) - 1,)]
 
 
-def test_refusals_and_their_order_are_as_before(outbox: Outbox, differential: Differential) -> None:
+def test_refusals_and_their_order(outbox: Outbox, differential: Differential) -> None:
     other, scene = outbox.scene.other_device, outbox.scene
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
@@ -168,6 +220,11 @@ def test_refusals_and_their_order_are_as_before(outbox: Outbox, differential: Di
     alien_org = scene.world.public_org()
     alien_on_other, alien_here = alien_session(outbox, alien_org, other.id), alien_session(outbox, alien_org, None)
     outbox.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", outbox.device.id, alien_here)
+    # linked sessions in workgroups the pushing device is not assigned to: the link alone admits nothing
+    _task, outside_linked = scene.start_session(other, wg=scene.draft.default_wg)
+    alien_linked = alien_session(outbox, alien_org, other.id)
+    link(outbox, outside_linked)
+    link(outbox, alien_linked)
     ts = outbox.now()
     good = sample("device", outbox.device.id, ts)
     cases: list[tuple[list[dict[str, Any]], str | None]] = [
@@ -182,6 +239,8 @@ def test_refusals_and_their_order_are_as_before(outbox: Outbox, differential: Di
         ([good, sample("workvm", "wvm-0000aa03", ts, session_id=unplaced)], "forbidden"),
         ([good, sample("workvm", "wvm-0000aa04", ts, session_id=foreign)], "forbidden"),  # no pull request
         ([good, sample("workvm", "wvm-0000aa05", ts, session_id=alien_on_other)], "forbidden"),  # another org
+        ([good, sample("workvm", "wvm-0000aa0a", ts, session_id=outside_linked)], "forbidden"),  # linked, other wg
+        ([good, sample("workvm", "wvm-0000aa0b", ts, session_id=alien_linked)], "forbidden"),  # linked, other org
         ([good, sample("session", alien_on_other, ts)], "forbidden"),  # another org
         # the first failing sample decides, whatever comes after it
         ([sample("vm", foreign_vm, ts), sample("vm", new_vm(), ts)], "forbidden"),
@@ -201,25 +260,75 @@ def test_refusals_and_their_order_are_as_before(outbox: Outbox, differential: Di
         assert len(differential.compared) == before + 1, seq  # the handler decided, not the body's parser
         assert refusal(differential.compared[-1]) == error, seq
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(0,)]
-    # a session of another organization that runs on the pushing device is the device's own, as before
+    # a session of another organization that runs on the pushing device is the device's own
     here = [sample("session", alien_here, ts), sample("workvm", "wvm-0000aa09", ts, session_id=alien_here)]
     assert outbox.statuses(item(len(cases) + 2, "metrics", {"samples": here})) == [(len(cases) + 2, "ok", None)]
-    assert differential.compared[-1] == [("session", alien_here, True), ("workvm", "wvm-0000aa09", True)]
+    assert kept(differential.compared[-1]) == [True, True]
 
 
-def test_work_vms_of_another_device_or_session_are_dropped_as_before(
-    outbox: Outbox, differential: Differential
-) -> None:
+def test_every_sample_of_a_work_vm_is_checked_with_its_own_session(outbox: Outbox, differential: Differential) -> None:
+    """The regression of the ownership mismatch: a later sample of a work VM in the same item that names another
+    session is checked with that session - an unknown or foreign one refuses the item and rolls all of it back, one of
+    the device's own is dropped - and is never stored, kept as newest or recorded as a test VM under it."""
+    other = outbox.scene.other_device
+    _task, mine = outbox.session()
+    _task, second = outbox.session()
+    _task, foreign = outbox.session(other)
+    alien = alien_session(outbox, outbox.scene.world.public_org(), other.id)
+    wvm = "wvm-0000ee01"
+
+    def first(ts: float = 0) -> dict[str, Any]:
+        return sample("workvm", wvm, outbox.now(ts), session_id=mine, cpus=2, purpose="ci")
+
+    refused = [
+        ([first(), sample("workvm", wvm, outbox.now(1), session_id=new_id(), purpose="ci")], "not_found"),
+        ([first(), sample("workvm", wvm, outbox.now(1), session_id=foreign, purpose="ci")], "forbidden"),
+        ([first(), sample("workvm", wvm, outbox.now(1), session_id=alien, purpose="ci")], "forbidden"),
+    ]
+    for seq, (samples, error) in enumerate(refused, 1):
+        response = outbox.push(item(seq, "metrics", {"samples": samples}), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": error}], seq
+        assert kept(differential.compared[-1][:1]) == [True]
+        assert refusal(differential.compared[-1]) == error
+    # rollback: the refused items wrote nothing, also not their first, valid sample
+    for table in ("metric_sample", "metric_latest", "test_vm"):
+        assert outbox.desk.rows(f"SELECT count(*) FROM hub.{table}") == [(0,)], table
+    # mixed ownership within one item: the work VM stays with its first sample's session; repeats of each pair keep
+    # their first decision
+    mixed = [
+        first(0),
+        sample("workvm", wvm, outbox.now(1), session_id=second, purpose="test_run"),
+        first(2),
+        sample("workvm", wvm, outbox.now(3), session_id=second, purpose="test_run"),
+        sample("workvm", "wvm-0000ee02", outbox.now(0), session_id=second),  # another work VM of `second`
+    ]
+    seq = len(refused) + 1
+    assert outbox.statuses(item(seq, "metrics", {"samples": mixed})) == [(seq, "ok", None)]
+    assert kept(differential.compared[-1]) == [True, False, True, False, True]
+    assert outbox.desk.rows(STORED) == [(wvm, mine, 2), ("wvm-0000ee02", second, 1)]
+    assert sorted(outbox.desk.rows(LATEST)) == [
+        (wvm, outbox.device.id, mine),
+        ("wvm-0000ee02", outbox.device.id, second),
+    ]
+    assert outbox.desk.rows("SELECT vm_id, session_id::text, purpose FROM hub.test_vm") == [(wvm, mine, "ci")]
+    # the next item: the stored owner decides, whichever session comes first in it
+    seq += 1
+    later = [
+        sample("workvm", wvm, outbox.now(5), session_id=second, purpose="test_run"),
+        sample("workvm", wvm, outbox.now(6), session_id=mine, purpose="ci"),
+    ]
+    assert outbox.statuses(item(seq, "metrics", {"samples": later})) == [(seq, "ok", None)]
+    assert kept(differential.compared[-1]) == [False, True]
+    assert outbox.desk.rows(STORED)[0] == (wvm, mine, 3)
+    assert outbox.desk.rows("SELECT count(*) FROM hub.test_vm") == [(1,)]
+
+
+def test_work_vms_of_another_device_or_session_are_dropped(outbox: Outbox, differential: Differential) -> None:
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, second = outbox.session()
     _task, linked = outbox.session(other)
-    outbox.desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
-        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE id = %s",
-        "B" * 43,
-        linked,
-    )
+    link(outbox, linked)
     ts = outbox.now(-5)
     first = [
         sample("workvm", "wvm-0000bb01", ts, session_id=mine),
@@ -233,21 +342,25 @@ def test_work_vms_of_another_device_or_session_are_dropped_as_before(
         sample("workvm", "wvm-0000bb02", later, session_id=second),  # kept
         sample("workvm", "wvm-0000bb03", later, session_id=mine),  # another session: dropped
         sample("workvm", "wvm-0000bb04", later, session_id=mine),  # new: kept
-        sample("workvm", "wvm-0000bb04", outbox.now(1), session_id=second),  # same VM, other session: first decides
+        sample("workvm", "wvm-0000bb04", outbox.now(1), session_id=second),  # same new VM, other session: dropped
     ]
     assert outbox.statuses(item(2, "metrics", {"samples": swapped})) == [(2, "ok", None)]
-    assert [entry[2] for entry in differential.compared[-1]] == [False, True, False, True, True]
+    assert kept(differential.compared[-1]) == [False, True, False, True, False]
     # the other device cannot write into this device's work VM even with its own session
     stolen = [sample("workvm", "wvm-0000bb02", outbox.now(2), session_id=linked), sample("device", other.id, later)]
     assert outbox.statuses(item(1, "metrics", {"samples": stolen}), device=other) == [(1, "ok", None)]
-    assert [entry[2] for entry in differential.compared[-1]] == [False, True]
-    assert outbox.desk.rows(
-        "SELECT entity_id, count(*) FROM hub.metric_sample WHERE entity_kind = 'workvm' GROUP BY 1 ORDER BY 1"
-    ) == [("wvm-0000bb01", 1), ("wvm-0000bb02", 2), ("wvm-0000bb03", 1), ("wvm-0000bb04", 2)]
+    assert kept(differential.compared[-1]) == [False, True]
+    assert outbox.desk.rows(STORED) == [
+        ("wvm-0000bb01", mine, 1),
+        ("wvm-0000bb02", second, 2),
+        ("wvm-0000bb03", linked, 1),
+        ("wvm-0000bb04", mine, 1),
+    ]
 
 
-def test_random_items_decide_as_before(outbox: Outbox, differential: Differential) -> None:
-    """200 items drawn from a pool of valid and invalid entities over a store that grows with every kept item."""
+def test_random_items_decide_as_the_reference(outbox: Outbox, differential: Differential) -> None:
+    """200 items drawn from a pool of valid and invalid entities over a store that grows with every kept item, mixed
+    sessions of one work VM within an item included."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, second = outbox.session()
@@ -259,6 +372,7 @@ def test_random_items_decide_as_before(outbox: Outbox, differential: Differentia
     sessions = [mine, second, foreign, new_id()]
     workvms = [f"wvm-0000cc{index:02x}" for index in range(12)]
     results: dict[str, int] = {}
+    drops = 0
     seqs = {outbox.device.id: 1, other.id: 1}
     for _ in range(200):
         pusher = outbox.device if pick.random() < 0.8 else other
@@ -278,43 +392,39 @@ def test_random_items_decide_as_before(outbox: Outbox, differential: Differentia
         seqs[pusher.id] += 1
         (status,) = outbox.statuses(item(seqs[pusher.id], "metrics", {"samples": samples}), device=pusher)
         results[status[2] or status[1]] = results.get(status[2] or status[1], 0) + 1
+        drops += status[1] == "ok" and not all(kept(differential.compared[-1]))
     assert len(differential.compared) >= 200
     assert set(results) == {"ok", "forbidden", "not_found"}, results  # every branch was taken
+    assert drops > 0  # some kept items dropped a work VM's samples
 
 
-KEYS = "SELECT count(DISTINCT (entity_id, ts)) FROM hub.metric_sample WHERE entity_kind = 'workvm'"
-
-
-def test_two_devices_racing_for_one_work_vm(outbox: Outbox, differential: Differential) -> None:
-    """Both devices push the first samples of the same new work VM ID at once, each with its own session; each item
-    decides as the reference does in its own transaction, and every stored sample is its pusher's own."""
+def test_a_push_in_flight_while_another_device_claims_its_work_vms(outbox: Outbox, differential: Differential) -> None:
+    """The other device's push is in flight (its request is taken, its checks wait) while this device's push of the
+    first samples of the same 40 new work VMs commits; the held push then checks against that commit: both versions
+    drop all its samples, and every work VM keeps this device's series."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
-    statuses: dict[str, Any] = {}
-    start = threading.Barrier(2)
+    arrived, release = differential.gates[other.id] = (threading.Event(), threading.Event())
+    held: dict[str, Any] = {}
 
-    def push(device: Any, session: str) -> None:
-        start.wait()
-        samples = [sample("workvm", f"wvm-0000dd{index:02x}", outbox.now(), session_id=session) for index in range(40)]
-        statuses[device.id] = outbox.statuses(item(1, "metrics", {"samples": samples}), device=device)
+    def late() -> None:
+        samples = [sample("workvm", f"wvm-0000dd{i:02x}", outbox.now(1), session_id=foreign) for i in range(40)]
+        held["statuses"] = outbox.statuses(item(1, "metrics", {"samples": samples}), device=other)
 
-    threads = [threading.Thread(target=push, args=pair) for pair in ((outbox.device, mine), (other, foreign))]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert statuses == {outbox.device.id: [(1, "ok", None)], other.id: [(1, "ok", None)]}
+    thread = threading.Thread(target=late)
+    thread.start()
+    assert arrived.wait(30)  # the other device's item is in its push's transaction, before its checks
+    samples = [sample("workvm", f"wvm-0000dd{i:02x}", outbox.now(), session_id=mine) for i in range(40)]
+    assert outbox.statuses(item(1, "metrics", {"samples": samples})) == [(1, "ok", None)]
+    assert len(differential.compared) == 1
+    assert kept(differential.compared[0]) == [True] * 40  # committed first
+    release.set()
+    thread.join(60)
+    assert held["statuses"] == [(1, "ok", None)]
     assert len(differential.compared) == 2
-    # every stored sample is its pusher's own pair (no device wrote with another's session), one row per key
-    rows = outbox.desk.rows(
-        "SELECT device_id::text, session_id::text, count(*) FROM hub.metric_sample WHERE entity_kind = 'workvm'"
-        " GROUP BY 1, 2"
-    )
-    assert {row[:2] for row in rows} <= {(outbox.device.id, mine), (other.id, foreign)}
-    keys = outbox.desk.rows(KEYS)
-    assert sum(row[2] for row in rows) == keys[0][0]
-    assert outbox.desk.rows("SELECT count(*) FROM hub.metric_latest WHERE entity_kind = 'workvm'") == [(40,)]
-    # once stored, the loser of the next round is dropped as before
-    later = [sample("workvm", "wvm-0000dd00", outbox.now(5), session_id=foreign)]
-    assert outbox.statuses(item(2, "metrics", {"samples": later}), device=other) == [(2, "ok", None)]
+    assert kept(differential.compared[1]) == [False] * 40  # the held push checked after that commit
+    assert outbox.desk.rows("SELECT DISTINCT device_id::text, session_id::text FROM hub.metric_sample") == [
+        (outbox.device.id, mine)
+    ]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.metric_latest WHERE device_id = %s", other.id) == [(0,)]

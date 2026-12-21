@@ -5,10 +5,12 @@ Every sample must describe the device itself, one of its VMs (`vm` row of the de
 refuses the whole item. A work VM sample (KOR-29) names the session the work VM belongs to (`session_id`), which must
 run on the device (`device:session`) or lie in a workgroup the device is assigned to and have registered a
 pull-request link (`session_of_workvm`: a CI VM of a pull request another device's session created, spec 16
-section 18.6); a sample of a work VM ID whose newest
-sample has another device or session is dropped (a device cannot write into the series of a foreign work VM, and an
-ID that two devices happen to draw - 32 random bits per device - costs only the samples of that work VM, never the
-whole item).
+section 18.6). Every work VM sample is checked with its own session, also when an earlier sample of the same work VM in
+the item named another one. A work VM stays with the device and session of its newest stored sample, or, while it has
+none, of its first sample in the item (body order); a sample of it that names another session, or whose newest stored
+sample has another device, is dropped - never stored under another session (a device cannot write into the series of
+a foreign work VM, and an ID that two devices happen to draw - 32 random bits per device - costs only the samples of
+that work VM, never the whole item).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
@@ -45,7 +47,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import MEMORY_COLUMNS
-from agent_hub.outbox.base import ItemContext, moment
+from agent_hub.outbox.base import ItemContext, moment, on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
 COLUMNS = (
@@ -96,6 +98,9 @@ TEST_VM = (
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO NOTHING"
 )
 """Record a test VM once (migration `20261219183000_test_vm`): its key is the VM ID and the session."""
+CheckKey = tuple[str, str, str | None]
+"""What `check_entity` decides once per item: the entity kind and ID, and for a work VM the session its sample names
+(None for every other kind)."""
 SINCE_JITTER = timedelta(seconds=1)
 """How far a reported `since` may lie from the stored one and still be the same wait (module docstring)."""
 
@@ -132,7 +137,14 @@ def session_of_workvm(item: ItemContext, session_id: str) -> None:
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[1] != item.device and not (item.view().reads_wg(row[0]) and row[2]):
+    workvm_session_allowed(item, row[1], row[0], row[2])
+
+
+def workvm_session_allowed(item: ItemContext, device: UUID | None, wg: UUID, linked: bool) -> None:
+    """The rule of `session_of_workvm` over the session's device, workgroup and pull-request link as read: the session
+    runs on the pushing device, or lies in a workgroup the device is assigned to and registered a link; else
+    `403 forbidden`. The device's view is read only for a session of another device."""
+    if device != item.device and not (item.view().reads_wg(wg) and linked):
         raise HubError("forbidden")
 
 
@@ -149,20 +161,20 @@ NEWEST_WORKVM = (
     " JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
     " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) n ON true"
 )
-"""Device and session of the newest stored sample of each work VM the item samples (`Owners`): per ID the same backward
-primary key probe with `LIMIT 1` that `check_entity` made one statement each, now in one statement."""
+"""Device and session of the newest stored sample of each work VM the item samples (`Owners`): per ID a backward primary
+key probe with `LIMIT 1`, in one statement for at most 1000 IDs."""
 
 
 @dataclass(frozen=True)
 class Owners:
     """What `check_entity` needs to know about the entities of one item, read in three bounded statements before the
-    item's checks (`owners`) instead of one or two statements per entity (task 01a298c9, ADR-1191).
+    item's checks (`owners`; task 01a298c9, ADR-1191).
 
-    Every read is by key, has no side effect and happens in the item's transaction before any of its writes, as the
-    reads one by one did; the checks then run over the samples in their order with the same rules, so the first sample
-    that fails still decides the error (`forbidden`, `not_found` or `request_invalid` of its time), and the samples of
-    a work VM of another device or session are still dropped. An entity missing from a map is one the read did not
-    find (`None`), exactly as `fetchone()` was."""
+    Every read is by key, has no side effect and happens in the item's transaction before any of its writes; the checks
+    then run over the samples in their order with the rules of `session_on_device` (`on_device`) and `session_of_workvm`
+    (`workvm_session_allowed`), so the first sample that fails decides the error (`forbidden`, `not_found` or
+    `request_invalid` of its time), and the samples of a work VM of another device or session are dropped. An entity
+    missing from a map is one the read did not find."""
 
     vms: dict[str, UUID]
     sessions: dict[UUID, tuple[UUID | None, UUID, bool]]
@@ -170,14 +182,15 @@ class Owners:
 
 
 def owners(item: ItemContext, body: MetricsBody) -> Owners:
-    """The `Owners` of the entities `handle` checks: each entity's first sample (the one `check_entity` sees), at most
-    the 1000 samples of the item (`MetricsBody`); a kind the item does not sample reads nothing."""
+    """The `Owners` of the entities `handle` checks, at most the 1000 samples of the item (`MetricsBody`): every VM,
+    every session a sample is of or names, and the newest stored sample of every work VM; a kind the item does not
+    sample reads nothing."""
     vms: set[str] = set()
     sessions: set[UUID] = set()
     workvms: set[str] = set()
-    seen: set[tuple[str, str]] = set()
+    seen: set[CheckKey] = set()
     for sample in body.samples:
-        key = (sample.entity_kind, sample.entity_id)
+        key = (sample.entity_kind, sample.entity_id, sample.session_id)
         if key in seen:
             continue
         seen.add(key)
@@ -202,9 +215,11 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
     return Owners(found_vms, found_sessions, newest)
 
 
-def check_entity(item: ItemContext, sample: MetricSample, known: Owners) -> bool:
-    """The sampled entity belongs to the pushing device (module docstring); False: drop the samples of the entity.
-    The same rules and the same order of checks as `session_on_device` and `session_of_workvm`, over `known`."""
+def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims: dict[str, tuple[UUID, str]]) -> bool:
+    """The sampled entity belongs to the pushing device (module docstring); False: drop the samples of the entity, for
+    a work VM those of the sample's session. Decided over `known` by the rules `session_on_device` and
+    `session_of_workvm` apply to the rows they read; `claims` holds the device and session each work VM of the item
+    stays with, set by its first checked sample."""
     if sample.entity_kind == "device":
         if sample.entity_id != str(item.device):
             raise HubError("forbidden")
@@ -219,30 +234,32 @@ def check_entity(item: ItemContext, sample: MetricSample, known: Owners) -> bool
         session = known.sessions.get(UUID(sample.session_id))
         if session is None:
             raise HubError("not_found")
-        device, wg, linked = session
-        if device != item.device and not (item.view().reads_wg(wg) and linked):
-            raise HubError("forbidden")
-        newest = known.newest.get(sample.entity_id)
-        return newest is None or (newest[0] == item.device and str(newest[1]) == sample.session_id)
+        workvm_session_allowed(item, *session)
+        owner = claims.get(sample.entity_id)
+        if owner is None:
+            newest = known.newest.get(sample.entity_id)
+            owner = (item.device, sample.session_id) if newest is None else (newest[0], str(newest[1]))
+            claims[sample.entity_id] = owner
+        return owner == (item.device, sample.session_id)
     else:
         session = known.sessions.get(UUID(sample.entity_id))
         if session is None:
             raise HubError("not_found")
-        if session[0] != item.device:
-            raise HubError("forbidden")
+        on_device(item, session[0])
     return True
 
 
 def handle(item: ItemContext, body: MetricsBody) -> None:
     """Insert the samples."""
     known = owners(item, body)
-    checked: dict[tuple[str, str], bool] = {}
+    claims: dict[str, tuple[UUID, str]] = {}
+    checked: dict[CheckKey, bool] = {}
     rows = []
     for sample in body.samples:
-        key = (sample.entity_kind, sample.entity_id)
-        if key not in checked:
-            checked[key] = check_entity(item, sample, known)
-        if not checked[key]:
+        pair = (sample.entity_kind, sample.entity_id, sample.session_id)
+        if pair not in checked:
+            checked[pair] = check_entity(item, sample, known, claims)
+        if not checked[pair]:
             continue
         rows.append(
             (
@@ -270,14 +287,16 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
     store_queue(item, body)
 
 
-def test_vms(item: ItemContext, body: MetricsBody, checked: dict[tuple[str, str], bool]) -> list[tuple[Any, ...]]:
+def test_vms(item: ItemContext, body: MetricsBody, checked: dict[CheckKey, bool]) -> list[tuple[Any, ...]]:
     """The rows of `hub.test_vm` the item names (ADR-1836 section 4): one per work VM and session whose sample named
     the purpose `test_run` or `ci` and passed `check_entity`, with the first such sample's time; the table keeps the
     first row (`TEST_VM`), so a repeated, replayed or late sample adds nothing. A sample of the purpose `work`, or
     without one (an older runner), records nothing: no purpose is ever inferred from a size or a name."""
     found: dict[tuple[str, str], tuple[Any, ...]] = {}
     for sample in sorted(body.samples, key=lambda sample: moment(sample.ts)):
-        if sample.purpose not in TEST_PURPOSES or not checked.get((sample.entity_kind, sample.entity_id), False):
+        if sample.purpose not in TEST_PURPOSES or not checked.get(
+            (sample.entity_kind, sample.entity_id, sample.session_id), False
+        ):
             continue
         key = (sample.entity_id, str(sample.session_id))
         found.setdefault(
