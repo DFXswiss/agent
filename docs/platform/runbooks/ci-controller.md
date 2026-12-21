@@ -650,6 +650,9 @@ After that decision:
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
    `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
    Review 1 comment, and the page of the head shows their logs.
+   The one exception is the head of the release pull request `staging` -> `main`: with `release=staging>main` in the
+   entry its heavy checks start by themselves, once per head (§11, ADR-1929); leave that rule out of the entry to keep
+   the manual start there as well.
    A commit status that is not `success` keeps the pull
    request from becoming ready.
 
@@ -699,6 +702,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   Each heavy check runs once per head and posts its `agent/<name>`; `agent/ci` counts them, and the merge gate requires them.
   The log shows `ci.release_heavy number=<n> sha=<head> checks=<k>` when the head is accepted.
   A newer head (a further merge into `staging`) ends the older head's checks (`superseded`) and starts them all on the new head.
+  Like the light checks they start only while the release pull request is no draft or carries the label `ci`: on a draft without it a queued one waits and a running one is stopped, and a command there starts only what it names.
   A restart of the controller restores the end of such a heavy check and does not run it again; a person's new command does.
   The release pull request `develop` -> `staging`, every other release rule and every other pull request keep the manual start.
   A repository needs the rule `release=staging>main` in its `--repository` entry (section 2, "Release rule"); nothing else is configured.

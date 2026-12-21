@@ -1528,6 +1528,50 @@ def test_a_restart_never_runs_a_release_heavy_check_that_ended_again(tmp_path: P
     assert [name for _number, _sha, name in _started(link)].count("e2e") == 1
 
 
+def test_a_draft_release_head_starts_only_what_a_command_names(tmp_path: Path) -> None:
+    """Review 1 of #1929: a draft `staging` -> `main` without the label `ci` starts no heavy check by itself - a command
+    naming `suite` starts `suite` alone, not `e2e` -; leaving draft queues the rest once."""
+    control, link, github, _clock, logs, orders = _released(tmp_path)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True, draft=True)]
+    _tick(control)
+    assert _started(link) == []
+    orders.append(Order(1, 9, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(9, SHA, "suite")]
+    assert not any(line.startswith("ci.release_heavy") for line in logs)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == [(9, SHA, "e2e"), (9, SHA, "lint"), (9, SHA, "suite")]
+
+
+def test_a_release_head_that_becomes_a_draft_stops_its_unordered_heavy_checks(tmp_path: Path) -> None:
+    """Review 1 of #1929: the release pull request becomes a draft without the label `ci`: a queued heavy check of the
+    release rule waits, a running one is stopped; a check a person ordered goes on. Leaving draft starts them again
+    under a new key."""
+    control, link, github, _clock, _logs, orders = _released(tmp_path)
+    link.fits = {4: False}  # `e2e` (4 cores) and `lint` stay queued; `suite` (8 cores) starts
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(9, SHA, "suite")]
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True, draft=True)]
+    link.fits = {}
+    for _ in range(2):
+        _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    assert _started(link) == [(9, SHA, "suite")]  # the queued `e2e` waits as well
+    assert _statuses(github, "agent/e2e")[-1] == ("pending", PAUSED)
+    assert _statuses(github, "agent/suite")[-1] == ("pending", PAUSED)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    for _ in range(2):
+        _tick(control)
+    keys = sorted(body["key"].rsplit("/", 1)[1] for body in link.ops("check"))
+    assert keys == ["e2e", "lint", "suite", "suite#1"]
+    assert orders == []
+
+
 def test_the_manual_command_still_names_the_checks_of_a_release_head(tmp_path: Path) -> None:
     """ADR-1929 leaves the manual start as it is: a command for a staging -> main head whose heavy checks already run
     starts nothing twice (it marks them ordered), and a command for the develop -> staging head starts its heavy

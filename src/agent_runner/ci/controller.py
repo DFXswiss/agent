@@ -59,7 +59,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
    comment and no other release rule starts one. The one exception (ADR-1929, the owner's decision of 2026-12-21):
    the head of a release pull request of the rule `staging` -> `main` (`RELEASE_HEAVY`, `Head.release_heavy`) queues
-   every heavy check of the base's definition once, as a person's command without names would; a newer head ends
+   every heavy check of the base's definition once, as a person's command without names would, but like the light
+   checks only while the pull request is no draft or carries the label `ci` (a draft without it pauses or stops
+   them, `Head.paused`, `_pause`; a command on such a draft starts only what it names); a newer head ends
    them (`superseded`) and queues them anew; a restarted controller restores such a run that had ended as ended and
    starts it again only on a person's new command (`_new_run`); the log line `ci.release_heavy number=<n> sha=<head>
    checks=<k>` names each such head. A head whose checks are all heavy and that no command named stays followed
@@ -587,7 +589,10 @@ class Head:
     release_heavy: bool = False
     """The head is the head of a release pull request of the rule `RELEASE_HEAVY` (ADR-1929): `_grow_runs` queues every
     heavy check of the definition once for it, as a person's command without names would, but not as `Run.ordered` -
-    so a restarted controller restores such a run that had ended as ended (`_new_run`) instead of running it again."""
+    so a restarted controller restores such a run that had ended as ended (`_new_run`) instead of running it again. Like
+    the light checks, they are queued only while the pull request is not a draft or carries the label `ci`
+    (`Head.light`, ADR-889 rule 1): a draft without the label queues none, pauses a queued one (`paused`) and stops a
+    running one (`Controller._pause`); leaving draft queues them on the next poll."""
 
     @property
     def order(self) -> tuple[int, float]:
@@ -600,9 +605,10 @@ class Head:
         return run.state == "queued" and not self.reviewed
 
     def paused(self, run: Run) -> bool:
-        """A queued light check of a pull request that is a draft without the label `ci` again (ADR-889 rule 1); one a
-        person's manual command named is not paused."""
-        return run.state == "queued" and not run.check.heavy and not run.ordered and not self.light
+        """A queued light check - or a heavy one the release rule `RELEASE_HEAVY` queued (ADR-1929) - of a pull request
+        that is a draft without the label `ci` again (ADR-889 rule 1); one a person's manual command named is not
+        paused. (A heavy run no command ordered exists only through that release rule.)"""
+        return run.state == "queued" and not run.ordered and not self.light
 
     def facts(self) -> dict[str, Any]:
         """The head as the runner gives it to a check's command (`AGENT_CI_*`, `area.head_env`)."""
@@ -2171,7 +2177,8 @@ class Controller:
         if head.light:
             return
         for run in head.runs:
-            if run.check.heavy or run.ordered or run.state != "running" or run.check_id is None:
+            # a heavy run no command ordered is one of the release rule `RELEASE_HEAVY` (ADR-1929): stopped like a light one
+            if run.ordered or run.state != "running" or run.check_id is None:
                 continue
             await self._cancel(run.check_id, "stopped")
             run.state, run.reason = "cancelled", "stopped"
@@ -2244,7 +2251,7 @@ class Controller:
             return  # the archive failed: the head is accepted again on the next poll, its command still pending
         self.pending.pop(key, None)
         self._store(head)
-        if head.release_heavy:
+        if head.release_heavy and head.light:
             # restored ends of an earlier start (`_new_run`) do not count: they run no second time
             heavy = sum(run.check.heavy and run.state not in FINAL for run in head.runs)
             self.log(f"ci.release_heavy number={pull.number} sha={head.sha} checks={heavy}")
@@ -2306,7 +2313,7 @@ class Controller:
                 or check.name in head.orders
                 or (check.heavy and ALL_HEAVY in head.orders)
                 # ADR-1929: the head of a release pull request `staging` -> `main`, once per check and head
-                or (check.heavy and head.release_heavy)
+                or (check.heavy and head.release_heavy and head.light)
                 # an `error` end whose retry decision waited at a restart: restored and judged, also on such a draft
                 or self._waits(head.repository, head.number, head.sha, head.version, check.name)
             )

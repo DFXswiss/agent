@@ -38,7 +38,10 @@ The owner decided that the controller starts these checks by itself on that one 
 6. **The manual start is unchanged.**
    `/agent-ci run <head sha> [<check> ...]` keeps working on every head; on a release head whose heavy checks run already it starts nothing twice, and a command that names a check whose run ended `error` - or, after a restart, a heavy check whatever its end - runs it again under a new key.
 7. **Draft.**
-   A draft without the label `ci` still starts nothing (ADR-889 rule 1); the release pull requests the release automation opens are no drafts.
+   The heavy checks of point 1 are queued like the light checks: only while the release pull request is no draft or carries the label `ci` (ADR-889 rule 1).
+   A draft without the label starts none of them by itself: a queued one waits ("waiting for the label ci or ready for review"), a running one is stopped and starts again under a new key once the pull request leaves draft or gets the label.
+   A person's command on such a draft starts exactly the checks it names, as on every other pull request.
+   The release pull requests the release automation opens are no drafts.
 8. **Log.**
    Each such head logs `ci.release_heavy number=<n> sha=<head> checks=<k>` once per acceptance (`k`: the heavy checks queued or running, 0 after a restart that restored their ends); the head's audit row stays `accepted` with reason `release_rule`.
 
@@ -49,3 +52,5 @@ The owner decided that the controller starts these checks by itself on that one 
 - The rule is code of the CI controller on the runner devices, which still decides its starts there ([KONZEPT E-76](../KONZEPT.md#e-76), [runner-logic-inventory.md](../runner-logic-inventory.md)); moving the controller's decisions to the hub moves this one with them.
 - It takes effect with the release of the controller that carries it; nothing changes in the configuration.
 - DFXswiss/agent's own GitHub workflows keep ADR-863 and [ADR-1065](1065-a38-test-and-review-protocol.md) section 11: its heavy suites on the staging head still start by hand through `release suites`.
+- The rule holds for every repository whose controller entry names `release=staging>main`, DFXswiss/agent included: once a person switches its platform CI on with the entry of runbook [ci-controller.md](../runbooks/ci-controller.md) section 10, its heavy platform checks `platform`, `legacy` and `web` start by themselves on the head of its release pull request `staging` -> `main`, and only there.
+  That is the full CI before production the owner decided, so it counts against the CI budget of ADR-1065 section 11 like a person's start of `release suites`; an entry without `release=staging>main` keeps the manual start on every head.
