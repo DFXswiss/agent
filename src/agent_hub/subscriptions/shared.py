@@ -61,22 +61,15 @@ ID) the use names, or is that organization itself (a subscription the organizati
 written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
 (ADR-788 section 1)."""
 RELEASED = (
-    "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT a.org FROM unnest(%(orgs)s::text[]) a(org)"
-    " WHERE u.orgs ? a.org AND "
-    + OWNER_IN_ORG.format(owner="c.owner_id", org="a.org")
+    "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
+    " WHERE o.value = ANY(%(orgs)s::text[]) AND "
+    + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value")
     + ") FROM hub.subscription_use u"
     " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
     " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
     " ORDER BY c.updated_at DESC, c.id DESC"
 )
-"""The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of
-(`released_in` sorts them). The organizations of a record are found by walking the asked organizations - a handful, no
-duplicates (`released_in` asks each once) - and asking the record's use for each (`?`), not by walking the elements of
-its use: the planner estimates a hundred rows for every `jsonb_array_elements_text`, each with a probe of the
-membership table, so at 1,000 released records among 40,000 other organizations the former statement's estimate was
-846,803, past the JIT thresholds, with 113-132 ms of JIT and 91-136 ms per call; this one estimates 42,490, compiles
-nothing and takes 3.6-4.2 ms, with the same rows in the same order (`test_release_statement_timing.py`, which
-measures both in one scene; `docs/platform/hub-call-inventory.md`, A11)."""
+"""The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of."""
 
 
 @dataclass(frozen=True)
@@ -97,10 +90,19 @@ class Release:
 
 def released_in(connection: Connection, orgs: Sequence[str], platform: PlatformState | None) -> list[Release]:
     """The rule (module docstring): the further subscriptions sessions of `orgs` may use; the pool counts only with a
-    verified platform state."""
+    verified platform state. `RELEASED` runs without JIT compilation (`SET LOCAL jit = off`, in a transaction of its
+    own, or a savepoint of the caller's, whose rest then runs without it as well): at 1,000 released records the
+    planner's estimate passes the JIT thresholds, and with JIT every call compiled and took 82-165 ms; without it a call
+    takes 5 to 27 ms for 5 to 5,000 asked organizations (`test_release_statement_timing.py`;
+    `docs/platform/hub-call-inventory.md`, A11)."""
     asked = sorted(set(orgs))
     granted = [] if platform is None else [org for org in asked if platform.operator_subscribed(org)]
-    rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
+    with connection.transaction():
+        # no JIT: compiling costs more than this read takes, as `agent_hub.monitoring.capacity._no_jit` does it;
+        # importing that module here closes an import cycle (its imports reach `agent_hub.notifications.rules`, whose
+        # imports reach `agent_hub.agents.defaults` and this module)
+        connection.execute("SET LOCAL jit = off")
+        rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
     found = []
     for record, owner, pool, named in rows:
         # the pool counts only for a granted organization and when its owner holds the platform role `operator`

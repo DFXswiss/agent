@@ -285,67 +285,6 @@ def test_a_subscription_no_session_may_use_makes_no_duplicate(meter: Meter) -> N
         assert accounts.org_holds(connection, UUID(writer.id), ref)
 
 
-FORMER = (
-    "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
-    " WHERE o.value = ANY(%(orgs)s::text[]) AND "
-    + shared.OWNER_IN_ORG.format(owner="c.owner_id", org="o.value")
-    + ") FROM hub.subscription_use u"
-    " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
-    " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
-    " ORDER BY c.updated_at DESC, c.id DESC"
-)
-"""The statement of the rule before it walked the asked organizations (`shared.RELEASED`): the reference its answer
-is compared with."""
-
-
-def test_the_release_statement_answers_as_the_former_one(meter: Meter) -> None:
-    """`shared.RELEASED` walks the asked organizations instead of each record's use (below the JIT thresholds): the
-    same rows in the same order, and per row the same organizations, for every case the rule tells apart - named by
-    one or several asked organizations, by an organization not asked, by an organization its owner left, the pool, an
-    organization the record itself owns (ADR-1892), another kind and a primary record."""
-    reader, admin, stranger, org = meter.scene.reader, meter.scene.admin, meter.scene.stranger, meter.desk.org
-    second = _second_org(meter, stranger)
-    _left(meter, stranger)
-    other = new_id()
-    named = _record(meter, reader, primary=False)
-    _use(meter, named, reader, orgs=[org, other])
-    both = _record(meter, stranger, primary=False)
-    _use(meter, both, stranger, orgs=[second, org])
-    pooled = _record(meter, admin, primary=False)
-    _use(meter, pooled, admin, pool=True, orgs=[org])
-    _use(meter, _record(meter, reader, primary=True), reader, orgs=[org])
-    _other_kind(meter, reader, org)
-    owned = new_id()
-    meter.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, 'org', %s,"
-        " false)",
-        owned,
-        org,
-        secrets.token_bytes(32),
-        secrets.token_bytes(64),
-        meter.hub.clock(),
-        meter.hub.clock(),
-    )
-    _use(meter, owned, admin, orgs=[org])
-    for index, record in enumerate((named, both, pooled, owned)):
-        meter.execute(
-            "UPDATE hub.credential SET updated_at = %s WHERE id = %s",
-            meter.hub.clock() + timedelta(seconds=index),
-            record,
-        )
-    with meter.hub.pool.connection() as connection:
-        for asked in ([org], [org, second], [second], [other, org, second], []):
-            for pooled_too in (False, True):
-                params = {"orgs": sorted(set(asked)), "pooled": pooled_too}
-
-                def rows(statement: str, values: dict[str, Any] = params) -> list[tuple[Any, ...]]:
-                    found = connection.execute(statement, values).fetchall()
-                    return [(row[0], row[1], row[2], sorted(row[3])) for row in found]
-
-                assert rows(shared.RELEASED) == rows(FORMER), (asked, pooled_too)
-
-
 def test_the_rule_answers_each_organization_it_is_asked_for() -> None:
     """`Release.orgs`: the named organizations and those of the pool, once each, sorted."""
     first, second = "01930001-0000-7000-8000-000000000001", "01930001-0000-7000-8000-000000000002"

@@ -1,23 +1,27 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the one release statement of the shared subscriptions
 (`shared.RELEASED`, ADR-788) answers within 100 ms for every single call at 1,000 released records - five
-organizations with 200 records each, the most one owner holds (`MAX_SUBSCRIPTIONS`) -, asked for all of them at once, as
-the device state of a device in five organizations (`store.shared_for`) and a member's list of five organizations
-(`shared.usable_by`) ask it, among `NOISE` other organizations with three members each and as many private ones in the
-membership table, and its plan compiles nothing (no JIT). The former statement (`FORMER` of
-`tests/platform/hub/usage/test_subscription_one_rule.py`, which also compares the answers) walked the elements of each
-record's use and probed the membership table for each; it is measured in the same scene during the fixture's setup
-(`statement_budget.fixture_setup`: reported, not failed) and printed next to the new one as the figures "before" and
-"after" (ADR-1191 section 7). On a one-core work VM, three runs (pull request #1930): before, estimate 846,803, JIT
-with inlining and optimization (113-132 ms), the slowest of 20 calls 91-136 ms; after, estimate 42,490, no JIT, the
-slowest of 20 calls 3.6-4.2 ms. The volume is an estimate, not a reading of production."""
+organizations with 200 records each, the most one owner holds (`MAX_SUBSCRIPTIONS`) -, among `NOISE` other
+organizations with three members each and as many private ones in the membership table, asked for `ASKED` organizations
+at once (the five and others: the device state asks every organization a device is assigned in, `store.shared_for`, and
+the occasions every organization with a waiting session, `agent_hub.models.occasions`), the first call on a fresh
+connection and each of `TRIES` calls, each in a transaction of its own as a request runs it; and it runs without JIT
+(`shared.released_in`, `agent_hub.monitoring.capacity._no_jit`): the plan of `RELEASED` under the setting the call
+left holds no JIT. The same statement with the server's default (JIT on, the code before pull request #1930) is
+measured in the same scene during the fixture's setup and printed next to it as the figures "before" (ADR-1191
+section 7). On a one-core work VM, four runs (pull request #1930), for 5, 100, 1,000 and 5,000 asked organizations:
+before, every call compiled (estimate 846,803, inlining and optimization), the first call 115-146, 117-122, 119-130 and
+132-165 ms, the fastest of 20 82-97, 84, 88 and 101-102 ms (three runs); after, no JIT, the first call 5.1-5.4,
+5.8-6.0, 10.3-11.0 and 24.3-25.3 ms, the slowest of 20 5.1-5.4, 5.8-6.0, 10.3-11.0 and 24.3-26.9 ms. The volume is an
+estimate, not a reading of production."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.subscriptions import shared, store
@@ -27,13 +31,14 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _further
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.usage.test_subscription_one_rule import FORMER
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
 ORGS = 5
 RELEASED = 200
+ASKED = (5, 100, 1_000, 5_000)
+"""The sizes of the asked lists: the five organizations of the records and further ones of the scene."""
 NOISE = 20_000
 """Other organizations with three members each, and as many private organizations of one user each (as the timing
 test of the admin's private organization, pull request #1907, seeds them)."""
@@ -50,6 +55,7 @@ INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
 SELECT o.id, gen_random_uuid(), 'user', CASE WHEN n = 1 THEN 'admin' ELSE 'member' END, 0
 FROM o, generate_series(1, 3) n WHERE NOT o.private OR n = 1
 """
+_OTHERS = "SELECT id::text FROM hub.org WHERE NOT (id::text = ANY(%s)) ORDER BY id LIMIT %s"
 
 
 def _org(keys: Keys, owner: str) -> str:
@@ -75,25 +81,52 @@ def _org(keys: Keys, owner: str) -> str:
     return org
 
 
-def _figures(keys: Keys, statement: str, params: dict[str, Any]) -> dict[str, Any]:
-    """The plan's estimated total cost, whether it compiles (JIT) with its time and its optimization, and the slowest
-    of `TRIES` single calls of `statement` (one `EXPLAIN ANALYZE` first, then the calls)."""
-    with keys.hub.pool.connection() as connection:
-        [(found,)] = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, params).fetchall()
-        jit = found[0].get("JIT")
-        slowest = _slowest(lambda: connection.execute(statement, params).fetchall())
-    return {
-        "estimate": found[0]["Plan"]["Total Cost"],
-        "jit_ms": None if jit is None else jit["Timing"]["Total"],
-        "jit_optimization": None if jit is None else jit["Options"]["Optimization"],
-        "slowest_ms": slowest * 1000,
-    }
+def _fresh(database: HubDatabase) -> psycopg.Connection[Any]:
+    """A new connection of the hub's writer role, never prepared, as the hub's pool hands them out."""
+    connection = psycopg.connect(database.writer_url)
+    connection.prepare_threshold = None
+    return connection
+
+
+def _calls(database: HubDatabase, call: Callable[[psycopg.Connection[Any]], object]) -> list[float]:
+    """The seconds of `TRIES` calls on a fresh connection, the first one first, each in a transaction of its own."""
+    times = []
+    with _fresh(database) as connection:
+        for _ in range(TRIES):
+            started = time.perf_counter()
+            call(connection)
+            times.append(time.perf_counter() - started)
+            connection.commit()
+    return times
+
+
+def _plan(connection: psycopg.Connection[Any], params: dict[str, Any]) -> str:
+    found = connection.execute("EXPLAIN " + shared.RELEASED, params).fetchall()
+    return "\n".join(str(row[0]) for row in found)
+
+
+class _Explaining:
+    """A connection for `shared.released_in` that explains `RELEASED` right before it runs, in the same transaction
+    and under the same settings (`plans`); every other call goes to the connection unchanged."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.plans: list[str] = []
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        if query == shared.RELEASED:
+            self.plans.append(_plan(self.connection, params))
+        return self.connection.execute(query, params)
+
+    def transaction(self) -> Any:
+        return self.connection.transaction()
 
 
 @pytest.fixture
-def estate(keys: Keys, migrated_db: HubDatabase) -> tuple[list[str], dict[str, Any]]:
-    """The volume (module docstring), loaded as the fixture's setup (`statement_budget.fixture_setup`); the
-    organizations and the figures of the former statement in that scene."""
+def estate(keys: Keys, migrated_db: HubDatabase) -> tuple[dict[int, list[str]], dict[int, dict[str, Any]]]:
+    """The volume (module docstring), loaded as the fixture's setup (`statement_budget.fixture_setup`); the asked
+    lists by size, and per size the figures of the statement with the server's default (JIT on): the first call, the
+    fastest and the slowest of `TRIES` and whether its plan compiles."""
     with statement_budget.fixture_setup("estate"):
         writer = keys.bill.scene.writer.id
         orgs = [keys.org, *(_org(keys, writer) for _ in range(ORGS - 1))]
@@ -103,9 +136,62 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> tuple[list[str], dict[str, A
         with keys.hub.pool.connection() as connection, connection.transaction():
             connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
             connection.execute("ANALYZE " + ", ".join(SEEDED))
+            others = [row[0] for row in connection.execute(_OTHERS, (orgs, max(ASKED) - ORGS)).fetchall()]
         quiet(migrated_db, *SEEDED)
-        before = _figures(keys, FORMER, {"orgs": sorted(orgs), "pooled": False})
-    return orgs, before
+        asked = {size: sorted([*orgs, *others[: size - ORGS]]) for size in ASKED}
+        before = {}
+        for size, names in asked.items():
+            params = {"orgs": names, "pooled": False}
+
+            def statement(connection: psycopg.Connection[Any], p: dict[str, Any] = params) -> object:
+                return connection.execute(shared.RELEASED, p)
+
+            times = _calls(migrated_db, statement)
+            with _fresh(migrated_db) as connection:
+                jit = "JIT" in _plan(connection, params)
+            before[size] = {
+                "first_ms": round(times[0] * 1000, 1),
+                "fastest_ms": round(min(times) * 1000, 1),
+                "slowest_ms": round(max(times) * 1000, 1),
+                "jit": jit,
+            }
+    return asked, before
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_release_statement_answers_within_100_ms_at_a_thousand_records(
+    keys: Keys,
+    migrated_db: HubDatabase,
+    estate: tuple[dict[int, list[str]], dict[int, dict[str, Any]]],
+) -> None:
+    asked, before = estate
+    figures: dict[str, float] = {}
+    for size, names in asked.items():
+
+        def rule(connection: psycopg.Connection[Any], n: list[str] = names) -> object:
+            return shared.released_in(connection, n, None)
+
+        times = _calls(migrated_db, rule)
+        figures[f"released_in, {size} organizations, first call"] = times[0]
+        figures[f"released_in, {size} organizations, slowest of {TRIES}"] = max(times)
+        with _fresh(migrated_db) as connection:
+            explaining = _Explaining(connection)
+            assert len(shared.released_in(cast(Any, explaining), names, None)) == ORGS * RELEASED
+        assert len(explaining.plans) == 1, explaining.plans
+        assert "JIT" not in explaining.plans[0], (size, explaining.plans[0])
+    orgs = asked[ORGS]
+    writer = UUID(keys.bill.scene.writer.id)
+    with keys.hub.pool.connection() as connection:
+        figures["store.shared_for (device in five organizations)"] = _slowest(
+            lambda: store.shared_for(connection, UUID(keys.device.id), orgs, None)
+        )
+        figures["usable_by (member of five organizations)"] = _slowest(
+            lambda: shared.usable_by(connection, writer, None)
+        )
+    print("".join(f"\nE-87 before, {size} organizations: {found}" for size, found in before.items()))
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
 def _slowest(call: Callable[[], object]) -> float:
@@ -116,31 +202,3 @@ def _slowest(call: Callable[[], object]) -> float:
         call()
         slowest = max(slowest, time.perf_counter() - started)
     return slowest
-
-
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_release_statement_answers_within_100_ms_at_a_thousand_records(
-    keys: Keys, estate: tuple[list[str], dict[str, Any]]
-) -> None:
-    orgs, before = estate
-    params = {"orgs": sorted(orgs), "pooled": False}
-    writer = UUID(keys.bill.scene.writer.id)
-    after = _figures(keys, shared.RELEASED, params)
-    with keys.hub.pool.connection() as connection:
-        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + shared.RELEASED, params).fetchall())
-        assert "JIT" not in plan, plan
-        assert len(shared.released_in(connection, orgs, None)) == ORGS * RELEASED
-        figures = {
-            "RELEASED (1,000 records, five organizations)": _slowest(
-                lambda: connection.execute(shared.RELEASED, params).fetchall()
-            ),
-            "released_in": _slowest(lambda: shared.released_in(connection, orgs, None)),
-            "store.shared_for (device in five organizations)": _slowest(
-                lambda: store.shared_for(connection, UUID(keys.device.id), orgs, None)
-            ),
-            "usable_by (member of five organizations)": _slowest(lambda: shared.usable_by(connection, writer, None)),
-        }
-    print(f"\nE-87 before (FORMER): {before}\nE-87 after (RELEASED): {after}")
-    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures

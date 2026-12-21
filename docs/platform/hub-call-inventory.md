@@ -2197,11 +2197,12 @@ A statement whose plan passed the JIT thresholds at volume, found by #1907 and r
 ### A11
 
 - `agent_hub.subscriptions.shared.RELEASED`, the one release statement of the shared subscriptions (ADR-788), behind `GET /v1/me/subscriptions` and its summary (`usable_by`), the device state (`store.shared_for`), the model picker and the access decision.
-- The scene of both measurements is `tests/platform/hub/models/test_release_statement_timing.py`: 1,000 released records, five organizations with 200 each, asked at once, among 20,000 other organizations with three members each and 20,000 private organizations of one member each (80,000 more rows of `hub.org_member`), analysed and quieted; one-core work VM, three runs.
-- Before #1930 it walked the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, and probed the membership table by an index scan for each element.
-- Its plan's estimate was 846,803, past the JIT thresholds, and JIT compiled with inlining and optimization (112.6 to 131.8 ms of JIT in `EXPLAIN ANALYZE`); the slowest of 20 calls took 91.5 to 136.1 ms (`FORMER` of `tests/platform/hub/usage/test_subscription_one_rule.py`, measured in the test's setup).
-- Since #1930 it walks the asked organizations instead, with the same rows in the same order: estimate 42,490, no JIT, the slowest of 20 calls 3.6 to 4.2 ms.
-- In the same runs `released_in` took 4.2 to 5.0 ms, `store.shared_for` 8.1 to 9.7 ms and `usable_by` 4.9 to 5.5 ms, each the slowest of 20 calls.
+- The scene of both measurements is `tests/platform/hub/models/test_release_statement_timing.py`: 1,000 released records of five organizations with 200 each, among 20,000 other organizations with three members each and 20,000 private organizations of one member each (80,000 more rows of `hub.org_member`), analysed and quieted.
+- It asks for 5, 100, 1,000 and 5,000 organizations at once (the five and others; the device state and the occasions ask with lists no bound limits), 20 calls on a fresh connection, each in a transaction of its own; one-core work VM, four runs.
+- The statement walks the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, with a probe of the membership table for each: its estimate is 846,803, past the JIT thresholds, while its work takes a few milliseconds.
+- Before #1930 it ran with the server's JIT, and every call compiled with inlining and optimization: the first call took 115 to 146, 117 to 122, 119 to 130 and 132 to 165 ms for 5, 100, 1,000 and 5,000 organizations, the fastest of 20 82 to 97, 84, 88 and 101 to 102 ms (three runs).
+- Since #1930 `released_in` runs it with `SET LOCAL jit = off`, the statement unchanged: the first call takes 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 25.3 ms, the slowest of 20 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 26.9 ms.
+- In the same runs `store.shared_for` took 8.4 to 9.7 ms and `usable_by` 4.7 to 5.6 ms for five organizations, each the slowest of 20 calls.
 - What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
 
 ## Candidates the owner must decide
