@@ -4541,7 +4541,7 @@ covers that.
   - Verdict: stays
   - Kind: bound
   - Where: `src/agent_runner/workvm/unquota.py` `COPY_TIMEOUT`
-  - Decides: that the copy of the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
+  - Decides: that `du` over the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
   - Package: -
 
 ## Areas

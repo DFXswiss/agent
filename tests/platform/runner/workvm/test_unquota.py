@@ -1,22 +1,32 @@
 """`workvm unquota` (#1855, `agent_runner.workvm.unquota`): the homes move from a volume with an APFS quota to one
-without - against a fake host that answers like diskutil, du, pgrep and ditto, can fail at any step and never deletes
-anything; the destructive steps run only here, in the simulation.
+without - against a fake host that answers like diskutil, du and pgrep, copies like `copy`, can fail at any step and
+never deletes anything; the destructive steps run only here, in the simulation. `scan`, `copy` and `manifest` run on a
+real file system below `tmp_path`, with a double of copyfile(3) (`Posix`); the calls of libSystem (`Darwin`) run
+against a fake library. The real copy path on APFS is `scripts/probes/probe_unquota_copy.py`.
 
 The review of 028c032: the source is identified by UUID at its canonical mount point (never a name alone, never an
 empty directory after a reboot), pgrep errors are no idle, the copy is checked entry by entry, a failure at any step of
 the swap (also of the `fstab` repair) restores the source, and a rollback works from every step in between. Review 1
-of #1855: the copy keeps every VM disk as sparse as its source - a hole written as zeros is written again with the
-source's data ranges alone, and a copy that stays larger never swaps; the space is planned by allocated bytes."""
+of #1855: the space is planned by allocated bytes. The production rollout of #1855: `ditto` wrote every hole of a
+sparse VM disk as zeros before anything could make it sparse again, so a disk larger than the container's free space
+took the container down; the copy now writes only data ranges from the start, checks the space before each file and
+stops at the first file that holds more blocks than its source - always before the swap."""
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import errno
+import hashlib
 import os
 import plistlib
+import shutil
+import stat
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,12 +34,18 @@ from agent_runner.errors import RunnerError
 from agent_runner.workvm import accounts, unquota
 
 GIB = 2**30
+MIB = 2**20
 D = accounts.DISKUTIL
+DITTO = "/usr/bin/ditto"
+"""The copy before this change: it must never run again."""
 SLOTS = ["wvm00", "wvm01"]
 TREE = {"wvm00/lima/vm/disk": ("file", 100, 0o600, 602, 601, "aa"), "wvm00": ("dir", 0o700, 602, 601)}
 DISK = "wvm00/lima/vm/disk"
 SPARSE = {DISK: 6 * GIB}
 """The allocated bytes of the disk: 6 GiB written of its 30 GiB."""
+APPARENT = {DISK: 30 * GIB}
+STAT = os.lstat("/")
+"""A stand-in `lstat` for the entries of the fake's scan."""
 
 
 @dataclass
@@ -41,11 +57,13 @@ class Vol:
     bytes_: int = 0
     tree: dict[str, tuple[object, ...]] = field(default_factory=dict)
     blocks: dict[str, int] = field(default_factory=dict)
+    apparent: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
 class Fake:
-    """diskutil, du, pgrep and ditto on one container; a mount point without a volume is an empty directory."""
+    """diskutil, du and pgrep on one container and the copy of `copy`; a mount point without a volume is an empty
+    directory. `ditto` writes every hole as zeros, as it did on macOS 27.3, and fails once the container is full."""
 
     free: int
     volumes: list[Vol] = field(default_factory=list)
@@ -56,10 +74,18 @@ class Fake:
     """Command prefixes that fail (exit 1)."""
     copy_alters: bool = False
     copy_inflates: bool = False
-    """`ditto` writes the disk's holes as zeros: its copy holds its whole 30 GiB."""
-    resparse_fails: bool = False
-    """The rewrite leaves the copy as large as before."""
-    resparsed: list[str] = field(default_factory=list)
+    """The copy writes the disk's holes as zeros: it holds its whole 30 GiB."""
+    copy_error: BaseException | None = None
+    """What the copy raises after its first file (an `OSError` of the file system, a `RunnerError` of its checks)."""
+    during_copy: list[Any] = field(default_factory=list)
+    """Callables run while the copy runs (a VM that starts)."""
+    reasons: tuple[str, ...] = ()
+    """What `scan` of the homes finds that the copy cannot carry."""
+    stage_entries: tuple[tuple[str, os.stat_result], ...] = ()
+    """What `scan` of the new volume finds besides `SYSTEM_ENTRIES`."""
+    used: int = 0
+    peak: int = 0
+    """The bytes the copy holds now and at most."""
     files: dict[str, str] = field(default_factory=dict)
     calls: list[tuple[str, ...]] = field(default_factory=list)
     repairs: int = 0
@@ -106,7 +132,6 @@ class Fake:
         elif args[:2] == (D, "unmount"):
             self.by_uuid(args[2]).mount = None
         elif args[:2] == (D, "rename"):
-            assert self.by_uuid(args[2]).mount is None or True
             self.by_uuid(args[2]).name = args[3]
         elif args[:3] == (D, "mount", "-mountPoint"):
             assert self.at(args[3]) is None, "two volumes on one mount point"
@@ -116,22 +141,53 @@ class Fake:
         elif args[0] == unquota.DU:
             found = self.at(args[-1])
             out = f"{0 if found is None else found.bytes_ // 1024}\t{args[-1]}\n"
-        elif args[0] == unquota.DITTO:
+        elif args[0] == DITTO:  # the dense copy of before: every hole as zeros
             source, target = self.at(args[1]), self.at(args[2])
+            assert source is not None
             assert target is not None
-            if source is not None:
-                target.bytes_, target.tree, target.blocks = source.bytes_, dict(source.tree), dict(source.blocks)
-                if self.copy_inflates:
-                    target.blocks[DISK] = 30 * GIB
-                if self.copy_alters:
-                    target.tree["wvm00/lima/vm/disk"] = ("file", 100, 0o600, 602, 601, "bb")
-                self.free -= source.bytes_
+            for name, size in source.apparent.items():
+                if self.free < size:
+                    return subprocess.CompletedProcess(list(argv), 1, "", "No space left on device")
+                self.free -= size
+                target.blocks[name] = size
+            target.tree = dict(source.tree)
         elif args[0] in ("/bin/mkdir", "/usr/sbin/chown", "/bin/chmod"):
             pass
         else:  # a command the module must not run
             raise AssertionError(args)
         assert not any(word in args for word in ("deleteVolume", "eraseVolume", "rm"))
         return subprocess.CompletedProcess(list(argv), code, out, "")
+
+    def scan(self, path: str) -> unquota.Scan:
+        if path == unquota.STAGE:
+            return unquota.Scan(self.stage_entries, (".fseventsd",))
+        found = self.at(path)
+        assert found is not None
+        return unquota.Scan(tuple((name, STAT) for name in found.tree), (".fseventsd",), self.reasons)
+
+    def copy(self, source_path: str, target_path: str, entries: unquota.Entries) -> None:
+        """`unquota.copy` as the migration sees it: file by file, each only while the container keeps its allocated
+        bytes and the margin free, each holding its source's blocks."""
+        assert (source_path, target_path) == (accounts.HOME_ROOT, unquota.STAGE)  # the source is only read
+        assert {name for name, _ in entries} == set(TREE)
+        source, target = self.at(source_path), self.at(target_path)
+        assert source is not None
+        assert target is not None
+        for hook in self.during_copy:
+            hook()
+        for name, size in source.blocks.items():
+            if self.free < size + unquota.MARGIN_BYTES:
+                raise RunnerError("workvm_unquota", "space")
+            written = source.apparent[name] if self.copy_inflates else size
+            self.free -= written
+            self.used += written
+            self.peak = max(self.peak, self.used)
+            target.blocks[name] = written
+            if self.copy_error is not None:
+                raise self.copy_error
+        target.bytes_, target.tree = source.bytes_, dict(source.tree)
+        if self.copy_alters:
+            target.tree[DISK] = ("file", 100, 0o600, 602, 601, "bb")
 
     def manifest(self, path: str) -> dict[str, tuple[object, ...]]:
         found = self.at(path)
@@ -140,15 +196,6 @@ class Fake:
     def allocated(self, path: str) -> dict[str, int]:
         found = self.at(path)
         return {} if found is None else dict(found.blocks)
-
-    def resparse(self, source: str, copy: str, paths: Sequence[str]) -> None:
-        assert (source, copy) == (accounts.HOME_ROOT, unquota.STAGE)  # the source is only read
-        self.resparsed.extend(paths)
-        target, origin = self.at(copy), self.at(source)
-        assert target is not None
-        assert origin is not None
-        if not self.resparse_fails:
-            target.blocks.update({name: origin.blocks[name] for name in paths})
 
     def repair(self) -> None:
         self.repairs += 1
@@ -166,7 +213,8 @@ class Fake:
             manifest=self.manifest,
             repair=self.repair,
             allocated=self.allocated,
-            resparse=self.resparse,
+            scan=self.scan,
+            copy=self.copy,
         )
 
 
@@ -174,7 +222,16 @@ def device(free_gib: int = 500, held_gib: int = 80) -> Fake:
     return Fake(
         free=free_gib * GIB,
         volumes=[
-            Vol(accounts.VOLUME_NAME, "OLD", 100 * GIB, accounts.HOME_ROOT, held_gib * GIB, dict(TREE), dict(SPARSE))
+            Vol(
+                accounts.VOLUME_NAME,
+                "OLD",
+                100 * GIB,
+                accounts.HOME_ROOT,
+                held_gib * GIB,
+                dict(TREE),
+                dict(SPARSE),
+                dict(APPARENT),
+            )
         ],
     )
 
@@ -183,6 +240,14 @@ def serving(fake: Fake) -> Vol:
     found = fake.at(accounts.HOME_ROOT)
     assert found is not None
     return found
+
+
+def untouched(fake: Fake) -> None:
+    """Nothing was swapped: the source serves, unchanged, and no journal names a swap."""
+    source = serving(fake)
+    assert (source.uuid, source.name, source.tree, source.blocks) == ("OLD", accounts.VOLUME_NAME, TREE, SPARSE)
+    assert not any(call[:2] == (D, "rename") for call in fake.calls)
+    assert unquota.JOURNAL not in fake.files
 
 
 def test_a_volume_without_a_quota_needs_nothing() -> None:
@@ -218,6 +283,9 @@ def test_the_source_is_one_volume_mounted_at_its_place_by_its_uuid(setup: object
         ({"running": {"wvm01"}}, "busy:wvm01"),
         ({"free": 80 * GIB}, "space"),
         ({"files": {unquota.JOURNAL: "{}"}}, "leftover"),
+        ({"reasons": ("special",)}, "special"),
+        ({"reasons": ("mount",)}, "mount"),
+        ({"reasons": ("system_entry",)}, "system_entry"),
     ],
 )
 def test_a_plan_names_every_reason_it_is_blocked(change: dict[str, object], reason: str) -> None:
@@ -244,60 +312,89 @@ def test_the_homes_move_and_the_source_is_kept_untouched() -> None:
     found, uuid = unquota.migrate(fake.host(), SLOTS)
     new, kept = serving(fake), fake.at(unquota.KEPT)
     assert kept is not None
-    assert (new.uuid, new.name, new.quota, new.tree) == (uuid, accounts.VOLUME_NAME, 0, TREE)
+    assert (new.uuid, new.name, new.quota, new.tree, new.blocks) == (uuid, accounts.VOLUME_NAME, 0, TREE, SPARSE)
     assert (kept.uuid, kept.name, kept.quota, kept.tree) == ("OLD", unquota.OLD_NAME, 100 * GIB, TREE)
     assert fake.repairs == 1
     assert fake.files[unquota.JOURNAL] == f'{{"old": "OLD", "new": "{uuid}"}}\n'
-    assert found.allocated == 80 * GIB
+    assert (found.allocated, found.skipped) == (80 * GIB, (".fseventsd",))
 
 
-def test_a_hole_written_as_zeros_is_made_a_hole_again() -> None:
-    """`ditto` wrote the disk's holes as zeros (30 GiB instead of 6): the copy of the disk is written again with its
-    source's data ranges alone, and the homes move as sparse as they were."""
-    fake = device()
-    fake.copy_inflates = True
+def test_a_disk_larger_than_the_free_space_moves_within_its_allocated_bytes() -> None:
+    """The production rollout of #1855: a device with 61 GiB allocated in disks of 270 GiB apparent and 125 GiB free.
+    `ditto` wrote every hole as zeros and filled the container before anything could make the disk sparse again; the
+    copy now never holds more than the allocated bytes, at any moment, and never runs `ditto`."""
+    fake = device(free_gib=125, held_gib=61)
+    fake.volumes[0].blocks = {DISK: 61 * GIB}
+    fake.volumes[0].apparent = {DISK: 270 * GIB}
+    assert unquota.plan(fake.host(), SLOTS).action == "ready"
     unquota.migrate(fake.host(), SLOTS)
-    assert fake.resparsed == [DISK]
-    assert serving(fake).blocks == SPARSE
-    assert (fake.at(unquota.KEPT) or Vol("", "", 0, None)).blocks == SPARSE
+    assert not any(call[0] == DITTO for call in fake.calls)
+    assert fake.peak == 61 * GIB
+    assert fake.free == 64 * GIB  # never below the margin
+    assert serving(fake).blocks == {DISK: 61 * GIB}
 
 
-def test_a_copy_that_stays_larger_than_its_source_never_swaps() -> None:
+@pytest.mark.parametrize(
+    ("setup", "name"),
+    [
+        (lambda f: setattr(f, "copy_inflates", True), "sparse_lost"),  # a copy that kept no hole never swaps
+        (lambda f: setattr(f, "copy_error", OSError(errno.ENOSPC, "full")), "copy"),
+        (lambda f: setattr(f, "copy_error", OSError(errno.EEXIST, "exists")), "copy"),
+        (lambda f: setattr(f, "copy_error", RunnerError("workvm_unquota", "metadata")), "metadata"),
+        (lambda f: setattr(f, "copy_error", RunnerError("workvm_unquota", "sparse_lost")), "sparse_lost"),
+        (lambda f: setattr(f, "free", 6 * GIB), "space"),  # the space went away between the plan and the copy
+    ],
+)
+def test_any_failure_of_the_copy_stops_before_the_swap(setup: object, name: str) -> None:
+    """Whatever the copy meets - a full container, an entry that exists, a file that lost its holes or its metadata -
+    it stops before the swap: the source serves, untouched, and the copy stays at the stage for a person to look at."""
     fake = device()
-    fake.copy_inflates = fake.resparse_fails = True
+    original = fake.copy
+
+    def copy(source: str, target: str, entries: unquota.Entries) -> None:
+        setup(fake)  # type: ignore[operator]
+        original(source, target, entries)
+
+    fake.copy = copy  # type: ignore[method-assign, assignment]
     with pytest.raises(RunnerError) as caught:
         unquota.migrate(fake.host(), SLOTS)
-    assert caught.value.name == "sparse_lost"
-    assert serving(fake).uuid == "OLD"
-    assert not any(call[:2] == (D, "rename") for call in fake.calls)
-    assert unquota.JOURNAL not in fake.files
+    assert caught.value.name == name
+    untouched(fake)
+    stage = fake.at(unquota.STAGE)
+    assert stage is not None
+    assert stage.name == unquota.NEW_NAME
 
 
-def test_a_dense_copy_is_written_again_with_its_holes_on_a_real_file_system(tmp_path: Path) -> None:
-    """`allocated`, `inflated` and `resparse` on real files: a sparse disk (two written MiB in 64 MiB) copied densely is
-    written again with its holes, its content and times kept, and the source is only read."""
-    source_root, copy_root = tmp_path / "homes", tmp_path / "stage"
-    (source_root / "lima").mkdir(parents=True)
-    (copy_root / "lima").mkdir(parents=True)
-    disk = source_root / "lima" / "disk"
-    with open(disk, "wb") as handle:
-        handle.truncate(64 * 2**20)
-        handle.seek(8 * 2**20)
-        handle.write(b"a" * 2**20)
-        handle.seek(40 * 2**20)
-        handle.write(b"b" * 2**20)
-    os.utime(disk, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
-    (copy_root / "lima" / "disk").write_bytes(disk.read_bytes())  # a copy that wrote every hole as zeros
-    source_before = disk.read_bytes()
-    source = unquota.allocated(str(source_root))
-    if source["lima/disk"] >= 16 * 2**20:  # a file system without holes
-        pytest.skip("this file system keeps no holes")
-    assert unquota.inflated(source, unquota.allocated(str(copy_root))) == ["lima/disk"]
-    unquota.resparse(str(source_root), str(copy_root), ["lima/disk"])
-    copied = copy_root / "lima" / "disk"
-    assert copied.read_bytes() == source_before == disk.read_bytes()
-    assert unquota.inflated(source, unquota.allocated(str(copy_root))) == []
-    assert copied.stat().st_mtime_ns == 1_700_000_000_000_000_000
+def test_a_stage_that_holds_more_than_its_system_entries_is_never_written() -> None:
+    fake = device()
+    fake.stage_entries = (("wvm00", STAT),)
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "stage"
+    assert fake.peak == 0
+    untouched(fake)
+
+
+def test_what_the_copy_cannot_carry_found_only_at_the_copy_stops_it() -> None:
+    """A socket that appeared after the plan: the copy refuses before it writes anything."""
+    fake = device()
+    original = fake.scan
+    count = {"homes": 0}
+
+    def scan(path: str) -> unquota.Scan:
+        found = original(path)
+        if path == accounts.HOME_ROOT:
+            count["homes"] += 1
+            if count["homes"] > 1:
+                return unquota.Scan(found.entries, found.skipped, ("special",))
+        return found
+
+    fake.scan = scan  # type: ignore[method-assign]
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "special"
+    assert fake.peak == 0
+    untouched(fake)
 
 
 def test_a_copy_that_differs_in_one_file_never_swaps() -> None:
@@ -306,25 +403,17 @@ def test_a_copy_that_differs_in_one_file_never_swaps() -> None:
     with pytest.raises(RunnerError) as caught:
         unquota.migrate(fake.host(), SLOTS)
     assert caught.value.name == "verify"
-    assert serving(fake).uuid == "OLD"
-    assert not any(call[:2] == (D, "rename") for call in fake.calls)
-    assert unquota.JOURNAL not in fake.files
+    untouched(fake)
 
 
 def test_a_vm_started_during_the_copy_stops_the_swap() -> None:
     fake = device()
-    original = fake.run
-
-    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
-        if argv[0] == unquota.DITTO:
-            fake.running = {"wvm00"}
-        return original(argv, timeout)
-
-    fake.run = run  # type: ignore[method-assign, assignment]
+    fake.during_copy.append(lambda: setattr(fake, "running", {"wvm00"}))
     with pytest.raises(RunnerError) as caught:
         unquota.migrate(fake.host(), SLOTS)
     assert caught.value.name == "busy"
     assert serving(fake).uuid == "OLD"
+    assert unquota.JOURNAL not in fake.files
 
 
 @pytest.mark.parametrize(
@@ -400,20 +489,6 @@ def test_a_rollback_needs_the_journal_and_idle_slots() -> None:
     assert unquota.plan(fake.host(), SLOTS).reasons == ("leftover",)  # a person decides about the copy
 
 
-def test_the_manifest_reads_kind_size_mode_owner_link_and_content(tmp_path: object) -> None:
-    from pathlib import Path  # noqa: PLC0415
-
-    root = Path(str(tmp_path))
-    (root / "home").mkdir()
-    (root / "home" / "disk").write_bytes(b"a" * 10)
-    (root / "home" / "link").symlink_to("disk")
-    first = unquota.manifest(str(root))
-    assert first["home/disk"][0] == "file"
-    assert first["home/link"][:2] == ("link", "disk")
-    (root / "home" / "disk").write_bytes(b"b" * 10)  # same size, other content
-    assert unquota.manifest(str(root)) != first
-
-
 def _listing(*containers: list[dict[str, object]], reference: object = "disk3", free: object = 500) -> str:
     return plistlib.dumps(
         {"Containers": [{"ContainerReference": reference, "CapacityFree": free, "Volumes": v} for v in containers]}
@@ -468,7 +543,7 @@ def test_a_new_volume_that_is_not_what_was_asked_for_stops_before_the_copy() -> 
     with pytest.raises(RunnerError) as caught:
         unquota.migrate(fake.host(), SLOTS)
     assert caught.value.name == "stage"
-    assert not any(call[0] == unquota.DITTO for call in fake.calls)
+    assert fake.peak == 0
     assert serving(fake).uuid == "OLD"
 
 
@@ -512,28 +587,418 @@ def test_a_rollback_mounts_a_rightly_named_source_back_where_it_belongs() -> Non
     assert (D, "unmount", "OLD") in fake.calls
 
 
-def test_the_real_file_helpers_skip_what_is_no_regular_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`manifest` names a FIFO as `other`, `allocated` counts regular files only, `resparse` writes an empty file as
-    empty and lets any error of `lseek` but the end of the data through."""
+# --- `scan`, `copy` and `manifest` on a real file system ------------------------------------------------------------
+
+
+class Posix:
+    """copyfile(3) and the metadata reads of `unquota.Native` with the calls Linux has: `COPYFILE_DATA_SPARSE` writes
+    only the data ranges (`SEEK_DATA`, `SEEK_HOLE`), `COPYFILE_DATA` every byte - and so does `dense` for both, a
+    copyfile that wrote holes as zeros. `COPYFILE_EXCL` never opens an existing file; `stale` leaves the times."""
+
+    def __init__(self, *, dense: bool = False, stale: bool = False) -> None:
+        self.dense, self.stale = dense, stale
+        self.calls: list[tuple[str, int]] = []
+
+    def copyfile(self, source: str, target: str, flags: int) -> None:
+        self.calls.append((os.path.basename(target), flags))
+        info = os.lstat(source)
+        data = flags & (unquota.COPYFILE_DATA | unquota.COPYFILE_DATA_SPARSE)
+        if data:
+            assert data != unquota.COPYFILE_DATA | unquota.COPYFILE_DATA_SPARSE  # never a dense fallback
+            assert flags & unquota.COPYFILE_EXCL
+            with open(source, "rb") as reader, open(target, "xb") as writer:
+                if self.dense or data == unquota.COPYFILE_DATA:
+                    shutil.copyfileobj(reader, writer)
+                else:
+                    offset = 0
+                    while offset < info.st_size:
+                        try:
+                            start = os.lseek(reader.fileno(), offset, os.SEEK_DATA)
+                        except OSError:  # ENXIO: the rest is a hole
+                            break
+                        end = os.lseek(reader.fileno(), start, os.SEEK_HOLE)
+                        reader.seek(start)
+                        writer.seek(start)
+                        writer.write(reader.read(end - start))
+                        offset = end
+                    writer.truncate(info.st_size)
+        assert flags & unquota.COPYFILE_METADATA == unquota.COPYFILE_METADATA
+        assert flags & unquota.COPYFILE_NOFOLLOW == unquota.COPYFILE_NOFOLLOW
+        for name in os.listxattr(source, follow_symlinks=False):
+            os.setxattr(target, name, os.getxattr(source, name, follow_symlinks=False), follow_symlinks=False)
+        os.chown(target, info.st_uid, info.st_gid, follow_symlinks=False)
+        if not stat.S_ISLNK(info.st_mode):
+            os.chmod(target, stat.S_IMODE(info.st_mode))
+        if not self.stale:
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns), follow_symlinks=False)
+
+    def xattrs(self, path: str) -> tuple[tuple[str, str], ...]:
+        return tuple(
+            sorted(
+                (name, hashlib.sha256(os.getxattr(path, name, follow_symlinks=False)).hexdigest())
+                for name in os.listxattr(path, follow_symlinks=False)
+            )
+        )
+
+    def acl(self, path: str) -> str | None:
+        return None
+
+
+def _homes(root: Path) -> Path:
+    """A slot home as a work VM leaves it: a sparse disk (2 MiB written of 64 MiB), a small dense file, a hard link,
+    a symbolic link, a directory of mode 0500 with a time of its own, and macOS's own directory at the volume root."""
+    vm = root / "wvm00" / "lima" / "vm"
+    vm.mkdir(parents=True)
+    with open(vm / "disk", "wb") as handle:
+        handle.truncate(64 * MIB)
+        handle.seek(8 * MIB)
+        handle.write(os.urandom(MIB))
+        handle.seek(40 * MIB)
+        handle.write(os.urandom(MIB))
+    (vm / "config.yaml").write_text("cpus: 1\n")
+    os.chmod(vm / "config.yaml", 0o640)
+    os.link(vm / "config.yaml", vm / "config.hard")
+    (vm / "current").symlink_to("disk")
+    with contextlib.suppress(OSError):  # a file system without user attributes
+        os.setxattr(vm / "config.yaml", "user.agent", b"kept")
+    (root / ".fseventsd").mkdir()
+    for path in (vm / "disk", vm / "config.yaml", vm):
+        os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_123_456_789))
+    os.chmod(root / "wvm00" / "lima", 0o500)
+    return root
+
+
+def _rooted(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """`lstat` answers root as the owner of `names`, as macOS's own directories at a volume root have it."""
+    real = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        found = real(path, *args, **kwargs)
+        if os.path.basename(str(path)) in names:
+            values = list(found)
+            values[stat.ST_UID] = 0
+            return os.stat_result(values)
+        return found
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def _sparse_or_skip(path: Path) -> None:
+    if path.stat().st_blocks * 512 >= 16 * MIB:
+        pytest.skip("this file system keeps no holes")
+
+
+def _allocated(root: Path) -> int:
+    return sum(os.lstat(os.path.join(top, name)).st_blocks * 512 for top, _, names in os.walk(root) for name in names)
+
+
+def test_the_copy_writes_only_data_ranges_and_never_more_than_the_source_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The regression of the production rollout: a disk of 64 MiB with 2 MiB written goes to a container of 8 MiB free.
+    The copy asks for `COPYFILE_DATA_SPARSE` alone for it, the container never holds more than the source's allocated
+    bytes at any moment, and everything arrives with its owner, mode, time, link, hard link and attribute."""
+    source, target = _homes(tmp_path / "homes"), tmp_path / "stage"
+    target.mkdir()
+    (target / ".fseventsd").mkdir()  # the new volume's own: never touched
+    _sparse_or_skip(source / "wvm00" / "lima" / "vm" / "disk")
+    monkeypatch.setattr(unquota, "MARGIN_BYTES", MIB)
+    _rooted(monkeypatch, ".fseventsd")
+    budget = 8 * MIB
+    peak = {"bytes": 0}
+
+    def free(path: str) -> int:
+        assert path == str(target)
+        used = _allocated(target)
+        peak["bytes"] = max(peak["bytes"], used)
+        return budget - used
+
+    native = Posix()
+    found = unquota.scan(str(source))
+    assert (found.skipped, found.reasons) == ((".fseventsd",), ())
+    unquota.copy(str(source), str(target), found.entries, native, free)
+    peak["bytes"] = max(peak["bytes"], _allocated(target))
+    assert peak["bytes"] <= _allocated(source) + unquota.SLACK_BYTES < 16 * MIB
+    flags = dict(native.calls)
+    assert flags["disk"] & unquota.COPYFILE_DATA_SPARSE
+    assert not flags["disk"] & unquota.COPYFILE_DATA
+    assert flags["config.hard"] & unquota.COPYFILE_DATA  # the first of its hard links by name
+    assert not flags["config.hard"] & unquota.COPYFILE_DATA_SPARSE
+    assert "config.yaml" not in flags  # a hard link of the copy, not a second copy
+    assert unquota.manifest(str(target), native) == unquota.manifest(str(source), native)
+    assert (
+        os.lstat(target / "wvm00/lima/vm/config.hard").st_ino == os.lstat(target / "wvm00/lima/vm/config.yaml").st_ino
+    )
+    assert os.readlink(target / "wvm00/lima/vm/current") == "disk"
+    assert stat.S_IMODE(os.lstat(target / "wvm00/lima").st_mode) == 0o500
+    assert os.lstat(target / "wvm00/lima/vm").st_mtime_ns == 1_700_000_000_123_456_789
+    assert list((target / ".fseventsd").iterdir()) == []
+
+
+def test_a_copy_that_writes_a_hole_as_zeros_stops_at_that_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copyfile that wrote the holes of the disk as zeros: `sparse_lost` right after that file, before any other."""
+    source, target = _homes(tmp_path / "homes"), tmp_path / "stage"
+    target.mkdir()
+    _sparse_or_skip(source / "wvm00" / "lima" / "vm" / "disk")
+    monkeypatch.setattr(unquota, "MARGIN_BYTES", 0)
+    native = Posix(dense=True)
+    entries = [entry for entry in unquota.scan(str(source)).entries if entry[0] != ".fseventsd"]
+    with pytest.raises(RunnerError) as caught:
+        unquota.copy(str(source), str(target), entries, native, lambda _: 1 << 40)
+    assert caught.value.name == "sparse_lost"
+    assert [name for name, _ in native.calls] == ["config.hard", "current", "disk"]  # sorted: nothing after the disk
+
+
+def test_the_copy_stops_before_a_file_the_container_cannot_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The space is checked before each file against its allocated bytes and the margin: a file that does not fit is
+    never started, and the container never falls below the margin."""
+    source, target = tmp_path / "homes", tmp_path / "stage"
+    source.mkdir()
+    target.mkdir()
+    (source / "big").write_bytes(os.urandom(256 * 1024))
+    monkeypatch.setattr(unquota, "MARGIN_BYTES", MIB)
+    native = Posix()
+    with pytest.raises(RunnerError) as caught:
+        unquota.copy(str(source), str(target), unquota.scan(str(source)).entries, native, lambda _: MIB + 4096)
+    assert caught.value.name == "space"
+    assert native.calls == []
+    assert not (target / "big").exists()
+
+
+def test_the_copy_never_writes_over_an_existing_entry(tmp_path: Path) -> None:
+    """An entry of the same name on the destination - a directory or a file - is never opened: `copy` fails."""
+    source, target = tmp_path / "homes", tmp_path / "stage"
+    (source / "wvm00").mkdir(parents=True)
+    (source / "data").write_bytes(b"source")
+    target.mkdir()
+    (target / "data").write_bytes(b"system")
+    entries = unquota.scan(str(source)).entries
+    with pytest.raises(FileExistsError):
+        unquota.copy(str(source), str(target), [e for e in entries if e[0] == "data"], Posix(), lambda _: 1 << 40)
+    assert (target / "data").read_bytes() == b"system"
+    (target / "wvm00").mkdir()
+    with pytest.raises(FileExistsError):
+        unquota.copy(str(source), str(target), [e for e in entries if e[0] == "wvm00"], Posix(), lambda _: 1 << 40)
+
+
+def test_a_copy_that_loses_a_time_stops_with_metadata(tmp_path: Path) -> None:
+    source, target = tmp_path / "homes", tmp_path / "stage"
+    source.mkdir()
+    target.mkdir()
+    (source / "data").write_bytes(b"x")
+    os.utime(source / "data", ns=(1, 1_000_000_000))
+    with pytest.raises(RunnerError) as caught:
+        unquota.copy(str(source), str(target), unquota.scan(str(source)).entries, Posix(stale=True), lambda _: 1 << 40)
+    assert caught.value.name == "metadata"
+    (source / "link").symlink_to("data")
+    (target / "data").unlink()
+    os.utime(source / "link", ns=(1, 1_000_000_000), follow_symlinks=False)
+    links = [e for e in unquota.scan(str(source)).entries if e[0] == "link"]
+    with pytest.raises(RunnerError) as caught:
+        unquota.copy(str(source), str(target), links, Posix(stale=True), lambda _: 1 << 40)
+    assert caught.value.name == "metadata"
+
+
+def test_the_scan_names_what_the_copy_cannot_carry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A FIFO is `special`, a directory of another volume `mount`, a name of macOS's own at the volume root that is no
+    directory of root `system_entry`; the same names below the root are ordinary data and are copied."""
     root = tmp_path / "homes"
-    root.mkdir()
-    os.mkfifo(root / "pipe")
-    (root / "empty").write_bytes(b"")
-    (root / "link").symlink_to(root / "empty")
-    found = unquota.manifest(str(root))
-    assert found["pipe"][0] == "other"
-    assert set(unquota.allocated(str(root))) == {"empty"}
-    copy = tmp_path / "stage"
-    copy.mkdir()
-    (copy / "empty").write_bytes(b"zz")
-    unquota.resparse(str(root), str(copy), ["empty"])
-    assert (copy / "empty").read_bytes() == b""
-    (root / "data").write_bytes(b"x" * 4096)
-    (copy / "data").write_bytes(b"x" * 4096)
+    (root / "wvm00" / ".Trashes").mkdir(parents=True)
+    (root / ".Trashes").write_bytes(b"not macOS's")
+    (root / ".Spotlight-V100").mkdir()  # owned by an account, not by root (below)
+    os.mkfifo(root / "wvm00" / "pipe")
+    (root / "wvm00" / "mnt").mkdir()
+    real = os.lstat
 
-    def refused(*_args: object) -> int:
-        raise OSError(errno.EINVAL, "no")
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        found = real(path, *args, **kwargs)
+        values = list(found)
+        if str(path).endswith("/mnt"):
+            values[stat.ST_DEV] = found.st_dev + 1
+            return os.stat_result(values)
+        if str(path).endswith("/.Spotlight-V100"):
+            values[stat.ST_UID] = 501
+            return os.stat_result(values)
+        return found
 
-    monkeypatch.setattr("agent_runner.workvm.unquota.os.lseek", refused)
-    with pytest.raises(OSError, match="no"):
-        unquota.resparse(str(root), str(copy), ["data"])
+    monkeypatch.setattr(os, "lstat", lstat)
+    found = unquota.scan(str(root))
+    assert found.reasons == ("mount", "special", "system_entry")
+    assert found.skipped == ()
+    assert [name for name, _ in found.entries] == ["wvm00", "wvm00/.Trashes"]
+
+
+def test_the_manifest_reads_kind_owner_time_attributes_links_and_content(tmp_path: Path) -> None:
+    root = tmp_path / "homes"
+    (root / "home").mkdir(parents=True)
+    (root / "home" / "disk").write_bytes(b"a" * 10)
+    (root / "home" / "link").symlink_to("disk")
+    os.link(root / "home" / "disk", root / "home" / "hard")
+    native = Posix()
+    first = unquota.manifest(str(root), native)
+    assert first["home/disk"][0] == "file"
+    assert first["home/disk"][3] == first["home/hard"][3] == "home/disk"  # one hard-link group
+    assert first["home/link"][:2] == ("link", "disk")
+    assert first["home"][0] == "dir"
+    (root / "home" / "disk").write_bytes(b"b" * 10)  # same size, other content
+    assert unquota.manifest(str(root), native) != first
+    second = unquota.manifest(str(root), native)
+    os.utime(root / "home" / "link", ns=(1, 1), follow_symlinks=False)  # only a time
+    assert unquota.manifest(str(root), native) != second
+
+
+def test_holed_tells_a_sparse_file_from_a_dense_one(tmp_path: Path) -> None:
+    dense, holes = tmp_path / "dense", tmp_path / "holes"
+    dense.write_bytes(b"x" * 8192)
+    with open(holes, "wb") as handle:
+        handle.truncate(32 * MIB)
+        handle.write(b"y" * 4096)
+    _sparse_or_skip(holes)
+    assert not unquota.holed(str(dense), 8192)
+    assert unquota.holed(str(holes), 32 * MIB)
+    assert unquota.allocated(str(tmp_path))["holes"] < 16 * MIB
+    assert unquota.free_bytes(str(tmp_path)) > 0
+
+
+# --- libSystem (`Darwin`) against a fake library ----------------------------------------------------------------------
+
+
+class Library:
+    """copyfile, listxattr, getxattr and the ACL calls as libSystem answers them; `fail` names the calls that fail
+    (with `errno`), `acl_errno` what `acl_get_link_np` sets when there is no ACL."""
+
+    def __init__(self, xattrs: dict[bytes, bytes] | None = None, acl: bytes | None = None) -> None:
+        self.attributes = xattrs or {}
+        self.text = acl
+        self.fail: dict[str, int] = {}
+        """A call -> the round (1: first, 2: second) on which it fails with EIO."""
+        self.rounds: dict[str, int] = {}
+        self.acl_errno = errno.ENOENT
+        self.freed: list[object] = []
+        self.copied: list[tuple[bytes, bytes, int]] = []
+        self.copyfile = self._fn(self._copyfile)
+        self.listxattr = self._fn(self._listxattr)
+        self.getxattr = self._fn(self._getxattr)
+        self.acl_get_link_np = self._fn(self._acl_get)
+        self.acl_to_text = self._fn(self._acl_text)
+        self.acl_free = self._fn(self._acl_free)
+        self._texts: list[Any] = []
+
+    @staticmethod
+    def _fn(call: Any) -> Any:
+        def wrapper(*args: Any) -> Any:
+            return call(*args)
+
+        return wrapper  # argtypes and restype are set on it like on a ctypes function
+
+    def _failing(self, call: str) -> bool:
+        self.rounds[call] = self.rounds.get(call, 0) + 1
+        if self.fail.get(call) == self.rounds[call]:
+            ctypes.set_errno(errno.EIO)
+            return True
+        return False
+
+    def _copyfile(self, source: bytes, target: bytes, state: object, flags: int) -> int:
+        assert state is None
+        if self._failing("copyfile"):
+            return -1
+        self.copied.append((source, target, flags))
+        return 0
+
+    def _listxattr(self, path: bytes, buffer: Any, size: int, options: int) -> int:
+        assert options == unquota.XATTR_NOFOLLOW
+        if self._failing("listxattr"):
+            return -1
+        names = b"".join(name + b"\0" for name in self.attributes)
+        if buffer is not None:
+            ctypes.memmove(buffer, names, len(names))
+        return len(names)
+
+    def _getxattr(self, *args: Any) -> int:
+        _path, name, buffer, _size, position, options = args
+        assert (position, options) == (0, unquota.XATTR_NOFOLLOW)
+        if self._failing("getxattr"):
+            return -1
+        value = self.attributes[name]
+        if buffer is not None:
+            ctypes.memmove(buffer, value, len(value))
+        return len(value)
+
+    def _acl_get(self, path: bytes, kind: int) -> int | None:
+        assert kind == unquota.ACL_TYPE_EXTENDED
+        if self.text is None:
+            ctypes.set_errno(self.acl_errno)
+            return None
+        return 7
+
+    def _acl_text(self, handle: int, length: object) -> int | None:
+        if self._failing("acl_to_text"):
+            return None
+        text = ctypes.create_string_buffer(self.text or b"")
+        self._texts.append(text)
+        return ctypes.addressof(text)
+
+    def _acl_free(self, handle: object) -> int:
+        self.freed.append(handle)
+        return 0
+
+
+def test_darwin_copies_with_copyfile_and_names_its_errno() -> None:
+    library = Library()
+    native = unquota.Darwin(lambda: library)
+    native.copyfile("/a", "/b", unquota.COPYFILE_METADATA)
+    assert library.copied == [(b"/a", b"/b", unquota.COPYFILE_METADATA)]
+    assert library.copyfile.argtypes[3] is ctypes.c_uint32
+    library.fail["copyfile"] = 2
+    with pytest.raises(OSError, match="copyfile") as caught:
+        native.copyfile("/a", "/b", unquota.COPYFILE_METADATA)
+    assert caught.value.errno == errno.EIO
+
+
+def test_darwin_reads_every_attribute_and_fails_on_any_error() -> None:
+    library = Library({b"com.apple.quarantine": b"q", b"user.a": b"value"})
+    native = unquota.Darwin(lambda: library)
+    assert native.xattrs("/a") == (
+        ("com.apple.quarantine", hashlib.sha256(b"q").hexdigest()),
+        ("user.a", hashlib.sha256(b"value").hexdigest()),
+    )
+    assert unquota.Darwin(Library).xattrs("/a") == ()
+    for call, round_ in (("listxattr", 1), ("listxattr", 2), ("getxattr", 1), ("getxattr", 2)):
+        failing = Library({b"user.a": b"v"})
+        failing.fail[call] = round_
+        with pytest.raises(OSError, match=call):
+            unquota.Darwin(lambda failing=failing: failing).xattrs("/a")  # type: ignore[misc]
+
+
+def test_darwin_reads_the_acl_as_text_and_frees_it() -> None:
+    library = Library(acl=b"!#acl 1\nuser:ABC:wvm00:602:allow:read\n")
+    assert unquota.Darwin(lambda: library).acl("/a") == "!#acl 1\nuser:ABC:wvm00:602:allow:read\n"
+    assert len(library.freed) == 2  # the text and the ACL
+    none = Library()
+    assert unquota.Darwin(lambda: none).acl("/a") is None
+    none.acl_errno = 0
+    assert unquota.Darwin(lambda: none).acl("/a") is None
+    none.acl_errno = errno.EACCES
+    with pytest.raises(OSError, match="acl_get_link_np"):
+        unquota.Darwin(lambda: none).acl("/a")
+    library.fail["acl_to_text"] = 2
+    with pytest.raises(OSError, match="acl_to_text"):
+        unquota.Darwin(lambda: library).acl("/a")
+    assert len(library.freed) == 3  # the ACL is freed also when its text fails
+
+
+def test_darwin_loads_the_library_once() -> None:
+    count = {"n": 0}
+    library = Library()
+
+    def load() -> Library:
+        count["n"] += 1
+        return library
+
+    native = unquota.Darwin(load)
+    native.copyfile("/a", "/b", 0)
+    native.copyfile("/a", "/b", 0)
+    assert count["n"] == 1
+    assert unquota._library() is not None  # the C library of this system

@@ -595,6 +595,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
                 "kept": unquota.OLD_NAME,
                 "kept_at": unquota.KEPT,
                 "copied_bytes": found.allocated,
+                "skipped": ",".join(found.skipped) or "none",
                 "next": "workvm install",
             },
         )
@@ -606,6 +607,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
         "quota_bytes": 0 if volume_ is None else volume_.quota,
         "allocated_bytes": found.allocated,
         "free_bytes": found.free,
+        "skipped": ",".join(found.skipped) or "none",
     }
     if found.reasons:
         fact["reasons"] = ",".join(found.reasons)

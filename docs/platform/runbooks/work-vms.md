@@ -210,20 +210,32 @@ diskutil has no command that removes the quota of an existing volume, so a volum
 its content moves to a volume without one, with supported commands only (`agent_runner.workvm.unquota`):
 1. Plan (read-only): `sudo env <runner settings> agent-runner workvm unquota`.
    It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold
-   (`allocated_bytes`: the blocks the VM disks really hold, as the sparse copy writes them) and the container's free
-   space; `blocked` names every reason (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the
-   copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   (`allocated_bytes`: the blocks the VM disks really hold, which is all the copy writes, never their apparent size),
+   the container's free space and the entries macOS keeps itself at the volume root (`skipped`, for example
+   `.fseventsd`: neither copied nor compared, since the new volume has its own); `blocked` names every reason
+   (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the copy and 1 GiB; `leftover`: a volume
+   or the journal of an earlier run; `special`: a socket, FIFO or device below the homes; `mount`: a volume mounted
+   inside the homes; `system_entry`: such a macOS name at the root that is no directory of root).
+   A stale socket a stopped VM left behind is removed by a person before the run; nothing is left out silently.
    The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
    without it the command refuses (`not_mounted`) and copies nothing.
 2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`
    error counts as running).
 3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
-   `/var/agent-workvm.open`, the homes copied with `ditto`, every VM disk kept as sparse as its source (a copied file
-   that holds more blocks than its source is written again with its source's data ranges alone; one that stays larger
-   stops with `sparse_lost`), the copy checked against a manifest of the source - every path with its kind, size,
-   mode, owner, group, link target and, for a file, its SHA-256 (`verify`) - and the slot accounts checked idle again.
+   `/var/agent-workvm.open`, which must hold nothing but macOS's own entries, and the homes copied entry by entry with
+   `copyfile(3)`: a VM disk with holes with `COPYFILE_DATA_SPARSE` and never `COPYFILE_DATA`, so no hole is ever
+   written as zeros and a disk larger than the container's free space moves within its allocated bytes; owners,
+   modes, flags, times, ACLs, extended attributes and hard links kept; nothing written over an existing entry.
+   Before each file the container must keep the file's allocated bytes and 1 GiB free (`space`); after it the copy may
+   hold no more blocks than its source (`sparse_lost`) and must carry its metadata (`metadata`); an error of the file
+   system stops it as `copy`.
+   Then the copy is checked against a manifest of the source - every path with its kind, size, mode, owner, group,
+   flags, modification time, link target, extended attributes, ACL, hard-link group and, for a file, its SHA-256
+   (`verify`) - and the slot accounts checked idle again.
    Each of these stops before the swap: the old volume still serves, untouched, and the copy stays as
    `AgentWorkVMOpen` for a person to look at or remove.
+   Before the first device, run the probe `scripts/probes/probe_unquota_copy.py` on a Mac: it runs the same copy
+   between disposable volumes of its own disk image and touches nothing else.
    Then the journal `/var/db/agent-workvm-unquota.json` takes both volumes' UUIDs, and the swap runs by UUID: the new
    volume serves at `/var/agent-workvm`, the old one is kept as `AgentWorkVMQuota` at `/var/agent-workvm.quota`, and
    the `fstab` entry names the new one.
