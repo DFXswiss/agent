@@ -1844,8 +1844,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The hub subscribes to every webhook event GitHub offers the platform without cost, accepts every delivery of them and stores each one completely, unchanged and in the clear in the Agent database, for every repository.
     Accepting and storing comes first; using the stored deliveries is a later step that never decides whether a delivery is accepted or stored.
     Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within 100 ms.
-  - Status: offen
-  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Status: teils
+  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); W1 is built (#1964: every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`); W2 to W4 and the body limit of section 4.6 are open; the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

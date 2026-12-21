@@ -365,6 +365,21 @@ def _row(table: str) -> dict[str, Any]:
             "answer": Jsonb({"error": "rights_denied", "reason": "no_grant"}),
             "at": NOW,
         },
+        # every accepted GitHub delivery, whole (ADR-1937 W1, migration 20261221213000_github_delivery_raw)
+        "github_delivery_raw": {
+            "seq": 1,
+            "delivery_id": "d-1",
+            "hook_id": new(),
+            "event": "projects_v2_item",
+            "action": "created",
+            "owner": "o",
+            "repository": None,
+            "headers": Jsonb({"x-github-event": "projects_v2_item"}),
+            "body": b"{}",
+            "size": 2,
+            "digest": b"\x00" * 32,
+            "received_at": NOW,
+        },
         # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
         "task_supervision": {
             "id": new(),
