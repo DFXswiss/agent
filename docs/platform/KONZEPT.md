@@ -4529,7 +4529,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
-  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person
+  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person.
     V2, V3 und V9 (`test.run`) schließt [ADR-1776](adr/1776-placed-test-runs.md); offen bleiben V1, V4 bis V8 und V10.
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
   - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
