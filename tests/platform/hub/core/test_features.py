@@ -208,8 +208,8 @@ def test_the_features_the_hub_knows() -> None:
 
 
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
-    """ADR-1778 section 9: the head read installation is the newest known feature and names no sealed event kind."""
-    assert features.FEATURES[-1] == features.HEAD_READ_INSTALLATION == "head_read_installation"
+    """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
+    assert features.HEAD_READ_INSTALLATION == "head_read_installation"
     assert features.HEAD_READ_INSTALLATION not in features.KIND_FEATURES.values()
 
 
