@@ -7447,7 +7447,7 @@
     },
     "auto_merge_reason": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then executor_unavailable, out_of_scope and constraints_unjudged - every condition holds but the hub cannot hand the attempt to its merge executor, WP-29a - then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
       "enum": [
         "workgroup_off",
         "no_merge_account",

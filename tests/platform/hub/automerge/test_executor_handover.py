@@ -39,10 +39,13 @@ from tests.platform.hub.automerge.test_decision import (
     decided,
     events,
     facts,
+    item,
     merge_item,
     ordered,
     outcome,
     ready,
+    report,
+    setting,
     shown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
@@ -1229,3 +1232,102 @@ def test_a_link_of_the_writers_organization_is_merged_by_the_executor(checkpoint
     assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("merged",)]
     assert [call[0] for call in writer.calls] == [str(ident)]
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merged"
+
+
+def counted_decisions(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The facts each report decided a link on in full (`store._facts`); a link `_settled` skips adds nothing."""
+    built: list[Any] = []
+    decide_facts = automerge_store._facts
+
+    def counted(decision: Any, link: Any, found: Any, now: Any, unread: Any = None) -> None:
+        built.append(found)
+        decide_facts(decision, link, found, now, unread)
+
+    monkeypatch.setattr(automerge_store, "_facts", counted)
+    return built
+
+
+SAME_BUILD = {"facts": None, "attempt": None}
+"""A report item that names no facts of its own: the hub decides on the build it keeps (`report` builds none)."""
+
+
+def same_build(checkpoints: Checkpoints) -> dict[str, Any]:
+    """A report on the build the hub keeps (no new build): the answer's state, reason and attempt."""
+    status, body = report(checkpoints, item("clean", auto_merge=SAME_BUILD))
+    assert status == 200, body
+    found = body["items"][0]["auto_merge"]
+    return {name: found[name] for name in ("state", "reason", "attempt")}
+
+
+@pytest.mark.parametrize("obstacle", ["out_of_scope", "constraints_unjudged", "executor_unavailable"])
+def test_a_wait_for_the_hand_over_is_skipped_on_the_same_build_until_its_obstacle_goes(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, obstacle: str
+) -> None:
+    """Review 2 of #1938 at d2ce784, ADR-1191: with the hand-over on, a link that waits `out_of_scope`,
+    `constraints_unjudged` or `executor_unavailable` (an organization the writer cannot write for) is not decided anew
+    on the same build while the same obstacle holds (`store._settled`, `_unhandable`); once the obstacle is gone the
+    next report on the same build decides it in full and hands it over."""
+    ready(checkpoints)
+    desk = checkpoints.outbox.desk
+    orgs: set[str] = set() if obstacle == "executor_unavailable" else {str(desk.org)}
+    core_repo(checkpoints, keep=obstacle != "constraints_unjudged")
+    policy.set_hand_over(True, writable=lambda: frozenset(orgs))
+    if obstacle == "out_of_scope":
+        desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'dfxswiss/agent'")
+    built = counted_decisions(monkeypatch)
+    held = {"state": "waiting", "reason": obstacle, "attempt": None}
+    assert decided(checkpoints, merge_item(facts())) == [held]
+    assert len(built) == 1
+    # the same build, the same obstacle: the same wait without a decision of the facts
+    assert same_build(checkpoints) == held
+    assert len(built) == 1
+    if obstacle == "out_of_scope":
+        desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE full_name = 'dfxswiss/agent'")
+    elif obstacle == "constraints_unjudged":
+        kept(checkpoints)
+    else:
+        orgs.add(str(desk.org))
+    # the obstacle went: decided in full on the same build, and handed over
+    assert same_build(checkpoints) == {"state": "merging", "reason": None, "attempt": None}
+    assert len(built) == 2
+    assert request_of(checkpoints)[1] == "auto_merge"
+
+
+def test_a_decision_that_is_no_wait_for_the_hand_over_or_has_no_kept_facts_is_forgotten(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`store._settle` forgets a link whose decision is no wait for the hand-over (a condition fails) and one whose
+    report has no kept facts (the link no candidate any more and its facts gone), so neither is skipped later."""
+    ready(checkpoints)
+    monkeypatch.setattr(automerge_store, "SETTLED", {})
+    assert decided(checkpoints, merge_item(facts()))[0]["reason"] == "executor_unavailable"
+    assert len(automerge_store.SETTLED) == 1
+    # a condition fails on a new build: no wait for the hand-over, forgotten
+    checkpoints.outbox.hub.clock.advance(1)
+    assert decided(checkpoints, merge_item(facts(review2="defects")))[0]["reason"] == "review2"
+    assert automerge_store.SETTLED == {}
+    # remembered again on the next build that holds every condition
+    checkpoints.outbox.hub.clock.advance(1)
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))[0]["reason"] == "executor_unavailable"
+    assert len(automerge_store.SETTLED) == 1
+    # the link is no candidate any more and its kept facts are gone: its row stays as it was, and it is forgotten
+    assert setting(checkpoints, "off")[0] == 200
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET head_sha = %s", "0" * 40)  # its kept facts are stale
+    assert same_build(checkpoints)["state"] == "waiting"
+    assert automerge_store.SETTLED == {}
+
+
+def test_the_memory_of_waits_is_bounded(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`store.SETTLED_MAX`: a wait that would grow the memory beyond its bound empties it first, so it never holds more
+    than the bound; the dropped links only cost a full decision."""
+    ready(checkpoints)
+    other = ("01a29a00-0000-7000-8000-000000000001", 1, "other")
+    monkeypatch.setattr(automerge_store, "SETTLED", {other: ()})
+    monkeypatch.setattr(automerge_store, "SETTLED_MAX", 1)
+    assert decided(checkpoints, merge_item(facts()))[0]["reason"] == "executor_unavailable"
+    assert other not in automerge_store.SETTLED
+    assert len(automerge_store.SETTLED) == 1
+    # the link's own entry is replaced in place, the bound reached
+    checkpoints.outbox.hub.clock.advance(1)
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))[0]["reason"] == "executor_unavailable"
+    assert len(automerge_store.SETTLED) == 1

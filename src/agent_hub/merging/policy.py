@@ -31,7 +31,7 @@ HEAD_CRITERIA = frozenset({"branch_protected", "checks_not_green", "approvals_mi
 """The refusals of the workgroup's own merge criteria (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7)
 that refuse exactly the pinned head on facts the hub read: the executor records the first reason of a failed
 assessment as the request's reason when it is one of them (`executor._cleared`), so auto-merge takes it as a refusal of
-the head and waits for new facts, as on the device's way (`agent_hub.automerge.store._executed`)."""
+the head and waits for new facts, as a refusal of the head always counted (`agent_hub.automerge.store._executed`)."""
 
 
 @dataclass(frozen=True)
