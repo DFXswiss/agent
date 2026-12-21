@@ -952,6 +952,13 @@ export function LogRow({
         not_found: 'watching.log.refused.gone',
       });
       say(refusal.current);
+      // the dialog's confirm button was disabled while the hub answered: once the refusal stands it takes the focus
+      // again, to try once more, never the body
+      focusAfter(() =>
+        document.querySelector<HTMLElement>(
+          '[data-testid="task.time.void"] [data-testid="task.time.void.confirm"]:enabled',
+        ),
+      );
       throw failure;
     }
   };
