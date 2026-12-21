@@ -94,7 +94,7 @@ export interface TestRunLifetime {
 
 /** `body_test_run`: the result fields plus the run's parameters and times; `command` is the program name only since
  * 2026-12-12, with the whole command's measures (`CommandMeasures`). */
-export interface TestRun extends TestRunResult, CommandMeasures {
+export interface TestRun extends Omit<TestRunResult, 'lifetime'>, CommandMeasures {
   readonly operation_id: string;
   readonly kind: TestKind;
   readonly command: string;
@@ -136,7 +136,9 @@ const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | '
   reason: nullable(oneOf(...TEST_REASONS)),
 };
 
-const OPTIONAL = { resources, tail: text(8192), lifetime };
+const OPTIONAL = { resources, tail: text(8192) };
+/** The optional fields of the operation's result: the event `test.run` carries no `lifetime` (`body_test_run`). */
+const RESULT_OPTIONAL = { ...OPTIONAL, lifetime };
 
 const PACKAGE_FIELDS = ['cpus', 'memory_mib', 'disk_gib'] as const;
 const RUN_OPTIONAL = {
@@ -178,7 +180,7 @@ export const parseTestRun = (body: unknown): TestRun | null =>
 
 /** A `test.run` operation result, or null when it does not follow the contract. */
 export const parseTestRunResult = (result: unknown): TestRunResult | null =>
-  matches(result, RESULT_SHAPE, OPTIONAL) ? (result as unknown as TestRunResult) : null;
+  matches(result, RESULT_SHAPE, RESULT_OPTIONAL) ? (result as unknown as TestRunResult) : null;
 
 /** Whether the run ended red: anything but `running` and `passed`. */
 export const runFailed = (run: Pick<TestRunResult, 'state'>): boolean =>

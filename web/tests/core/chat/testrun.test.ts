@@ -7,8 +7,11 @@ import {
   runFailed,
   shownRun,
   summaryCounts,
+  TEST_REASONS,
   type TestRun,
 } from '../../../src/core/chat/testrun';
+import de from '../../../src/core/i18n/lazy/testrun.de.json';
+import en from '../../../src/core/i18n/lazy/testrun.en.json';
 
 const OBJECT = '0190f000-0000-7000-8000-00000000f001';
 const LOG = { object_id: OBJECT, bytes: 10, stored_bytes: 10, truncated: false };
@@ -85,6 +88,44 @@ describe('parseTestRunResult', () => {
     expect(parseTestRunResult(result())).toEqual(result());
     expect(parseTestRunResult(body())).toBeNull();
     expect(parseTestRunResult(result({ ready_ms: -1 }))).toBeNull();
+  });
+});
+
+describe('the lifetime of a run (ADR-1849)', () => {
+  const lifetime = { limit_seconds: 5400, deadline_at: '2026-11-21T13:30:00.000Z', reached: true, cleanup: 'deleted' };
+  const ended = { state: 'timed_out', exit_code: null, reason: 'lifetime' };
+
+  it('accepts a result with the lifetime and the reason lifetime', () => {
+    const bounded = result({ ...ended, lifetime });
+    expect(parseTestRunResult(bounded)).toEqual(bounded);
+    expect(
+      parseTestRunResult(result({ lifetime: { ...lifetime, limit_seconds: 1, cleanup: 'pending' } })),
+    ).not.toBeNull();
+    expect(parseTestRunResult(result({ lifetime: { ...lifetime, reached: false } }))).not.toBeNull();
+    expect(parseTestRun(body(ended))).not.toBeNull();
+  });
+
+  it.each([
+    ['a limit of 0', { ...lifetime, limit_seconds: 0 }],
+    ['a limit of 5401', { ...lifetime, limit_seconds: 5401 }],
+    ['an unknown cleanup', { ...lifetime, cleanup: 'gone' }],
+    ['a missing key', (({ reached: _, ...rest }) => rest)(lifetime)],
+    ['an extra key', { ...lifetime, extra: 1 }],
+    ['a bad deadline', { ...lifetime, deadline_at: 'soon' }],
+    ['no object', 5400],
+  ])('refuses a result with %s', (_, value) => {
+    expect(parseTestRunResult(result({ ...ended, lifetime: value }))).toBeNull();
+  });
+
+  it('refuses an event body with the lifetime: the event test.run carries none', () => {
+    expect(parseTestRun({ ...body(ended), lifetime })).toBeNull();
+  });
+
+  it('names the reason lifetime in English and German, like every reason of a run', () => {
+    for (const texts of [en, de] as Record<string, string>[]) {
+      for (const reason of TEST_REASONS) expect(texts[`reason.${reason}`], reason).toBeTruthy();
+    }
+    expect(en['reason.lifetime']).toBe("the VM's lifetime of 90 minutes ended");
   });
 });
 

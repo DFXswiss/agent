@@ -20,6 +20,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner.ci.area import Area
+from agent_runner.ci.build import command as build_command
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
@@ -222,6 +223,46 @@ def test_a_cancelled_caller_cancels_the_bounded_work() -> None:
 
     asyncio.run(main())
     assert cancelled.is_set()
+
+
+@pytest.mark.parametrize("answer", ["raise", "return"])
+def test_bounded_work_that_answers_its_cut_otherwise_is_still_cut(answer: str) -> None:
+    """A cut work that ends with another exception or a value after its cancellation: the bound still answers
+    `(False, None)`, and the failure is retrieved (no warning of an exception nobody read)."""
+    cut = asyncio.Event()
+
+    async def work(_clock: Any) -> str:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cut.set()
+            if answer == "raise":
+                raise RuntimeError("cleanup failed") from None
+            return "late"
+        return "never"
+
+    (done, result), at = run_bounded(work, 5400.0)
+    assert (done, result, at) == (False, None, 5400.0)
+    assert cut.is_set()
+
+
+def test_bounded_work_that_ignores_its_cut_is_left_after_the_grace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A work that goes on after its cancellation holds the bound only `CANCEL_GRACE_SECONDS`, then the bound answers
+    `(False, None)` without it."""
+    monkeypatch.setattr(lifetime, "CANCEL_GRACE_SECONDS", 0.01)
+    still_running = asyncio.Event()
+
+    async def work(_clock: Any) -> str:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            still_running.set()
+            await asyncio.sleep(0.2)  # ignores the cut, longer than the grace
+        return "late"
+
+    (done, result), at = run_bounded(work, 5400.0)
+    assert (done, result, at) == (False, None, 5400.0)
+    assert still_running.is_set()
 
 
 # -- test runs -------------------------------------------------------------------------------------------------------
@@ -431,6 +472,34 @@ def test_the_life_starts_after_the_queue_and_a_later_switch_never_moves_it(world
     (at,) = deleted
     assert 4000 + 5280 <= at < 4000 + HUB.limit
     assert any(line.startswith("runner.testrun lifetime_reached") for line in world.logs)
+
+
+def test_a_transfer_that_uses_up_the_life_starts_no_job(world: World) -> None:
+    """The transfer of the workspace returns with less than one second left before `work_until`: the job is never
+    started (`TestRuns._execute_job`, 13-work-vm.md section 12.2b), the run ends `timed_out` with the reason `lifetime`
+    and its VM goes - before the bound cuts the work."""
+    host = Host(world)
+    deleted = deletions(world, host)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        runs = bound(vms, host, HUB)
+
+        async def slow(*_args: Any, **_kwargs: Any) -> dict[str, int]:
+            host.now = HUB.limit - HUB.finalize - HUB.teardown - 0.5  # half a second before `work_until`
+            return {"files": 1, "bytes": 1}
+
+        vms.push_export = slow  # type: ignore[method-assign]
+        return await runs.execute(ctx({"kind": "unit", "command": "pytest -q"}))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"], result["exit_code"]) == ("timed_out", "lifetime", None)
+    assert result["lifetime"]["reached"] is True
+    assert result["lifetime"]["cleanup"] == "deleted"
+    assert world.started == []  # no job started
+    assert not any(line.startswith("runner.testrun lifetime_reached") for line in world.logs)  # not the host cut
+    (at,) = deleted
+    assert at < HUB.limit
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
 
 
 def test_a_short_cap_ends_a_silent_guest_on_the_host_clock(world: World) -> None:
@@ -664,3 +733,204 @@ def test_a_malformed_policy_ends_a_ci_check_error_before_any_vm(world: World, tm
     assert (answer["state"], answer["reason"], answer["workvm_id"]) == ("error", "decision_missing", None)
     assert vm_rows(world) == []
     assert world.started == []
+
+
+def run_check(
+    world: World,
+    tmp_path: Path,
+    policy: Policy,
+    *,
+    prepare: Any = None,
+    build: bool = False,
+    after: Any = None,
+) -> tuple[dict[str, Any], list[float]]:
+    """One CI check (or, with `build`, one image build) of `request()` under `policy` on the host clock of `world`
+    (`Host`); `prepare(vms, host)` changes the deps before the area starts, `after(vms)` runs once the check ended.
+    Answers the check's result and the host times of the Lima deletions."""
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    (spool / CI_ARCHIVE).write_bytes(head_archive())
+    images = tmp_path / "images"
+    images.mkdir()
+    host = Host(world)
+
+    async def main(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.monotonic = host
+        vms.deps.sleep = host.sleep
+        vms.deps.run_lifetime = lambda: policy
+        if prepare is not None:
+            prepare(vms, host)
+
+        async def enqueue(_item: Any) -> None:
+            return None
+
+        area = Area(vms, enqueue, world.logs.append, spool=spool, images=images, clock=host, tick=quick, poll_s=0.0)
+        try:
+            if build:
+                body = {**request(), "key": f"{REPO}/build/develop@{SHA}", "build": BUILD}
+                del body["check"]
+                check_id = (await area.handle("build", body))["check_id"]
+            else:
+                check_id = (await area.handle("check", request()))["check_id"]
+            found = area.checks[check_id]
+            assert found.task is not None
+            await asyncio.gather(found.task, return_exceptions=True)
+            answer = dict(await area.handle("result", {"check_id": check_id}))
+            if after is not None:
+                await after(vms)
+            return answer
+        finally:
+            await area.close()
+
+    deleted = deletions(world, host)
+    return world.run(main), deleted
+
+
+BUILD = {"repo": REPO, "branch": "develop", "sha": SHA, "cpus": 4, "timeout_seconds": 1800, "max_bytes": 1024**2}
+"""The spec of an image build (`Area.build`)."""
+
+
+def unpack_takes(seconds: float) -> Any:
+    """A `prepare` whose unpacking of the head archive takes `seconds` of the host's time."""
+
+    def prepare(vms: WorkVms, host: Host) -> None:
+        original = vms.deps.shell_for
+
+        def shell_for(vm: Any) -> Any:
+            call = original(vm)
+
+            async def timed(argv: Any, **kwargs: Any) -> ShellResult:
+                answer = await call(argv, **kwargs)
+                if list(argv[:4]) == ["sudo", "-n", "/bin/sh", "-c"] and "tar" in str(argv[4]):
+                    host.now += seconds
+                return answer
+
+            return timed
+
+        vms.deps.shell_for = shell_for
+
+    return prepare
+
+
+def test_a_ci_check_whose_unpacking_uses_up_the_life_starts_no_command(world: World, tmp_path: Path) -> None:
+    """Unpacking the head leaves less than one second before `work_until`: the command never starts (`Area._execute`),
+    the check ends `timed_out` with the reason `lifetime`, and its VM goes - the host never had to cut it."""
+    work = SHORT.limit - SHORT.finalize - SHORT.teardown
+    answer, _ = run_check(world, tmp_path, SHORT, prepare=unpack_takes(work - 0.5))
+    assert (answer["state"], answer["reason"], answer["job_id"]) == ("timed_out", "lifetime", None)
+    assert world.started == []
+    assert not any(line.startswith("runner.ci lifetime_reached") for line in world.logs)
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def test_a_ci_check_timed_out_by_its_own_helper_under_the_life_names_the_lifetime(world: World, tmp_path: Path) -> None:
+    """The guest's helper ends the job at the shorter limit the life gave it (`timed_out` in the VM): the check names
+    the reason `lifetime`, though the host never had to cut it (`by_life`)."""
+    world.scripts["pytest -q"] = (b"x", "timed_out", None)
+    answer, _ = run_check(world, tmp_path, SHORT)
+    assert (answer["state"], answer["reason"]) == ("timed_out", "lifetime")
+    assert [job["timeout"] for job in world.started] == [str(SHORT.limit - SHORT.finalize - SHORT.teardown)]
+    assert not any(line.startswith("runner.ci lifetime_reached") for line in world.logs)
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def silent_polls(vms: WorkVms, host: Host) -> None:
+    """A `prepare` whose guest answers no poll of the job (`wait` never returns) while the host's time goes on."""
+    original = vms.deps.shell_for
+
+    def shell_for(vm: Any) -> Any:
+        call = original(vm)
+
+        async def silent(argv: Any, **kwargs: Any) -> ShellResult:
+            if len(argv) > 3 and argv[3] == "wait":
+                while True:
+                    await host.sleep(5)
+            return await call(argv, **kwargs)
+
+        return silent
+
+    vms.deps.shell_for = shell_for
+
+
+def test_a_ci_check_whose_guest_goes_silent_is_cut_by_the_host(world: World, tmp_path: Path) -> None:
+    """The guest answers no poll: the host cuts the check at `work_until` (`runner.ci lifetime_reached`), the
+    collection of its output ends after the finalization window, and its VM goes before the bound."""
+    world.scripts["pytest -q"] = (b"x", "running", None)
+    answer, deleted = run_check(world, tmp_path, SHORT, prepare=silent_polls)
+    assert (answer["state"], answer["reason"]) == ("timed_out", "lifetime")
+    assert any(line.startswith("runner.ci lifetime_reached") for line in world.logs)
+    assert any(line.startswith("runner.ci finalize_cut") for line in world.logs)
+    (at,) = deleted
+    assert at < SHORT.limit
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def test_a_ci_check_whose_timeline_never_arrives_keeps_only_the_size_of_its_output(
+    world: World, tmp_path: Path
+) -> None:
+    """The memory timeline's report hangs: finalization ends after `finalize_seconds`, the check keeps the size of its
+    output kept nowhere, and its VM goes."""
+    world.scripts["pytest -q"] = (b"1 passed\n", "exited", 0)
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 1,
+        "oom_kills": 0,
+        "samples": [[0, 1, 1, 0, 0, 0]],
+    }
+
+    def hanging_report(vms: WorkVms, host: Host) -> None:
+        async def report(_item: dict[str, Any]) -> None:
+            while True:
+                await host.sleep(5)
+
+        vms.deps.report_memory = report
+
+    answer, deleted = run_check(world, tmp_path, HUB, prepare=hanging_report)
+    assert (answer["state"], answer["exit_code"]) == ("passed", 0)
+    assert answer["log"] == {"bytes": len(b"1 passed\n"), "kept": "nowhere"}
+    assert any(line.startswith("runner.ci finalize_cut") for line in world.logs)
+    (at,) = deleted
+    assert at <= HUB.finalize + 10
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def test_a_ci_check_whose_deletion_fails_is_reported_and_swept(world: World, tmp_path: Path) -> None:
+    """Lima refuses the deletion: the check logs `runner.alert run_vm_cleanup_pending` with its check ID, the row stays
+    `deleting`, and the sweep deletes it once Lima answers."""
+    world.scripts["pytest -q"] = (b"1 passed\n", "exited", 0)
+    world.fail.add("delete")
+    rows: list[list[dict[str, Any]]] = []
+
+    async def sweep(vms: WorkVms) -> None:
+        rows.append(vm_rows(world))
+        world.fail.discard("delete")
+        await vms.sweep()
+        rows.append(vm_rows(world))
+
+    answer, _ = run_check(world, tmp_path, HUB, after=sweep)
+    assert answer["state"] == "passed"
+    assert any(line.startswith("runner.alert run_vm_cleanup_pending check_id=") for line in world.logs)
+    assert [[row["state"] for row in found] for found in rows] == [["deleting"], ["deleted"]]
+
+
+def test_a_build_cut_while_its_image_is_copied_ends_without_an_archive(world: World, tmp_path: Path) -> None:
+    """The build passed, but the copy of its image out of the VM hangs: the host cuts it at `work_until`, the build
+    ends `timed_out` with the reason `lifetime`, leaves no archive and its VM goes."""
+    world.scripts[build_command(SHA)] = (b"built\n", "exited", 0)
+    world.built = b"image"
+
+    def hanging_copy(_vms: WorkVms, host: Host) -> None:
+        async def copy() -> None:
+            while True:
+                await host.sleep(5)
+
+        world.on_copy = copy
+
+    answer, _ = run_check(world, tmp_path, SHORT, prepare=hanging_copy, build=True)
+    assert (answer["state"], answer["reason"], answer["image"]) == ("timed_out", "lifetime", None)
+    assert any(line.startswith("runner.ci lifetime_reached") for line in world.logs)
+    assert list((tmp_path / "images").iterdir()) == []
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
