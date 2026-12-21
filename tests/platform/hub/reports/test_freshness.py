@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -209,7 +209,7 @@ def test_the_reset_begins_and_ends_with_a_durable_commit(desk: Desk) -> None:
         connection.execute("SET synchronous_commit = off")
         connection.commit()
         watched = _Watched(connection)
-        projection.reset(watched, desk.hub.clock())
+        projection.reset(cast(projection.Connection, watched), desk.hub.clock())
         assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
         written = watched.seen[-1][2]
         assert connection.execute("SELECT pg_current_wal_flush_lsn() >= %s::pg_lsn", (written,)).fetchone() == (True,)
