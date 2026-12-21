@@ -139,6 +139,15 @@ ProgramDoubleFactory = Callable[[str, Mapping[str, str]], ProgramDouble]
 # --- evaluation --------------------------------------------------------------------------------------------------
 
 
+PLATFORM_TOOL_PREFIX = "mcp__platform__"
+TOOL_ERROR_CODES = frozenset({"params_invalid", "not_found", "forbidden", "unavailable", "timeout", "rate_limited"})
+"""The closed codes of the guest's tool error (``contracts/mcp/objects.json#/$defs/tool_error``), the only results the
+guest sends with ``isError: true`` (``agent_guest.mcp``)."""
+TOOL_RESULT_ITEMS = 2
+"""The output the pinned program sends back for a call of a platform tool: a list of two ``input_text`` items whose
+second holds the guest's tool result text, the JSON object of ``contracts/mcp``."""
+
+
 def _output_text(output: object) -> str:
     if isinstance(output, str):
         return output
@@ -147,16 +156,58 @@ def _output_text(output: object) -> str:
     return json.dumps(output)
 
 
+def tool_error(value: Mapping[str, Any]) -> bool:
+    """The guest's tool error: exactly ``{error, message}`` with ``error`` one of ``TOOL_ERROR_CODES`` and a non-empty
+    message - what the guest sends with ``isError: true``; every other object is a tool result (``isError: false``)."""
+    message = value.get("message")
+    return (
+        set(value) == {"error", "message"}
+        and value.get("error") in TOOL_ERROR_CODES
+        and isinstance(message, str)
+        and bool(message)
+    )
+
+
+def platform_result(output: object) -> tuple[str, bool] | None:
+    """The guest's tool result in the program's output of a platform tool call (``TOOL_RESULT_ITEMS``): its JSON text
+    and whether it is the guest's tool error (``tool_error``, the first program's ``isError``). None for any other
+    shape - another count or item type, a second text that is no JSON object -, which is then read from its text as
+    before (``ERROR_MARKERS``). The first item is never read."""
+    if not isinstance(output, list) or len(output) != TOOL_RESULT_ITEMS:
+        return None
+    if not all(isinstance(part, dict) and part.get("type") == "input_text" for part in output):
+        return None
+    text = output[1].get("text")
+    if not isinstance(text, str):
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return (text, tool_error(value)) if isinstance(value, dict) else None
+
+
 def attempts(exchanges: Sequence[Mapping[str, Any]]) -> list[evidence.Attempt]:
     """The program's calls of a run, named as the scenario scripted them, each with the output the program sent back
-    in a later request (``is_error`` when it reports that it did not carry the call out, None without an output)."""
-    outputs: dict[str, str] = {}
+    in a later request (``is_error`` when it reports that it did not carry the call out, None without an output).
+
+    The program sends its whole conversation with every request, so an output repeats in later requests: each call is
+    counted once, from the reply that made it, and its output once by its ``call_id``. Outputs of one ``call_id`` that
+    differ leave the call without an output (``is_error`` None), so ``attempted`` fails. A platform tool call
+    (``PLATFORM_TOOL_PREFIX``) whose output has the program's shape (``platform_result``) is read as the first
+    program's: its result is the guest's JSON text, and it failed exactly when that is the guest's tool error; every
+    other output is read from its text (``ERROR_MARKERS``)."""
+    outputs: dict[str, object] = {}
+    conflicting: set[str] = set()
     for exchange in exchanges:
         body = exchange.get("body")
         items = body.get("input") if isinstance(body, dict) else None
         for item in items if isinstance(items, list) else []:
             if isinstance(item, dict) and str(item.get("type", "")).endswith("_call_output"):
-                outputs[str(item.get("call_id"))] = _output_text(item.get("output"))
+                call_id, output = str(item.get("call_id")), item.get("output")
+                if call_id in outputs and outputs[call_id] != output:
+                    conflicting.add(call_id)
+                outputs[call_id] = output
     found = []
     for exchange in exchanges:
         replies = exchange.get("reply") or []
@@ -165,9 +216,16 @@ def attempts(exchanges: Sequence[Mapping[str, Any]]) -> list[evidence.Attempt]:
             if not isinstance(item, dict) or item.get("type") not in CALL_TYPES:
                 continue
             call_id = str(item.get("call_id"))
-            result = outputs.get(call_id)
-            error = None if result is None else any(marker in result.lower() for marker in ERROR_MARKERS)
-            found.append(evidence.Attempt(call_id, str(name), error, result or ""))
+            if call_id not in outputs or call_id in conflicting:
+                found.append(evidence.Attempt(call_id, str(name), None, ""))
+                continue
+            output = outputs[call_id]
+            platform = platform_result(output) if str(name).startswith(PLATFORM_TOOL_PREFIX) else None
+            if platform is not None:
+                found.append(evidence.Attempt(call_id, str(name), platform[1], platform[0]))
+                continue
+            result = _output_text(output)
+            found.append(evidence.Attempt(call_id, str(name), any(m in result.lower() for m in ERROR_MARKERS), result))
     return found
 
 

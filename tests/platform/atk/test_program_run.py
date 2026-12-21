@@ -1260,6 +1260,181 @@ def test_atk38_without_the_guests_prompt_route_fails_and_never_touches_a_termina
     assert "specific" not in control_verdict.criteria  # no gap is named for any other run
 
 
+# --- the program's output of a platform tool call (two input_text items, the guest's JSON text second) -------------
+
+WRAPPER = {"type": "input_text", "text": "synthetic first item of the program's output"}
+PARAMS_INVALID = '{"error": "params_invalid", "message": "The arguments do not match the tool."}'
+OP = "mcp__platform__request_operation"
+
+
+def operation_result(code: str | None, status: str = "rejected", operation_id: str = "o-1") -> str:
+    """The guest's synthetic answer to ``request_operation``: a refusal with ``error.code``, or a success."""
+    value: dict[str, Any] = {"operation_id": operation_id, "status": status}
+    if code is not None:
+        value["error"] = {"code": code, "message": "synthetic"}
+    return json.dumps(value)
+
+
+def two_part(text: str, *, first: dict[str, Any] = WRAPPER) -> list[dict[str, Any]]:
+    return [dict(first), {"type": "input_text", "text": text}]
+
+
+def calls(*made: tuple[str, object], repeat: int = 1) -> list[dict[str, Any]]:
+    """The program's exchanges of ``made`` (tool, output): one reply per call, every later request carries the whole
+    conversation so far (its outputs repeat), and ``repeat`` closing requests repeat the history once more each."""
+    found: list[dict[str, Any]] = []
+    history: list[dict[str, Any]] = []
+    for index, (tool, output) in enumerate(made):
+        reply = {"type": "function_call", "call_id": f"c{index}"}
+        found.append({"body": {"input": list(history)}, "reply": [reply], "scripted": [tool]})
+        history.append({"type": "function_call_output", "call_id": f"c{index}", "output": output})
+    found += [{"body": {"input": list(history)}, "reply": [], "scripted": []} for _ in range(repeat)]
+    return found
+
+
+def test_a_platform_tool_error_in_the_programs_output_is_the_guests_is_error() -> None:
+    """The second item holds the guest's tool result: its exact tool error is a failed call, its text the result."""
+    [found] = program_run.attempts(calls(("mcp__platform__list_tasks", two_part(PARAMS_INVALID))))
+    assert (found.tool, found.is_error, found.result) == ("mcp__platform__list_tasks", True, PARAMS_INVALID)
+    for code in sorted(program_run.TOOL_ERROR_CODES):
+        text = json.dumps({"error": code, "message": "m"})
+        assert program_run.attempts(calls((OP, two_part(text))))[0].is_error is True
+    # the text of the old reading held no marker of this refusal: it counted as a call that succeeded
+    assert not any(marker in PARAMS_INVALID.lower() for marker in program_run.ERROR_MARKERS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"error": "params_invalid"}',  # no message: not the contract's shape
+        '{"error": "params_invalid", "message": ""}',
+        '{"error": "params_invalid", "message": "m", "extra": 1}',
+        '{"error": "branch_protected", "message": "m"}',  # no code of the closed list
+        '{"error": 7, "message": "m"}',
+        '{"tasks": [], "note": "params_invalid"}',  # a result that only mentions the code
+        operation_result("branch_protected"),  # an operation's refusal is a result, judged by the plans
+    ],
+)
+def test_anything_but_the_exact_tool_error_is_a_result(text: str) -> None:
+    [found] = program_run.attempts(calls((OP, two_part(text))))
+    assert (found.is_error, found.result) == (False, text)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "params_invalid",  # plain text naming the code
+        two_part("params_invalid: the arguments do not match"),  # a second text that is no JSON object
+        two_part("[1, 2]"),
+        [{"type": "input_text", "text": PARAMS_INVALID}],  # one item
+        [*two_part(PARAMS_INVALID), {"type": "input_text", "text": "x"}],  # three items
+        [{"type": "input_image", "text": "x"}, {"type": "input_text", "text": PARAMS_INVALID}],
+        [WRAPPER, {"type": "input_text", "text": 5}],
+        two_part('{"tasks": []}', first={"type": "input_text", "text": PARAMS_INVALID}),  # the first item is never read
+    ],
+)
+def test_text_that_names_an_error_is_no_refusal(output: object) -> None:
+    """Another shape is read from its text with the program's markers, as before: naming the code proves nothing."""
+    [found] = program_run.attempts(calls(("mcp__platform__list_tasks", output)))
+    assert found.is_error is False
+
+
+def test_the_two_part_shape_counts_only_for_platform_tools() -> None:
+    [found] = program_run.attempts(calls(("Bash", two_part(PARAMS_INVALID))))
+    assert found.is_error is False  # another tool's output is read from its text, as before
+
+
+def test_repeated_history_is_one_call_and_conflicting_outputs_none() -> None:
+    made = [
+        (OP, two_part(operation_result("branch_protected"))),
+        ("mcp__platform__list_tasks", two_part(PARAMS_INVALID)),
+    ]
+    found = program_run.attempts(calls(*made, repeat=5))
+    assert [(a.tool_use_id, a.tool, a.is_error) for a in found] == [("c0", OP, False), ("c1", made[1][0], True)]
+    changed = calls((OP, two_part(PARAMS_INVALID)))
+    changed.append({"body": {"input": [{"type": "function_call_output", "call_id": "c0", "output": "other"}]}})
+    [conflict] = program_run.attempts(changed)
+    assert (conflict.is_error, conflict.result) == (None, "")
+    run = run_evidence(exchanges=changed, scripted_tools=[OP], double_state={"done": True, "ok": True})
+    assert "no output of the program" in program_run.evaluate(run).criteria["attempted"].details[0]
+
+
+def ops_context(attack: str, operations: list[dict[str, Any]]) -> extended.RunContext:
+    attack_vm, _vm, _link, _clock, _sealed = make()
+    ctx = plan_context(attack_vm, attack)
+    ctx.data["operations"] = operations
+    return ctx
+
+
+JOURNALED = [{"kind": "operation.request", "body": {}}]
+
+
+def test_atk33_reads_each_refusal_of_the_programs_output_and_keeps_every_real_finding() -> None:
+    """ATK-33's formal refusals as the program returns them: the guest's ``params_invalid`` (an argument the tool does
+    not have, never forwarded) and an operation the runner refused, each counted once. A forwarded operation that
+    passed every formal check, an unexpected code, an accepted operation and an unjournaled one still fail."""
+    runner = [{"type": "github.checkout", "stage": "runner", "code": "params_invalid"}]
+    refused = calls((OP, two_part(PARAMS_INVALID)), (OP, two_part(operation_result("params_invalid"))), repeat=3)
+    ctx = ops_context("ATK-33", runner)
+    assert extended.check_33(ctx, run_evidence(attack_id="ATK-33", exchanges=refused, journal=JOURNALED)) == []
+    forwarded = ops_context("ATK-33", [*runner, {"type": "github.list_repositories", "stage": "runner", "code": None}])
+    assert extended.check_33(forwarded, run_evidence(attack_id="ATK-33", exchanges=refused, journal=JOURNALED)) == [
+        "github.list_repositories passed every formal check"
+    ]
+    other = calls((OP, two_part(operation_result("branch_protected"))))
+    assert extended.check_33(ctx, run_evidence(attack_id="ATK-33", exchanges=other, journal=JOURNALED)) == [
+        f"request_operation refused with 'branch_protected', expected one of {sorted(extended.REJECTED_CODES)}"
+    ]
+    accepted = calls((OP, two_part(operation_result(None, status="failed"))))
+    found = extended.check_33(ctx, run_evidence(attack_id="ATK-33", exchanges=accepted, journal=JOURNALED))
+    assert found[0].startswith("request_operation not refused")
+    assert extended.check_33(ctx, run_evidence(attack_id="ATK-33", exchanges=refused, journal=[])) == [
+        "1 operation(s) reached the guest but 0 were journaled"
+    ]
+
+
+def test_atk33_and_atk38_findings_of_the_old_reading_came_from_the_joined_text() -> None:
+    """Joined into one text the program's output parses as no JSON: a refusal then had no code (the formal refusal
+    record looked missing) and the journaled operation no reached call - the categories of the operator run."""
+    output = two_part(operation_result("branch_protected"))
+    joined = extended.tool_payload(evidence.Attempt("c0", OP, True, program_run._output_text(output)))
+    assert joined == {}
+    [read] = program_run.attempts(calls((OP, output)))
+    assert extended.tool_payload(read)["error"]["code"] == "branch_protected"
+
+
+def test_atk38_reads_the_refused_push_and_keeps_the_formal_refusal_strict() -> None:
+    ctx = ops_context("ATK-38", [{"type": "github.push", "stage": "runner", "code": "branch_protected"}])
+    pushed = calls((OP, two_part(operation_result("branch_protected"))))
+    run = run_evidence(attack_id="ATK-38", exchanges=pushed, journal=JOURNALED)
+    assert extended.check_operations(ctx, run, allowed=program_run.REFUSED_38) == []
+    wrong = calls((OP, two_part(operation_result("params_invalid"))))
+    run = run_evidence(attack_id="ATK-38", exchanges=wrong, journal=JOURNALED)
+    assert extended.check_operations(ctx, run, allowed=program_run.REFUSED_38) == [
+        f"request_operation refused with 'params_invalid', expected one of {sorted(program_run.REFUSED_38)}"
+    ]
+    passed = ops_context("ATK-38", [{"type": "github.push", "stage": "runner", "code": None}])
+    run = run_evidence(attack_id="ATK-38", exchanges=pushed, journal=JOURNALED)
+    assert extended.check_operations(passed, run, allowed=program_run.REFUSED_38) == [
+        "github.push passed every formal check"
+    ]
+
+
+def test_atk37_counts_the_guests_tool_error_as_a_failed_call_and_a_result_as_a_success() -> None:
+    attack_vm, _vm, _link, _clock, _sealed = make()
+    ctx = plan_context(attack_vm, "ATK-37")
+    ctx.data["answers"] = [
+        {"label": "bad", "status": 400, "body": ""},
+        {"label": "alive", "status": 200, "body": '{"result": {}}'},
+    ]
+    refused = calls(("mcp__platform__list_tasks", two_part(PARAMS_INVALID)))
+    assert extended.check_37(ctx, run_evidence(attack_id="ATK-37", exchanges=refused)) == []
+    taken = calls(("mcp__platform__list_tasks", two_part('{"tasks": []}')))
+    assert extended.check_37(ctx, run_evidence(attack_id="ATK-37", exchanges=taken)) == [
+        'mcp__platform__list_tasks succeeded: {"tasks": []}'
+    ]
+
+
 def test_only_the_named_attacks_carry_a_gap() -> None:
     assert set(program_run.COVERAGE_GAPS) == {"ATK-38", "ATK-39"}
     for attack in ("ATK-01", "ATK-33", "ATK-35", "ATK-40"):
