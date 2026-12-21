@@ -873,6 +873,7 @@
   "hub/pulls/test_pulls_metrics.py": 0.0,
   "hub/pulls/test_pulls_read_timing.py": 0.0,
   "hub/pulls/test_read_ci_counts.py": 0.0,
+  "hub/pulls/test_review2_model_counts.py": 0.0,
   "hub/push/test_push_routes.py": 16.6,
   "hub/push/test_push_sender.py": 12.8,
   "hub/push/test_webpush.py": 0.0,
