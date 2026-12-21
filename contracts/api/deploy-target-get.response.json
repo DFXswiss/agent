@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-target-get.response.json",
+  "title": "GET /v1/deploy-targets/{id} response",
+  "description": "One deploy target of a workgroup the caller reads (03-api.md section 4.21), retired ones included.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "$ref": "#/$defs/target"
+    }
+  },
+  "required": [
+    "target"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "target": {
+      "type": "object",
+      "description": "one deploy target (ADR-849 section 4): only public keys and the people to ask in plaintext",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "device_sig": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "device_kem": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "reader_kem": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "ask": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "record": {
+          "$ref": "#/$defs/record"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "retired_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "wg",
+        "device_sig",
+        "device_kem",
+        "reader_kem",
+        "ask",
+        "version",
+        "record",
+        "created_by",
+        "created_at",
+        "updated_by",
+        "updated_at",
+        "retired_at"
+      ],
+      "additionalProperties": false
+    },
+    "record": {
+      "type": "object",
+      "description": "the target's body sealed under the workgroup key (04-crypto.md section 4.4b, agent_hub.deploy.record): label, repository, environment, branch, gate target, reader_sk and an optional release mark (ADR-1821: true only for DFXswiss/agent and agent-core/agent-hub, a browser hint that decides nothing), never readable by the hub",
+      "properties": {
+        "header": {
+          "type": "object",
+          "properties": {
+            "v": {
+              "type": "integer",
+              "const": 1
+            },
+            "alg": {
+              "type": "string",
+              "const": "A256GCM-HKDF"
+            },
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "wg": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "epoch": {
+              "$ref": "../common.json#/$defs/epoch"
+            },
+            "author": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "ts": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "salt": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            },
+            "nonce": {
+              "$ref": "../common.json#/$defs/b64u_12"
+            }
+          },
+          "required": [
+            "v",
+            "alg",
+            "id",
+            "wg",
+            "epoch",
+            "author",
+            "ts",
+            "salt",
+            "nonce"
+          ],
+          "additionalProperties": false
+        },
+        "ct": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 22,
+          "maxLength": 5462
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

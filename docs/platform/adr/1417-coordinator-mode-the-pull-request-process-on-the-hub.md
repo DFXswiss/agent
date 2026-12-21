@@ -121,7 +121,8 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 - Job: `fix_review`
   - The session: reads the named review comment, fixes every finding on the same branch, runs the targeted tests, commits and pushes.
 - Job: `fix_checks`
-  - The session: reads the failed jobs (`github.get_job_logs`), fixes them, commits and pushes; a failure the change did not cause is re-run (`github.rerun`).
+  - The session: reads the failed jobs (`github.get_job_logs`), fixes them, commits and pushes; a failure the change did not cause is re-run (`github.rerun`) where the repository permits it.
+    DFXswiss/agent leaves retries to a person under its default CI budget (ADR-1467 section 2).
 - Job: `conflict`
   - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
 - Job: `closing`

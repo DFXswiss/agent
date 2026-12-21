@@ -2050,8 +2050,8 @@ def test_a_resume_cancelled_while_it_waits_for_the_vm_lock_leaves_the_vm_stopped
 def test_a_new_start_deletes_no_stopped_vm_for_its_disk_while_the_volume_is_away(world: World) -> None:
     """Review 1 of #759: the queue of a new start deleted the oldest stopped VM for its disk while the volume was
     away, where the deletion counts as done and the disk stays out of sight. The volume goes while a request the disk
-    quota holds back waits in the queue: the stopped VM stays until the volume is back."""
-    world.settings = dataclasses.replace(world.settings, disk_quota_gib=60)  # one disk of 4 cores (60 GiB)
+    room holds back waits in the queue: the stopped VM stays until the volume is back."""
+    world.disk_free_gib = 60  # measured free disk for one disk of 4 cores (60 GiB, #1855)
     seen: list[tuple[str, bool]] = []
 
     async def body(vms: WorkVms) -> tuple[str, dict[str, Any], Any]:

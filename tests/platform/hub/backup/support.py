@@ -292,7 +292,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
-        merge_obligation = new_id()
+        merge_obligation, release_id = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         board, board_column = new_id(), new_id()
@@ -872,6 +872,27 @@ class Estate:
                 (new_id(), org, writer.id, writer.id, now, writer.id, now),
             ),
             (
+                # a void release request of DFXswiss/agent with its approval and the facts of its pull request
+                # (ADR-1821, migration 20261219170459_release_approvals)
+                "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq,"
+                " text, proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at) VALUES (%s,"
+                " repeat('a', 64), %s, %s, 1830, repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 1, 'text',"
+                " 'sig', %s, %s, 'void', 'stale_head', %s, %s, %s)",
+                (release_id, org, wg, new_id(), now, now + timedelta(hours=1), writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id,"
+                " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
+                " 'SHA256:' || repeat('A', 43), 'sig', %s)",
+                (new_id(), release_id, org, wg, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
+                " tree, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
+                " repeat('e', 40), repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 'http_502', %s)",
+                (org, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"
@@ -890,6 +911,17 @@ class Estate:
                 # the organization's list of the open pull request overview (ADR-1516 section 1)
                 "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
                 (org, ["example-org/app", "example-org/docs"], writer.id, now),
+            ),
+            (
+                # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)
+                "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
+                " unattributed) VALUES (%s, %s, date_trunc('hour', %s::timestamptz), %s, %s, 3, 0, true, 1)",
+                (new_id(), org, now, now, ["example-org/app", "example-org/docs"]),
+            ),
+            (
+                "INSERT INTO hub.core_pull_open_person (snapshot_id, org_id, slot, person_id, wg_id, open)"
+                " SELECT s.id, s.org_id, s.slot, %s, %s, 2 FROM hub.core_pull_open_snapshot s WHERE s.org_id = %s",
+                (writer.id, wg, org),
             ),
             (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"

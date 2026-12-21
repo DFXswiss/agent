@@ -466,6 +466,30 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
   - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
+- Action: release-request-show
+  - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
+  - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered)
+  - State: done
+- Action: release-approve
+  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
+  - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
+  - State: n/a
+- Action: deploy-targets-list
+  - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)
+  - Command: `deploy targets --wg --id` (the records opened with the workgroup key; the reader's private key is never printed)
+  - State: done
+- Action: deploy-target-add
+  - Screen: screens/wg-settings (a new target from the lines of the gate's installer, its fingerprints compared before it is stored, ADR-849 sections 3.1 and 4)
+  - Command: `deploy target-add --wg --label --repository --target --device-sig --device-kem --ask --check` (with --check it shows the two device fingerprints before anything is stored and makes no reader key; the stored target's own reader key is made on this computer, sealed into the record under the workgroup key, and its fingerprint and line come with the stored target)
+  - State: done
+- Action: deploy-target-ask
+  - Screen: screens/wg-settings (the people a target asks, changed at the version read, ADR-849 section 4)
+  - Command: `deploy target-ask --wg --id --ask --nobody`
+  - State: done
+- Action: deploy-target-retire
+  - Screen: screens/wg-settings (retire a target: kept readable, it takes no entry any more, ADR-849 section 4)
+  - Command: `deploy target-retire --wg --id`
+  - State: done
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -1269,7 +1293,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the open pull request overview, a calm page: the hub's total and the repositories without a count, the first ten repositories of the organization's setting with GitHub's open pull requests and every one on its sub-page, a dash where the hub holds no count; live; ADR-1516 section 4)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-history`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
@@ -1478,6 +1502,24 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: release-keys-add
 - Route: `POST /v1/me/approval-passkeys/register/finish`
   - Actions: release-keys-add
+- Route: `GET /v1/workgroups/{wg}/deploy-targets`
+  - Actions: deploy-targets-list, release-request-show
+- Route: `POST /v1/workgroups/{wg}/deploy-targets`
+  - Actions: deploy-target-add
+- Route: `GET /v1/deploy-targets/{id}`
+  - Actions: deploy-targets-list, deploy-target-add
+- Route: `PUT /v1/deploy-targets/{id}/ask`
+  - Actions: deploy-target-ask
+- Route: `POST /v1/deploy-targets/{id}/retire`
+  - Actions: deploy-target-retire
+- Route: `GET /v1/deploy-targets/{id}/entries`
+  - Actions: release-request-show
+- Route: `POST /v1/deploy-targets/{id}/signatures`
+  - Actions: release-approve
+- Route: `GET /v1/workgroups/{wg}/release-approvals`
+  - Actions: release-request-show
+- Route: `POST /v1/workgroups/{wg}/release-approvals`
+  - Actions: release-approve
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
@@ -1653,6 +1695,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/pulls/open-counts`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-history`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting

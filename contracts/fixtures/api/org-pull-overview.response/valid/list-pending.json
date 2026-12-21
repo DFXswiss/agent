@@ -1,0 +1,5 @@
+{
+  "repos": ["example-org/app", "example-org/docs"],
+  "set_at": "2026-12-21T09:00:00.000Z",
+  "list_pending": true
+}

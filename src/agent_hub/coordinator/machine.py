@@ -75,6 +75,8 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.supervision.rules import DELIVERY_BOUND
 
+from . import light
+
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
 CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
 STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
@@ -720,7 +722,8 @@ def _red(
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
-    if facts.rerun and not state.reran:
+    # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).
+    if facts.rerun and not state.reran and not light.manual_retry(facts.repo):
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
         rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, **kept)
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)

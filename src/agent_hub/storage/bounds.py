@@ -298,6 +298,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " removed with its task (cascade)",
         ),
         "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
+        "session_combination": (
+            "entity",
+            "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
+        ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
@@ -348,6 +352,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "approval_passkey": (
             "entity",
             "the approval passkeys of a user (ADR-849), retired; deleted only with a released unaccepted registration",
+        ),
+        "deploy_target": (
+            "entity",
+            "the deploy targets of a workgroup (ADR-849 section 4), one per receiving device a member registered;"
+            " retired, never deleted",
+        ),
+        "deploy_entry": (
+            "record",
+            "one per sealed mailbox entry of a deploy target the hub accepted (ADR-849 section 3.4): a device's"
+            " proposals and status at most 30 and 120 per hour, signatures 30 per hour and person, kept by decision"
+            " (E-66), append-only",
         ),
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
@@ -562,6 +577,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
         ),
+        "release_request": (
+            "entity",
+            "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
+        ),
+        "release_approval": ("record", "at most two per release request, append-only (ADR-1821)"),
+        "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

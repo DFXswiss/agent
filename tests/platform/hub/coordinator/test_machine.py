@@ -233,6 +233,25 @@ def test_red_checks_are_fixed_once_per_head() -> None:
     assert step(facts(**reviewed), delivered(fixing), timedelta(minutes=30)) == delivered(fixing)
 
 
+def test_agent_checks_use_the_budget_once_even_with_a_retry_candidate() -> None:
+    repo = "DfXswiss/AGENT"
+    red = facts(repo=repo, ci="failure", rerun=((5, 1),), review1=clean(1), review2=clean(2))
+    fix = step(red, State())
+    assert fix.order is not None
+    assert (fix.order.kind, fix.reran) == ("fix_checks", ())
+    prompt = texts.text(fix.order, repo, 7)
+    assert "github.get_job_logs" in prompt
+    assert "human.question" in prompt
+    assert "github.rerun" not in prompt
+    queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
+    assert "manual retry" in queued
+    assert "github.rerun" not in queued
+    # Other repositories still use the standard one-retry rule.
+    other = step(replace(red, repo="DFXswiss/app"), State())
+    assert other.order is not None
+    assert other.order.kind == "rerun"
+
+
 def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     """ADR-1467 section 2: the job `rerun` once per head and without a round; the same attempts still red wait up to
     `RERUN_WAIT` after its delivery, then `fix_checks`; a re-run that failed again (a higher attempt) gives

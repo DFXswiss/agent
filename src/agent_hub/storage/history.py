@@ -257,6 +257,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # an approval passkey of deploy approvals (ADR-849 section 5): retired; deleted only with an unaccepted
         # registration that is released (auth/jobs.py), and the trigger keeps that row
         "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
+        # a deploy target (ADR-849 section 4): a change of the people to ask is a new version, a retirement a mark; the
+        # time of the newest refused device request (`refused_at`) is no part of its history
+        "deploy_target": (Kept(WG, ("id",), watched=("ask", "version", "updated_by", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (
@@ -388,6 +391,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
         # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
         "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
+        # the own combination of a review subagent of the second program (ADR-1882, 20261221084416_session_combination):
+        # never changed (its trigger refuses it), it goes only with its session
+        "session_combination": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
@@ -577,6 +583,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
+        # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
+        # time alone keeps nothing (`release_approval` is append-only)
+        "release_request": (Kept(WG, ("id",)),),
+        "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

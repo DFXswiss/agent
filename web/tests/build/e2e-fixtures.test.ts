@@ -26,6 +26,8 @@ import {
   lanesOf,
   PORT,
   PROJECT_LANES,
+  RELEASE_TRUST_VARIABLE,
+  releaseTrustDir,
   VOLUME_LANES,
   volumeCache,
 } from '../../e2e/fixtures/env.ts';
@@ -94,6 +96,13 @@ describe('e2e environment', () => {
     expect(laneOf('desktop')).toBe('main');
     expect(directorOrigin({})).toBe(`http://127.0.0.1:${PORT + 2}`);
     expect(directorOrigin({ [LANE_VARIABLE]: 'volume' })).toBe(`http://127.0.0.1:${lanePort('volume') + 1}`);
+  });
+
+  it("finds a lane's own temporary trust directory of the release gate, and none for another lane", () => {
+    const env = { [RELEASE_TRUST_VARIABLE]: JSON.stringify({ main: '/tmp/release-trust-main-x' }) };
+    expect(releaseTrustDir('main', env)).toBe('/tmp/release-trust-main-x');
+    expect(() => releaseTrustDir('devices', env)).toThrow(/no release trust directory for the lane devices/);
+    expect(() => releaseTrustDir('main', {})).toThrow(/no release trust directory/);
   });
 
   it('keeps the volume data set in WEB_E2E_VOLUME_CACHE, else below node_modules', () => {
@@ -196,8 +205,18 @@ describe('e2e environment', () => {
         script,
         `require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2))); process.exit(5);`,
       );
-      const run = (options: { volumeCache?: string; readyTimeoutMs?: number }) =>
+      const run = (options: { volumeCache?: string; readyTimeoutMs?: number; releaseTrustFixtureDir?: string }) =>
         startHub({ python: process.execPath, script, port: 9, rootKey: 'k', ...options });
+      // a lane's own temporary trust directory of the release gate goes to the launcher as its fixture option
+      await expect(run({ releaseTrustFixtureDir: '/tmp/release-trust-main-x' })).rejects.toThrow('exited with 5');
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
+        '--port',
+        '9',
+        '--root-key',
+        'k',
+        '--release-trust-fixture-dir',
+        '/tmp/release-trust-main-x',
+      ]);
       await expect(run({ volumeCache: '/cache', readyTimeoutMs: 1_500_000 })).rejects.toThrow('exited with 5');
       expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual([
         '--port',
