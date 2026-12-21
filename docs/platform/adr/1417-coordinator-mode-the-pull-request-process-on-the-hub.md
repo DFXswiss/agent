@@ -193,6 +193,7 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
   - The hub decides the turn rules of this mode and sends them with its entry of the section `task_modes` (`turns`, `agent_hub.coordinator.turns`; E-76): `answer_turn_end` false, `quiet_operations` `browser.close`, `mac.release`, `subagent.stop` and `workvm.release`, `wake_on_stopped_child` false.
     The device keeps them (`runner.task_mode.turns`, runner migration `20261221181125_task_mode_turns`) and carries them out; it holds no mode name and no list of its own, and every other mode gets null, for which it does as before.
   - The turn-end guard answers no turn end of such a task (`answer_turn_end` false): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
+    A case of ADR-497 is still counted (metric) and reported (`runner.alert`) as that ADR decides; only the answer is left out (`unanswered` in the log).
   - Neither the end of a quiet operation nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`, `pings.note.quiet`); the ping stays and the session sees it with its next prompt.
     The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
 - **Runner version.**

@@ -2017,7 +2017,7 @@ covers that.
   - Kind: policy-check, measure-decide, fallback
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
-    Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false the turn end is legitimate, as the hub decided.
+    Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
   - Package: WP-28
 - ID: GB-07
   - Risk: medium

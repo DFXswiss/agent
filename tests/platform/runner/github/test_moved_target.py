@@ -741,10 +741,13 @@ HUB_TURNS = {"answer_turn_end": False, "quiet_operations": ["subagent.stop"], "w
 """The turn rules the hub sends with the coordinator mode (`agent_hub.coordinator.turns`)."""
 
 
-def test_a_task_the_hub_gives_its_turns_is_left_to_the_hub(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_a_task_the_hub_gives_its_turns_is_counted_but_not_answered(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
     """When the hub's turn rules of a mode on for the task say so (`answer_turn_end` false, the coordinator mode,
-    ADR-1417), the check never starts a turn that would only hold the hub's next job back (task 01a2977e, 2026-12-21
-    07:36Z); a mode without them, or with `answer_turn_end` true, changes nothing."""
+    ADR-1417), the case is still counted and reported (ADR-497), but the check starts no turn that would only hold the
+    hub's next job back (task 01a2977e, 2026-12-21 07:36Z); a mode without them, or with `answer_turn_end` true,
+    changes nothing."""
     github = start_github(world=draft_world())
     files = guest(tmp_path)
 
@@ -754,10 +757,22 @@ def test_a_task_the_hub_gives_its_turns_is_left_to_the_hub(store_dsn: str, start
         env = r.ok.kit.session_env
         await mode_on(r, "test")
         await mode_on(r, "monitor", {**HUB_TURNS, "answer_turn_end": True})
-        assert await moved_target.legitimate(env, sid) is False
+        assert await moved_target.unanswered(env, sid) is False
         await mode_on(r, "coordinator", HUB_TURNS)
-        assert await moved_target.legitimate(env, sid) is True
-        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "legitimate"
+        assert await moved_target.unanswered(env, sid) is True
+        assert await moved_target.legitimate(env, sid) is False  # no excuse of the session's own
+        context = r.ok.kit.session_env.context
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "unanswered"
+        assert counters.device_values(context, 0)["agent_runner_device_target_moved_idle_total"] == 1  # counted
+        assert moved_target.counts(context).answered == 0
+        [alert] = alerts(await r.ok.outbox())  # and reported
+        assert (alert["action"], alert["session_id"], alert["detail"]["value"]) == ("runner.alert", sid, 1)
+        assert any(f"moved_target unanswered session_id={sid}" in line for line in r.ok.lines)
+        assert files.prompts == []  # but not answered
+        stored_case = await stored(r, sid)
+        assert stored_case is not None
+        assert stored_case.final  # settled: the next tick asks nothing again
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
         assert files.prompts == []
 
     run10(store_dsn, github, tmp_path, body, guest=files)
