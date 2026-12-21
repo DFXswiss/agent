@@ -74,7 +74,7 @@ A waiting session is placed by the next rescheduling once a device meets the min
 
 ### 6. Release order: the runners before the hub
 
-A release that raises the runner version releases its runners first and its hub after them, an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
+A release that raises the minimum runner version releases its runners first and its hub after them (since ADR-1932 a release that raises only `RUNNER_VERSION` keeps the usual order, because its hub accepts the older runners), an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before; when the hub of the release starts, every device whose runner switched meets the minimum at once, and only a device that really did not get the runner is held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not in this repository, and its phases put the hub before the runners ([platform-release.md §1](../runbooks/platform-release.md#1-what-one-release-does)); the order an operator follows is in [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version).
 The rule holds for every device ("eine Maschine"), also a device an organization owns: the runner package of the release for own devices is published before the hub as well ([own-device-release.md](../runbooks/own-device-release.md)), and such a device installs it by itself or its owner installs it at once.
