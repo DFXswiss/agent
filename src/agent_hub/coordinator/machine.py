@@ -64,7 +64,9 @@ hub makes them (`Order.hub`); `agent_hub.coordinator.writes` carries them out as
 review comment the hub posts for a review run is recorded by `writes.record_review` from the reviewer's facts (T2's
 seam). Without the writer the jobs are those of ADR-1417. A label or closing comment the hub could not write (an
 outcome other than `done` and `stale`) is given back to the session once, as the job `write_back` (`_given_back`) -
-except a closing comment whose outcome is `unclear`, which may be on GitHub already and is never posted twice; a
+except a closing comment whose outcome is `unclear`, which may be on GitHub already and is never posted twice. In a
+fixing, conflict, re-run or ask step (`HELD_STEPS`) the give-back waits until the step ends, because that step's job is
+never replaced; a fix's new head drops the write and records its own. A
 review comment it could not post is no result of the run, so the run's wait goes on as without one. A claimed write
 whose outcome was never recorded is ended `unclear:no_outcome` after `CLAIM_WAIT` (`_settled`). A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.

@@ -152,6 +152,7 @@ The session does not decide the next step; it ends its turn after each job.
     Without it the jobs stay as section 5 describes them.
     A label or closing comment the hub could not write - the executor became unavailable (`refused:hub_writer_unavailable`), GitHub refused, or the answer did not come - is never left open: the machine gives it back to the session once, as the job `write_back` with the same step the session would have had.
     A closing comment whose answer did not come (`unclear`) may be on GitHub already and is never given back, so it is never posted twice; an added label is the same however often it is added.
+    In a fixing, conflict, re-run or ask step the give-back waits until the step ends, because that step's job is never replaced; a fix's new head drops the write and records its own.
     A claimed write whose outcome was never recorded (the hub stopped after the call) is ended `unclear:no_outcome` after ten minutes and handled like every unclear write.
     A scoped Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names its scope in its record, so the session posts it as before.
   - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
