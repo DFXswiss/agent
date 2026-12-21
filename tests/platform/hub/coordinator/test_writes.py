@@ -8,16 +8,19 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg.types.json import Jsonb
 
+from agent_hub import github_access
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.merging import jobs as merging_jobs
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -49,10 +52,6 @@ class Writer:
         self.org = org
         self.scoped: bool | None = True
         """In the organization's scope (True), outside a known scope (False), scope not known yet (None)."""
-        self.refreshed = 0
-
-    def refresh(self, _pool: Any) -> None:
-        self.refreshed += 1
 
     def permits(self, org: str, repo: str) -> bool:
         return self.scoped is True and org.lower() == self.org.lower() and repo == REPO
@@ -151,18 +150,21 @@ def test_a_write_that_no_longer_applies_is_stale_and_a_refusal_is_kept(ops: Ops,
 
 
 def test_a_write_outside_the_organization_s_scope_waits_or_is_refused(ops: Ops, writer: Writer) -> None:
-    """ADR-1778 (Review 1 of #1950): the repository must lie in the organization's scope - while the scope is not
-    known the write waits unclaimed, outside a known scope it is refused `not_found`; the scope is refreshed first."""
+    """ADR-1778 (Review 1 of #1950): the repository must lie in the organization's scope - outside the known scope a
+    write is refused `not_found`; while the merge executor's scope is not known the hub writes nothing and records
+    no write, and an open one ends visibly."""
     now = _now(ops)
     task, _session_id, _repo = _labelled(ops, now)
-    writer.scoped = None
-    assert _pass(ops, now, writer) == {}
-    assert writer.refreshed == 1
-    assert _state(ops, task).writes[0].open is True
     writer.scoped = False
     assert _pass(ops, now, writer) == {writes.OUT_OF_SCOPE: 1}
     assert writer.calls == []
     assert _state(ops, task).writes[0].outcome == writes.OUT_OF_SCOPE
+    task, _session_id, _repo = _labelled(ops, now)
+    writer.scoped = None
+    assert writes.writes_for(UUID(str(ops.desk.org))) is False
+    assert _pass(ops, now, writer) == {writes.UNAVAILABLE: 1}
+    unscoped, _session_id, _repo = _labelled(ops, now)
+    assert _state(ops, unscoped).writes == ()  # the machine recorded no write: the session sets the label
 
 
 def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:
@@ -224,6 +226,14 @@ def test_a_record_the_guard_would_not_count_is_refused_and_nothing_is_done_witho
         writes._record(connection, UUID(task), UUID(str(uuid7())), "done", now)  # a write the state no longer holds
         writes._record(connection, UUID(str(uuid7())), UUID(str(uuid7())), "done", now)
     assert _state(ops, task).writes[0].outcome == "stale"
+    # the state names another pull request than the task's row (`_pull` finds none): stale too
+    moved, _session_id, _repo = _labelled(ops, now)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{number}', '999') WHERE task_id = %s"
+        " AND mode = 'coordinator'",
+        moved,
+    )
+    assert _pass(ops, now, writer) == {"stale": 1}
     review = machine.Write(UUID(str(uuid7())), machine.REVIEW_COMMENT, HEAD, now, run=1, passes=1, model=MODEL)
     monkeypatch.setattr(texts, "review_record", lambda *_args: "not a record")
     assert writes._text(review, REPO, NUMBER, "develop") is None
@@ -374,20 +384,43 @@ def test_the_executor_comments_and_labels_through_the_coordinator_role_s_pull_co
     ]
 
 
-def test_the_executor_reads_the_organization_s_scope_as_the_merge_executor_does(
-    ops: Ops, key: rsa.RSAPrivateKey
-) -> None:
-    """ADR-1778: `Coordination.refresh` reads what the provider's installation reaches and what the organization lists;
-    before it the scope is not known, after it a repository the organization does not list is outside it."""
-    executor = _executor(GitHub(), key)
-    assert (executor.known(), executor.permits(TENANT, "DFXswiss/agent")) == (False, False)
-    executor.refresh(ops.hub.pool)
+def test_the_executor_takes_the_merge_executor_s_scope_and_reads_nothing_at_github(key: rsa.RSAPrivateKey) -> None:
+    """ADR-1778 and KONZEPT E-93 (Review 1 of #1950): the executor asks the scope the merge executor wired and
+    refreshes, never GitHub; without it nothing is known and nothing permitted."""
+    github = GitHub()
+    made = provider(github, key)
+    made.verify()
+    sent = len(github.requests())
+    assert writes._merge_scope() is merging_jobs._Wired.scope  # by default the merge executor's own scope
+    wired = writes.Coordination(lambda: made)
+    assert wired.known() is (merging_jobs._Wired.scope is not None and merging_jobs._Wired.scope.known)
+    unwired = writes.Coordination(lambda: made, lambda: None)  # the merge executor wired no scope
+    assert (unwired.known(), unwired.permits(TENANT, REPO)) == (False, False)
+    scope = github_access.Scope(TENANT)
+    executor = writes.Coordination(lambda: made, lambda: scope)
+    assert executor.known() is False  # GitHub has not answered for this scope yet
+    scope.set_installed(frozenset({"dfxswiss/agent"}))
     assert executor.known() is True
-    assert executor.permits(TENANT, "DFXswiss/agent") is False  # the test organization lists no repository
-    assert executor.permits(OTHER_TENANT, "DFXswiss/agent") is False
-    nothing = writes.Coordination(lambda: None)
-    nothing.refresh(ops.hub.pool)
-    assert nothing.known() is False
+    assert executor.permits(TENANT, "DFXswiss/agent") is False  # the organization lists it nowhere
+    listed = writes.Coordination(lambda: made, lambda: cast(Any, SimpleNamespace(permits=lambda *_a: True)))
+    assert listed.permits(TENANT, "DFXswiss/agent") is True
+    assert len(github.requests()) == sent  # no read of the installation's repositories
+
+
+def test_a_request_that_may_have_reached_github_is_unclear(key: rsa.RSAPrivateKey) -> None:
+    """The provider's codes after which the comment may be on GitHub (`SENT`) end the write `unclear`, which is never
+    written again and never given back as a closing comment."""
+    github = GitHub()
+    original = github.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/issues/7/comments"):
+            raise httpx.ReadTimeout("no answer", request=request)
+        return original(request)
+
+    github.handler = handler  # type: ignore[method-assign]
+    executor = _executor(github, key)
+    assert executor.comment(writes.Target("DFXswiss/agent", 7, TENANT), "x") == "unclear:timeout"
 
 
 def test_the_executor_names_every_refusal_and_never_writes_for_another_organization(key: rsa.RSAPrivateKey) -> None:

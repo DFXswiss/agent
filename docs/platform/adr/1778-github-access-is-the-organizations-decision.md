@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-19, owner decisions); the hub resolves every GitHub path through the organization's own installation and scope from this pull request on.
 Amended on 2026-12-19 by the owner's clarification carried out in #1783: the merge path admits a repository by the organization's kept and coordinated scope, not by a hardcoded list (section 6).
-Amended on 2026-12-21 (owner decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the coordinator's comment and label `ci` are written only for the task's organization and only in its scope (`Coordination.permits`), as the merge writer writes (section 2).
+Amended on 2026-12-21 (owner decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the coordinator's comment and label `ci` are written only for the task's organization and only in its scope (`Coordination.permits`, section 2).
+That scope is the one the merge executor reads; the coordinator reads nothing at GitHub itself.
 
 - [KONZEPT](../KONZEPT.md): [E-29](../KONZEPT.md#e-29), [E-64](../KONZEPT.md#e-64), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

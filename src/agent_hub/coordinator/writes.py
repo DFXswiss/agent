@@ -18,7 +18,8 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
   `pull.comment` for the write's organization and repository and answer the outcome: `done` for GitHub's `200`/`201`,
   `refused:<code>` when nothing was sent or GitHub refused (`http_<status>`, the provider's code), `unclear:<code>` when
   the request may have reached GitHub (`SENT`, a `5xx` or `429`), which is never written again.
-- `writes_for(org)`: the executor can write for the organization now (memory only). The machine reads it as
+- `writes_for(org)`: the executor can write for the organization now (memory only): the provider is ready and acts
+  for it, and the merge executor's scope of the organization is known (`Coordination.known`). The machine reads it as
   `Facts.hub_writes`: only then are the label and the closing comment the hub's writes; without it the jobs are those
   of ADR-1417.
 - `record_review`: the seam of the hub's review runs (T2, the hub starts the review subagents). The reviewer's text and
@@ -40,8 +41,9 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
      draft without `ci`; a write that no longer applies is ended `stale`; one the executor cannot write for the
      organization now is ended `refused:hub_writer_unavailable`, visibly, and the machine gives a label or closing
      comment back to the session (`machine._given_back`). The repository must lie in the organization's scope of
-     ADR-1778 (`Coordination.permits`, refreshed at the start of each pass as the merge executor refreshes it): outside
-     a known scope the write is ended `refused:not_found`; while the scope is not known yet it waits, unclaimed.
+     ADR-1778 (`Coordination.permits`): the scope the merge executor wires and refreshes, so this executor reads
+     nothing at GitHub itself (KONZEPT E-93); outside it the write is ended `refused:not_found`. While that scope is not
+     known, `writes_for` is false: the hub records none of these writes and ends an open one `UNAVAILABLE`.
      Its text is built (`texts.hub_closing_comment`, `texts.review_record`; a record the hub's own copy of the
      guard's parser does not read as a clean review of the run and head is ended `refused:record_invalid`), and the
      write is claimed (`claimed_at`);
@@ -115,6 +117,14 @@ _after: list[UUID] = [store.FIRST]
 """The last task of the pass before (`run_pass`); a position of this process only, never a fact."""
 
 
+def _merge_scope() -> github_access.Scope | None:
+    """The organization's scope the merge executor wired and refreshes each pass (`merging.jobs._Wired.scope`,
+    ADR-1778), None while it wired none."""
+    from agent_hub.merging import jobs as merging_jobs  # noqa: PLC0415 - the merge executor's job module, read lazily
+
+    return merging_jobs._Wired.scope
+
+
 @dataclass(frozen=True)
 class Target:
     """The pull request a write goes to: its repository, its number and its organization."""
@@ -128,31 +138,26 @@ class Coordination:
     """The coordination executor's writer (module docstring): the provider's role `coordinator`, operation
     `pull.comment`; `source` answers the process's provider."""
 
-    def __init__(self, source: Callable[[], DfxAppProvider | None] = shared.current) -> None:
+    def __init__(
+        self,
+        source: Callable[[], DfxAppProvider | None] = shared.current,
+        scope: Callable[[], github_access.Scope | None] = _merge_scope,
+    ) -> None:
         self._source = source
-        self._scope: github_access.Scope | None = None
-
-    def refresh(self, pool: Any) -> None:
-        """The organization's scope of ADR-1778 section 1 (`github_access.Scope`), as the merge executor reads it: what
-        the installation the provider holds reaches (`installed_repositories`, when due) and what the organization
-        lists (one keyed statement); at the start of a pass, outside every request and other transaction."""
-        provider = self._source()
-        if provider is None or not provider.ready():
-            return
-        if self._scope is None or self._scope.org_id != provider.tenant:
-            self._scope = github_access.Scope(provider.tenant, provider.installed_repositories)
-        self._scope.refresh_installed()
-        with transaction(pool) as connection:
-            self._scope.refresh(connection)
+        self._scope = scope
 
     def permits(self, org: str, repo: str) -> bool:
-        """Organization `org` may have `repo` written through the installation (`Scope.permits`, ADR-1778)."""
-        return self._scope is not None and self._scope.permits(org, repo)
+        """Organization `org` may have `repo` written through the installation (`Scope.permits`, ADR-1778), by the
+        scope the merge executor reads and refreshes (`merging.jobs`): this executor reads nothing at GitHub itself
+        (KONZEPT E-93)."""
+        found = self._scope()
+        return found is not None and found.permits(org, repo)
 
     def known(self) -> bool:
-        """GitHub has answered which repositories the installation reaches (`Scope.known`): before that a repository
-        outside the scope is unknown, not refused, and its write waits, as the merge writer's does."""
-        return self._scope is not None and self._scope.known
+        """The merge executor's scope exists and GitHub has answered which repositories the installation reaches
+        (`Scope.known`); before that the hub makes none of these writes (`writes_for`)."""
+        found = self._scope()
+        return found is not None and found.known
 
     def available(self) -> bool:
         provider = self._source()
@@ -195,7 +200,7 @@ def _code(kind: str, code: str) -> str:
 def writes_for(org: UUID) -> bool:
     """The executor can write for `org` now (module docstring), from memory only."""
     writer = WRITER[0]
-    return bool(writer.available()) and str(org).lower() in writer.organizations()
+    return bool(writer.available()) and str(org).lower() in writer.organizations() and bool(writer.known())
 
 
 def app_author() -> str:
@@ -328,9 +333,7 @@ def _claim(connection: Connection, task_id: UUID, now: datetime) -> Claimed | st
     elif not writes_for(task.org_id):
         outcome = UNAVAILABLE
     elif not writer.permits(str(task.org_id), repo):
-        if not writer.known():
-            return None  # the scope is not known yet: no refusal, the write waits for the next pass (ADR-1778)
-        outcome = OUT_OF_SCOPE
+        outcome = OUT_OF_SCOPE  # the scope is known (`writes_for`): outside it the write is refused (ADR-1778)
     elif text is None:
         outcome = "refused:record_invalid"
     after = _ended(state, write.id, now, outcome)
@@ -386,9 +389,6 @@ def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. A write the executor cannot make is ended visibly
     (`UNAVAILABLE`), so no task waits for a write nobody makes."""
     now = store.in_ms(now)
-    refresh = getattr(writer, "refresh", None)
-    if callable(refresh):
-        refresh(pool)  # the organization's scope (ADR-1778), before any claim
     with transaction(pool) as connection:
         rows = connection.execute(_OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), _after[0], LIMIT)).fetchall()
         if len(rows) < LIMIT and _after[0] != store.FIRST:  # going round to the first ones, as `store.candidates`
