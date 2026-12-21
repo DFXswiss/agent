@@ -4,12 +4,17 @@ to another topic, or under another epic - are written with a fixed number of sta
 per-sub-task code before it did.
 
 - **The same answers.** `PER_ROW` below is the code of `develop` before the repair (one read, one audit append and one
-  frame read per sub-task). Each scene runs `put_fields` twice on the same database state, once with that code and
-  once with the shipped one, each in a savepoint that is rolled back, on one connection and one transaction, with the
-  same clock and actor: the answer (or the refusal), the effects (frames and signals, in their order), the audit rows
-  the request appended (every column: `seq`, `hash`, `prev_hash`, the detail), the history rows (`hub.row_history`
-  without its own ID and clock), the notifications and watchers, the rows of the tasks and their keys must be equal.
+  frame read per sub-task), `PER_ROW_TRIGGERS` its triggers (every moved sub-task ran its own triggers: tree, key,
+  history). Each scene runs `put_fields` twice on the same database state, once with that code and those triggers and
+  once with the shipped ones (migration `20261221202327_task_followers_set_based`), each in a savepoint that is rolled
+  back, on one connection and one transaction (one `now()`), as the hub's role, with the same clock and actor: the
+  answer (or the refusal), the effects (frames and signals, in their order), the audit rows the request appended
+  (every column: `seq`, `hash`, `prev_hash`, the detail), the history rows (`hub.row_history` without its own ID and
+  clock, in their order), the notifications and watchers, the rows of the tasks, their keys and the key counters must
+  be equal. The history triggers the shipped trigger writes for are those of `agent_hub.storage.history.HISTORY`.
 - **Statements.** The statements of a move do not grow with the sub-tasks.
+- **No way around the history.** The hub's role that sets `hub.task_follow` itself skips no trigger, and a session of
+  the owner moves the sub-tasks row by row, each kept once.
 - **Concurrency.** Two parents moved at once, and a sub-task written while its parent moves: both writes land, no
   answer other than `200` or the documented `409 conflict`, no lost update.
 - **Invariant 2.** The rows a move appends stand together in the chain (one request's rows hold the audit lock to the
@@ -18,6 +23,7 @@ per-sub-task code before it did.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -30,16 +36,21 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
+from agent_hub.db.pool import SESSION
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.storage.history import HISTORY
 from agent_hub.tasks import fields as registry
 from agent_hub.tasks.fields import Connection, put_fields
 from agent_hub.workitems import task_fields
+from agent_hub.workitems.store import KEY_NUMBER_MAX
 from agent_hub.workitems.task_fields import _BEFORE, _FOLLOWED, KEY_NUMBER, PARENT_ID, PARENT_MOVED, STATUS, TOPIC
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.sprints.support import scrum, sprint_of
 from tests.platform.hub.tasks.support import Desk
@@ -136,16 +147,79 @@ PER_ROW = {
 }
 """The steps of the areas this test swaps: the shipped one and the per-row one of `develop` before the repair."""
 
+_KEEP_TASK = "EXECUTE FUNCTION hub.keep_row('task', 'id', 'id', '', '{}', '')"
+PER_ROW_TRIGGERS = "\n".join(
+    [
+        "CREATE OR REPLACE FUNCTION hub.task_subtask_topic() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS $$",
+        "BEGIN",
+        "  IF NEW.topic_id IS DISTINCT FROM OLD.topic_id THEN",
+        "    UPDATE hub.task SET topic_id = NEW.topic_id",
+        "      WHERE parent_id = NEW.id AND issue_type IN ('subtask', 'custom')",
+        "        AND hub.task_level(issue_type, type_id) = 'subtask' AND topic_id IS DISTINCT FROM NEW.topic_id;",
+        "  END IF;",
+        "  RETURN NULL;",
+        "END",
+        "$$;",
+        "ALTER FUNCTION hub.task_subtask_topic() RESET ALL;",
+        "DROP TRIGGER task_subtask_topic ON hub.task;",
+        "CREATE TRIGGER task_subtask_topic AFTER UPDATE OF topic_id ON hub.task",
+        "  FOR EACH ROW EXECUTE FUNCTION hub.task_subtask_topic();",
+        "DROP TRIGGER task_key_assign ON hub.task;",
+        "CREATE TRIGGER task_key_assign AFTER INSERT OR UPDATE OF topic_id ON hub.task",
+        "  FOR EACH ROW EXECUTE FUNCTION hub.task_key_assign();",
+        "DROP TRIGGER task_tree ON hub.task;",
+        "CREATE TRIGGER task_tree BEFORE INSERT OR UPDATE OF parent_id, issue_type, type_id, topic_id, wg_id, color",
+        "  ON hub.task FOR EACH ROW EXECUTE FUNCTION hub.task_tree();",
+        "DROP TRIGGER task_key_history ON hub.task_key;",
+        "CREATE TRIGGER task_key_history AFTER DELETE OR UPDATE ON hub.task_key",
+        "  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'topic_id,number', '', '', '');",
+        *(
+            f"DROP TRIGGER task_{suffix} ON hub.task;"
+            f" CREATE TRIGGER task_{suffix} AFTER UPDATE ON hub.task FOR EACH ROW"
+            f" WHEN ({' OR '.join(f'OLD.{c} IS DISTINCT FROM NEW.{c}' for c in watched.split(','))})"
+            f" {_KEEP_TASK.format(watched)};"
+            for suffix, watched in (
+                ("history", "moved_at,move_after_turn"),
+                ("history_dates", "start_date,due_date"),
+                ("history_rank", "rank"),
+                ("history_sprint", "sprint_id,points"),
+                ("history_time", "estimate_seconds,remaining_seconds"),
+                ("history_tree", "issue_type,type_id,parent_id,color,topic_id"),
+                ("history_workflow", "status_id,resolution_id"),
+            )
+        ),
+    ]
+)
+"""The triggers of `develop` before the repair (migrations `20261212172315_issue_types`,
+`20261216070634_task_history_when` and those after it): the sub-tasks moved by one update, each row with its own
+triggers."""
+
 
 @contextmanager
-def per_row(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The fields route with the per-row code of the hierarchy's area in place of the shipped one."""
+def per_row(monkeypatch: pytest.MonkeyPatch, connection: Connection, database: HubDatabase) -> Iterator[None]:
+    """The fields route with the per-row code of the hierarchy's area in place of the shipped one, and the per-row
+    triggers in place of the shipped ones in the open transaction of `connection` (installed as the superuser, then
+    back to the hub's role)."""
+    connection.execute("RESET ROLE")
+    connection.execute(cast(Any, PER_ROW_TRIGGERS))
+    connection.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(database.writer_role)))
     with monkeypatch.context() as patch:
         for name, (shipped, old) in PER_ROW.items():
             steps = registry.hooks(name)
             assert shipped in steps, f"the shipped step {name} is not discovered"
             patch.setitem(registry._hooks, name, [old if step is shipped else step for step in steps])
         yield
+
+
+@contextmanager
+def as_the_hub(database: HubDatabase) -> Iterator[Connection]:
+    """A connection of the superuser with the hub's session settings (`agent_hub.db.pool.SESSION`) that acts as the
+    hub's role (`SET ROLE`), so a step can install the per-row triggers in its transaction."""
+    with database.admin(autocommit=False) as connection:
+        connection.execute(SESSION)
+        connection.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(database.writer_role)))
+        connection.commit()
+        yield connection
 
 
 # ------------------------------------------------------------------------------------------ one request, rolled back
@@ -192,6 +266,7 @@ def _outcome(desk: Desk, connection: Connection, task: str, changes: Json) -> Js
         "SELECT row_to_json(t)::text FROM hub.task t WHERE t.wg_id = %s ORDER BY t.id", (desk.wg,)
     ).fetchall()
     keys = connection.execute("SELECT row_to_json(k)::text FROM hub.task_key k ORDER BY 1").fetchall()
+    counters = connection.execute("SELECT row_to_json(c)::text FROM hub.topic_key_counter c ORDER BY 1").fetchall()
     return {
         "answer": answer,
         "audits": audits,
@@ -200,6 +275,7 @@ def _outcome(desk: Desk, connection: Connection, task: str, changes: Json) -> Js
         "watchers": watchers,
         "tasks": tasks,
         "keys": keys,
+        "counters": counters,
     }
 
 
@@ -208,14 +284,27 @@ def _hold(connection: Connection) -> Iterator[Connection]:
     yield connection
 
 
-def same(desk: Desk, monkeypatch: pytest.MonkeyPatch, task: str, changes: Json) -> Json:
-    """The outcome of the request with the per-row code and with the shipped code, on the same state; asserted equal."""
+def same(
+    desk: Desk,
+    database: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    task: str,
+    changes: Json,
+    *,
+    prepare: str | None = None,
+) -> Json:
+    """The outcome of the request with the per-row code and triggers and with the shipped ones, on the same state
+    (`prepare`, a statement of the superuser, changes it first); asserted equal."""
     found: dict[str, Json] = {}
-    with desk.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+    with as_the_hub(database) as connection, connection.transaction(force_rollback=True):
+        if prepare is not None:
+            connection.execute("RESET ROLE")
+            connection.execute(cast(Any, prepare))
+            connection.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(database.writer_role)))
         for name in ("per_row", "shipped"):
             with connection.transaction(force_rollback=True):
                 if name == "per_row":
-                    with per_row(monkeypatch):
+                    with per_row(monkeypatch, connection, database):
                         found[name] = _outcome(desk, connection, task, changes)
                 else:
                     found[name] = _outcome(desk, connection, task, changes)
@@ -290,11 +379,13 @@ def _audit_rows(found: Json) -> list[Json]:
 # --------------------------------------------------------------------------------------------------- the same answers
 
 
-def test_a_move_answers_audits_and_frames_as_the_per_row_code(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_move_answers_audits_and_frames_as_the_per_row_code(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     built = scene(desk)
     for count, story in built.stories.items():
         for changes in ({"topic_id": built.b}, {"topic_id": None}, {"parent_id": built.epics[1]}):
-            found = same(desk, monkeypatch, story, changes)
+            found = same(desk, migrated_db, monkeypatch, story, changes)
             assert found["answer"][0] == "answer"
             followed = [row for row in _audit_rows(found) if row["detail"].get("cause") == PARENT_MOVED]
             assert len(followed) == (count if TOPIC in changes else 0)
@@ -308,21 +399,21 @@ def test_a_move_answers_audits_and_frames_as_the_per_row_code(desk: Desk, monkey
         {"urgency": "low"},
     ]
     for each in several:
-        assert same(desk, monkeypatch, big, each)["answer"][0] == "answer"
+        assert same(desk, migrated_db, monkeypatch, big, each)["answer"][0] == "answer"
     # a status of the story, taken or refused by the workflow of its topic: the same either way
     for changes in ({"status": "completed"}, {"status": "todo"}, {"topic_id": built.b, "status": "todo"}):
-        same(desk, monkeypatch, big, changes)
+        same(desk, migrated_db, monkeypatch, big, changes)
     review: Json = {"status": "inProgress", "status_id": built.review}
-    assert same(desk, monkeypatch, built.stories[1], review)["answer"][0] == "answer"
+    assert same(desk, migrated_db, monkeypatch, built.stories[1], review)["answer"][0] == "answer"
     # the story of `b` back to `a`: its sub-tasks' keys end
-    found = same(desk, monkeypatch, built.in_b, {"topic_id": built.a})
+    found = same(desk, migrated_db, monkeypatch, built.in_b, {"topic_id": built.a})
     followed = [row["detail"] for row in _audit_rows(found) if row["detail"].get("cause") == PARENT_MOVED]
     assert [detail["key_number"] for detail in followed] == [None, None]
     # a sub-task under a story of another topic: it moves itself and has no sub-tasks to follow
-    assert same(desk, monkeypatch, built.subs[3][0], {"parent_id": built.in_b})["answer"][0] == "answer"
+    assert same(desk, migrated_db, monkeypatch, built.subs[3][0], {"parent_id": built.in_b})["answer"][0] == "answer"
 
 
-def test_a_refusal_is_the_per_row_code_s(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_refusal_is_the_per_row_code_s(desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
     built = scene(desk)
     sub = built.subs[3][0]
     for task, changes in (
@@ -331,9 +422,83 @@ def test_a_refusal_is_the_per_row_code_s(desk: Desk, monkeypatch: pytest.MonkeyP
         (built.stories[1], {"parent_id": sub}),
         (built.stories[3], {"sprint_id": new_id()}),
     ):
-        found = same(desk, monkeypatch, task, changes)
+        found = same(desk, migrated_db, monkeypatch, task, changes)
         assert found["answer"][0] == "refusal", found["answer"]
         assert found["audits"] == []
+
+
+@pytest.mark.parametrize("room", [4, 3, 0])
+def test_the_keys_of_a_topic_end_as_with_the_per_row_triggers(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, room: int
+) -> None:
+    """The story of 3 sub-tasks (all three without a key) to topic `b`, whose counter leaves `room` numbers: 4 take the
+    story and its sub-tasks; with 3 or none the per-row triggers refused at the first one beyond, the shipped trigger
+    refuses before it numbers them; either way the same answer (`409`, `keys_exhausted`) and nothing stored."""
+    built = scene(desk)
+    prepare = f"UPDATE hub.topic_key_counter SET last = {KEY_NUMBER_MAX - room} WHERE topic_id = '{built.b}'"
+    found = same(desk, migrated_db, monkeypatch, built.stories[3], {"topic_id": built.b}, prepare=prepare)
+    if room == 4:
+        assert found["answer"][0] == "answer"
+        last = [row for row in found["counters"] if built.b in row[0]]
+        assert f'"last":{KEY_NUMBER_MAX}' in last[0][0]
+    else:
+        assert found["answer"] == ("refusal", "conflict", {"reason": "keys_exhausted"})
+        assert found["audits"] == []
+
+
+def test_the_shipped_trigger_keeps_what_the_history_triggers_watch(migrated_db: HubDatabase) -> None:
+    """`hub.task_subtask_topic()` writes the rows of the history triggers of `hub.task` itself: their watched columns in
+    the order of their names, with the arguments of `agent_hub.storage.history.HISTORY`."""
+    with migrated_db.admin() as admin:
+        found = admin.execute("SELECT pg_get_functiondef('hub.task_subtask_topic'::regproc)").fetchone()
+    body = str(cast(tuple[Any], found)[0])
+    named = [tuple(columns.split(",")) for columns in re.findall(r"\(\d, '\{([a-z_,]+)\}'", body)]
+    kept = sorted(HISTORY["task"], key=lambda each: each.suffix)
+    assert named == [each.watched for each in kept]
+    for each in kept:
+        assert each.arguments() == ("task", "id", "id", "", ",".join(each.watched), ""), each.suffix
+        assert each.followed, each.suffix
+    (key,) = HISTORY["task_key"]
+    assert key.arguments() == ("org", "org_id", "topic_id,number", "", "", "")
+    assert "'task_key', jsonb_build_object('topic_id', e.topic_id, 'number', e.number)" in body
+
+
+def _kept(desk: Desk, tasks: list[str], topic_id: str, since: Any) -> list[tuple[Any, ...]]:
+    """The history rows of `tasks` and of the keys of `topic_id` written after `since`, in their order."""
+    return desk.rows(
+        "SELECT table_name, row_key ->> 'id', old_values::text FROM hub.row_history WHERE changed_at > %s"
+        " AND ((table_name = 'task' AND row_key ->> 'id' = ANY(%s))"
+        " OR (table_name = 'task_key' AND row_key ->> 'topic_id' = %s)) ORDER BY changed_at",
+        since,
+        tasks,
+        topic_id,
+    )
+
+
+@pytest.mark.parametrize("role", ["writer", "owner"])
+def test_no_session_skips_the_history_of_a_move(desk: Desk, migrated_db: HubDatabase, role: str) -> None:
+    """The hub's role that sets `hub.task_follow` itself skips no trigger (the triggers skip only for the function that
+    runs as the owner), and a session of the owner moves the sub-tasks row by row: each moved row is kept once and
+    numbered once, as by the request."""
+    a, b = topic(desk), topic(desk)
+    assert start(desk, a).status_code == 200
+    assert start(desk, b).status_code == 200
+    story, subs = _story(desk, a, 3)
+    name = migrated_db.writer_role if role == "writer" else migrated_db.owner_role
+    since = desk.rows("SELECT clock_timestamp()")[0][0]
+    with migrated_db.connect(name, autocommit=True) as connection:
+        connection.execute(SESSION)
+        connection.execute("SET hub.task_follow = 'on'")
+        connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (b, story))
+    kept = _kept(desk, [story, *subs], a, since)
+    for task in (story, *subs):
+        assert [row[2] for row in kept if row[0] == "task" and row[1] == task] == [f'{{"topic_id": "{a}"}}'], task
+    assert len([row for row in kept if row[0] == "task_key"]) == 4
+    keys = desk.rows(
+        "SELECT task_id, count(*) FROM hub.task_key WHERE topic_id = %s AND ended_at IS NULL GROUP BY 1", b
+    )
+    assert sorted(str(row[0]) for row in keys) == sorted([story, *subs])
+    assert {row[1] for row in keys} == {1}
 
 
 def test_the_statements_of_a_move_do_not_grow_with_the_sub_tasks(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

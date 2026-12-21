@@ -52,6 +52,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+FOLLOWED = (
+    "((current_setting('hub.task_follow'::text, true) IS DISTINCT FROM 'on'::text) OR (CURRENT_USER = SESSION_USER))"
+)
+"""The condition of a trigger that skips the rows the trigger `task_subtask_topic` writes itself, as PostgreSQL shows it
+(`pg_get_triggerdef`): the sub-tasks that follow their parent to another topic are moved, kept and numbered per
+statement (migration `20261221202327_task_followers_set_based`, ADR-1191, inventory V39)."""
 SEL_KINDS = ("org", "wg", "user", "device", "task", "session", "hub", "none")
 """The kinds a `row_history` row is selected by (export scope, `agent_hub.backup.tables`; `none`: no export)."""
 RESOLVED_KINDS = ("owner", "credential", "agent", "invite")
@@ -80,6 +86,9 @@ class Kept:
     changes none of them does not call `hub.keep_row()`, which keeps nothing for it (migration
     `20261216070634_task_history_when`, ADR-1191). Only for a trigger of updates alone with watched columns and no
     other condition."""
+    followed: bool = False
+    """The trigger skips the rows of the sub-tasks that `hub.task_subtask_topic()` moves to their parent's topic and
+    keeps itself, in the same order (`FOLLOWED`, migration `20261221202327_task_followers_set_based`)."""
     suffix: str = "history"
     """The trigger is named `<table>_<suffix>`."""
 
@@ -103,12 +112,14 @@ class Kept:
         return frozenset(named | set(self.keys) | set(self.excluded) | set(self.watched) | set(self.digested))
 
     def changed_condition(self) -> str:
-        """The trigger condition of `changed` as PostgreSQL shows it (`pg_get_triggerdef`); empty without one."""
+        """The trigger condition of `changed` and `followed` as PostgreSQL shows it (`pg_get_triggerdef`); empty
+        without one."""
         if not self.changed:
-            return ""
+            return f"WHEN ({FOLLOWED})" if self.followed else ""
         found = " OR ".join(f"(old.{column} IS DISTINCT FROM new.{column})" for column in self.watched)
         # one comparison stands in the condition's parentheses, several stand in those of their OR
-        return f"WHEN ({found})" if len(self.watched) == 1 else f"WHEN (({found}))"
+        found = found if len(self.watched) == 1 else f"({found})"
+        return f"WHEN (({found} AND {FOLLOWED}))" if self.followed else f"WHEN ({found})"
 
     def covers_update(self) -> bool:
         return "UPDATE" in self.events
@@ -423,15 +434,25 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the own status and the resolution are also changed by the row's trigger (a repair for a writer that knows
         # only the status code) and by a change of configuration; every overwrite is kept (ADR-906 section 1)
         # every trigger of a task fires only for an update that changed what it watches (`changed`): most updates of a
-        # task - a state change, a close, its last activity - change none of these columns
+        # task - a state change, a close, its last activity - change none of these columns; each skips the sub-tasks
+        # that `hub.task_subtask_topic()` moves and keeps itself (`followed`, inventory V39): that function names these
+        # triggers' watched columns in the order of the triggers' names, which `test_followers.py` compares with this
         "task": (
-            Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE", changed=True),
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("moved_at", "move_after_turn"),
+                events="UPDATE",
+                changed=True,
+                followed=True,
+            ),
             Kept(
                 (("task", "id"),),
                 ("id",),
                 watched=("status_id", "resolution_id"),
                 events="UPDATE",
                 changed=True,
+                followed=True,
                 suffix="history_workflow",
             ),
             # the type, the parent, the epic's colour and the topic (ADR-906 section 2): also changed by the row's
@@ -442,10 +463,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 watched=("issue_type", "type_id", "parent_id", "color", "topic_id"),
                 events="UPDATE",
                 changed=True,
+                followed=True,
                 suffix="history_tree",
             ),
             # the rank (ADR-906 section 3): a move, a move of many and a spread overwrite it; every overwrite is kept
-            Kept((("task", "id"),), ("id",), watched=("rank",), events="UPDATE", changed=True, suffix="history_rank"),
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("rank",),
+                events="UPDATE",
+                changed=True,
+                followed=True,
+                suffix="history_rank",
+            ),
             # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
             # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
             Kept(
@@ -454,6 +484,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 watched=("estimate_seconds", "remaining_seconds"),
                 events="UPDATE",
                 changed=True,
+                followed=True,
                 suffix="history_time",
             ),
             # the sprint and the story points (ADR-906 section 4): overwritten by the fields route, by an act on a
@@ -465,6 +496,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 watched=("sprint_id", "points"),
                 events="UPDATE",
                 changed=True,
+                followed=True,
                 suffix="history_sprint",
             ),
             # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
@@ -476,6 +508,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 watched=("start_date", "due_date"),
                 events="UPDATE",
                 changed=True,
+                followed=True,
                 suffix="history_dates",
             ),
         ),
@@ -489,7 +522,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # archived, a type a topic offers is hidden, a key is ended - never deleted ---
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
-        "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # the end of a sub-task's key that `hub.task_subtask_topic()` keeps itself is skipped (`followed`, V39)
+        "task_key": (Kept(ORG, ("topic_id", "number"), followed=True),),
         # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
         # an ended row - never deleted ---
         "board": (Kept(ORG, ("id",)),),
