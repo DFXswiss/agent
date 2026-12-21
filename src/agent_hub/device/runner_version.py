@@ -5,10 +5,23 @@ The owner's rule of 2026-12-15, in the owner's words: „wenn eine Maschine nich
 Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
 
 **The version.** A runner version is a whole number of the release, `agent_runner.sync.ws.RUNNER_VERSION`; a release
-raises it when its hub needs a runner of that release - an order, a field or an answer an older runner does not carry
-out. `MINIMUM` is the version this hub release expects; a test keeps both equal, so the number exists once per release
-and a hub never expects a version the runner of its own release does not have. Versions compare as numbers: a device
-meets the minimum when its running version is at least `MINIMUM`.
+raises it when its runner carries out something an older runner does not. `MINIMUM` is the version this hub release
+expects; it is never above the runner version of its own release (a test), so a hub never expects a version the runner
+of its own release does not have. Versions compare as numbers: a device meets the minimum when its running version is
+at least `MINIMUM`.
+
+**The minimum rises for VM operation only** (owner, 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm
+laufen“; rule E-78, ADR-538, ADR-820). A runner device runs, stops, sizes and connects Lima VMs; a business rule - which
+model Review 2 names, when a pull request may leave draft, which notices exist - is the hub's and never needs a runner
+release. So the hub raises `MINIMUM` only when a device that ignores a new order of VM operation would run a VM wrong
+(`work_max_cpus`, ADR-1836). `RAISES` records the reason of every runner version with its kind, and
+`tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a `MINIMUM` whose reason is not of the kind `VM`,
+and every new version of another kind that the minimum reaches. The incident that set the rule: ADR-1882 raised the
+minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
+before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
+went back to 6: while the release's acceptance artifact accepts no preferred program, the hub's decision of every base
+is the base's `review2_model`, which a runner of version 6 takes itself, so its gates decide the same (the same test
+pins this until the gates leave the runner).
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -45,15 +58,39 @@ Connection = psycopg.Connection[Any]
 HEADER = "agent-runner-version"
 """The header of the upgrade request of `GET /v1/device/ws` that names the runner's version (lower case, as Starlette
 gives the headers)."""
-MINIMUM = 7
-"""The runner version this hub release expects (module docstring); equal to `agent_runner.sync.ws.RUNNER_VERSION` of
-the same release (a test keeps them equal). 2 since ADR-1316 P5: a runner of version 1 reads the facts itself and never
-carries out an attempt the hub orders with its own head key. 3 since ADR-1417: a runner of version 2 drops the notices
-of the kind `coordinator`. 4 since ADR-1517: a runner of version 3 drops the notices of the kind `pull`. 5 since
-ADR-1490: a runner of version 4 drops the notices of the kind `supervision`. 6 since ADR-1836: a runner of version 5
-ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. 7 since ADR-1882: a
-runner of version 6 ignores `review2_models` of the device state, so its gates would keep requiring the base's
-`review2_model` after the hub decided the preferred one, and it refuses the review record of the preferred model."""
+VM = "vm"
+"""The kind of a runner version whose runner carries out a new order of VM operation - running, stopping, sizing or
+connecting a Lima VM - that an older runner would carry out wrong: the only kind `MINIMUM` may rise for."""
+RULE = "rule"
+"""The kind of a runner version whose runner reads a business rule or carries out work that is not VM operation: the
+hub never expects it (module docstring, "The minimum rises for VM operation only")."""
+
+
+@dataclass(frozen=True)
+class Raise:
+    """Why a runner version exists: its decision record, its kind (`VM` or `RULE`) and what an older runner misses."""
+
+    adr: str
+    kind: str
+    reason: str
+
+
+RAISES: dict[int, Raise] = {
+    2: Raise("ADR-1316", RULE, "a runner of version 1 never carries out an auto-merge attempt the hub orders"),
+    3: Raise("ADR-1417", RULE, "a runner of version 2 drops the notices of the kind coordinator"),
+    4: Raise("ADR-1517", RULE, "a runner of version 3 drops the notices of the kind pull"),
+    5: Raise("ADR-1490", RULE, "a runner of version 4 drops the notices of the kind supervision"),
+    6: Raise("ADR-1836", VM, "a runner of version 5 ignores work_max_cpus and starts a work VM above the cap"),
+    7: Raise("ADR-1882", RULE, "a runner of version 6 ignores review2_models; its GitHub gates take the base's model"),
+}
+"""The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
+history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
+`MINIMUM` whose entry is not `VM`."""
+MINIMUM = 6
+"""The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
+same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
+ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
+to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
