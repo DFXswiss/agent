@@ -3017,7 +3017,7 @@ three; a package that adds another names it in its pull request.
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
-- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:73`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:76`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
   - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
 - Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
@@ -3035,6 +3035,8 @@ three; a package that adds another names it in its pull request.
   - For: every new page and the full list of topics
 - Reused: the shared link text "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`), as `PullsScreen` and `ReposScreen` use them
   - For: the landing page of the topics with more than ten (C3)
+- Reused: the plural form of the language, `Intl.PluralRules` beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
+  - For: the status of the header search ("1 result", "2 results"; no options have words of their own, without a count)
 - Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
   - For: the dialogs, the lazy parts and the announcements
 - Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
