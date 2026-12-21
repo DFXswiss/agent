@@ -1,0 +1,74 @@
+"""ADR-1921: the hub's light-check rule of a merge (`agent_hub.automerge.rules.light`) with this repository's own
+trusted `.github/pr-guard.json` requires both light jobs the release gate judges, `check` of `platform-pr-check` and
+`static` of `platform-static`, on exactly the head. #1892 and #1913 reached develop with `check` alone; a head whose
+`static` is missing, skipped, cancelled or still running is refused like one whose `check` is."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge.rules import checks, gate, light
+
+ROOT = Path(__file__).resolve().parents[5]
+TRUSTED: dict[str, Any] = json.loads((ROOT / ".github" / "pr-guard.json").read_text("utf-8"))
+PR_CHECK = ".github/workflows/platform-pr-check.yml"
+STATIC = ".github/workflows/platform-static.yml"
+
+
+def wf(path: str, conclusion: str | None, ident: int) -> dict[str, Any]:
+    status = "completed" if conclusion else "in_progress"
+    item = {"id": ident, "path": path, "status": status, "conclusion": conclusion}
+    return light.workflow_run_of({**item, "created_at": f"2026-12-21T13:00:{ident:02d}Z"})
+
+
+def cr(name: str, conclusion: str | None, ident: int) -> dict[str, Any]:
+    return {"id": ident, "name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion}
+
+
+def refused(workflows: list[dict[str, Any]], runs: Sequence[Mapping[str, Any]]) -> str:
+    """The code of the refusal, empty when the head may merge."""
+    found = light.refusal(light.light_of(TRUSTED, "develop", frozenset()), workflows, gate.app_runs_of([*runs]))
+    return "" if found is None else found.removeprefix(light.PREFIX).split(":", 1)[0]
+
+
+def test_the_trusted_file_requires_both_light_jobs() -> None:
+    assert light.light_of(TRUSTED, "develop", frozenset()) == light.Light((PR_CHECK, STATIC), ("check", "static"), ())
+    assert checks.required_lifecycle(TRUSTED, "develop", frozenset()) == ((PR_CHECK, STATIC), ("check", "static"))
+
+
+CHECK_GREEN = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 11)]
+
+
+@pytest.mark.parametrize(
+    ("static_workflow", "static_run", "code"),
+    [
+        (None, None, "light_missing"),  # the incident: `static` never ran on the head
+        ("success", None, "light_missing"),  # a workflow run without the job `static`
+        (None, "success", "light_missing"),  # a check run alone is no workflow run of platform-static
+        ("skipped", "skipped", "light_failed"),
+        ("cancelled", "cancelled", "light_failed"),
+        ("failure", "failure", "light_failed"),
+        (None, "skipped", "light_failed"),  # a skipped check run is no pass, and a failure is named first
+        ("in_progress", "in_progress", "light_pending"),
+        ("success", "success", ""),
+    ],
+)
+def test_static_is_required_like_check(static_workflow: str | None, static_run: str | None, code: str) -> None:
+    workflows, runs = list(CHECK_GREEN[0]), list(CHECK_GREEN[1])
+    if static_workflow is not None:
+        workflows.append(wf(STATIC, None if static_workflow == "in_progress" else static_workflow, 2))
+    if static_run is not None:
+        runs.append(cr("static", None if static_run == "in_progress" else static_run, 12))
+    assert refused(workflows, runs) == code
+
+
+def test_check_stays_required() -> None:
+    workflows = [wf(STATIC, "success", 2)]
+    runs = [cr("static", "success", 12)]
+    assert refused(workflows, runs) == "light_missing"
+    assert refused([*workflows, wf(PR_CHECK, "cancelled", 1)], [*runs, cr("check", "cancelled", 11)]) == "light_failed"

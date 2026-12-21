@@ -34,10 +34,11 @@ from tests.platform.hub.tasks.support import Desk
 # --- the version and its comparison ---
 
 
-def test_the_hub_expects_the_runner_version_of_its_own_release() -> None:
-    """One number per release: the minimum of the hub is the version the runner of the same release names, so a hub
-    never expects a runner that its own release does not ship."""
-    assert runner_version.MINIMUM == runner_ws.RUNNER_VERSION
+def test_the_hub_never_expects_more_than_the_runner_of_its_own_release() -> None:
+    """The minimum of the hub is at most the version the runner of the same release names, so a hub never expects a
+    runner that its own release does not ship; it may be lower, because it rises for VM operation only
+    (`runner_version.RAISES`, `tests/platform/hub/device/test_runner_minimum_vm_only.py`)."""
+    assert runner_version.MINIMUM <= runner_ws.RUNNER_VERSION
     assert runner_ws.VERSION_HEADER.lower() == runner_version.HEADER
 
 

@@ -61,6 +61,7 @@
   "hub/operations/test_dispatch_volume.py": 51.7,
   "hub/outbox/test_test_vm_timing.py": 19.5,
   "hub/placement/test_density_timing.py": 120.6,
+  "hub/platformkey/test_platformkey_timing.py": 2.6,
   "hub/prflow/test_live_timing.py": 4.8,
   "hub/prflow/test_shadow_timing.py": 8.7,
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 3.0,
