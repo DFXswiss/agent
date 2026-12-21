@@ -669,6 +669,7 @@ least one E2E test or gate; ACC-FINAL re-checks the matrix with `e2e/platform/te
 - ID: R-3.6
   - Implementing packages: RUN-01, RUN-06
   - Tests / gates (01-requirements): E2E-04 (enrollment on the macOS runner device), U-RUN-config (non-darwin refused, R-P exception: a non-macOS host is not available in the E2E topologies), `agent-runner doctor` assertion in E2E-04
+    The one admitted Linux host, the central executor's aarch64 host with `LOGIN_SANDBOX=container`: U-RUN-config and `tests/platform/runner/test_container_host.py`.
   - E2E written/run first by: SCN-03
 - ID: R-3.7
   - Implementing packages: VM-02, RUN-04, GST-01

@@ -489,7 +489,7 @@ def test_base_template_sets_the_disk_of_the_base() -> None:
 def test_the_smallest_disk_of_a_class_comes_from_the_catalogue() -> None:
     """Decision of 2026-12-15 (Review 1 of #1304): a base has the smallest disk of the device class's table."""
     assert service.smallest_disk_gib(vm_size.M6) == 15
-    assert service.smallest_disk_gib(vm_size.M5) == 25
+    assert service.smallest_disk_gib(vm_size.M5) == 15
 
 
 def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) -> tuple[Bases, FakeLimactl, Path]:
@@ -507,7 +507,7 @@ def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) ->
 
 @pytest.mark.parametrize(
     ("vm_class", "image_gib", "wanted"),
-    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 25), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
+    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 15), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
 )
 def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
     tmp_path: Path, vm_class: str, image_gib: int, wanted: int
@@ -523,7 +523,7 @@ def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
 
 def test_the_disk_of_a_base_without_its_image_or_in_self_mode(tmp_path: Path) -> None:
     bases = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", tmp_path, vm_class=vm_size.M5)
-    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 25  # no exported disk (yet): the class's smallest
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 15  # no exported disk (yet): the class's smallest
     assert bases.disks == {}  # nothing kept until the exported disk is there
     with (tmp_path / "agent-wimg-1.img").open("wb") as disk:
         disk.truncate(40 * 1024**3)

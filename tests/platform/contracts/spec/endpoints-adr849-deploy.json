@@ -1,0 +1,88 @@
+{
+  "description": "Endpoints of ADR-849 steps 4 and 5: deploy targets of a workgroup and their sealed mailbox with the device API (03-api.md section 4.21, ADR-849 sections 3.5, 3.6 and 4).",
+  "rights": [
+    "anon",
+    "wg:read",
+    "wg:write"
+  ],
+  "auth": [
+    "anon",
+    "anon_or_browser",
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/deploy-targets",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/deploy-targets",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/deploy-targets/{id}",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/deploy-targets/{id}/ask",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/deploy-targets/{id}/retire",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/deploy-targets/{id}/entries",
+      "rights": [
+        "anon",
+        "wg:read"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/deploy-targets/{id}/proposals",
+      "rights": [
+        "anon"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/deploy-targets/{id}/status",
+      "rights": [
+        "anon"
+      ],
+      "section": "4.21"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/deploy-targets/{id}/signatures",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.21"
+    }
+  ]
+}

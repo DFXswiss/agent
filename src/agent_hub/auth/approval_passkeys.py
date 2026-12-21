@@ -45,12 +45,13 @@ from agent_hub.auth.ceremonies import (
     ES256,
     RP_NAME,
     TIMEOUT_MS,
+    USER_UPDATE,
     Ceremony,
+    consumed,
     credential_reference,
     insert_ceremony,
     lock_credential_id,
     relying_party,
-    take_ceremony,
 )
 from agent_hub.auth.fields import Strict, Uuid7, decode
 from agent_hub.auth.keys import Principal
@@ -140,15 +141,17 @@ def listing(context: HubContext, principal: Principal) -> dict[str, Any]:
 def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dict[str, Any]:
     """`POST /v1/me/approval-passkeys/register/begin`: the ceremony opens only after the fresh assertion verified.
 
-    Two commits: the consumed proof ceremony stays a commit of its own (`recovery_code.take`), so a failed assertion
-    consumes it as well (one attempt per challenge); the passkey's counter, the audit row and the new ceremony share
-    one, so the request waits for two flushes of the write-ahead log, not three (ADR-1191 section 4)."""
+    One commit (ADR-1191 section 4, V38 of `docs/platform/hub-call-inventory.md`): the consumed proof ceremony, the
+    passkey's counter, the audit row and the new ceremony share it (`consumed`), so the request waits for one flush of
+    the write-ahead log. A failed assertion still consumes the proof ceremony (one attempt per challenge): its
+    savepoint is rolled back and the consumption alone is committed."""
     user_id = _user(principal)
     now = context.clock()
-    proof = recovery_code.take(context, user_id, body.assertion, now)
-    with transaction(context.pool) as connection:
+    proof_id, owned = body.assertion.ceremony_id, recovery_code.owned_by(user_id)
+    with consumed(context.pool, proof_id, (recovery_code.ROTATE,), now, owned, user_id=user_id) as consumption:
+        connection = consumption.connection
         proven_by = recovery_code.verify_assertion(
-            connection, context, user_id=user_id, assertion=body.assertion, ceremony=proof, now=now
+            connection, context, user_id=user_id, assertion=body.assertion, ceremony=consumption.ceremony, now=now
         )
         # only the approval passkeys: excluding a sign-in passkey would refuse the authenticator that holds it
         exclude = _approval_ids(connection, user_id)
@@ -180,32 +183,34 @@ def _caller_check(principal: Principal) -> Callable[[Ceremony], None]:
 
 
 def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> dict[str, Any]:
-    """`POST /v1/me/approval-passkeys/register/finish`."""
+    """`POST /v1/me/approval-passkeys/register/finish`.
+
+    One commit (ADR-1191 section 4, V38 of `docs/platform/hub-call-inventory.md`): the consumed ceremony, the stored
+    passkey and its audit row share it (`consumed`), so the request waits for one flush of the write-ahead log. A
+    refused registration still consumes the ceremony (one attempt per challenge) and stores nothing else."""
     user_id = _user(principal)
     now = context.clock()
-    ceremony = take_ceremony(context.pool, body.ceremony_id, (KIND,), now, _caller_check(principal))
     credential = body.credential
-    try:
-        registration = verify_registration(
-            credential_id=decode(credential.id),
-            client_data_json=decode(credential.clientDataJSON),
-            attestation_object=decode(credential.attestationObject),
-            challenge=ceremony.challenge,
-            relying_party=relying_party(context.config),
-        )
-    except PasskeyRefusal as refusal:
-        raise HubError(refusal.error) from None
-    if registration.flags & FLAG_ED:
-        raise HubError("credential_invalid")
-    reference = credential_reference(registration.credential_id)
-    with transaction(context.pool) as connection:
+    check = _caller_check(principal)
+    with consumed(context.pool, body.ceremony_id, (KIND,), now, check, user_id=user_id, user_lock=USER_UPDATE) as found:
+        connection = found.connection
+        try:
+            registration = verify_registration(
+                credential_id=decode(credential.id),
+                client_data_json=decode(credential.clientDataJSON),
+                attestation_object=decode(credential.attestationObject),
+                challenge=found.ceremony.challenge,
+                relying_party=relying_party(context.config),
+            )
+        except PasskeyRefusal as refusal:
+            raise HubError(refusal.error) from None
+        if registration.flags & FLAG_ED:
+            raise HubError("credential_invalid")
+        reference = credential_reference(registration.credential_id)
         # the caller may have been released or disabled since the request was authenticated (jobs._release
-        # deletes the principal under this lock): nothing is stored then, as in register._store_further
-        user = connection.execute(
-            "SELECT 1 FROM hub.principal WHERE id = %s AND kind = 'user' AND disabled_at IS NULL FOR UPDATE",
-            (user_id,),
-        ).fetchone()
-        if user is None:
+        # deletes the principal under the lock `consumed` took first, USER_UPDATE): nothing is stored then, as in
+        # register._store_further
+        if not found.active:
             raise HubError("ceremony_invalid")
         if len(_approval_ids(connection, user_id)) >= PER_USER:
             raise HubError("quota_exceeded")
