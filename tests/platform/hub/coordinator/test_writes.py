@@ -40,6 +40,8 @@ from tests.platform.hub.dfx_app.support import OTHER_TENANT, TENANT, GitHub, pro
 from tests.platform.hub.operations.support import Ops
 
 MODEL = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
+CATALOG = {"claude-opus-5-5": {"label": "Claude Opus 5.5"}, "claude-fable-5-2": {"label": "Claude Fable 5.2"}}
+"""The models of the hub's catalog as `config.model_catalog.models()` names them, with their labels."""
 
 
 class Writer:
@@ -297,8 +299,8 @@ def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops
             "head": HEAD,
             "session_id": reviewer,
             "passes": 1,
-            "model": MODEL,
             "confirmed": None,
+            "catalog": CATALOG,
             "now": now,
             **changes,
         }
@@ -310,9 +312,8 @@ def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops
     assert record(head="d" * 40) == "not_current"
     assert record(confirmed="anything") == "not_clean"
     assert record(passes=0) == "not_clean"
-    assert record(model=("Anthropic", "Claude\nOpus", "claude-opus-5-5")) == "not_clean"
     assert record(session_id=UUID(str(uuid7()))) == "not_reviewer"
-    assert record(model=("Anthropic", "Claude Fable 5.2", "claude-fable-5-2")) == "not_reviewer"
+    assert record(catalog={}) == "not_reviewer"  # the hub's catalog names no label of the session's model
     assert record() == "not_app_author"  # the guard counts only the author's review comments
     _set(ops, repo, author=writes.app_author())
     writer.up = False
@@ -337,6 +338,52 @@ def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops
     assert record() == "scoped"
 
 
+def test_the_record_names_the_hub_s_own_model_fields() -> None:
+    """KONZEPT E-80 (Review 1 of #1950): the provider and the label of a record are the hub's - its catalog's label of
+    the recorded model and the provider of the model's family -, never a caller's; a model without either is none."""
+    assert writes.model_fields("claude-opus-5-5", CATALOG) == MODEL
+    assert writes.model_fields("claude-unknown-1", CATALOG) is None  # no label in the catalog
+    assert writes.model_fields("mystery-1", {"mystery-1": {"label": "Mystery 1"}}) is None  # no known family
+    assert writes.model_fields("claude-x", {"claude-x": {"label": "bad\nlabel"}}) is None
+    assert writes.model_fields("claude-x\n", {"claude-x\n": {"label": "Claude X"}}) is None
+
+
+def test_a_review_2_of_another_model_than_the_policy_s_is_not_recorded(
+    ops: Ops, writer: Writer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 (Review 1 of #1950): where the central policy names Review 2's model for the base, the hub records a
+    Review 2 only of that model; the guard counts no other."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, author=writes.app_author())
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    assert _state(ops, task).step == "review_2"
+    reviewer = _child(ops, task, MODEL[2])
+
+    def record() -> str | None:
+        with transaction(ops.hub.pool) as connection:
+            return writes.record_review(
+                connection,
+                UUID(task),
+                run=2,
+                head=HEAD,
+                session_id=reviewer,
+                passes=1,
+                confirmed=None,
+                catalog=CATALOG,
+                now=now,
+            )
+
+    monkeypatch.setattr(texts, "review2_model", lambda _repo, _base: "claude-fable-5-2")
+    assert record() == "not_policy_model"
+    monkeypatch.setattr(texts, "review2_model", lambda _repo, _base: "claude-opus-5-5")
+    assert record() is None
+    [_label, review] = _state(ops, task).writes
+    assert (review.kind, review.run, review.model) == (machine.REVIEW_COMMENT, 2, MODEL)
+
+
 def test_a_record_the_guard_would_not_count_is_never_posted(
     ops: Ops, writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -354,8 +401,8 @@ def test_a_record_the_guard_would_not_count_is_never_posted(
             head=HEAD,
             session_id=reviewer,
             passes=1,
-            model=MODEL,
             confirmed=None,
+            catalog=CATALOG,
             now=now,
         )
     assert found is None

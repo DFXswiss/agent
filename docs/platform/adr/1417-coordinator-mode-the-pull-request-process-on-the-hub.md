@@ -157,9 +157,11 @@ The session does not decide the next step; it ends its turn after each job.
     Until it is merged, the closing job keeps the session's Ready step of section 5.
   - **Review comments.**
     The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
-    so the review comment the hub posts is the A38 record of a run without any defect, built from facts: the run, the head, the passes, the provider, model and model number of the reviewer's session as the hub recorded it ([E-80](../KONZEPT.md#e-80)), the run's fixed prompt and the auto-merge class the reviewer confirmed, with nothing set aside (`texts.review_record`);
+    so the review comment the hub posts is the A38 record of a run without any defect, built from facts.
+    These are the run, the head, the passes, the model the hub recorded for the reviewer's session with its label in the hub's model catalog and the provider of its family ([E-80](../KONZEPT.md#e-80)), the run's fixed prompt and the auto-merge class the reviewer confirmed, with nothing set aside (`texts.review_record`);
     the hub's copy of the guard's parser must read it as a clean review of exactly that run and head before it is posted.
     The hub records it when the hub-started review run (the parallel task T2) reports such a pass (`writes.record_review`), only for the task's current review job of exactly that head, for a subagent of the task with that model, and only on a pull request DFX Agent's App opened - the A38 guard counts only the author's review comments.
+    A Review 2 is recorded only when it ran with the model the central policy names for the base ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)); the guard counts no other.
     A run with findings goes back to the session as before; a run that sets something aside, or a pull request of another author, keeps the session's posting of section 5.
   - **Merge base.**
     `merge_base` and the resolution of a conflict stay with the session, because they write code.

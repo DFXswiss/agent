@@ -25,14 +25,16 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
 - `record_review`: the seam of the hub's review runs (T2, the hub starts the review subagents). The reviewer's text and
   verdict are sealed for the hub (`agent_hub.operations.reviews`: the hub never sees the parameters) and the hub keeps
   no text (E-67), so a review comment the hub posts is the record of a run without any defect built from facts
-  (`texts.review_record`): T2 calls `record_review` with the run, the head, the reviewer's session, its passes, its
-  model fields and the auto-merge class it confirmed, once the reviewer reported a complete pass of both lanes without
-  a defect and with nothing set aside. It records the write only while the task's current job is that review run of
-  exactly that head and is not a scoped Review 1 (ADR-1476, whose record names its scope), the session is a subagent
-  of the task whose recorded model is the model number (KONZEPT E-80), the pull request's author is DFX Agent's App -
-  the A38 guard counts only the author's review comments, so a comment of the hub on another author's pull request
-  would count for nothing - and the executor can write for the organization; else it answers why (`REFUSALS`) and the
-  session posts as before.
+  (`texts.review_record`): T2 calls `record_review` with the run, the head, the reviewer's session, its passes, the
+  auto-merge class it confirmed and the hub's model catalog, once the reviewer reported a complete pass of both lanes
+  without a defect and with nothing set aside. The model fields of the record are the hub's own (KONZEPT E-80): the
+  session's recorded model, its label in the hub's catalog and the provider of its family (`model_fields`); the
+  caller names none. It records the write only while the task's current job is that review run of exactly that head
+  and is not a scoped Review 1 (ADR-1476, whose record names its scope), the session is a subagent of the task whose
+  recorded model the catalog labels, the pull request's author is DFX Agent's App - the A38 guard counts only the
+  author's review comments, so a comment of the hub on another author's pull request would count for nothing -, a
+  Review 2 ran with the model the central policy names for the base (ADR-1882, `not_policy_model`), and the executor
+  can write for the organization; else it answers why (`REFUSALS`) and the session posts as before.
 - `run_pass` (the job `coordinator.writes`, every `INTERVAL_SECONDS`): the tasks with the mode whose state holds a write
   not claimed yet, at most `LIMIT` a pass, each pass going on after the last task of the one before (`_after`, as
   `jobs.sweep` takes its tasks), each write at most once, as `prflow.live` carries out its writes:
@@ -58,7 +60,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -108,6 +110,7 @@ REFUSALS = (
     "not_clean",
     "not_reviewer",
     "not_app_author",
+    "not_policy_model",
     "hub_writer_unavailable",
     "recorded",
 )
@@ -217,6 +220,25 @@ def _pull(connection: Connection, task_id: UUID, state: machine.State) -> tuple[
     return (row[3], row[4], row[5], row[6], row[23], row[12])
 
 
+PROVIDERS: tuple[tuple[str, str], ...] = (("claude-", "Anthropic"), ("deepseek/", "DeepSeek"), ("gpt-", "OpenAI"))
+"""The provider of a model by the start of its ID, as the device's check of an A38 record names it
+(`agent_runner.github.a38_models.PROVIDERS`, which the hub may not import)."""
+
+
+def model_fields(model_id: str, catalog: Mapping[str, Mapping[str, Any]]) -> tuple[str, str, str] | None:
+    """Provider, label and model number of `model_id` as an A38 record names them (KONZEPT E-80): the provider of its
+    family (`PROVIDERS`) and its label in the hub's model catalog; None for a model without either, which the hub never
+    names in a record."""
+    provider = next((name for prefix, name in PROVIDERS if model_id.startswith(prefix)), None)
+    entry = catalog.get(model_id)
+    label = entry.get("label") if isinstance(entry, Mapping) else None
+    if provider is None or not isinstance(label, str) or _FIELD.fullmatch(label) is None:
+        return None
+    if _FIELD.fullmatch(model_id) is None:
+        return None
+    return provider, label, model_id
+
+
 def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REFUSALS`
     connection: Connection,
     task_id: UUID,
@@ -225,13 +247,14 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
     head: str,
     session_id: UUID,
     passes: int,
-    model: tuple[str, str, str],
     confirmed: str | None,
+    catalog: Mapping[str, Mapping[str, Any]],
     now: datetime,
 ) -> str | None:
     """Record the hub's review comment of run `run` for `head` (module docstring, `record_review`) in the caller's
-    transaction; None when recorded, else the reason (`REFUSALS`). `model` is the provider, the label and the model
-    number of the reviewer's session; `confirmed` the auto-merge class the reviewer confirmed (`CLASSES`), or None."""
+    transaction; None when recorded, else the reason (`REFUSALS`). `confirmed` is the auto-merge class the reviewer
+    confirmed (`CLASSES`), or None; `catalog` the models of the hub's catalog (`config.model_catalog.models()`), from
+    which the hub takes the label of the session's recorded model."""
     row = connection.execute(store.ROW.replace(" SKIP LOCKED", ""), (task_id, store.MODE)).fetchone()
     if row is None:
         return "not_coordinated"
@@ -245,14 +268,16 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
         return "scoped"
     if passes < 1 or (confirmed is not None and confirmed not in CLASSES):
         return "not_clean"
-    if not all(isinstance(field, str) and _FIELD.fullmatch(field) for field in model):
-        return "not_clean"
     session = connection.execute(_SESSION, (session_id, task_id)).fetchone()
-    if session is None or session[0] != model[2]:
+    model = None if session is None or session[0] is None else model_fields(str(session[0]), catalog)
+    if model is None:
         return "not_reviewer"
     pull = _pull(connection, task_id, state)
     if pull is None or str(pull[5] or "").lower() != app_author():
         return "not_app_author"
+    wanted = texts.review2_model(cast(str, state.repo), str(pull[4])) if run == 2 else None
+    if wanted is not None and wanted != model[2]:
+        return "not_policy_model"  # ADR-1882: a Review 2 of another model counts for nothing; the session posts it
     if not writes_for(task.org_id):
         return "hub_writer_unavailable"
     if state.write_of(machine.REVIEW_COMMENT, run) is not None:
