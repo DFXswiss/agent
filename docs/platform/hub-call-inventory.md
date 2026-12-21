@@ -1219,8 +1219,19 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `PUT /v1/tasks/{task}/fields` (until #1734 P6).
 - Cells over 100 ms: on GitHub's runners in release suites run 50334678209 (staging, job timing 3/19, 2026-12-18), a status change of a supervised task 107.9, 364.4, 246.9, 104.3 and 153.2 ms; on a work VM (#1393, run 6) a `sprint_id` of a story with 49 sub-tasks 194.1 ms, its `COMMIT` 163.7 ms during a checkpoint.
 - At 100 tasks per sprint (WM-07's first value, an earlier measurement of #1393 in [V31](#v31)) a parent with 99 sub-tasks planned into a sprint went over 100 ms in 3 of 1,000 requests; #1393 bounds a sprint to 50 tasks since.
-- Repair: none yet.
+- Repair: #1957 (open) writes the sub-tasks that follow their parent with a fixed number of statements (`agent_hub.workitems.task_fields.after_update`: one read of the sub-tasks, one audit append of all their rows, one read of their frames), so the statements of a request no longer grow with its sub-tasks.
+- #1957 does not hold the bound for a topic move with 500 sub-tasks: the request's own update of the task, whose triggers move every sub-task row by row (`task_subtask_topic`, `task_key_assign`, `task_tree`, `task_workflow_status`), is one statement of 100 ms and more there; that part is open.
 - Measured: by the runs above and #1393; until #1734 partly measured as P6.
+- Measured by #1957 on 2026-12-21 on a work VM with 1 core and PostgreSQL 16, with `tests/platform/hub/volume/test_fields_subtasks_at_volume.py`: 100,000 tasks in the topic, `VACUUM (ANALYZE)` of the database as the superuser, the served hub (`freeze_start_heap`, its jobs off), the hub's own `agent_hub.http.timing`.
+- Each cell 3 first requests on a hub started for it and 1,000 warm ones, each request and statement judged; a story with 1, 49, 99 and 500 sub-tasks (500 is `CHILDREN_MAX`, the most a parent holds); figures are warm median, p99 and slowest in ms, then requests over 100 ms of 1,003.
+- Before, `develop` ea4135da, topic move: 1 sub-task 5.7, 8.1, 12.5 (0); 49: 63.7, 113.1, 185.3 (17); 99: 99.3, 173.3, 235.0 (478); 500: 555.9, 870.0, 1,709.1 (1,003), its update of the task up to 296.1 ms and over 100 ms in 961 requests.
+- Before, parent move (the story under another epic): 1 sub-task 4.4, 7.9, 15.1 (0); 49: 27.0, 37.6, 66.8 (0); 99: 48.5, 95.4, 177.0 (9); 500: 227.3, 339.3, 521.6 (1,003).
+- Before, statements per request of the topic move 35, 275, 525 and 2,530, of the parent move 32, 80, 130 and 531 (1, 49, 99, 500 sub-tasks).
+- Before, status (completed and reopened) at most 21.8 ms slowest and sprint (into the sprint and back, from 50 tasks the refusal `413`) at most 59.4 ms slowest at every count, none over 100 ms.
+- After, head a86221f, topic move: 1 sub-task 5.1, 7.4, 13.1 (0); 49: 29.0, 56.4, 105.7 (1); 99: 36.6, 59.4, 95.7 (0); 500: 182.5, 321.3, 461.0 (1,003), its update of the task up to 384.8 ms and over 100 ms in 993 requests.
+- After, parent move: 1 sub-task 4.7, 6.5, 11.3 (0); 49: 6.9, 9.5, 15.7 (0); 99: 10.5, 17.4, 24.7 (1, the first request after the hub's start, 107.3 ms); 500: 36.6, 62.0, 127.0 (1, a `COMMIT` of 86.9 ms).
+- After, 33 statements per request of the topic move and 32 of the parent move at every count; status and sprint as before, at most 25.4 ms slowest, none over 100 ms.
+- Not known: whether the single requests over 100 ms after the repair at 49 and 99 sub-tasks and of the parent move at 500 are the code or the machine (a `COMMIT` or an update of the task that stalled in one request of 1,003); a run on a dedicated runner decides.
 - Until #1734 this entry was P6 (partly measured); its record follows.
 - Call: `PUT /v1/tasks/{task}/fields`, only in the cases #1393 (WM-07) adds or changes, on the scene and with the method of [V31](#v31), run 6, 1,000 warm requests each (median, p99, slowest), the first five and 20 on fresh connections besides.
 - With `points` 9.9, 17.6, 24.6 ms; with `sprint_id` of one task, into a sprint and back, 13.1, 19.3, 26.7 ms; with `sprint_id` of a story refused because its 99 sub-tasks do not fit (`413`) 11.0, 18.1, 24.4 ms.
