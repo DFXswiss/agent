@@ -5455,6 +5455,8 @@ covers that.
   - Items: GB-17, GB-36
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
+- Module: `src/agent_runner/github/review2_decision.py`
+  - Items: none - keeps the hub's decision of the Review 2 model of each base from the device state (`review2_models`, ADR-1882) and hands it to the review rule; it decides nothing and refuses while the decision is unknown
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
 - Module: `src/agent_runner/github/review_rule.py`

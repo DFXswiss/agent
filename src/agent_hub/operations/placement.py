@@ -173,21 +173,25 @@ def device_for(
     online_seconds: int,
     *,
     setting: bool = False,
+    runtime: str | None = None,
 ) -> UUID | None:
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); None
     whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child that takes
     the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the request is
-    refused."""
+    refused. `runtime`: the child runs another program than its task (a review subagent of the second program,
+    ADR-1882, `agent_hub.agents.review_child`) and goes only to a device that announced that program's runtime - the
+    parent's device only when it announced it -, else None."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
     # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
     old = below_minimum(connection, parent_device)
+    parent_runs = runtime is None or announced(connection, parent_device, runtime)
     if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
         # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
-        # or, on a parent below the minimum runner version, is refused
-        return None if old else parent_device
+        # or, on a parent below the minimum runner version or one without the child's program, is refused
+        return None if old or not parent_runs else parent_device
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
         connection,
@@ -195,6 +199,7 @@ def device_for(
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
+    candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
     # ADR-1452: the occupancy of now (the registration holds the audit lock already, so the lock costs nothing)
     candidates = load.refreshed(connection, candidates)
     # the least strained first (`room_key`, ADR-1284), the scheduler's order among equals - the smallest occupancy
@@ -224,7 +229,7 @@ def device_for(
         return parent_device  # the parent's device is as little occupied as any other: the child stays with it
     if other is not None:
         return UUID(other[0].device_id)
-    return None if old else parent_device
+    return None if old or not parent_runs else parent_device
 
 
 def balance_key(pair: tuple[Candidate, Fit], weights: Mapping[str, int]) -> tuple[tuple[int, int, int], Fraction]:
