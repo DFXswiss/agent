@@ -367,6 +367,26 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
 
 
+def test_a_write_given_back_never_replaces_a_fix_job() -> None:
+    """Review 2 of #1950: the label claimed without an outcome, Review 2 with defects gives `fix_review`; after
+    `CLAIM_WAIT` the label ends `unclear:no_outcome`, but the fix job stays - no second `fix_review`, no second round -,
+    and the wait for the push goes on to `no_push`."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    claimed = replace(labelled, writes=(replace(label, claimed_at=NOW),))
+    defects = replace(found, review2=Review(machine.DEFECTS, 52, NOW))
+    fixing = delivered(step(defects, claimed, timedelta(minutes=1)))
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_review", 1)
+    later = step(defects, fixing, machine.CLAIM_WAIT + timedelta(minutes=2))
+    assert later.order == fixing.order  # no write_back, no second fix job
+    assert (later.rounds, later.writes[0].outcome, later.writes[0].back) == (1, machine.NO_OUTCOME, False)
+    asked = step(defects, later, machine.FIX_WAIT + timedelta(minutes=2))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")
+
+
 def test_a_given_back_write_keeps_the_wait_of_the_running_review() -> None:
     """Review 1 of #1950: the job `write_back` replaces a delivered `review_2` job, but the review's wait still counts
     from that job's delivery, so no second `review_2` job comes before `REVIEW_WAIT` after it."""

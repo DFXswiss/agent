@@ -429,6 +429,7 @@
   "hub/coordinator/test_coordinator_timing.py": 0.0,
   "hub/coordinator/test_machine.py": 25.5,
   "hub/coordinator/test_scope.py": 8.5,
+  "hub/coordinator/test_writes.py": 14.9,
   "hub/core/test_app.py": 9.7,
   "hub/core/test_build_manifest.py": 1.7,
   "hub/core/test_cli.py": 10.0,

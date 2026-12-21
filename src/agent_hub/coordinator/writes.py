@@ -16,8 +16,8 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
 - `Coordination` (`WRITER`): the executor's writer. `available` and `organizations` read the process's provider from
   memory (ready, its organization); `comment` and `label` send one `POST` through the provider's scoped client of
   `pull.comment` for the write's organization and repository and answer the outcome: `done` for GitHub's `200`/`201`,
-  `refused:<code>` when nothing was sent or GitHub refused (`http_<status>`, the provider's code), `unclear:<code>` when
-  the request may have reached GitHub (`SENT`, a `5xx` or `429`), which is never written again.
+  `refused:<code>` when nothing was sent or GitHub refused (`http_<status>` including its rate limit, the provider's
+  code), `unclear:<code>` when the sent request got no usable answer (`SENT`, a `5xx`), which is never written again.
 - `writes_for(org)`: the executor can write for the organization now (memory only): the provider is ready and acts
   for it, and the merge executor's scope of the organization is known (`Coordination.known`). The machine reads it as
   `Facts.hub_writes`: only then are the label and the closing comment the hub's writes; without it the jobs are those
@@ -88,8 +88,11 @@ LIMIT = 50
 CI = "ci"
 ROLE, OPERATION = "coordinator", "pull.comment"
 """The provider's role and operation of these writes (`dfx_app.json`, ADR-1759)."""
-SENT = frozenset({"timeout", "unreachable", "invalid_answer", "rate_limited"})
-"""The provider's codes after which the request may have reached GitHub: `unclear`, never written again."""
+SENT = frozenset({"timeout", "unreachable", "invalid_answer"})
+"""The provider's codes of the write request after which it may have reached GitHub: `unclear`, never written again.
+A rate limit (`rate_limited`, an HTTP `429`) is GitHub's answer that it wrote nothing, and every failure before the
+request was sent (the token, `throttled`) sent nothing: both are `refused`, so a closing comment goes back to the
+session (Review 2 of #1950)."""
 UNAVAILABLE = "refused:hub_writer_unavailable"
 OUT_OF_SCOPE = "refused:not_found"
 """A repository outside the organization's known scope (ADR-1778), refused as the merge writer refuses it."""
@@ -182,13 +185,17 @@ class Coordination:
         if provider is None:
             return _code("refused", shared.refusal())
         try:
+            # the token is minted here, before the write: a failure of it sent nothing (Review 2 of #1950)
             client = provider.role(ROLE).client(OPERATION, target.repo, tenant=target.org)
+        except DfxAppError as error:
+            return _code("refused", error.code)
+        try:
             answer = client.request("POST", f"/repos/{target.repo}/issues/{target.number}/{kind}", json=body)
         except DfxAppError as error:
             return _code("unclear" if error.code in SENT else "refused", error.code)
         if answer.status in (200, 201):
             return machine.DONE_WRITE
-        return _code("unclear" if answer.status >= 500 or answer.status == 429 else "refused", f"http_{answer.status}")
+        return _code("unclear" if answer.status >= 500 else "refused", f"http_{answer.status}")
 
 
 WRITER: list[Any] = [Coordination()]

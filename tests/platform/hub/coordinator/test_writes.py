@@ -485,6 +485,26 @@ def test_a_request_that_may_have_reached_github_is_unclear(key: rsa.RSAPrivateKe
     assert executor.comment(writes.Target("DFXswiss/agent", 7, TENANT), "x") == "unclear:timeout"
 
 
+def test_a_rate_limit_or_a_failure_before_the_request_is_a_refusal(key: rsa.RSAPrivateKey) -> None:
+    """Review 2 of #1950: GitHub's rate limit answers that nothing was written, and a failure while the token is minted
+    sends nothing - both are `refused`, so a closing comment goes back to the session instead of being lost."""
+    github = GitHub()
+    target = writes.Target("DFXswiss/agent", 7, TENANT)
+    github.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (429, {"message": "slow down"}, {})
+    assert _executor(github, key).comment(target, "x") == "refused:http_429"
+    minting = GitHub()
+    original = minting.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/access_tokens"):
+            raise httpx.ReadTimeout("no answer", request=request)
+        return original(request)
+
+    minting.handler = handler  # type: ignore[method-assign]
+    assert _executor(minting, key).comment(target, "x") == "refused:timeout"
+    assert not [call for call in minting.requests() if call.path.endswith("/comments")]
+
+
 def test_the_executor_names_every_refusal_and_never_writes_for_another_organization(key: rsa.RSAPrivateKey) -> None:
     github = GitHub()
     executor = _executor(github, key)

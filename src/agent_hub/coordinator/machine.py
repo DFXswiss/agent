@@ -125,6 +125,8 @@ WRITE_KINDS = (LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT)
 """The GitHub writes the hub makes itself (module docstring, "The hub's own writes"); never code, push or deletion."""
 DONE_WRITE, STALE_WRITE = "done", "stale"
 """The outcomes of a hub write that need nothing from the session (module docstring)."""
+HELD_STEPS = frozenset({FIXING, CONFLICT, RERUN, ASKED})
+"""The steps whose job a write given back never replaces (`_given_back`): their job is what the machine compares."""
 NO_OUTCOME = "unclear:no_outcome"
 CLAIM_WAIT = timedelta(minutes=10)
 """How long a claimed write may go without its recorded outcome (the call is bounded far below it): after it the
@@ -797,6 +799,10 @@ def _needless(facts: Facts, state: State) -> State:
 def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
     """A label or closing comment of the head the hub could not write (`Write.failed`) goes back to the session once,
     as the job `write_back` (module docstring); the step and its wait stay as they are. None when there is none."""
+    if state.step in HELD_STEPS:
+        # a fix, conflict, re-run or ask job of the head is never replaced: `_fixing` and the waits read it, so the
+        # write waits until the step ends - a fix's new head drops it and records its own (Review 2 of #1950)
+        return None
     found = next((write for write in state.writes if _back_wanted(write)), None)
     if found is None:
         return None

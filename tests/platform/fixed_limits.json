@@ -2497,6 +2497,9 @@
   },
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "LIMIT": "page"
   }
  },
  "slices": {
@@ -2660,6 +2663,9 @@
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   }
  },
  "sql": {
