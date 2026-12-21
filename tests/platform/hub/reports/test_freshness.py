@@ -184,8 +184,9 @@ def test_the_reset_ends_with_a_durable_commit(desk: Desk, monkeypatch: pytest.Mo
         # as if a step of the job had moved the cursor after the last delete
         connection.execute("UPDATE hub.report_cursor SET (seq, stepped_at, reached_at) = (%s, %s, %s)", stepped)
         touching(connection)
-        seen.append(connection.execute("SELECT current_setting('synchronous_commit'), pg_current_wal_insert_lsn()")
-                    .fetchone())
+        seen.append(
+            connection.execute("SELECT current_setting('synchronous_commit'), pg_current_wal_insert_lsn()").fetchone()
+        )
 
     monkeypatch.setattr(projection, "_delete_step", deleted)
     monkeypatch.setattr(projection, "_touch", touched)
