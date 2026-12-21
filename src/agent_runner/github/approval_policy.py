@@ -259,7 +259,7 @@ def effective(
     return (fallback, pending) if pending is not None else (preferred, None)
 
 
-def _preferred(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
+def _parse_next_model(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
     if raw is None:
         return None, None
     entry = _object(raw, PREFERRED_FIELDS, f"bases.{name}.{PREFERRED_KEY}")
@@ -297,7 +297,7 @@ def _bases(value: Any, readiness: Readiness | None = None) -> dict[str, BaseRule
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
         if model is not None and entry["reviews"] != "a38":
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
-        preferred, program = _preferred(entry.get(PREFERRED_KEY), name, model)
+        preferred, program = _parse_next_model(entry.get(PREFERRED_KEY), name, model)
         now, pending = effective(model, preferred, program, ready)
         found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], now, preferred, program, pending, model)
     return found
