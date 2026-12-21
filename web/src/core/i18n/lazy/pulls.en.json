@@ -351,5 +351,14 @@
   "reader.throttled": "GitHub's budget of the hub's reader is used up: this is the hub's last read.",
   "reader.throttled_until": "GitHub's budget of the hub's reader is used up until {time}: this is the hub's last read.",
   "reader.not_configured": "The hub has no GitHub App to read with: this is the hub's last read.",
-  "intro": "The open pull requests linked to tasks of this workgroup – what needs you comes first."
+  "intro": "The open pull requests linked to tasks of this workgroup – what needs you comes first.",
+  "one.repos.title": "Open pull requests on GitHub per repository",
+  "one.repos.info": "Every pull request GitHub lists as open in the repositories of this organization's overview setting: drafts, release pull requests, every author and base, also those no task is linked to. The chosen person counts only the pull requests whose responsible task is theirs.",
+  "one.repos.total": "Open on GitHub, repositories of the setting",
+  "one.wg.title": "Pull requests linked to tasks of {wg}",
+  "one.wg.info": "The figures, the persons and the lists below count only the open pull requests linked to a task of this workgroup, as the hub keeps them. Choose another workgroup above.",
+  "one.summary.open": "Open, linked to tasks",
+  "one.differ": "The two figures of open pull requests count different things: per repository every pull request open on GitHub in the repositories of the setting, below only the open pull requests linked to tasks of the chosen workgroup. A pull request without a task, or in a repository outside the setting, counts in one of them only.",
+  "one.list.all": "Load all",
+  "one.person.hint": "Every part of this page shows only the pull requests of the chosen person: the chart, the repositories, the figures, the persons and the lists."
 }

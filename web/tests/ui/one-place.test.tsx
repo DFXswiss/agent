@@ -81,6 +81,12 @@ const VIEWS: Readonly<Record<string, string>> = {
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
+  // ADR-1516 section 9 (the owner's order of 2026-12-21, the feature `pulls_one_page`): the one complete page "Pull
+  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages and
+  // their sub-pages lead there then, so every view of the pull requests has this one place
+  OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
+  // the persons of the open pull requests older than 24 hours on that page, every person open
+  StalePeopleSection: 'src/ui/screens/open-pulls/OnePullsPage.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -92,7 +98,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
   // request page (the person's two approval keys are `SHARED`), and the one release action of a release pull request,
   // on that pull request's page only
-  ReleaseCard: 'src/ui/screens/pulls/PullsScreen.tsx',
   ReleaseSections: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // ADR-849 section 4: the deploy targets of a workgroup, in its settings only
   DeployTargetsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -237,6 +242,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason: 'the exact values of the buckets of the chart it stands below (it shows the series it is given)',
   },
   // the course of the cost monitoring (ADR-1010) in its card, open on the overview and on a person's page
+  // ADR-1821: the first use of the one-step production release of DFXswiss/agent, on the workgroup's pull request page
+  // while the feature `pulls_one_page` is off, on the one page "Pull Requests" while it is on (ADR-1516 section 9),
+  // which the workgroup's page then leads to: one component, never on two pages at once
+  ReleaseCard: {
+    modules: ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'src/ui/screens/pulls/PullsScreen.tsx'],
+    reason:
+      'the entry of the one-step production release on the pull request page of a workgroup, which is the one page ' +
+      '"Pull Requests" while the hub has `pulls_one_page` on (the workgroup page leads there then)',
+  },
   CourseCard: {
     modules: ['src/ui/screens/costs/CostsScreen.tsx', 'src/ui/screens/costs/CostsPersonScreen.tsx'],
     reason:

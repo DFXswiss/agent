@@ -48,19 +48,19 @@ export function StalePeople(props: StalePeopleProps) {
   );
 }
 
-/** The first ten persons and the way to all of them (module comment); built only while the disclosure is open. */
-function PeopleTable({ org, people, all, every }: StalePeopleProps) {
+/** The two columns: each person named as the rows name them, a link to `to(person)`, and the hub's number. */
+function usePeopleColumns(org: string, to: (person: string) => string): readonly Column<StalePerson>[] {
   const { t, locale } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const columns: readonly Column<StalePerson>[] = [
+  return [
     {
       id: 'person',
       header: t('pulls.stale.people.person'),
       cell: (row) => (
         <Link
           className={PERSON_LINK}
-          to={staleOf(all, row.person)}
+          to={to(row.person)}
           data-testid="pulls.stale.people.link"
           data-person={row.person}
         >
@@ -75,6 +75,12 @@ function PeopleTable({ org, people, all, every }: StalePeopleProps) {
       cell: (row) => formatNumber(row.count, locale),
     },
   ];
+}
+
+/** The first ten persons and the way to all of them (module comment); built only while the disclosure is open. */
+function PeopleTable({ org, people, all, every }: StalePeopleProps) {
+  const { t } = useI18n();
+  const columns = usePeopleColumns(org, (person) => staleOf(all, person));
   // the calm overview block: the first ten rows and, beyond them, "Show all {n}" to the sub-page (`Overview`)
   return (
     <Overview total={people.length} allTo={every} testId="pulls.stale.people.overview">
@@ -86,5 +92,33 @@ function PeopleTable({ org, people, all, every }: StalePeopleProps) {
         testId="pulls.stale.people.table"
       />
     </Overview>
+  );
+}
+
+export interface StalePeopleSectionProps {
+  readonly org: string;
+  /** The hub's `stale_people`, in its order. */
+  readonly people: readonly StalePerson[];
+  /** The address that chooses a person as the one page's responsible person. */
+  readonly choose: (person: string) => string;
+}
+
+/** Every person of the hub's `stale_people` on the one page "Pull Requests" (ADR-1516 section 9): open, every person
+ *  in the hub's order in the table of `usePeopleColumns`, whose rows stay in a frame of their own from `md` (`capped`);
+ *  each name chooses that person as the page's responsible person (`choose`). */
+export function StalePeopleSection({ org, people, choose }: StalePeopleSectionProps) {
+  const { t } = useI18n();
+  const columns = usePeopleColumns(org, choose);
+  return (
+    <ResponsiveTable
+      label={t('pulls.stale.people.title')}
+      columns={columns}
+      rows={people}
+      getKey={(row) => row.person}
+      limit={people.length}
+      capped
+      listId="pulls.people"
+      testId="pulls.stale.people.table"
+    />
   );
 }

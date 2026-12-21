@@ -10,6 +10,9 @@
 // A sub-page with filters that are no single choice passes their controls, their chips and their part in "Reset"
 // through the shell (`custom`): the shell's one filter bar holds them, so the body needs no filter bar, no "More
 // filters" and no "Reset" of its own.
+// A page that shows everything itself (a `Page` with `fullList`, the owner's one page "Pull Requests" of ADR-1516
+// section 9) holds its whole list as a section (`FullListSection`): the same bar, number, order and rows under an
+// `<h2>`, without the head and the way back of a sub-page.
 import '../../core/i18n/lazy/calm';
 import { type ComponentType, type ReactNode, useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -143,22 +146,25 @@ function AddressedBar({ urlKey, ...bar }: FilterBarProps & { readonly urlKey: st
   return <FilterBar {...bar} more={{ open: value === '1', onChange: (open) => setValue(open ? '1' : null) }} />;
 }
 
-export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
-  const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
+/** The search, the filters and the bar of a full list, all in the address (module comment). */
+function useListBar(
+  searched: boolean,
+  filters: readonly FilterDef[],
+  custom: PageFilters | undefined,
+  labels: { readonly searchLabel?: string | undefined; readonly searchPlaceholder?: string | undefined },
+) {
   const { t } = useI18n();
-  const searched = 'body' in props ? props.search === true : props.text !== undefined;
   const keys = useMemo(
     () => [...(searched ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
     [searched, filters],
   );
   const { values, active, set, write } = useUrlFilters(keys);
-  const [sortValue] = useQueryParam(SORT_KEY);
   const query = searched ? values[SEARCH_KEY]! : '';
   const bar: FilterBarProps = {
     ...(searched && {
       search: {
-        label: props.searchLabel ?? t('calm.list.search'),
-        ...(props.searchPlaceholder !== undefined && { placeholder: props.searchPlaceholder }),
+        label: labels.searchLabel ?? t('calm.list.search'),
+        ...(labels.searchPlaceholder !== undefined && { placeholder: labels.searchPlaceholder }),
       },
     }),
     filters,
@@ -171,6 +177,15 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
     },
     ...(custom !== undefined && { custom }),
   };
+  const filtered = active.length > 0 || (custom !== undefined && (custom.chips.length > 0 || custom.active === true));
+  return { bar, values, query, filtered };
+}
+
+export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
+  const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
+  const searched = 'body' in props ? props.search === true : props.text !== undefined;
+  const { bar, values, query, filtered } = useListBar(searched, filters, custom, props);
+  const [sortValue] = useQueryParam(SORT_KEY);
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main className={PAGE} data-calm-page="full-list" data-testid={testId}>
@@ -204,14 +219,47 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
       ) : props.ready === false ? (
         props.empty
       ) : (
-        <Listed
-          {...props}
-          query={query}
-          values={values}
-          filtered={active.length > 0 || (custom !== undefined && (custom.chips.length > 0 || custom.active === true))}
-        />
+        <Listed {...props} query={query} values={values} filtered={filtered} />
       )}
     </main>
+  );
+}
+
+export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey'> {
+  /** The id of the section's element: the fragment of an address that leads to it (`#<id>`). */
+  readonly id: string;
+  /** Controls at the right of the section's heading. */
+  readonly tools?: ReactNode;
+  /** False: no filter bar of its own; the section still takes the search text of the address (`text`), when the
+   *  page's search stands in another section of it (default true). */
+  readonly bar?: boolean;
+}
+
+/** The whole list as a section of a page that shows everything itself (a `Page` with `fullList`, the one page "Pull
+ *  Requests" of ADR-1516 section 9): the same filter bar, number of results, order and windowed rows as
+ *  `FullListPage`, all in the address, under an `<h2>` instead of the head and the way back of a sub-page. */
+export function FullListSection<T>(props: FullListSectionProps<T>) {
+  const { id, title, filters = NO_FILTERS, custom, testId = 'calm.list' } = props;
+  const { bar, values, query, filtered } = useListBar(props.text !== undefined, filters, custom, props);
+  const heading = `${id}-title`;
+  return (
+    <section id={id} aria-labelledby={heading} className="flex min-w-0 scroll-mt-4 flex-col gap-4" data-testid={testId}>
+      <header className="flex min-w-0 flex-wrap items-center gap-4">
+        <h2 id={heading} className="mr-auto min-w-0 text-lg font-bold text-gray-900" data-testid={`${testId}.title`}>
+          {title}
+        </h2>
+        {props.tools}
+      </header>
+      {props.intro !== undefined && (
+        <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
+          {props.intro}
+        </div>
+      )}
+      {props.bar !== false && (props.text !== undefined || filters.length > 0 || custom !== undefined) && (
+        <FilterBar {...bar} />
+      )}
+      {props.ready === false ? props.empty : <Listed {...props} query={query} values={values} filtered={filtered} />}
+    </section>
   );
 }
 
@@ -244,7 +292,7 @@ function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] |
 
 /** The number of results, the order and the rows of a page whose items are read. */
 function Listed<T>(
-  props: FullListPageProps<T> & {
+  props: Omit<FullListPageProps<T>, 'back'> & {
     readonly query: string;
     readonly values: Readonly<Record<string, string>>;
     readonly filtered: boolean;

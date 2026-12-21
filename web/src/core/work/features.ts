@@ -159,6 +159,15 @@ export const startNetFreeOn = (state: StoreState): boolean => featureOn(state.co
  *  of every row of a pull-request list, so the filter "Responsible" offers no "nobody" (`ui/screens/pulls`). */
 export const PULLS_STALE_BY_PERSON = 'pulls_stale_by_person';
 
+/** The one complete page "Pull Requests" (ADR-1516 section 9, contracts/changes/PULLS-ONE-PAGE.md): on, `/o/:org/pulls`
+ *  shows every view of the pull requests of the organization and of a chosen workgroup on one page
+ *  (`ui/screens/open-pulls/OnePullsPage.tsx`), the pages of a workgroup lead there, and the page's responsible person
+ *  reaches the hub as the query `person` of the workgroup's links. Off, every page is as before. */
+export const PULLS_ONE_PAGE = 'pulls_one_page';
+
+/** Whether this hub has the one complete page "Pull Requests" switched on. */
+export const pullsOnePageOn = (state: StoreState): boolean => featureOn(state.config.config, PULLS_ONE_PAGE);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

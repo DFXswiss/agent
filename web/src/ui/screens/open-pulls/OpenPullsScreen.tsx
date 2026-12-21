@@ -133,8 +133,8 @@ export function usePersonFilter(org: string): FilterDef {
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
- *  filter counts in one sentence. */
-function PersonBar({ org }: { readonly org: string }) {
+ *  filter counts in one sentence (`hint`, by default the one of this page). */
+export function PersonBar({ org, hint }: { readonly org: string; readonly hint?: string }) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
@@ -150,7 +150,7 @@ function PersonBar({ org }: { readonly org: string }) {
       />
       {values[PERSON_KEY] !== '' && (
         <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
-          {t('repos.open.person.hint')}
+          {hint ?? t('repos.open.person.hint')}
         </p>
       )}
     </div>
@@ -295,7 +295,7 @@ function Count({ open }: { readonly open: number | null }) {
 
 /** The heading: the organization's name as the verified directory in the store already names it, then "Open PRs";
  *  without a name "Open PRs" alone. The page fetches no profile for it. Beside it the (i) with what the page counts. */
-function Heading({ org }: { readonly org: string }) {
+export function Heading({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const select = useMemo(() => selectDirectory(org), [org]);
@@ -314,7 +314,7 @@ function Heading({ org }: { readonly org: string }) {
 
 /** "Agent API · HH:MM:SS · every 20 s": the time of the newest answer of the Agent API and the fallback; nothing before
  *  the first answer. */
-function ReadAt({ at }: { readonly at: number | null }) {
+export function ReadAt({ at }: { readonly at: number | null }) {
   const { t, locale } = useI18n();
   if (at === null) return null;
   return (
@@ -335,12 +335,12 @@ function ReadAt({ at }: { readonly at: number | null }) {
 }
 
 /** The state of the read: "Reading…", or the failure with its reason and "Reload". */
-function Read({ read }: { readonly read: OpenCountsRead }) {
+export function Read({ read }: { readonly read: OpenCountsRead }) {
   return <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls" />;
 }
 
 /** The sentence of a setting without a repository. */
-function Empty() {
+export function Empty() {
   const { t } = useI18n();
   return (
     <p className="text-sm text-gray-600" data-testid="open-pulls.empty">
@@ -392,7 +392,7 @@ function PhoneLabel({ text }: { readonly text: string }) {
  *  at the end, in tabular figures), in the setting's order and without sorting. On a phone the repository is the first
  *  line and the second line holds the organization at its start and the count at its end (the place of kind
  *  `status`, which pushes the cells after it to the end). */
-function useColumns(org: string): Column<OpenCount>[] {
+export function useColumns(org: string): Column<OpenCount>[] {
   const { t } = useI18n();
   const owner = t('repos.open.column.owner');
   const open = t('repos.open.column.open');

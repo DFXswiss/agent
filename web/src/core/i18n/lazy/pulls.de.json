@@ -351,5 +351,14 @@
   "reader.throttled": "Das GitHub-Kontingent des Lesers im Hub ist aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
   "reader.throttled_until": "Das GitHub-Kontingent des Lesers im Hub ist bis {time} aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
   "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat.",
-  "intro": "Die offenen Pull Requests der Tasks dieser Workgroup – was dich braucht, steht oben."
+  "intro": "Die offenen Pull Requests der Tasks dieser Workgroup – was dich braucht, steht oben.",
+  "one.repos.title": "Offene Pull Requests auf GitHub pro Repository",
+  "one.repos.info": "Jeder Pull Request, den GitHub in den Repositories der Übersichts-Einstellung dieser Organisation als offen führt: Entwürfe, Release-Pull-Requests, alle Autoren und Basen, auch solche ohne verknüpften Task. Die gewählte Person zählt nur die Pull Requests, deren verantwortlicher Task ihr gehört.",
+  "one.repos.total": "Offen auf GitHub, Repositories der Einstellung",
+  "one.wg.title": "Pull Requests der Tasks von {wg}",
+  "one.wg.info": "Die Zahlen, die Personen und die Listen darunter zählen nur die offenen Pull Requests, die mit einem Task dieser Workgroup verknüpft sind, so wie der Hub sie führt. Oben wählst du eine andere Workgroup.",
+  "one.summary.open": "Offen, mit Tasks verknüpft",
+  "one.differ": "Die beiden Zahlen offener Pull Requests zählen Verschiedenes: pro Repository jeden auf GitHub offenen Pull Request der Repositories der Einstellung, darunter nur die offenen Pull Requests, die mit Tasks der gewählten Workgroup verknüpft sind. Ein Pull Request ohne Task oder in einem Repository ausserhalb der Einstellung zählt nur in einer der beiden.",
+  "one.list.all": "Alle laden",
+  "one.person.hint": "Jeder Teil dieser Seite zeigt nur die Pull Requests der gewählten Person: der Verlauf, die Repositories, die Zahlen, die Personen und die Listen."
 }

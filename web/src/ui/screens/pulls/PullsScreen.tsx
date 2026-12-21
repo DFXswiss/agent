@@ -63,7 +63,7 @@ const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
 /** The ring of a tile: what needs a person in the bad tone, what waits in the warn tone. */
-const FIGURE_RING: Readonly<Record<keyof PullCounts, Tone>> = {
+export const FIGURE_RING: Readonly<Record<keyof PullCounts, Tone>> = {
   open: 'busy',
   conflict: 'bad',
   untold: 'warn',
@@ -75,8 +75,9 @@ export function PullsScreen() {
   return <ScopeGate>{(scope) => <Landing key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
-/** "Link a pull request": the one control that opens the form in a dialog (C11: a control, not a standing form). */
-function LinkControl({ scope }: { readonly scope: PullsScope }) {
+/** "Link a pull request": the one control that opens the form in a dialog (C11: a control, not a standing form); the
+ *  one page "Pull Requests" (ADR-1516 section 9) shows the same control. */
+export function LinkControl({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (

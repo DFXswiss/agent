@@ -39,6 +39,14 @@ export const linkId = (wg: string, epoch: number, tag: string): string => `${wg}
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
 /** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
 export const obligationsKey = (wg: string): string => `${wg} obligation`;
+/** The workgroup's open list (or with `obligations` its list of open obligations) of one responsible person, as the
+ *  hub filters it (the query `person`, contracts/changes/PULLS-ONE-PAGE.md): a list of its own, never a part of the
+ *  whole list's IDs or figures. */
+export const personListKey = (wg: string, person: string, obligations = false): string =>
+  `${wg} ${obligations ? 'obligation' : 'open'} person ${person}`;
+/** Whether `key` is a list of one person of `wg` (`personListKey`, the open or the obligations list). */
+export const isPersonListOf = (key: string, wg: string, obligations = false): boolean =>
+  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} person `);
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -142,12 +150,14 @@ export function setListCounts(store: Store, key: string, figures: ListFigures): 
   });
 }
 
-/** A new link enters every loaded list it belongs to (the workgroup's and its task's) at the top. */
+/** A new link enters every loaded list it belongs to (the workgroup's, its task's and, when the hub named its person,
+ *  that person's open list) at the top. */
 export function addLink(store: Store, link: PullLink): void {
   const id = idOf(link);
   store.update('pulls', (state) => {
     const lists = { ...state.lists };
-    for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId)]) {
+    const own = link.personId === undefined ? [] : [personListKey(link.wg, link.personId)];
+    for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId), ...own]) {
       const list = state.lists[key];
       if (list !== undefined) lists[key] = { ...list, ids: [id, ...list.ids.filter((other) => other !== id)] };
     }
