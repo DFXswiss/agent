@@ -17,6 +17,7 @@
   "add.pending": "{person} wird hinzugefügt …",
   "add.accepted": "{person} beobachtet jetzt {task}.",
   "add.refused": "{person} wurde nicht hinzugefügt. {reason}",
+  "add.gone": "{person} kann nicht mehr hinzugefügt werden: die Person liest diese Arbeitsgruppe nicht mehr. Wähle eine andere Person.",
   "source.manual": "selbst gewählt",
   "source.creator": "hat den Task erstellt",
   "source.assignee": "zugewiesen",

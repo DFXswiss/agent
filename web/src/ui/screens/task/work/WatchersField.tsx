@@ -272,6 +272,17 @@ function AddWatcher({
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
+  // the chosen person may stop reading the workgroup while the picker is open: the choice goes ("Add" is disabled again)
+  // and the picker says calmly that the person can no longer be added
+  const [gone, setGone] = useState<string | null>(null);
+  if (chosen !== '' && !candidates.includes(chosen)) {
+    setGone(personName(t, directory, chosen));
+    setChosen('');
+  }
+  const choose = (person: string) => {
+    setGone(null);
+    setChosen(person);
+  };
   /** The picker keeps the focus: the chosen person, else its first control (the search, or the first person - the
    *  picker always shows one, `named` is not empty). */
   const pickerFocus = () =>
@@ -282,6 +293,7 @@ function AddWatcher({
   const close = () => {
     setOpen(false);
     setChosen('');
+    setGone(null);
     setRefused(null);
     focusAfter(() => opener.current);
   };
@@ -347,12 +359,17 @@ function AddWatcher({
               org={row.org_id}
               candidates={ordered}
               value={chosen}
-              onChange={setChosen}
+              onChange={choose}
               legend={t('watching.add.label')}
               search={t('watching.add.search')}
               testId="task.watchers.add.person"
             />
           </span>
+          {gone !== null && (
+            <p className="text-sm text-theme-text-muted" role="status" data-testid="task.watchers.add.gone">
+              {t('watching.add.gone', { person: gone })}
+            </p>
+          )}
           <span className="flex flex-wrap items-center gap-2">
             <button
               type="button"

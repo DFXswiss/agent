@@ -202,6 +202,31 @@ describe('adding a watcher', () => {
     await waitFor(() => expect(search).toHaveFocus());
   });
 
+  it('drops a chosen person who is no longer offered, disables Add and says so calmly', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    const leaving = id(901);
+    more.people = [leaving];
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
+    const choices = await screen.findAllByTestId('task.watchers.add.person.choice');
+    fireEvent.click(choices.find((choice) => (choice.closest('label')?.textContent ?? '').includes(leaving))!);
+    expect(screen.getByTestId('task.watchers.add.submit')).not.toBeDisabled();
+    // the person no longer reads the workgroup: the next render offers them no more
+    more.people = [];
+    act(() => putReaders(t.store, [{ task_id: TASK, watching: true }]));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.gone')).toBeInTheDocument());
+    expect(screen.getByTestId('task.watchers.add.gone')).toHaveTextContent(/can no longer be added/);
+    expect(screen.getByTestId('task.watchers.add.submit')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`)).toHaveLength(0);
+    // choosing another person clears the notice
+    fireEvent.click(screen.getAllByTestId('task.watchers.add.person.choice')[0]!);
+    expect(screen.queryByTestId('task.watchers.add.gone')).toBeNull();
+    expect(screen.getByTestId('task.watchers.add.submit')).not.toBeDisabled();
+  });
+
   it('closes the picker by Cancel and by Escape with the focus back on its opener, and adds nobody', async () => {
     const { t, row } = await world();
     putReaders(t.store, [{ task_id: TASK, watching: false }]);
@@ -797,6 +822,37 @@ describe('logs, corrections and notes', () => {
     expect(new Set(sent).size).toBe(1);
     return screen.getByTestId('task.time.log.live');
   }
+
+  it('keeps one ID per start, length and replaced log for the form: A (lost), B (failed), A again sends the first ID', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    let calls = 0;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      calls += 1;
+      if (calls < 3) throw new HubError('unavailable', 503);
+      return { worklog: { ...log(t, 3), worklog_id: (body as { worklog_id: string }).worklog_id }, time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.time.log.open'));
+    const send = async (duration: string) => {
+      fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: duration } });
+      fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    };
+    await send('1h');
+    await screen.findByTestId('task.time.log.form.refused');
+    await send('2h');
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs`)).toHaveLength(2));
+    await screen.findByTestId('task.time.log.form.refused');
+    await send('1h');
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs`)).toHaveLength(3));
+    const sent = t.client
+      .of(`POST /v1/tasks/${TASK}/worklogs`)
+      .map((call) => call.body as { worklog_id: string; seconds: number });
+    expect(sent.map((body) => body.seconds)).toEqual([3600, 7200, 3600]);
+    // the first and the third are the same log: the hub takes it once
+    expect(sent[2]!.worklog_id).toBe(sent[0]!.worklog_id);
+    expect(sent[1]!.worklog_id).not.toBe(sent[0]!.worklog_id);
+  });
 
   it('says the log was stored before only when the hub did not take a "set" of the resend: a real repetition', async () => {
     // the first send is stored with "set 3h", its answer lost; the resend with "set 1h" gets the stored log and 3h

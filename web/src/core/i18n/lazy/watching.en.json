@@ -17,6 +17,7 @@
   "add.pending": "Adding {person} …",
   "add.accepted": "{person} now watches {task}.",
   "add.refused": "{person} was not added. {reason}",
+  "add.gone": "{person} can no longer be added: they no longer read this workgroup. Choose another person.",
   "source.manual": "by choice",
   "source.creator": "created the task",
   "source.assignee": "assigned",

@@ -472,9 +472,10 @@ export function LogForm({
   // the log's ID is chosen once per log as the hub tells a repetition apart - its start, its length and the log it
   // replaces (the task and the person are the form's): a send after a lost answer with the same of them is the same log,
   // which the hub takes once and answers again, also with another note or another change of the remaining estimate;
-  // another start or length is another log with an ID of its own
-  // and whether the ID went out before (a send after a failed one, which may or may not have reached the hub)
-  const id = useRef<{ readonly id: string; readonly key: string; sent: boolean } | null>(null);
+  // another start or length is another log with an ID of its own. Every log the form sent keeps its ID for the form's
+  // lifetime (A, then B, then A again sends A's first ID: the hub books A once), with whether it went out before (a send
+  // after a failed one, which may or may not have reached the hub)
+  const sentLogs = useRef(new Map<string, { readonly id: string; sent: boolean }>());
   const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
   useEffect(() => first.current?.focus(), []);
   // What the form says after a resend. The hub answers a repetition with the stored log and the task's time, with no
@@ -586,8 +587,8 @@ export function LogForm({
     setPending(true);
     say(t('watching.log.pending', { task }));
     const key = JSON.stringify([input.startedAt, input.seconds, input.replaces ?? null]);
-    if (id.current?.key !== key) id.current = { id: newLogId(app.tasks), key, sent: false };
-    const sent = id.current;
+    const sent = sentLogs.current.get(key) ?? { id: newLogId(app.tasks), sent: false };
+    sentLogs.current.set(key, sent);
     const resend = sent.sent;
     sent.sent = true;
     try {
