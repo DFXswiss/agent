@@ -4183,7 +4183,7 @@ The state the hub keeps of the pull requests of the core repositories of `docs/a
 No feature switch.
 Each route is one statement over the columns written at write time, for a member of the organization; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has rows, every other one answers empty.
 The one exception is the filter `person` of `open-counts` and `open-list` (ADR-1516 section 6): it first reads the workgroups of the organization the caller reads by its own access (one statement, whatever their number; a support release widens nothing), then the person's tasks in them, and then the route's one statement.
-Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `open_list`, `overview`) of the hub's textfile.
+Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `open_list`, `overview`, `open_history`) of the hub's textfile.
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 

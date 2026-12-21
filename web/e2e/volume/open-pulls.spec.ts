@@ -1,8 +1,10 @@
 // Volume gate (ADR-086 §4): the open pull request overview of the volume org and its setting (ADR-1516), since the
 // owner's decision of 2026-12-19 the landing page of the one entry "Pull Requests". The seed gives the volume org a
 // setting of the most repositories it may hold (`pull_overview` of `scripts/hub_test_volume.py`), and the lane runs no
-// GitHub reader, so most counts are a dash: the landing page is measured as a calm page without any exception (owner
-// decision of 2026-12-18) - its summary and the first ten rows -, the sub-page with the whole table, the page of the
+// GitHub reader, so most counts are a dash: the landing page is measured as a calm page with no exception to C2 or C3
+// (owner decision of 2026-12-18) - the chart of the open pull requests over time at its top under its one exception to
+// C6 and C14 (ADR-1516 section 8, ADR-796 section 10), its summary, the filter and the first ten rows -, the sub-page
+// with the whole table, the page of the
 // first repository (the core repository, whose read the seed keeps current: its open pull requests in two pages), the
 // former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
 // devices at volume.

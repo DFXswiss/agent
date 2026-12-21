@@ -1447,6 +1447,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With the filter `person` of ADR-1516 section 6 (#1828): two statements before the count - the workgroups of the organization the caller reads by its own access (`overview.READABLE`, one statement whatever their number; a support release widens nothing) and the person's tasks in them -, and the count in one grouped pass over the task links of the claimed open pull requests.
 - At the volume above with 9,000 of the open pull requests claimed and a person with 3,001 tasks, 200 requests each: with `person` p95 31.5 ms, slowest 33.2 ms; without it in the same run p95 4.3 ms, slowest 4.6 ms; 0 of 400 over 100 ms, which the test asserts for every request.
 - Measured: by #1828 on its review fix after 4908065 (one statement for the readable workgroups) on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
+- After #1828 took #1889 (its head 03dfb69, on 2026-12-21 in a work VM with 2 cores and PostgreSQL 16, three runs of 200 requests each): with `person` p95 53.7 ms, slowest 61.0 to 63.3 ms; without it slowest 5.8 to 6.5 ms; 0 over 100 ms, which the test asserts for every request and statement.
+- The slower figure is the test's setup, not the read: since #1889 the test saves the core organization's setting before the timed calls and the job `pulls.sync_overview` writes the reader's list while the first ones run; with the filter measured last the same request was p95 44.0 ms, slowest 46.4 ms, and the request measured first then rose instead.
 
 ### V48
 

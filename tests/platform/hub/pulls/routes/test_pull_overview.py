@@ -383,7 +383,8 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     """`Seeder.read_core` and `Seeder.serve_round` of `scripts/hub_test_volume.py` (Review 2 of #1828): the core
     repository of `core_pulls` is read when seeded, a read older than `overview.STALE_SECONDS` (a cached data set)
     lists no row, and `read_core` makes the page list its open pull requests again, newest first; without an
-    organization it writes nothing. `serve_round` reads in its first round, then only once `READ_CORE_SECONDS` passed."""
+    organization it writes nothing. `serve_round` reads in its first round, then only once `READ_CORE_SECONDS`
+    passed."""
     volume: Any = script("hub_test_volume")
     monkeypatch.setattr(volume, "now", desk.hub.clock)
     seeder = volume.Seeder(Director(desk.hub.pool))
