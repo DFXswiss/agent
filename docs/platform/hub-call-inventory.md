@@ -214,6 +214,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - After, `original`: cold 56.4 ms, slowest warm 43.5 ms, 0 over; slowest statement the routing 20563e9eb639 4.0 ms; every request 56.4, 37.8, 40.9, 43.5, 40.3, 39.5, 37.0, 37.3, 36.8, 36.5, 37.5, 39.4, 36.9, 36.6, 37.2, 36.4, 36.8, 40.1, 36.7, 36.9, 36.4 ms.
   - After, `device_600`: cold 45.5 ms, slowest warm 37.8 ms, 0 over; slowest statement 20563e9eb639 3.5 ms; every request 45.5, 37.8, 34.4, 33.8, 33.8, 33.3, 36.5, 32.8, 32.6, 36.0, 32.5, 32.2, 28.1, 30.0, 27.8, 27.3, 27.9, 27.9, 27.8, 27.6, 30.1 ms.
   - In the profiling runs of the after code the full collection of the test process still fell into about one request in five: the slowest such request 60.3 ms, 21.9 to 23.1 ms of it the collection.
+- `remote_children` of the device state, #1894 (`agent_hub.operations.remote.LISTING_SQL`): the statement joined every session the device ever ran (`p.device_id`), two parallel sequential scans of `hub.session` and a hash join.
+  #1894 keeps the parent's device on the child's row (`parent_device_id`, kept by triggers, hub migration `20261221112743_session_parent_device`).
+  It reads the device's own remote children that run or ended within the hour from the partial index `session_remote_child` (hub migration `20261221112748_session_remote_child`), each parent probed by its primary key; the device is a kept one-row subquery, so the scans never run in parallel.
+  Its first version (3be63086, an index of every child's end) read all of the hub's running and recent children (about 26 ms at 4,000) and was slower than the base in the normal plan.
+- Measured by #1894 on 2026-12-21 with `tests/platform/hub/operations/test_remote_children_timing.py` (300,000 ended sessions of the device, every third a child on another device; 2,000 running and 2,000 recent children of other devices; 51 listed).
+  A work VM with 2 cores and 4 GiB, PostgreSQL 16, isolated checkouts of the merge base 2ae70ad8 (`AGENT_HUB_E87_BEFORE=1`) and the head e66a89ce, alternately in two rounds, worst of 20 single calls.
+  - `remote.listing`, normal plan: base 31.4 / 30.3 ms, head 2.4 / 1.9 ms (0.5 to 1.0 ms warm).
+  - `remote.listing`, generic plan: base 77.6 / 69.9 ms, head 1.7 / 1.1 ms (0.3 ms warm).
+  - `GET /v1/device/state` at the hub: base 137.5 / 138.7 ms (steady about 98 to 100 ms), head 194.4 (the cold first call; the next 97.8) / 117.3 ms (steady about 68 to 98 ms); over 100 ms on both sides on this VM, so the rest of the request still decides the violation.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
 
 ### V2
