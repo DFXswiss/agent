@@ -323,8 +323,7 @@ export function CaptureForm({
       }
       // type and parent follow in one write of the hub fields (WM-18); the form keeps them until the hub took them, so
       // a refusal loses nothing and "Save" writes them again - also after another choice
-      const hubFields =
-        workOn && !workWritten ? captureFields(workSent.type, workSent.parent?.task_id ?? null) : {};
+      const hubFields = workOn && !workWritten ? captureFields(workSent.type, workSent.parent?.task_id ?? null) : {};
       if (Object.keys(hubFields).length > 0) {
         try {
           await putFields(app.tasks, row, hubFields);
