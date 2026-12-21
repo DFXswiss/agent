@@ -146,10 +146,10 @@ its row must still be the version `owners` read (`seen`: the row's `xmin`, NULL 
 equals). The version, not the values: a claim whose samples are not newer than a stored row keeps the row's values,
 yet still writes a new version, so a second push loses also then. Both tests are uncorrelated subqueries over the
 parameter arrays, so PostgreSQL hashes them once per statement instead of scanning the arrays for every conflicting
-row. A device whose push claims the same fresh work VM first inserts or changes that row; a second push waits for that row's transaction at this statement and,
-once it committed, finds the row changed and gets the ID not back (`RETURNING`): its samples of that work VM are then
-dropped (`store`), as if it had read the winner's samples. Row locks only, taken in key order; nothing waits unless two
-pushes write the same entity."""
+row. A device whose push claims the same fresh work VM first inserts or changes that row; a second push waits for
+that row's transaction at this statement and, once it committed, finds the row changed and gets the ID not back
+(`RETURNING`): its samples of that work VM are then dropped (`store`), as if it had read the winner's samples. Row
+locks only, taken in key order; nothing waits unless two pushes write the same entity."""
 
 
 def joined_alarms(alarms: list[str] | None) -> str | None:
