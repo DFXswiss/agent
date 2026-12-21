@@ -4058,6 +4058,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Auch ein neuer Prompt, eine neue Anweisung an einen Subagenten und die Läufe und Weckrufe eines Monitors sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
      Als zentraler Ausführer übernimmt es keine Funktion.
      Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
+     Ergänzt am 2026-12-21 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-21): Ein Release oder ein Runner-Rollout beendet keine ruhende Session.
+     Sie bleibt zwei Stunden auf ihrem Gerät (`agent_hub.failover.outdated.GRACE`), gezählt ab der ersten Verbindung, die der Hub unter der Mindestversion beurteilt hat, und nimmt ihre zurückgehaltene Anweisung dort an, sobald der Runner die Mindestversion meldet.
+     Erst danach zieht der Hub sie um, mit dem eigenen Grund `runner_not_updated` statt `device_failed`, denn das Gerät ist nicht ausgefallen.
+     Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**

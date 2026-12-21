@@ -31,9 +31,11 @@ does not speak:
   or, without one, waiting with the scheduler's reason, `device_outdated` when every online device is below the
   minimum, until the rescheduling places it (`agent_hub.scheduler.reschedule`). The successor's row says how it
   continues (`runner_not_updated`, `agent_hub.sessions.rows`) and the device state lists no failover for it
-  (`agent_hub.failover.device_state`): no device failed, the session it continues rested and accepted no instruction,
-  and its runner uploads its final checkpoint when it stops it. A child there whose main session runs elsewhere ends
-  like a child on a failed device (`end_all`, with `runner_not_updated`): the main session may ask for a new subagent.
+  (`agent_hub.failover.device_state`): no device failed, and the session it continues rested and accepted no
+  instruction. The checkpoint the successor pins is the one of that session's last turn: the move waits until it is
+  complete, at most `CHECKPOINT_WAIT` after the session began to rest (`checkpointed`). A child there whose main session
+  runs elsewhere ends like a child on a failed device (`end_all`, with `runner_not_updated`): the main session may ask
+  for a new subagent.
 - Every device whose sessions ended gets the hint `reconcile`, so its runner stops them.
 """
 
@@ -75,6 +77,27 @@ more than an hour."""
 REASON = RUNNER_NOT_UPDATED
 """The end reason of the sessions moved off such a device after `GRACE` and the reason of the successor's first
 transition: the device did not fail (`device_failed` stays for a device that is gone, `agent_hub.failover.sweep`)."""
+CHECKPOINT_WAIT = timedelta(minutes=10)
+"""How long a move after `GRACE` waits for the checkpoint of the main session's last turn (`checkpointed`): the online
+device takes it once the session rests and uploads it; the successor pins the task's newest complete checkpoint
+(`agent_hub.sessions.failover.successor`), so a move before it would continue without the last turn. A session that
+rests longer than this without one moves with the newest checkpoint there is."""
+CHECKPOINTED = (
+    "SELECT COALESCE((SELECT max(c.completed_at) FROM hub.context_object c WHERE c.task_id = %(task)s"
+    " AND c.session_id = %(session)s AND c.state = 'complete') >= r.at, false) OR r.at IS NULL OR r.at <= %(oldest)s"
+    " FROM (SELECT max(t.received_at) AS at FROM hub.session_transition t WHERE t.session_id = %(session)s"
+    " AND t.state IN ('idle', 'suspended')) r"
+)
+"""`checkpointed`: the session's newest complete checkpoint is from its newest rest or later, or that rest began
+`CHECKPOINT_WAIT` ago (indexed reads: `context_object_task`, the primary key of `hub.session_transition`)."""
+
+
+def checkpointed(connection: Connection, task: UUID, session: UUID, now: datetime) -> bool:
+    """The resting main `session` of `task` may move (`CHECKPOINT_WAIT`): the checkpoint of its last turn is complete,
+    or it has rested for `CHECKPOINT_WAIT` without one."""
+    params = {"task": task, "session": session, "oldest": now - CHECKPOINT_WAIT}
+    row = connection.execute(CHECKPOINTED, params).fetchone()
+    return bool(row is not None and row[0])
 
 
 def devices(
@@ -231,6 +254,10 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
         main = next((item for item in there if item.id == newest), None)
         if task.state == "closed" or main is None:
             failed.end_all(connection, task, there, now, effects, reason=REASON)
+        elif not checkpointed(connection, task.id, main.id, now):
+            # the checkpoint of its last turn is not complete yet: the successor pins the task's newest checkpoint,
+            # so the move waits for it (`CHECKPOINT_WAIT`)
+            continue
         else:
             placement = decision(connection, task, old[device_id], now, online_seconds)
             for session in there:

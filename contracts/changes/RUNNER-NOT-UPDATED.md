@@ -21,7 +21,8 @@ Only after the grace does the hub move it, with a reason of its own.
 ## Device state
 
 - Nothing changes in `api/device-state.response.json`: the successor of a session ended `runner_not_updated` is not listed in `failovers`.
-  The session it continues rested and accepted no instruction, so the runner restores it as after any end of the session before it.
+  The session it continues rested and accepted no instruction, so nothing is handed over.
+  The successor's `context` is the checkpoint pinned at the move, and the hub moves the session only once the checkpoint of its last turn is complete (at most `agent_hub.failover.outdated.CHECKPOINT_WAIT` after it began to rest), so that pin is the checkpoint of its last turn.
 
 ## Data
 
