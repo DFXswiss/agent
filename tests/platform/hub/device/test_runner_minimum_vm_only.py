@@ -15,9 +15,9 @@ What fails here:
   rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
   (`MODEL_NAMES`) - so a business rule can never again depend on the runner version (WP-29c, items RG-02 and RG-03 of
   ADR-1932). An import is seen in every form: absolute or relative, as an attribute of the package
-  (`github.checks_rule.refusal()`) or as a module name in a string (`importlib.import_module`). `ALLOWED` and
-  `PENDING` only shrink: an entry whose module no longer reads fails too, and a module of `GATES` counts as reading
-  only while another scanned module imports it (so `checks_rule` goes stale once its last caller is gone).
+  (`github.checks_rule.refusal()`) or as a name in a string (`importlib.import_module`, `getattr`, `fromlist`).
+  `ALLOWED` and `PENDING` only shrink: an entry whose module no longer reads fails too, and a module of `GATES` counts
+  as reading only while another scanned module imports it (so `checks_rule` goes stale once its last caller is gone).
 
 Not in this scan's scope: the approval gate's review judgement (`agent_runner.github.approval_gate`, which
 `agent_cli.a38_review` serves; inventory item EB-01) - a separate item of the runner-logic inventory with its own move.
@@ -70,7 +70,8 @@ PENDING = {
     "agent_runner.github.automerge": "#1938 (WP-29a, RG-04) removes the device's auto-merge attempt and its re-check",
     "agent_runner.github.ready_rule": "#1939 (WP-29b, RG-01) removes the runner's Ready rule",
 }
-"""Modules an open package of WP-29 removes the reads from: allowed, and not stale when they no longer read them."""
+"""Modules an open package of WP-29 removes the reads from: allowed until then; the package that removes the last read
+removes the entry, since a stale entry fails like one of `ALLOWED`."""
 
 
 def test_every_runner_version_names_its_reason_and_kind() -> None:
@@ -122,6 +123,17 @@ def _imported(node: ast.ImportFrom, package: str) -> str:
     return ".".join([*base, node.module] if node.module else base)
 
 
+def _named_gate(value: object) -> str | None:
+    """The gate module a string names, whatever form the name has: a dotted module name, a relative one
+    (`importlib.import_module('.checks_rule', 'agent_runner.github')`) or the bare attribute or submodule
+    (`getattr(github, 'review_rule')`, `__import__('agent_runner.github', fromlist=['checks_rule'])`); None for
+    any other value."""
+    if not isinstance(value, str):
+        return None
+    last = value.lstrip(".").rsplit(".", 1)[-1]
+    return f"{GITHUB}.{last}" if last in GATES else None
+
+
 def _findings(name: str, package: str, tree: ast.Module) -> list[tuple[str | None, str]]:
     """Each reason why `name` decides reviews, light checks or a Review 2 model, with the gate module it uses (None
     for a model key or for being a gate itself)."""
@@ -139,8 +151,8 @@ def _findings(name: str, package: str, tree: ast.Module) -> list[tuple[str | Non
             found.append((f"{GITHUB}.{node.attr}", f"uses .{node.attr} (line {node.lineno})"))
         elif isinstance(node, ast.Attribute) and node.attr in MODEL_NAMES:
             found.append((None, f"reads .{node.attr} (line {node.lineno})"))
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _gate(node.value):
-            found.append((node.value, f"names module {node.value!r} (line {node.lineno})"))
+        elif isinstance(node, ast.Constant) and (gate := _named_gate(node.value)) is not None:
+            found.append((gate, f"names module {node.value!r} (line {node.lineno})"))
         elif isinstance(node, ast.Constant) and node.value in MODEL_NAMES:
             found.append((None, f"names {node.value!r} (line {node.lineno})"))
         elif isinstance(node, ast.Name) and node.id in MODEL_NAMES:
@@ -199,6 +211,9 @@ def test_the_scan_sees_a_decision_in_any_form() -> None:
         "importlib.import_module('agent_runner.github.review_rule')": (
             "names module 'agent_runner.github.review_rule' (line 1)"
         ),
+        "importlib.import_module('.checks_rule', 'agent_runner.github')": "names module '.checks_rule' (line 1)",
+        "getattr(github, 'review_rule').refusal()": "names module 'review_rule' (line 1)",
+        "__import__('agent_runner.github', fromlist=['checks_rule'])": "names module 'checks_rule' (line 1)",
         "x = base.review2_model": "reads .review2_model (line 1)",
         "x = state.get('review2_models')": "names 'review2_models' (line 1)",
         "x = dict(review2_preferred=1)": "passes review2_preferred= (line 1)",
@@ -217,7 +232,11 @@ def test_a_gate_reads_only_while_another_module_uses_it() -> None:
     model keys of its own; a caller in any form keeps it reading."""
     gate = (f"{GITHUB}.checks_rule", GITHUB, ast.parse(f"import {GITHUB}.checks_rule\nx = base.review2_model"))
     assert reading([gate]) == set()
-    for text in ("from . import checks_rule", "import agent_runner.github as gh; gh.checks_rule.refusal()"):
+    for text in (
+        "from . import checks_rule",
+        "import agent_runner.github as gh; gh.checks_rule.refusal()",
+        "importlib.import_module('.checks_rule', 'agent_runner.github')",
+    ):
         caller = (f"{GITHUB}.automerge", GITHUB, ast.parse(text))
         assert reading([gate, caller]) == {f"{GITHUB}.checks_rule", f"{GITHUB}.automerge"}, text
     assert reading([(f"{GITHUB}.example", GITHUB, ast.parse("x = 1"))]) == set()
