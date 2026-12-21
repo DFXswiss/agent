@@ -1804,9 +1804,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M65
 
-- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25) and `POST /v1/device/github-budgets` with held reads and a breakdown of 50 labels and 20 sessions per budget for 10 budgets.
+- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), `POST /v1/device/github-budgets` at the contract's maximum and every pass of the job `github_budgets.hub_meter`.
+- The report at its maximum, two forms, each run 100 times: 64 budgets, each with holds in every lane (192 audit and counter rows) and 200 sessions of the window, and a breakdown of 400 labels and 200 session counts in the whole report (the hub's bound per report) - spread over every budget, or in one budget (about 580 KB each, below the body bound of 1 MiB).
 - Volume: `hub.github_budget_hour` with 20 budgets of a year of hours (175,200 rows), `hub.github_budget_count` with 10 budgets of 30 days of minutes (432,000 rows), `hub.github_call_hour` with 20 budgets of 30 days at 300 labels an hour (4,320,000 rows), `hub.github_task_hour` with 20 tasks per budget and hour (288,000 rows), 300,000 audit rows.
-- 100 requests each, median / p99 / slowest in ms: capacity 28.93 / 37.07 / 61.93, breakdown 55.37 / 58.70 / 90.23, report 37.21 / 49.88 / 51.27; 0 of 300 over 100 ms and no statement over 100 ms.
+- Median / p99 / slowest in ms on #1914's head fac9a7e: capacity 23.14 / 25.42 / 27.13, breakdown 43.75 / 50.81 / 65.84, report (200 requests) 68.43 / 79.98 / 87.94, job pass 3.29 / 4.16 / 4.21; none over 100 ms and no statement over 100 ms.
+- A report's breakdown of 3,200 labels in one statement took 126 ms, and as one statement per budget the report took 220 to 500 ms, so a report carries at most 400 labels and 200 session counts in all its budgets.
 - An earlier breakdown over 168 hours took 271.2 ms in its first, cold statement (the outcomes over 50,400 rows), so the breakdown covers at most 24 hours.
 - Measured: 2026-12-21 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/monitoring/test_github_capacity_timing.py` on a work VM with 1 core and PostgreSQL 16; the test asserts every request and the suite's guard every statement within 100 ms.
 
