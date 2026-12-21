@@ -622,6 +622,7 @@
 - why: the central executor reads the pull request and computes the conflict; the hub keeps the state.
 - adr538: P4
 - risk: medium
+- done: ADR-1316 P3 (2026-12-21, #1968) for a link the hub's reader covers (`watch._covered`, `_hub_round`, `_hub_found`): the state is GitHub's merge state for the current head and base as the reader keeps it, with no read and no confirmation by the keeper's merge on the device; a link the reader does not cover still decides here.
 
 ### GB-46  Whether a conflict is new
 - where: `src/agent_runner/github/watch.py` `_conflict_row`, `_row`, `_clean_since`, `_knows`, `_held` (540-619, 759-811, 957-966)
