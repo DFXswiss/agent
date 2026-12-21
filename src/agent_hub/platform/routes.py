@@ -43,6 +43,7 @@ from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
 from agent_hub.auth.fields import B64u64, Uuid7
+from agent_hub.capacity import starts
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -289,24 +290,41 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
     two steps on at most two pooled connections at once (rule E-87): the work VMs (the largest read, which selects the
     listed devices itself, `fleet.of_devices`) beside the listed devices and then their agent VMs, each side in a
     transaction of its own, so the database reads both at the same time while the hub turns the rows into the answer;
-    then, in one worker step, `fleet.assemble` (the waiting work starts, the orgs, a cut list's summary) and the
-    encoding. Every statement sees the data committed when it starts (READ COMMITTED), as in one transaction, so the
-    answer is the one `overview` gives."""
+    each side also reads the orgs its rows name (`fleet.org_rows`), and the device side the devices' waiting work
+    starts; then, in one worker step and without a connection, `fleet.assemble` and the encoding - a connection only
+    for the summary of a cut list or an org the sides did not ask for. Every statement sees the data committed when it
+    starts (READ COMMITTED), as in one transaction, so the answer is the one `overview` gives."""
 
-    def devices_and_agent_vms(connection: Any) -> tuple[Any, Any]:
+    def device_side(connection: Any) -> tuple[Any, Any, Any, Any]:
         listed = fleet.devices_of(connection, now, online)
-        return listed, fleet.agent_vms(connection, [device["device_id"] for device in listed[0]])
+        ids = [device["device_id"] for device in listed[0]]
+        agent = fleet.agent_vms(connection, ids)
+        refs = [*fleet.device_refs(listed[0]), *(vm["org_id"] for vm in agent[0])]
+        return listed, agent, starts.waiting(connection, ids, now), fleet.org_rows(connection, refs)
 
-    (listed, agent), work = await asyncio.gather(
-        in_transaction(context, devices_and_agent_vms),
-        in_transaction(context, lambda c: fleet.work_vms(c, None, now)),
+    def work_side(connection: Any) -> tuple[Any, Any]:
+        work = fleet.work_vms(connection, None, now)
+        return work, fleet.org_rows(connection, (vm["org_id"] for vm in work[0]))
+
+    (listed, agent, waits, device_orgs), (work, work_orgs) = await asyncio.gather(
+        in_transaction(context, device_side), in_transaction(context, work_side)
     )
     vms = ([*agent[0], *work[0]], agent[1] or work[1])
 
-    def answer() -> bytes:
+    def read(work_on: Callable[[Any], Any]) -> Any:
         with transaction(context.pool) as connection:
-            body = fleet.assemble(connection, now, online, listed_devices=listed, listed_vms=vms)
-        # after the commit: the connection is back in the pool while the answer is encoded
+            return work_on(connection)
+
+    def answer() -> bytes:
+        body = fleet.assemble(
+            read,
+            now,
+            online,
+            listed_devices=listed,
+            listed_vms=vms,
+            waits=waits,
+            orgs={**work_orgs, **device_orgs},
+        )
         return fleet.encode(body)
 
     return await asyncio.to_thread(answer)

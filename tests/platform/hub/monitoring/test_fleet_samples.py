@@ -223,9 +223,63 @@ def test_the_vm_reads_select_the_listed_devices_themselves(watch: Watch, monkeyp
         assert named <= {first[0]["device_id"]}
         monkeypatch.setattr(fleet, "DEVICES_MAX", 10_000)
         stray = {**fleet.agent_vms(connection, listed)[0][0], "vm_id": "vm-0f0f0f0f", "device_id": ids["removed"]}
-        answer = fleet.assemble(connection, now, 60, listed_devices=(devices, False), listed_vms=([stray], False))
+        answer = fleet.assemble(
+            lambda work: work(connection),
+            now,
+            60,
+            listed_devices=(devices, False),
+            listed_vms=([stray], False),
+            waits={},
+            orgs=fleet.org_rows(connection, fleet.device_refs(devices)),
+        )
     assert answer["vms"] == []
     assert answer["summary"]["vms"] == 0
+
+
+def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) -> None:
+    """The route's two parallel sides with their work starts and orgs, joined without a connection, give byte for byte
+    the answer `fleet.overview` reads in one transaction."""
+    reader = admin(watch)
+    ids = scene(watch)
+    watch.sample("workvm", CI_WVM, watch.own, age=2, session=ids["session"], cpus=4)
+    route = reader.browser.get("/v1/platform/fleet")
+    assert route.status_code == 200
+    with watch.hub.pool.connection() as connection:
+        sequential = fleet.encode(fleet.overview(connection, watch.now(), watch.hub.config.device_online_seconds))
+    assert route.content == sequential
+
+
+def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`assemble` reads nothing while every org of the answer was read beside its rows and no list was cut; an org
+    the sides did not ask for, and the summary of a cut list, are read once each - and the answer stays the same."""
+    ids = scene(watch)
+    watch.sample("workvm", CI_WVM, watch.own, age=2, session=ids["session"], cpus=4)
+    now = watch.now()
+    reads: list[str] = []
+    with watch.hub.pool.connection() as connection:
+
+        def read(work: Any) -> Any:
+            reads.append(work.__name__)
+            return work(connection)
+
+        devices, devices_cut = fleet._devices(connection, now, 60)
+        listed = [device["device_id"] for device in devices]
+        vms = [*fleet.agent_vms(connection, listed)[0], *fleet.work_vms(connection, None, now)[0]]
+        waits = fleet.starts.waiting(connection, listed, now)
+        refs = [*fleet.device_refs(devices), *(vm["org_id"] for vm in vms)]
+        parts = {"listed_devices": (devices, devices_cut), "listed_vms": (vms, False), "waits": waits}
+        complete = fleet.assemble(read, now, 60, **parts, orgs=fleet.org_rows(connection, refs))
+        assert reads == []
+        partial = fleet.assemble(read, now, 60, **parts, orgs=fleet.org_rows(connection, fleet.device_refs(devices)))
+        assert (len(reads), partial) == (1, complete)
+        reads.clear()
+        cut = fleet.assemble(read, now, 60, **{**parts, "listed_vms": (vms, True)}, orgs=fleet.org_rows(connection, refs))
+    assert len(reads) == 1
+    assert cut["vms_truncated"] is True
+    # the database's count of the same platform (`_summary`) equals the count of the complete lists
+    assert cut["summary"] == complete["summary"]
 
 
 def test_the_marks_of_the_answer_must_match_its_samples() -> None:

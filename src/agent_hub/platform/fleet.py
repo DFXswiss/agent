@@ -87,7 +87,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -743,28 +743,60 @@ def _with_samples(vms: list[dict[str, Any]], now: datetime) -> list[dict[str, An
     return out
 
 
+def named_orgs(ids: Iterable[str | None]) -> list[str]:
+    """The distinct orgs of `ids` in their first order (`ids` in the answer's order)."""
+    return list(dict.fromkeys(org for org in ids if org is not None))
+
+
+def org_rows(connection: Connection, ids: Iterable[str | None]) -> dict[str, dict[str, Any] | None]:
+    """The org of each of the first `ORGS_MAX` distinct orgs `ids` name (`named_orgs`), by ID; None for an ID the
+    database holds no org of. One bounded statement, read beside the devices or VMs that name them."""
+    asked = named_orgs(ids)[:ORGS_MAX]
+    found: dict[str, dict[str, Any] | None] = dict.fromkeys(asked)
+    if asked:
+        for org, private, owner in connection.execute(
+            "SELECT id::text, private, created_by::text FROM hub.org WHERE id = ANY(%s::uuid[])", (asked,)
+        ):
+            found[org] = {"org_id": org, "private": bool(private), "owner_id": owner if private else None}
+    return found
+
+
 def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[str, Any]], bool]:
     """The orgs named by `ids` (at most `ORGS_MAX`, ascending), and whether they were cut.
 
     `ids` come in the answer's order: a cut keeps the orgs of the devices and VMs listed first."""
-    named = list(dict.fromkeys(org for org in ids if org is not None))
-    found = [
-        {"org_id": str(org), "private": bool(private), "owner_id": str(owner) if private else None}
-        for org, private, owner in connection.execute(
-            "SELECT id, private, created_by FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (named[:ORGS_MAX],)
-        )
-    ]
+    named = named_orgs(ids)
+    return orgs_of(named, org_rows(connection, named))
+
+
+def orgs_of(named: list[str], rows: dict[str, dict[str, Any] | None]) -> tuple[list[dict[str, Any]], bool]:
+    """The answer's `orgs` from the orgs `rows` holds for the first `ORGS_MAX` of `named`, ascending by ID (the
+    order of the database's `uuid`, which is the order of their text), and whether `named` was cut."""
+    found = [row for org in sorted(named[:ORGS_MAX]) if (row := rows[org]) is not None]
     return found, len(named) > ORGS_MAX
+
+
+def device_refs(devices: list[dict[str, Any]]) -> list[str | None]:
+    """The orgs the listed devices name themselves, in the answer's order (owner, then memberships)."""
+    return [org for device in devices for org in (device["owner_org"], *device["org_ids"])]
 
 
 def overview(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
     """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
     checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
     runs (`agent_hub.platform.routes.get_fleet`), which reads the same parts side by side (`devices_of`, `agent_vms`
-    and `work_vms` at once) and joins them with `assemble`."""
+    and `work_vms` at once, with the work starts and the orgs they name) and joins them with `assemble`."""
     devices, devices_cut = _devices(connection, now, online_seconds)
     found, vms_cut = _vms(connection, [device["device_id"] for device in devices], now)
-    return assemble(connection, now, online_seconds, listed_devices=(devices, devices_cut), listed_vms=(found, vms_cut))
+    return assemble(
+        lambda work: work(connection),
+        now,
+        online_seconds,
+        listed_devices=(devices, devices_cut),
+        listed_vms=(found, vms_cut),
+        waits=starts.waiting(connection, [device["device_id"] for device in devices], now),
+        orgs=org_rows(connection, [*device_refs(devices), *(vm["org_id"] for vm in found)]),
+    )
 
 
 def devices_of(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
@@ -773,22 +805,26 @@ def devices_of(connection: Connection, now: datetime, online_seconds: int) -> tu
 
 
 def assemble(
-    connection: Connection,
+    read: Callable[[Callable[[Connection], Any]], Any],
     now: datetime,
     online_seconds: int,
     *,
     listed_devices: tuple[list[dict[str, Any]], bool],
     listed_vms: tuple[list[dict[str, Any]], bool],
+    waits: dict[str, dict[str, Any]],
+    orgs: dict[str, dict[str, Any] | None],
 ) -> dict[str, Any]:
     """The answer (`overview`) from the listed devices and their VMs with samples (`_vms`, or `agent_vms` and
-    `work_vms` together); reads the devices' waiting work starts (`starts.waiting`), the orgs they name and, when a
-    list was cut, the summary. A VM of a device the answer does not list is left out: a VM read that did not wait for
-    the device read (`of_devices`) may name a device enrolled or removed between the two statements."""
+    `work_vms` together), the devices' waiting work starts (`starts.waiting`) and the orgs the reads named
+    (`org_rows`), read beside them. `read` runs a read on a connection, only where the answer needs one more: the
+    summary of a cut list (`_summary`), and an org of the answer's first `ORGS_MAX` the reads did not ask for (a read
+    names its orgs in its own order, which may put one beyond its cap). A VM of a device the answer does not list is
+    left out: a VM read that did not wait for the device read (`of_devices`) may name a device enrolled or removed
+    between the two statements."""
     devices, devices_cut = listed_devices
     order = {device["device_id"]: index for index, device in enumerate(devices)}
     found = [vm for vm in listed_vms[0] if vm["device_id"] in order]
     vms_cut = listed_vms[1]
-    waits = starts.waiting(connection, list(order), now)
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
     vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(listed[:VMS_MAX], now)]
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
@@ -807,17 +843,22 @@ def assemble(
         }
         for device in devices
     ]
-    referenced = [
+    named = named_orgs(
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
-    ]
-    orgs, orgs_cut = _orgs(connection, referenced)
+    )
+    missing = [org for org in named[:ORGS_MAX] if org not in orgs]
+    rows = {**orgs, **read(lambda connection: org_rows(connection, missing))} if missing else orgs
+    answer_orgs, orgs_cut = orgs_of(named, rows)
     vms_cut = vms_cut or len(listed) > VMS_MAX
     # the lists hold the whole platform unless one was cut: then the database counts what they leave out
-    summary = _summary(connection, now, online_seconds) if devices_cut or vms_cut else summary_of(devices, vms)
+    if devices_cut or vms_cut:
+        summary = read(lambda connection: _summary(connection, now, online_seconds))
+    else:
+        summary = summary_of(devices, vms)
     return {
         "devices": devices,
         "vms": vms,
-        "orgs": orgs,
+        "orgs": answer_orgs,
         "summary": summary,
         "hardware_total": hardware_total(devices),
         **({"devices_truncated": True} if devices_cut else {}),
