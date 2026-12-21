@@ -1,6 +1,6 @@
 # ADR-1921: The develop merge gate requires the release gate's light jobs
 
-Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10 (which light checks a merge requires), [ADR-902](902-no-ci-before-review-1.md) (the gate dispatches `platform-static` for every pull request) and [ADR-1471](1471-a-merge-queue-on-develop.md) (its alternative "`static` as a second required check").
+Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10 (which light checks a merge requires), [ADR-902](902-no-ci-before-review-1.md) (the gate dispatches `platform-static` for every pull request), [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md) (`platform-static` is a required workflow) and [ADR-1471](1471-a-merge-queue-on-develop.md) (its alternative "`static` as a second required check").
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -37,10 +37,11 @@ Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-revie
    The rule needed no code change: `agent_runner.github.checks_rule` and its hub copy `agent_hub.automerge.rules.light` already judge every required workflow and check this way; tests with this repository's own file prove it for both.
 2. The gate `ci-after-review-1.yml` dispatches `platform-static` for every pull request after Review 1, as it does `platform-pr-check`: a required job must never wait for a run that nothing starts.
    Its script's table `LIGHT` keeps its form; both entries are `None` (every change), and its SHA-256 pin in `tests/platform/test_ci_start_rule.py` is renewed, which needs a person's review.
-   The CI budget is unchanged: the feature pull request's allocation already counted `static` at its two minutes (`tests/platform/test_ci_budget.py`).
+   The budget of a feature pull request is unchanged: its allocation already counted `static` at its two minutes (`tests/platform/test_ci_budget.py`).
+   The budget of the merge queue event rises from 420 to 540 seconds, since `static` runs there beside `check`.
 3. What a feature pull request's dispatch runs covers what a push to `develop`, `staging` or `main` runs: `check` runs the web consistency and UI tests and the static checks of the web client and the E2E harness on a dispatch, `static` runs them on a push.
 4. `tests/platform/test_develop_merge_gate.py`, a light consistency test, fails as soon as the develop merge gate and the release gate diverge.
-   It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table, the `merge_group` triggers and the two rulesets of `develop` (`docs/platform/runbooks/ci-rules/develop.json`, `develop-merge-queue.json`), and runs the light jobs' steps with stubbed commands for a push and a dispatch.
+   It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table, the `merge_group` triggers and the two rulesets of `develop` (`docs/platform/runbooks/ci-rules/develop.json`, `develop-merge-queue.json`), and runs the light jobs' steps with stubbed commands for a push, a dispatch and a merge queue run.
    No heavy suite is part of the develop requirement, by the owner's decision above.
 5. The branch rule of `develop` (`docs/platform/runbooks/ci-rules/develop.json`) requires `check` and `static` from GitHub Actions (app 15368), with `strict_required_status_checks_policy` false and no bypass actor, so no account, also not an owner's, merges a head without both green.
    A person applies it as a ruleset of its own after this change is merged.
