@@ -22,7 +22,8 @@ before the runners, and from then on no new session of the DFX organization star
 went back to 6. Since WP-29c (ADR-1932, amendment of 2026-12-21) no runner of this release judges reviews, a Review 2
 model or light checks for a merge, so the hub's decision of a base may differ from the base's `review2_model` (the
 acceptance of the preferred program): a runner of version 6, or of version 7 before WP-29c (the version is not
-raised, so the hub cannot tell them apart), keeps its own gates and fails closed, and the same test fails when a runner module reads the Review 2 model outside its shrinking allow-list.
+raised, so the hub cannot tell them apart), keeps its own gates and fails closed, and the same test
+fails when a runner module reads the Review 2 model outside its shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on

@@ -14,21 +14,26 @@ What fails here:
   which Review 2 model or which light checks a merge or Ready needs: it imports the runner's review rule, light-check
   rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
   (`MODEL_NAMES`) - so a business rule can never again depend on the runner version (WP-29c, items RG-02 and RG-03 of
-  ADR-1932). `ALLOWED` only shrinks: an entry whose module no longer reads any of them fails too, except the modules
-  an open package of WP-29 removes the reads from (`PENDING`).
+  ADR-1932). An import is seen in every form: absolute or relative, as an attribute of the package
+  (`github.checks_rule.refusal()`) or as a module name in a string (`importlib.import_module`). `ALLOWED` and
+  `PENDING` only shrink: an entry whose module no longer reads fails too, and a module of `GATES` counts as reading
+  only while another scanned module imports it (so `checks_rule` goes stale once its last caller is gone).
+
+Not in this scan's scope: the approval gate's review judgement (`agent_runner.github.approval_gate`, which
+`agent_cli.a38_review` serves; inventory item EB-01) - a separate item of the runner-logic inventory with its own move.
 
 Until WP-29c a pin stood here instead: while the minimum is below 7, the hub had to decide for every base the base's own
 `review2_model`, which a runner of version 6 takes itself. The hub decides the preferred model since its acceptance of
 the program (`agent_hub/agents/acceptance.json`); a runner of version 6, or of version 7 before WP-29c (the version is
-not raised, so the hub cannot tell them apart), keeps its own gates and fails closed (its merge pre-check, Ready rule and
-auto-merge attempt refuse a Review 2 of the hub's model), and no runner of this release judges reviews for a merge any
-more, so the pin is obsolete.
+not raised, so the hub cannot tell them apart), keeps its own gates and fails closed (its merge pre-check, Ready rule
+and auto-merge attempt refuse a Review 2 of the hub's model), and no runner of this release judges reviews for a merge
+any more, so the pin is obsolete.
 """
 
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from agent_hub.device import runner_version
@@ -39,6 +44,7 @@ REVIEW2_DEVICE_VERSION = 7
 """The runner version from which a device's GitHub gates take the hub's `review2_models` (ADR-1882)."""
 SRC = Path(__file__).resolve().parents[4] / "src"
 PACKAGES = ("agent_runner", "agent_guest")
+GITHUB = "agent_runner.github"
 GATES = frozenset({"review_rule", "checks_rule", "review2_decision"})
 """The runner's review rule (RG-02), light-check rule (RG-03) and Review 2 decision (RG-02) in `agent_runner.github`."""
 MODEL_NAMES = frozenset(
@@ -89,54 +95,94 @@ def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
     assert runner_version.RAISES[REVIEW2_DEVICE_VERSION].kind == runner_version.RULE
 
 
-def _modules() -> Iterator[tuple[str, ast.Module]]:
+Module = tuple[str, str, ast.Module]
+"""A scanned module: its dotted name, the package its relative imports resolve against, and its syntax tree."""
+
+
+def _modules() -> Iterator[Module]:
     for package in PACKAGES:
         for path in sorted((SRC / package).rglob("*.py")):
             parts = path.relative_to(SRC).with_suffix("").parts
             name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-            yield name, ast.parse(path.read_text("utf-8"), filename=str(path))
+            home = name if parts[-1] == "__init__" else name.rpartition(".")[0]
+            yield name, home, ast.parse(path.read_text("utf-8"), filename=str(path))
 
 
 def _gate(module: str | None) -> bool:
-    return module is not None and module.startswith("agent_runner.github.") and module.rsplit(".", 1)[1] in GATES
+    return module is not None and module.startswith(f"{GITHUB}.") and module.rsplit(".", 1)[1] in GATES
 
 
-def reads(name: str, tree: ast.Module) -> list[str]:
-    """Why the module `name` decides reviews, light checks or a Review 2 model (module docstring); empty for none."""
-    found = [f"is {name}"] if _gate(name) else []
+def _imported(node: ast.ImportFrom, package: str) -> str:
+    """The absolute module of `node`: a relative import (`from . import x`, `from .x import y`) resolved against the
+    scanned module's `package`, as Python resolves it."""
+    if node.level == 0:
+        return node.module or ""
+    parts = package.split(".") if package else []
+    base = parts[: len(parts) - node.level + 1]
+    return ".".join([*base, node.module] if node.module else base)
+
+
+def _findings(name: str, package: str, tree: ast.Module) -> list[tuple[str | None, str]]:
+    """Each reason why `name` decides reviews, light checks or a Review 2 model, with the gate module it uses (None
+    for a model key or for being a gate itself)."""
+    found: list[tuple[str | None, str]] = [(None, f"is {name}")] if _gate(name) else []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module is not None:
-            found += [f"imports {node.module}.{a.name}" for a in node.names if _gate(f"{node.module}.{a.name}")]
-            found += [f"imports {node.module}"] if _gate(node.module) else []
+        if isinstance(node, ast.ImportFrom):
+            module = _imported(node, package)
+            found += [
+                (f"{module}.{a.name}", f"imports {module}.{a.name}") for a in node.names if _gate(f"{module}.{a.name}")
+            ]
+            found += [(module, f"imports {module}")] if _gate(module) else []
         elif isinstance(node, ast.Import):
-            found += [f"imports {a.name}" for a in node.names if _gate(a.name)]
+            found += [(a.name, f"imports {a.name}") for a in node.names if _gate(a.name)]
+        elif isinstance(node, ast.Attribute) and node.attr in GATES:
+            found.append((f"{GITHUB}.{node.attr}", f"uses .{node.attr} (line {node.lineno})"))
         elif isinstance(node, ast.Attribute) and node.attr in MODEL_NAMES:
-            found.append(f"reads .{node.attr} (line {node.lineno})")
+            found.append((None, f"reads .{node.attr} (line {node.lineno})"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _gate(node.value):
+            found.append((node.value, f"names module {node.value!r} (line {node.lineno})"))
         elif isinstance(node, ast.Constant) and node.value in MODEL_NAMES:
-            found.append(f"names {node.value!r} (line {node.lineno})")
+            found.append((None, f"names {node.value!r} (line {node.lineno})"))
         elif isinstance(node, ast.Name) and node.id in MODEL_NAMES:
-            found.append(f"names {node.id} (line {node.lineno})")
+            found.append((None, f"names {node.id} (line {node.lineno})"))
         elif isinstance(node, ast.keyword) and node.arg in MODEL_NAMES:
-            found.append(f"passes {node.arg}= (line {node.lineno})")
+            found.append((None, f"passes {node.arg}= (line {node.lineno})"))
     return found
+
+
+def reads(name: str, tree: ast.Module, package: str | None = None) -> list[str]:
+    """Why the module `name` decides reviews, light checks or a Review 2 model (module docstring); empty for none.
+    `package` is the one its relative imports resolve against (default: the package `name` is in)."""
+    return [why for _, why in _findings(name, name.rpartition(".")[0] if package is None else package, tree)]
+
+
+def reading(modules: Iterable[Module]) -> set[str]:
+    """The modules that still read: a gate module (`GATES`) only while another of `modules` uses it, every other
+    module while it reads anything at all."""
+    found = {name: _findings(name, package, tree) for name, package, tree in modules}
+    used = {gate for name, why in found.items() for gate, _ in why if gate is not None and gate != name}
+    return {name for name, why in found.items() if (name in used if _gate(name) else why)}
 
 
 def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> None:
     """No module of the runner or the guest outside `ALLOWED` and `PENDING` imports the review rule, the light-check
     rule or the Review 2 decision, or reads a Review 2 model key (module docstring): which reviews and light checks a
     merge or Ready needs, and with which model, is the hub's decision alone, so no business rule needs a runner
-    release (ADR-1932)."""
-    found = {name: why for name, tree in _modules() if (why := reads(name, tree))}
+    release (ADR-1932). The approval gate's review judgement (`agent_runner.github.approval_gate` through
+    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope."""
+    found = {name: why for name, package, tree in _modules() if (why := reads(name, tree, package))}
     assert found, "the scan finds nothing at all: check SRC"
     outside = {name: why for name, why in found.items() if name not in ALLOWED and name not in PENDING}
     assert not outside, outside
 
 
 def test_the_allowed_readers_only_shrink() -> None:
-    """Every entry of `ALLOWED` still reads what it is allowed for: an entry whose module no longer does is removed,
-    so the list only shrinks (WP-29). `PENDING` entries may already be gone with their package."""
-    found = {name for name, tree in _modules() if reads(name, tree)}
-    assert not set(ALLOWED) - found, sorted(set(ALLOWED) - found)
+    """Every entry of `ALLOWED` and `PENDING` still reads what it is allowed for - a module of `GATES` only while
+    another scanned module uses it: an entry whose module no longer does is removed, so the lists only shrink (WP-29;
+    the package that removes the last read removes the entry)."""
+    found = reading(_modules())
+    stale = (set(ALLOWED) | set(PENDING)) - found
+    assert not stale, sorted(stale)
     assert not set(ALLOWED) & set(PENDING)
 
 
@@ -146,11 +192,32 @@ def test_the_scan_sees_a_decision_in_any_form() -> None:
         "from agent_runner.github import review2_decision": "imports agent_runner.github.review2_decision",
         "import agent_runner.github.checks_rule": "imports agent_runner.github.checks_rule",
         "from agent_runner.github.review_rule import refusal": "imports agent_runner.github.review_rule",
+        "from . import review_rule": "imports agent_runner.github.review_rule",
+        "from .review_rule import refusal": "imports agent_runner.github.review_rule",
+        "import agent_runner.github as gh; gh.review_rule.refusal()": "uses .review_rule (line 1)",
+        "from agent_runner import github; github.checks_rule.refusal()": "uses .checks_rule (line 1)",
+        "importlib.import_module('agent_runner.github.review_rule')": (
+            "names module 'agent_runner.github.review_rule' (line 1)"
+        ),
         "x = base.review2_model": "reads .review2_model (line 1)",
         "x = state.get('review2_models')": "names 'review2_models' (line 1)",
         "x = dict(review2_preferred=1)": "passes review2_preferred= (line 1)",
     }
     for text, why in forms.items():
-        assert reads("agent_runner.example", ast.parse(text)) == [why], text
-    assert reads("agent_runner.example", ast.parse('"""The base\'s `review2_model`."""')) == []
-    assert reads("agent_runner.github.checks_rule", ast.parse("")) == ["is agent_runner.github.checks_rule"]
+        assert reads(f"{GITHUB}.example", ast.parse(text)) == [why], text
+    assert reads(f"{GITHUB}.sub.example", ast.parse("from .. import checks_rule")) == [
+        "imports agent_runner.github.checks_rule"
+    ]
+    assert reads(f"{GITHUB}.example", ast.parse('"""The base\'s `review2_model`."""')) == []
+    assert reads(f"{GITHUB}.checks_rule", ast.parse("")) == ["is agent_runner.github.checks_rule"]
+
+
+def test_a_gate_reads_only_while_another_module_uses_it() -> None:
+    """The proof of the shrinking lists: a gate module nobody else uses is stale, also when it uses itself or reads
+    model keys of its own; a caller in any form keeps it reading."""
+    gate = (f"{GITHUB}.checks_rule", GITHUB, ast.parse(f"import {GITHUB}.checks_rule\nx = base.review2_model"))
+    assert reading([gate]) == set()
+    for text in ("from . import checks_rule", "import agent_runner.github as gh; gh.checks_rule.refusal()"):
+        caller = (f"{GITHUB}.automerge", GITHUB, ast.parse(text))
+        assert reading([gate, caller]) == {f"{GITHUB}.checks_rule", f"{GITHUB}.automerge"}, text
+    assert reading([(f"{GITHUB}.example", GITHUB, ast.parse("x = 1"))]) == set()
