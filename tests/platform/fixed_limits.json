@@ -751,6 +751,7 @@
    "MAX_ENROLLMENTS": "open"
   },
   "src/agent_hub/platform/fleet.py": {
+   "CENTRAL_HOSTS_MAX": "page",
    "DEVICES_MAX": "page",
    "ORGS_MAX": "page",
    "ORG_IDS_MAX": "page",
