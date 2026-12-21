@@ -684,6 +684,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane (ADR-1914): no org's data",
+    "github_limit_change": "each change of a GitHub limit of the platform's identities (ADR-1914): no org's data",
     "github_quota_wait": "hub-wide counts of the waits for the platform's GitHub quotas (ADR-1914): no org's data",
     "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
     "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",

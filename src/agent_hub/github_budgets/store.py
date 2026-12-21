@@ -85,6 +85,17 @@ as the minute row, but the higher limit of the hour wins, so the capacity view m
 GitHub named in it (`capacity`)."""
 
 
+LIMIT_CHANGE = (
+    "INSERT INTO hub.github_limit_change (identity, resource, at, rate_limit)"
+    " SELECT %s::text, %s::text, %s::timestamptz, %s::integer"
+    " WHERE %s::integer IS DISTINCT FROM (SELECT c.rate_limit FROM hub.github_limit_change c"
+    " WHERE c.identity = %s AND c.resource = %s ORDER BY c.at DESC LIMIT 1)"
+    " ON CONFLICT (identity, resource, at) DO NOTHING"
+)
+"""A limit GitHub named that differs from the newest one kept (`hub.github_limit_change`, ADR-1914): read backwards
+through the primary key, one row."""
+
+
 def _time(seconds: float) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
@@ -137,6 +148,9 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
                 *(item.held.get(lane, 0) for lane in LANES),
                 *(item.longest.get(lane, 0) for lane in LANES),
             ),
+        )
+        connection.execute(
+            LIMIT_CHANGE, (item.identity, item.resource, now, item.limit, item.limit, item.identity, item.resource)
         )
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
         if item.sessions:

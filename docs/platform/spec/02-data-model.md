@@ -1180,6 +1180,9 @@ board).
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`); index (`hour`)
   - Notes: the executors' reports added up per hour as `github_budget_count` per minute, the higher limit wins (class `additive`; ADR-1914, hub migration `20261221141500_github_capacity`, filled once from the minute rows); the capacity view `GET /v1/platform/github-capacity`; not exported
+- Table: `github_limit_change`
+  - Columns: (`identity`, `resource`, `at`) PK, `rate_limit`; index (`at`)
+  - Notes: every change of the limit GitHub names for an identity and resource (`x-ratelimit-limit`): a report whose limit differs from the newest row appends one (class `kept`; ADR-1914, hub migration `20261221141500_github_capacity`, filled once from the minute rows); the `limits` of the capacity view; not exported
 - Table: `github_quota_wait`
   - Columns: (`identity` (`any` for a session's operations), `resource`, `lane` CHECK in (`write`,`read`,`background`,`operation`)) PK, `waits` bigint, `longest_s`, `first_at`, `last_at`
   - Notes: every wait for a GitHub quota counted, each a defect (class `additive`; ADR-1914, same migration): the held requests of a budget report per lane, and each new end of a session's GitHub quota wait (`operation`); the counter `agent_hub_github_quota_waits_total` of the hub's textfile; not exported
@@ -1932,7 +1935,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221141500_github_capacity`, ADR-1914)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
-  - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
+  - Tables: `github_limit_change` (`20261221141500_github_capacity`, ADR-1914), `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
     `boot_key` and `boot_sig` set with the row, `20261216063512_operation_handover`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
     `minted_handover` (the confirmation is set once, `20261215193222_minted_handover`), `support_access`,
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;

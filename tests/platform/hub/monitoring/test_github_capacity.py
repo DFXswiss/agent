@@ -74,6 +74,24 @@ def test_each_report_adds_to_its_hour_and_the_view_names_peak_p95_and_margin(wat
     assert recent["summary"]["over_target"] is False
 
 
+def test_a_change_of_the_limit_github_names_is_kept_and_shown(watch: Watch) -> None:
+    """The owner's addition of 2026-12-21: the real limit GitHub names per identity is recorded over time, so a change
+    of an installation's limit is visible; a report with the same limit adds nothing."""
+    _hour(watch, 0)
+    report(watch, watch.shared, item(watch, 6000))
+    report(watch, watch.shared, item(watch, 5900))  # the same limit: no new row
+    watch.hub.clock.advance(60)
+    report(watch, watch.shared, {**item(watch, 9000), "limit": 12500})
+    report(watch, watch.shared, {**item(watch, 9000, identity="account:7"), "limit": 5000})
+    rows = watch.desk.rows("SELECT identity, rate_limit FROM hub.github_limit_change ORDER BY identity, at")
+    assert rows == [("account:7", 5000), ("installation:31", 6750), ("installation:31", 12500)]
+    found = admin(watch).browser.get(CAPACITY, params={"hours": "2"}).json()["budgets"]
+    shown = {entry["identity"]: [change["limit"] for change in entry["limits"]] for entry in found}
+    assert shown == {"account:7": [5000], "installation:31": [6750, 12500]}
+    installation = next(entry for entry in found if entry["identity"] == "installation:31")
+    assert installation["limit"] == 12500 and installation["hours"][-1]["limit"] == 12500
+
+
 def test_only_platform_admins_read_it_and_the_hours_are_bounded(watch: Watch) -> None:
     assert watch.world.user().browser.get(CAPACITY).status_code == 403
     reader = admin(watch).browser

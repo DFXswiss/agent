@@ -17,6 +17,10 @@ executors' reports added up - the highest limit GitHub named, the lowest remaini
 - `counted` per lane: the requests the executors sent; `held` per lane: the requests they held for the quota - demand
   the budget did not meet - and `longest` the longest hold.
 
+**The changes of the limit** (`hub.github_limit_change`, `store.LIMIT_CHANGE`): every time a report names another
+limit than the one kept last for an identity and resource (`x-ratelimit-limit` of the resource), a row; the view lists
+those of the window (`limits`), so a change of an installation's limit is visible.
+
 **The summary of a budget** (`Summary`), over the hours with a report:
 
 - `peak_hour`, `peak_used`, `peak_share`: the hour with the highest `used` (the earliest of equal ones).
@@ -98,15 +102,23 @@ class Summary:
     over_target: bool
 
 
+LIMITS = (
+    "SELECT identity, resource, at, rate_limit FROM hub.github_limit_change WHERE at >= %s AND at < %s"
+    " ORDER BY identity, resource, at"
+)
+"""The changes of the limit GitHub named in the window (`hub.github_limit_change`, through its index on `at`)."""
+
+
 @dataclass(frozen=True)
 class Budget:
-    """The hours and the summary of one identity and resource."""
+    """The hours, the summary and the changes of the limit of one identity and resource."""
 
     identity: str
     resource: str
     limit: int
     hours: list[Hour]
     summary: Summary
+    limits: list[tuple[datetime, int]] = field(default_factory=list)
 
 
 def share(part: int, whole: int) -> float:
@@ -156,7 +168,17 @@ def budgets(connection: Any, now: datetime, hours: int) -> list[Budget]:
         grouped.setdefault((str(row[0]), str(row[1])), []).append(
             Hour(row[2], int(row[3]), int(row[4]), _lanes(row[5:8]), _lanes(row[8:11]), _lanes(row[11:14]))
         )
+    changes: dict[tuple[str, str], list[tuple[datetime, int]]] = {}
+    for identity, resource, at, limit in connection.execute(LIMITS, (start, end + timedelta(hours=1))).fetchall():
+        changes.setdefault((str(identity), str(resource)), []).append((at, int(limit)))
     return [
-        Budget(identity, resource, max(item.limit for item in listed), listed, summarize(listed))
+        Budget(
+            identity,
+            resource,
+            max(item.limit for item in listed),
+            listed,
+            summarize(listed),
+            changes.get((identity, resource), []),
+        )
         for (identity, resource), listed in sorted(grouped.items())
     ]

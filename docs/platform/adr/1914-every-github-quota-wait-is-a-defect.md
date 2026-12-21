@@ -40,6 +40,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - An hour's `margin` is that lowest remaining, in requests and as a share of the limit; `counted` and `held` are the requests the executors sent and held per lane, and the held ones are unmet demand.
 - The summary names the peak hour, the 95th percentile hour (nearest rank), the margin at the peak, the hours with a hold of the lane `write` or `read`, and whether the peak is above the target (`over_target`).
 - The summary is per identity and resource, because GitHub's limit is per resource.
+- Every change of the limit GitHub names for an identity and resource is kept (`hub.github_limit_change`, filled once from the minute rows) and listed in the view (`limits`), so a change of an installation's limit is visible over time.
 - The agent tool's `github capacity [--hours N]` prints the same answer, so a local agent and the hosted orchestrator have the same action (E-91).
 - The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within 100 ms (ADR-1191).
 

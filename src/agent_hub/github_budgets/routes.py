@@ -260,6 +260,7 @@ def capacity_shown(found: capacity.Budget) -> dict[str, Any]:
             "over_target": summary.over_target,
         },
         "hours": [hour_shown(item) for item in found.hours],
+        "limits": [{"at": format_time(at), "limit": limit} for at, limit in found.limits],
     }
 
 

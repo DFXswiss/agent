@@ -54,6 +54,28 @@ CREATE TABLE hub.github_quota_wait (
   PRIMARY KEY (identity, resource, lane)
 );
 
+-- `hub.github_limit_change` keeps every change of the limit GitHub names for an identity and resource
+-- (`x-ratelimit-limit` of the resource): a report whose limit differs from the newest row adds one, so a change of
+-- an installation's limit (GitHub raises it with the repositories and users of the organization) is visible over
+-- time. It is filled once from the minute rows, one row for each minute whose limit differs from the minute before.
+CREATE TABLE hub.github_limit_change (
+  identity    text        NOT NULL CHECK (identity ~ '^((account|installation|app):[0-9]{{1,20}}|key:[0-9a-f]{{32}})$'),
+  resource    text        NOT NULL CHECK (resource ~ '^[a-z_]{{1,32}}$'),
+  at          timestamptz NOT NULL,
+  rate_limit  integer     NOT NULL CHECK (rate_limit > 0),
+  PRIMARY KEY (identity, resource, at)
+);
+CREATE INDEX github_limit_change_at ON hub.github_limit_change (at);
+
+INSERT INTO hub.github_limit_change (identity, resource, at, rate_limit)
+SELECT identity, resource, minute, rate_limit FROM (
+  SELECT identity, resource, minute, rate_limit,
+    lag(rate_limit) OVER (PARTITION BY identity, resource ORDER BY minute) AS before
+  FROM hub.github_budget_count
+) found WHERE before IS DISTINCT FROM rate_limit;
+
+REVOKE ALL ON hub.github_limit_change FROM PUBLIC;
+GRANT SELECT, INSERT ON hub.github_limit_change TO {writer};
 REVOKE ALL ON hub.github_budget_hour FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.github_budget_hour TO {writer};
 REVOKE ALL ON hub.github_quota_wait FROM PUBLIC;
