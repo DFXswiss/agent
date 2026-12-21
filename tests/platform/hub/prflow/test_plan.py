@@ -79,6 +79,16 @@ def test_light_checks_are_dispatched_once_after_a_clean_review_1() -> None:
     assert kinds(view(), verdict, done=done) == ["status"]
 
 
+def test_agent_budget_allows_the_first_dispatch_but_no_retry_or_recovery() -> None:
+    current = view(repo="DFXswiss/agent")
+    missing = assessment(light="missing", review2="missing")
+    assert kinds(current, missing) == ["ci_dispatch", "status"]
+    lost = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS))
+    assert kinds(current, missing, done=lost) == ["ask", "status"]
+    assert kinds(current, assessment(light="failed")) == ["fix_checks", "status"]
+    assert kinds(current, assessment(light="pending")) == ["status"]
+
+
 def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:
     verdict = assessment(light="missing", review2="missing")
     done = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1))

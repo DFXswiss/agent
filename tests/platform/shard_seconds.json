@@ -1767,6 +1767,7 @@
   "test_auto_release_pr.py": 1.1,
   "test_check_markdown.py": 4.5,
   "test_check_migrations.py": 1.8,
+  "test_ci_budget.py": 0.2,
   "test_ci_plan.py": 0.2,
   "test_ci_start_rule.py": 74.2,
   "test_ci_workflows.py": 0.3,

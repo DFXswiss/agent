@@ -118,7 +118,7 @@ def links(text: str) -> list[str]:
     return LINK_RE.findall(strip_code(text))
 
 
-def link_problems(source: Path, target: str, root: Path) -> list[str]:
+def link_problems(source: Path, target: str, root: Path, by_path: dict[Path, set[str]] | None = None) -> list[str]:
     """Problems of one link target written in `source` (empty list: the link resolves)."""
     if EXTERNAL_RE.match(target):
         return []
@@ -128,8 +128,13 @@ def link_problems(source: Path, target: str, root: Path) -> list[str]:
         return [f"{target}: leaves the repository"]
     if not resolved.exists():
         return [f"{target}: no such file"]
-    if fragment and resolved.suffix == ".md" and unquote(fragment) not in anchors(resolved.read_text("utf-8")):
-        return [f"{target}: no heading #{fragment}"]
+    if fragment and resolved.suffix == ".md":
+        if by_path is None:
+            by_path = {}
+        if resolved not in by_path:
+            by_path[resolved] = anchors(resolved.read_text("utf-8"))
+        if unquote(fragment) not in by_path[resolved]:
+            return [f"{target}: no heading #{fragment}"]
     return []
 
 
@@ -138,11 +143,13 @@ def markdown_files(docs: Path) -> Iterator[Path]:
 
 
 def check_links(root: Path) -> list[str]:
+    # Parse a frequently linked document once per scan. Nothing survives a new scan or a change of tree.
+    by_path: dict[Path, set[str]] = {}
     problems = []
     for path in markdown_files(root / "docs" / "platform"):
         rel = path.relative_to(root)
         for target in links(path.read_text("utf-8")):
-            problems += [f"{rel}: {item}" for item in link_problems(path, target, root)]
+            problems += [f"{rel}: {item}" for item in link_problems(path, target, root, by_path)]
     return problems
 
 
@@ -333,6 +340,27 @@ def test_links_ignore_code_and_read_titles() -> None:
     assert links(text) == ["a.md", "img/x.png", "b.md"]
 
 
+def test_anchor_reuse_is_scoped_to_one_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    docs = tmp_path / "docs" / "platform"
+    docs.mkdir(parents=True)
+    page = docs / "a.md"
+    page.write_text("# A\n# B\n", "utf-8")
+    (docs / "b.md").write_text("[a](a.md#a) [b](a.md#b)\n", "utf-8")
+    calls: list[str] = []
+    original = anchors
+
+    def count(text: str) -> set[str]:
+        calls.append(text)
+        return original(text)
+
+    monkeypatch.setitem(globals(), "anchors", count)
+    assert check_links(tmp_path) == []
+    assert len(calls) == 1
+    page.write_text("# A\n", "utf-8")
+    assert check_links(tmp_path) == ["docs/platform/b.md: a.md#b: no heading #b"]
+    assert len(calls) == 2
+
+
 def test_check_links_reports_every_kind(tmp_path: Path) -> None:
     docs = tmp_path / "docs" / "platform"
     (docs / "spec").mkdir(parents=True)
@@ -345,6 +373,8 @@ def test_check_links_reports_every_kind(tmp_path: Path) -> None:
         "# Index\n",
         "utf-8",
     )
+    assert link_problems(docs / "README.md", "spec/a.md#part-two", tmp_path) == []
+    assert link_problems(docs / "README.md", "spec/a.md#nope", tmp_path) == ["spec/a.md#nope: no heading #nope"]
     assert check_links(tmp_path) == [
         "docs/platform/README.md: #top: no heading #top",
         "docs/platform/README.md: spec/b.md: no such file",

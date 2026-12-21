@@ -43,6 +43,12 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 
 ### 2. A red run is re-run once, then the model fixes it
 
+Exception for DFXswiss/agent (default CI budget in CONTRIBUTING.md).
+The first automatic checks can use the full ten runner-minutes.
+The coordinator keeps the triage and sends a failed head directly to `fix_checks`, even if triage lists runs eligible for a retry.
+It leaves a retry on the same head to a person and never asks the session to re-run the workflow.
+The rules below for automatic retries still apply to other repositories.
+
 - `rerun` names the GitHub Actions runs of the head as `[run id, attempt]`, only when every red check left after the `stale` ones is a `plain` check run of the head whose workflow run (by its check suite) has finished below its third attempt.
 - A red status, a red run of GitHub's merge commit, a `gate` or `unread` run, or a run without its workflow run leaves `rerun` empty: the model has to look at it anyway.
 - A red run whose workflow run is still going is not re-run yet: a job failed early while the other jobs of its workflow run go on (DFXswiss/app's light workflow has several), or the build came just before the workflow run ended.
