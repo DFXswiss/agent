@@ -37,7 +37,7 @@ comment and two guard runs of the light completions.
 
 1. **The release pull requests take the push results.**
    `platform-static.yml` and `platform-pr-check.yml` run on
-   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else; `platform-pr-check.yml` alone also runs on the merge queue of develop (`merge_group`, ADR-1458).
+   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else; both also run on the merge queue of develop (`merge_group`, ADR-1458; `platform-static.yml` since ADR-1921).
    A release pull request's head is
    the tip of `develop` or `staging`, and every commit there is pushed, so the push run of exactly that commit exists;
    its check runs (`static`, `check`) belong to the commit, which is the head the pull request shows.

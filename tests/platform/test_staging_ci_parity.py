@@ -8,8 +8,9 @@ them trigger by trigger: every automatic event that starts the workflow for the 
 branch `develop` too. A workflow that reaches develop by one event and staging by another (a push to develop and a
 pull request into staging) breaks the rule. Per event:
 
-- `push`: the branch filters `branches` / `branches-ignore` with GitHub's filter patterns (`pattern`; `!` negation, the
-  last matching pattern decides); no branch filter means every branch, a filter of `tags` alone means no branch;
+- `push`: the branch filters `branches` / `branches-ignore` (one string or a list, `filter_entries`) with GitHub's filter
+  patterns (`pattern`; `!` negation, the last matching pattern decides); no branch filter means every branch, a filter
+  of `tags` alone means no branch;
 - `pull_request`, `pull_request_target`, `merge_group`: the same filters against the base branch;
 - `workflow_run`: its `branches` filter against the branch of the run that triggers it, every branch without one;
 - `schedule`, `issue_comment` and every other automatic event without a branch filter: they are not tied to a branch,
@@ -92,18 +93,30 @@ def pattern(glob: str) -> re.Pattern[str]:
     return re.compile("".join(tokens))
 
 
+def filter_entries(value: Any) -> list[str]:
+    """The patterns of a branch filter: GitHub takes one string or a list of strings; anything else raises
+    `ValueError`, so a filter the test cannot read fails loudly instead of matching no branch."""
+    if isinstance(value, str):
+        return [value]
+    if value is None:
+        return []
+    if isinstance(value, list) and all(isinstance(entry, str) for entry in value):
+        return value
+    raise ValueError(f"{value!r}: a branch filter is one string or a list of strings")
+
+
 def branch_matches(spec: Any, branch: str, include: str = "branches", exclude: str = "branches-ignore") -> bool:
     """Whether a trigger's branch filters let `branch` start it."""
     spec = spec if isinstance(spec, dict) else {}
     if include in spec:
         matched = False
-        for entry in spec[include] or []:
-            negated = str(entry).startswith("!")
-            if pattern(str(entry).removeprefix("!")).fullmatch(branch):
+        for entry in filter_entries(spec[include]):
+            negated = entry.startswith("!")
+            if pattern(entry.removeprefix("!")).fullmatch(branch):
                 matched = not negated
         return matched
     if exclude in spec:
-        return not any(pattern(str(entry)).fullmatch(branch) for entry in spec[exclude] or [])
+        return not any(pattern(entry).fullmatch(branch) for entry in filter_entries(spec[exclude]))
     # a push filtered by tags alone starts for no branch push
     return not (include == "branches" and ("tags" in spec or "tags-ignore" in spec))
 
@@ -215,6 +228,11 @@ def test_the_heavy_suites_start_by_hand_only(name: str) -> None:
         ({"branches-ignore": ["stag*"]}, "staging", False),
         ({"tags": ["v*"]}, "staging", False),
         ({"paths": ["src/**"]}, "staging", True),
+        ({"branches": "staging"}, "staging", True),  # one string is one pattern, not its characters
+        ({"branches": "develop"}, "staging", False),
+        ({"branches-ignore": "develop"}, "staging", True),
+        ({"branches-ignore": "staging"}, "staging", False),
+        ({"branches": None}, "staging", False),
     ],
 )
 def test_the_branch_filters_are_read_as_github_reads_them(spec: Any, branch: str, starts: bool) -> None:
@@ -227,6 +245,14 @@ def test_a_pattern_the_test_cannot_read_fails_loudly(glob: str) -> None:
         pattern(glob)
 
 
+@pytest.mark.parametrize("value", [{"a": "b"}, ["staging", 1], 7])
+def test_a_branch_filter_of_another_shape_fails_loudly(value: Any) -> None:
+    with pytest.raises(ValueError, match="one string or a list of strings"):
+        branch_matches({"branches": value}, "staging")
+    with pytest.raises(ValueError, match="one string or a list of strings"):
+        branch_matches({"branches-ignore": value}, "staging")
+
+
 @pytest.mark.parametrize(
     ("on", "events"),
     [
@@ -237,6 +263,10 @@ def test_a_pattern_the_test_cannot_read_fails_loudly(glob: str) -> None:
         ({"pull_request_target": None, "push": {"branches": ["develop"]}}, ""),
         ({"merge_group": {"branches": ["staging"]}}, "merge_group"),
         ({"workflow_run": {"workflows": ["x"], "branches": ["staging"]}}, "workflow_run"),
+        ({"push": {"branches": "staging"}}, "push"),
+        ({"pull_request": {"branches": "staging"}}, "pull_request"),
+        ({"workflow_run": {"workflows": ["x"], "branches": "staging"}}, "workflow_run"),
+        ({"push": {"branches-ignore": "develop"}}, "push"),
         # the mixed shape: develop by a push, staging by a pull request - the triggers differ, so it is a breach
         ({"push": {"branches": ["develop"]}, "pull_request": {"branches": ["staging"]}}, "pull_request"),
         ({"push": {"branches": ["develop", "staging"]}, "pull_request": {"branches": ["staging"]}}, "pull_request"),

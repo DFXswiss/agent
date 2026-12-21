@@ -1023,6 +1023,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
+  - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...`; the first step accepts no other branch ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), [ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `static` runs `make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install.
     On develop, staging and main the same command also runs `platform-static-web` after `npm ci --prefix web` and the web and UI tests.
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.

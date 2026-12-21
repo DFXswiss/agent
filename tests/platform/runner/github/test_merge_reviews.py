@@ -305,8 +305,9 @@ LIGHT = {
         "required_checks": {PR_CHECK: ["check"]},
     },
 }
-"""This repository's light checks as its trusted `.github/pr-guard.json` names them: `check` of `platform-pr-check`
-required, `static` of `platform-static` judged when it ran."""
+"""A trusted `.github/pr-guard.json` with one required light workflow (`check` of `platform-pr-check`) and a second
+one (`static` of `platform-static`) that is judged only when it ran: the generic mechanism of ADR-1153 decision 10.
+This repository's own file requires both since ADR-1921 (`tests/platform/test_develop_merge_gate.py`)."""
 
 
 def light(github: Any) -> None:
@@ -399,8 +400,10 @@ def test_a_cancelled_run_a_newer_run_replaced_does_not_count(
 def test_a_head_whose_path_starts_no_static_run_and_a_release_head_with_push_runs_merge(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`static` runs only for the paths it checks (ADR-863 point 3): a head without its run but with a green `check`
-    merges. A release pull request's light checks are the push runs of its head commit (ADR-957): they count."""
+    """A light workflow the trusted file does not require (here `static` of the `LIGHT` fixture) is judged only when
+    it ran: a head without its run but with a green required `check` merges. This repository's own file requires
+    `static` since ADR-1921, so there such a head is refused. A release pull request's light checks are the push runs
+    of its head commit (ADR-957): they count."""
     policy(tmp_path, monkeypatch, model=None, reviews="none")
     github = start_github()
     light(github)
