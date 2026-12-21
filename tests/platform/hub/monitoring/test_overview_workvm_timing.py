@@ -1,10 +1,12 @@
 """U-HUB-monitoring-overview (timing, rule E-87, ADR-1191 sections 2 and 6, V57): `GET /v1/monitoring/overview` of an
 org whose sessions carry many work VMs, every single request and every statement behind it.
 
-The estate (`_estate`): `SESSIONS` resting main sessions of the scene's workgroup (each of its own task), `RUNNING_VMS`
-running and `STOPPED_VMS` stopped work VMs, each sampled every `STEP` seconds over the 15-minute grace (`WINDOW`
-samples), and `OLD_VMS` work VMs of the same sessions that ended an hour ago with `WINDOW` samples each - outside the
-grace, so no list reads them, but their raw samples lie in the table.
+The estate (`_estate`): `SESSIONS` resting main sessions of the scene's workgroup and `ENDED_SESSIONS` sessions of it
+that ended an hour ago (an org's history), on `SESSIONS` tasks; `RUNNING_VMS` running and `STOPPED_VMS` stopped work
+VMs of the resting sessions and `KEPT_VMS` running work VMs of as many ended sessions (each such session is kept by its
+work VM, `read._VISIBLE_SESSION`), each sampled every `STEP` seconds over the 15-minute grace (`WINDOW` samples); and
+`OLD_VMS` work VMs of the ended sessions that ended an hour ago with `WINDOW` samples each - outside the grace, so no
+list reads them, but their raw samples lie in the table.
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request handed to the application to the last byte
 handed to the transport): the first request after the estate was written and analysed (`cold`) and `TRIES` requests
@@ -45,15 +47,19 @@ BOUND = 0.1
 ROUTE = "/v1/monitoring/overview"
 TRIES = 20
 SESSIONS = 1000
-"""Below `read.SESSIONS_MAX`, so every session and its work VMs are listed (the largest answer)."""
+"""With the kept ended sessions below `read.SESSIONS_MAX`, so every visible session and its work VMs are listed (the
+largest answer)."""
+ENDED_SESSIONS = 20_000
 RUNNING_VMS = 1000
 STOPPED_VMS = 1000
+KEPT_VMS = 200
 OLD_VMS = 5000
 STEP = 15
 WINDOW = 15 * 60 // STEP
 """Samples per work VM: the 15-minute grace (`read.SESSION_GRACE`) at the runner's interval."""
 RUNNING_FIRST = 0x40000000
 STOPPED_FIRST = 0x50000000
+KEPT_FIRST = 0x58000000
 OLD_FIRST = 0x60000000
 TABLES = ("hub.task", "hub.session", "hub.metric_sample", "hub.metric_latest")
 
@@ -64,11 +70,13 @@ INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id
 SELECT 'workvm', 'wvm-' || lpad(to_hex(%(first)s + i), 8, '0'),
   %(now)s - make_interval(secs => %(ago)s + k * %(step)s + 3), %(device)s, s.a[1 + i %% cardinality(s.a)],
   1.0, 2^30, 4 * 2^30, 2^30, 50 * 2^30, k, k, 600, true, %(state)s, 1
-FROM (SELECT array_agg(id ORDER BY id) AS a FROM hub.session WHERE wg_id = %(wg)s AND id <> %(template)s) s,
+FROM (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.session WHERE wg_id = %(wg)s
+  AND id <> %(template)s AND state = %(owners)s ORDER BY id LIMIT %(spread)s) x) s,
   generate_series(0, %(count)s - 1) i, generate_series(0, %(window)s - 1) k
 """
-"""`count` work VMs of the state `state` over the sessions of the estate, each with `window` samples, the newest `ago`
-seconds old."""
+"""`count` work VMs of the state `state` over the first `spread` sessions of the estate in the state `owners`, each
+with `window` samples, the newest `ago` seconds old."""
+_ENDED = "UPDATE hub.session SET ended_at = %(now)s - interval '1 hour' WHERE wg_id = %(wg)s AND state = 'stopped'"
 
 
 def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> None:
@@ -80,15 +88,21 @@ def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     samples = {**values, "step": STEP, "window": WINDOW, "wg": desk.wg, "template": session}
     with owner.transaction():
         owner.execute(_copied(owner, _TASKS, "task", _TASK_VALUES), {**values, "count": SESSIONS})
-        owner.execute(
-            _copied(owner, _SESSIONS, "session", _SESSION_VALUES), {**values, "count": SESSIONS, "state": "idle"}
-        )
-        for first, count, ago, state in (
-            (RUNNING_FIRST, RUNNING_VMS, 0, "running"),
-            (STOPPED_FIRST, STOPPED_VMS, 0, "stopped"),
-            (OLD_FIRST, OLD_VMS, 3600, "running"),
+        sessions = _copied(owner, _SESSIONS, "session", _SESSION_VALUES)
+        owner.execute(sessions, {**values, "count": SESSIONS, "state": "idle"})
+        owner.execute(sessions, {**values, "count": ENDED_SESSIONS, "state": "stopped"})
+        owner.execute(_ENDED, {**values, "wg": desk.wg})
+        for first, count, ago, state, owners, spread in (
+            (RUNNING_FIRST, RUNNING_VMS, 0, "running", "idle", SESSIONS),
+            (STOPPED_FIRST, STOPPED_VMS, 0, "stopped", "idle", SESSIONS),
+            (KEPT_FIRST, KEPT_VMS, 0, "running", "stopped", KEPT_VMS),
+            (OLD_FIRST, OLD_VMS, 3600, "running", "stopped", ENDED_SESSIONS),
         ):
-            owner.execute(_WORK_SAMPLES, {**samples, "first": first, "count": count, "ago": ago, "state": state})
+            owner.execute(
+                _WORK_SAMPLES,
+                {**samples, "first": first, "count": count, "ago": ago, "state": state, "owners": owners,
+                 "spread": spread},
+            )
         owner.execute(_LATEST)
     owner.execute("ANALYZE " + ", ".join(TABLES))
 
@@ -144,9 +158,11 @@ def test_the_overview_answers_every_request_within_100_ms_with_many_work_vms(
         for shape, (count, largest) in sorted(statements.items(), key=lambda item: -item[1][1])
     )
     print("\n".join(lines))
-    # every work VM of the grace is listed, each once; the ended ones of an hour ago are not
+    # every work VM of the grace is listed, each once; the ended ones of an hour ago are not; the visible sessions are
+    # the resting ones, the template's and the ended ones a running work VM keeps
     listed = [item["workvm_id"] for item in answer["workvms"]]
-    assert len(listed) == len(set(listed)) == RUNNING_VMS + STOPPED_VMS
+    assert len(listed) == len(set(listed)) == RUNNING_VMS + STOPPED_VMS + KEPT_VMS
+    assert answer["sessions_total"] == SESSIONS + 1 + KEPT_VMS
     slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
     over = sum(value > BOUND for value in every)
     assert (over, slowest_statement <= BOUND) == (0, True), "\n".join(lines)

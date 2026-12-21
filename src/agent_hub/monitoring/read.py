@@ -368,10 +368,13 @@ def readable_wgs(connection: Connection, org: UUID, user: UUID) -> list[str]:
 
 _VISIBLE_SESSION = (
     "s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND (s.ended_at IS NULL OR s.ended_at > %(grace)s"
-    " OR s.id IN (SELECT session_id FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %(grace)s"
+    " OR s.id IN (SELECT session_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND ts > %(grace)s"
     " AND state IN ('starting', 'running')))"
 )
-"""The sessions the member sees (module docstring, `s` the session row; `org`, `wgs`, `grace`)."""
+"""The sessions the member sees (module docstring, `s` the session row; `org`, `wgs`, `grace`): an ended session is
+kept while the newest sample of a work VM of it, from `hub.metric_latest` (index `metric_latest_recent`), is starting or
+running - the work VM still runs. Read before V57 over every raw sample of the grace, which also kept an ended session
+up to 15 minutes after its work VM had stopped."""
 
 
 def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> OrgView:
