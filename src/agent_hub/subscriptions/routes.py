@@ -345,7 +345,7 @@ def _write_owner(connection: Any, record_id: UUID, user: UUID, org_id: str | Non
     if org_id is None:
         return records.Owner(user, records.USER)
     org = UUID(org_id)
-    if not enabled or not orgowned.is_admin(connection, org, user):
+    if not enabled or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("forbidden")
     return records.Owner(org, records.ORG)
 
@@ -369,7 +369,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             now=now,
             root_key=context.config.platform_root_key,
             kind=KIND,
-            org_admins=enabled,
+            org_subscriptions=enabled,
         )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
@@ -482,7 +482,7 @@ async def put_device_subscription(
         change = records.put_identity(
             connection,
             owner=records.Owner(owner_id, records.ORG if org else records.USER),
-            org_admins=enabled,
+            org_subscriptions=enabled,
             record_id=record_id,
             record=body.record,
             expected_version=body.expected_version,
@@ -506,7 +506,7 @@ async def put_device_subscription(
 @router.get(
     "/v1/orgs/{org}/subscriptions",
     auth="browser",
-    right="user",
+    right="org:admin",
     read_resource="org.subscriptions",
     feature=ORG_SUBSCRIPTIONS,
 )
@@ -517,7 +517,7 @@ async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, o
     user, found, now = user_id(principal), path_id(org), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
-        orgowned.require_admin(connection, found, user)
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, context.config.platform_root_key)
         return {"subscriptions": rows, "rotation_due": due}
@@ -557,7 +557,7 @@ class RotateBody(BaseModel):
 @router.post(
     "/v1/orgs/{org}/subscription-transfers",
     auth="browser",
-    right="user",
+    right="org:admin",
     feature=ORG_SUBSCRIPTIONS,
 )
 async def post_subscription_transfer(
@@ -584,7 +584,7 @@ async def post_subscription_transfer(
 @router.get(
     "/v1/orgs/{org}/subscription-transfers",
     auth="browser",
-    right="user",
+    right="org:admin",
     read_resource="org.subscription_transfers",
     feature=ORG_SUBSCRIPTIONS,
 )
@@ -593,7 +593,7 @@ async def get_subscription_transfers(context: Context, principal: CurrentPrincip
     user, found = user_id(principal), path_id(org)
 
     def work(connection: Any) -> dict[str, Any]:
-        orgowned.require_admin(connection, found, user)
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         return {"transfers": orgowned.transfers_of(connection, found)}
 
     return await _in_transaction(context, work)
@@ -602,7 +602,7 @@ async def get_subscription_transfers(context: Context, principal: CurrentPrincip
 @router.get(
     "/v1/orgs/{org}/subscription-transfers/{id}",
     auth="browser",
-    right="user",
+    right="org:admin",
     read_resource="org.subscription_transfer",
     feature=ORG_SUBSCRIPTIONS,
 )
@@ -611,7 +611,7 @@ async def get_subscription_transfer(context: Context, principal: CurrentPrincipa
     user, found, transfer = user_id(principal), path_id(org), _path(id)
 
     def work(connection: Any) -> dict[str, Any]:
-        orgowned.require_admin(connection, found, user)
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         return orgowned.transfer_view(connection, found, transfer)
 
     return await _in_transaction(context, work)
@@ -620,7 +620,7 @@ async def get_subscription_transfer(context: Context, principal: CurrentPrincipa
 @router.put(
     "/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}",
     auth="browser",
-    right="user",
+    right="org:admin",
     max_body=EVENT_BATCH_BYTES,
     feature=ORG_SUBSCRIPTIONS,
 )
@@ -669,7 +669,7 @@ async def put_subscription_transfer_item(
 @router.post(
     "/v1/orgs/{org}/credentials/rotate",
     auth="browser",
-    right="user",
+    right="org:admin",
     max_body=EVENT_BATCH_BYTES,
     feature=ORG_SUBSCRIPTIONS,
 )
