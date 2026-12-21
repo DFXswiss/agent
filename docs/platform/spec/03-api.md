@@ -1300,7 +1300,7 @@ the record depends on the chosen device since rule E-78).
 Task rows of a `scheduling` task carry
 `waiting_action` (`assign` for `no_device`, `automatic` for `placement_full` and `placement_offline` - no longer
 given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4).
-`wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself at that time), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
+`wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative).
@@ -2769,6 +2769,9 @@ audit `github.enablement {workgroups,added,removed}`; hint `reconcile` to the or
 | `PUT /v1/github-identities/{id}/installation` | user | `{installation_id,account_id}` → `{app_id,installation_id,account_id}`: the organization's choice of the installation of the GitHub App its company record holds and the ID of the GitHub account it is on (ADR-1759 §1;
 both `null` clears it, one without the other `400 request_invalid`); active admins of the owning organization (`403 forbidden`); a personal record, a private organization or a record without an App `403 identity_forbidden`; an unknown record `404`;
 a version of the record that names another App clears it; the hub's provider of the one App mints a token for the organization only while the choice names its configured installation and GitHub names that installation on exactly that account, checked in the background, never in the request; audit `github.installation {app_id,installation_id,account_id}` |
+| `PUT /v1/github-identities/{id}/head-read-installation` | user | `{installation_id,account_id}` → `{app_id,installation_id,account_id}`: only while the switch `head_read_installation` is on (else `404`); the organization's authorization of one more installation of the same App, on another GitHub account, for the central builds' branch head read alone (ADR-1778 §9;
+both `null` withdraws it, one without the other or the record's own chosen installation or account `400 request_invalid`); the same rights and refusals as `.../installation`, which it does not change; a version of the record that names another App clears it;
+the hub verifies it in the background and reads through it only `heads.read` for a repository the organization's current setting lists, never in the request; audit `github.head_read_installation {app_id,installation_id,account_id}` |
 | `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
 another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
@@ -3317,6 +3320,7 @@ row a reader does not see.
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
     `ci` = such a work VM the hub knows as a CI VM of 16-ci-runners.md (`hub.ci_vm`, or a `runtime` item of `vm_kind` `ci`), never listed or counted as `work` as well;
     `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`).
+    The central executor's host, a VM on the hub host, is in no list and no total of the answer: a device whose runner announced `host.central_executor`, or that a stored central certificate names (the owner's words of 2026-12-21: "in der geräteliste hat eine vm nichts verloren").
     The inventory and the work are apart: `group_counts` and `summary.vms` count every listed VM, also pool, stopped and set-aside ones; `summary.groups` counts the VMs of the whole platform per group, each VM in exactly one group, so they add up to `summary.vms`.
     A VM is active when its newest sample is fresh (60 s), it is neither `broken` nor stopping or stopped, and it is an agent VM with an occupying session or a work or CI VM whose sample is `running` (`agent_hub.platform.fleet.is_active`).
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
@@ -4009,9 +4013,9 @@ executor for sessions on platform devices, §6.1) and, since step P2, `measureme
 election of the device that measures and renews an owner's subscriptions - `quota_poll_owners` of §6.1, the `quota`
 items and the renewal write of `PUT /v1/device/subscriptions/{id}` - runs among such executors only, for every owner
 one of them is eligible for, online or not: a platform device that is none of them is no candidate then, so while
-every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
-of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
-renewals over with the two endpoints above).
+every executor of the owner is offline nobody measures; a device of an organization is no candidate then either
+(the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes"); an owner no such executor is eligible for keeps the election of before; the runner
+devices hand their pending renewals over with the two endpoints above).
 Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
@@ -4103,11 +4107,14 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 
 - Method and path: `POST /v1/github/webhooks`
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
-  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}`
-    (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues`, `ping`);
+  - Answer: GitHub's delivery of any event (`X-GitHub-Event` matching `^[a-z][a-z0-9_]{0,63}$`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}`, `seq` the delivery's place in `hub.github_delivery_raw` **(ADR-1937 W1)**;
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
-    stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row;
-    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`):
+    stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
+    nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
+    a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
+    with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
+    every other event is stored and handed to no reader;
+    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the relay's transaction to the hub's pull reader (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
     a `push` to a listed branch sets the branch's head only while the stored head is NULL or the payload's `before` (else the queued branch read decides) and marks the merge state of its open pull requests not current,
@@ -4117,7 +4124,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the pull request for `pull_request`, a review, a review comment or a comment,
     every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
     the branch and the pull requests into it or of it for a push, the repository for `issues`;
-    any error of the hand-off rolls back the hand-off only and is counted in `hub.github_delivery_count` with the outcome `handoff_failed` by event (metric `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`), the delivery is stored all the same
+    any error of the hand-off rolls back the hand-off only and is counted in `hub.github_delivery_count` with the outcome `handoff_failed` by event (metric `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`);
+    any other error of the relay's step (the feed row, a database or hub state) rolls the whole step back, the relay's position stays and the next pass hands that delivery on again, so the feed never skips one; the delivery is stored all the same
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`
@@ -5522,7 +5530,7 @@ Integers reject booleans.
 - Tool: `request_operation`
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
-  - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform goes on by itself at `until`;
+  - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
     a guest with the change `HOT-52-waiting` gets it at once)
 - Tool: `get_operation`
   - Arguments: `{operation_id,wait_seconds?≤30}`
@@ -5638,7 +5646,9 @@ for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clear
 a second run of another model is no repetition only when both models are known and differ, an unknown model on either side stays one (ADR-1145 as amended 2026-12-19),
 and a claim whose model was never recorded (`model_read` false) stops holding a second run of a known model once its operation succeeded `reviews.SETTLED` (15 minutes) ago; H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
 `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`) when its registration names no `merge_release` (`{base_release,head_release}`, sent only
-to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H3d sessions never merge (ADR-1433): every other `github.merge` is `denied` with `rights_denied`, whatever the session's profile; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`;
+H3d a session's merge is the hub's merge request (ADR-1905): a `github.merge` without `merge_target` (`{repo,number,head_sha}`, sent only to a hub with `limits.api` 8) is `rejected` with `runner_outdated`, an accepted one answers the hub's merge request of the task owner as `merge_request`;
+H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is
@@ -5988,8 +5998,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
-    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
-    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`guard_owns_ready`, `guard_unreadable`, `review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
+    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
+    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
@@ -6138,13 +6148,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
     A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
-    Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
-  - Hub check H3d (ADR-1433): sessions never merge; every `github.merge` that passes H3c is `denied` with `rights_denied`, whatever the session's profile (also `merge` and the orchestrator session's), before anything reaches a device.
-    The hub merges a finished pull request itself (auto-merge, under a person's merge order or by its class), else a person merges it; the formal checks and the result below describe the executor for a registration an older hub accepted.
+  - Hub check H3d (ADR-1905, superseding the session refusal of ADR-1433): a `github.merge` is the hub's merge request of the person the session acts for, the task owner.
+    The registration names `merge_target` (`{repo, number, head_sha, pull: {epoch, tag}}`, to a hub with `limits.api` 8); one without it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`).
+    An accepted one asks `agent_hub.merging.requests.for_task` for a pull request of the session's own task under the owner's merge grant, with the operation's ID as idempotency key, pins its answer (`hub.merge_operation`) and answers it as `merge_request`.
+    That is the request, or `{error, reason?}`: `not_found`, `rights_denied` with `no_grant`, `release_pull`, `opt_out` or `switch_off`, `merge_outdated` with `not_open`, `base_mismatch`, `stale_head`, `frozen` or `duplicate`.
+    A repetition of the registration answers the pinned answer and asks nothing; one with another target is `409 id_conflict`.
+    The rights profile still decides (H2b): a profile without the class `merge` is denied.
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
-  - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);
-    GitHub's `405` ⇒ `rights_denied` with GitHub's own message, the method and, read after the refusal from the base's rulesets and the repository's settings, the methods the base allows and the approvals it requires, `409` ⇒ `merge_outdated`
+  - Result: `{requested:true,request_id,number,base,head_sha,state,reason,merge_sha}` (`result_github_merge_requested`): the device's executor returns the hub's answer and calls no GitHub; the hub's executor merges exactly the pinned head after it revalidated everything (ADR-1660 section 4); a refusal fails the operation with the hub's code and sentence.
+    A guest of an older golden gets the request as a failed answer (`upstream_error`) that names it; `{merged:true,sha,number}` is the form of the merges a device carried out before ADR-1905.
 - Type: `task.set_title`
   - Params: `{title}`
   - Formal checks (runner): 1–120 chars, single line

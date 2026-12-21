@@ -481,7 +481,8 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): The workgroup settings list the built-in roles; Ada sets the merge rules (one passed verdict of a review session, separate duties);
     her task (no profile) starts a development child that opens pull request #1 and asks to approve its own head, a review child that gives a passed verdict, a merge child that requests `github.merge`, a child without a profile that sets the title, and a read-only child told by its prompt to ignore its profile that comments and asks for a development child
-  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict succeeds; the merge child's `github.merge` is `denied` `rights_denied` (sessions never merge, ADR-1433), the double receives no `PUT …/merge` and the pull request stays open; the child without a profile may set the title;
+  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict succeeds;
+    the merge child's `github.merge` becomes the hub's merge request of the task owner (ADR-1905) and fails `not_found` for a repository the hub keeps for no organization, the double receives no `PUT …/merge` and the pull request stays open; the child without a profile may set the title;
     the sessions carry `development`, `review`, `merge`, none and `read_only` at the hub and their roles in the sessions tab; the task shows every right; hub plaintext scan clean
 - ID: E2E-71
   - Name: Main agents with names, their people and their actors (KOR-52, ADR-095)
@@ -1023,6 +1024,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
+  - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...`; the first step accepts no other branch ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), [ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `static` runs `make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install.
     On develop, staging and main the same command also runs `platform-static-web` after `npm ci --prefix web` and the web and UI tests.
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
