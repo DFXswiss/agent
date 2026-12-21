@@ -1311,12 +1311,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Per listed device it adds two dictionary reads, one call of `share` (its comparisons and one division) and one subtraction (`disk_free`), and `hardware_total` sums the disk of the online devices with a fresh sample in one pass with at most five dictionary reads and three additions per device.
 - The answer grows by at most 32 bytes per device (free space below 10 TB) and at most 90 bytes for the sums (88 at the volume above), at most about 9.8 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
 - V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
-- #1945 (2026-12-21) leaves the central executor's host out of the route (`agent_hub.platform.fleet.RUNNER_DEVICE_SQL`: per device row one test of `hub.device.features` and one probe of the primary key of `hub.central_certificate`, in the device read and both counts of `_summary`; no new statement, 21 per request as before).
-  Measured at the hub with `test_fleet_timing.py` at the volume above plus two such hosts, on a work VM with 1 core and PostgreSQL 16, one run each; the base is the same code with the predicate replaced by `(true)`.
-  Base: cold 353.1 ms, warm 84.0 to 113.1 ms (5 of 20 over 100 ms), 8 clients at once 97.0 to 119.5 ms (31 of 40 over).
-  Head: cold 483.2 ms, warm 89.6 to 137.7 ms (6 of 20 over), 8 clients at once 106.6 to 132.6 ms (40 of 40 over).
-  The changed device read: slowest 3.5 ms on the base, 5.2 ms on the head; the slowest statement both times the unchanged read of the work VMs (215.1 and 306.1 ms, the cold request).
-  On one core the route exceeds the bound with and without the change; it stays a violation until a run of CI measures it within the bound.
+- #1945 (2026-12-21) leaves the central executor's hosts out of the route: one new statement reads them once per answer (`agent_hub.platform.fleet.CENTRAL_HOSTS_SQL`, 22 statements per request instead of 21).
+  The device read and both counts of `_summary` leave them out by their IDs (`NOT (d.id = ANY(...))`, an empty array while there is none), so their plans stay those of the base.
+  A first form with the rule as a predicate per row took the summary's read of the VMs to 120.2 and 110.7 ms where the base had 84.3 and 84.0 ms; it was replaced before the merge.
+  Measured at the hub with `test_fleet_timing.py` at the volume above, on a work VM with 1 core and PostgreSQL 16, three rounds of base and head alternating, the normal answer and one cut at 100 devices (`DEVICES_MAX`, so `_summary` counts in the database).
+  The base is develop ea4135d with its own test; the head's estate has two central hosts more.
+  The slowest single figure of each round, base then head, in ms; normal answer: warm request 78.0, 84.5, 84.8 and 79.2, 87.7, 107.7; 8 clients at once 101.6, 95.9, 107.0 and 98.1, 105.3, 116.7.
+  Normal answer, the changed device read: 2.7, 2.8, 3.4 and 2.6, 2.6, 2.9.
+  Cut answer: warm request 60.9, 57.9, 120.8 and 56.7, 56.9, 60.9; 8 clients at once 77.4, 67.3, 139.9 and 77.7, 69.5, 93.4.
+  Cut answer, the changed statements: the summary's read of the VMs 77.7, 111.6, 207.2 and 113.1, 53.2, 87.4; its device count 0.2 to 0.3 on both.
+  The new read of the central hosts: at most 1.2 ms; the slowest statement of the normal answer is the unchanged read of the work VMs (101.3, 109.9, 121.0 and 71.4, 77.0, 82.1).
+  On one core the route and two of its statements exceed the bound with and without the change, by the same amount: it stays this violation until a run of CI measures it within the bound.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
