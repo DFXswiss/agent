@@ -1720,7 +1720,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/pull-overview` (ADR-1516): 200 requests, p95 3.3 ms, slowest 8.5 ms; 0 of 200 over 100 ms.
 - Volume and measurement: as [V47](#v47).
 
-### M61
+### M62
 
 - Call: `GET /v1/orgs/{org}/pulls/open-history` (ADR-1516 section 8), the history of the open pull requests, longest window of 30 days with all 1,440 slots.
 - Volume: 50 repositories with 1,000 pull requests each (45,000 open), half of the open ones linked to tasks of 20 people in 3 workgroups, the setting at 50 entries, and 30 days of snapshots with their 28,800 rows per person and workgroup.
@@ -2532,7 +2532,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V47](#v47) |
-| GET | `/v1/orgs/{org}/pulls/open-history` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/pulls/open-history` | browser | plain | holds [M62](#m62) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |
