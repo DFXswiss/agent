@@ -28,7 +28,8 @@ request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
    person's prompt, typed text, a turn that ended without a case) starts the row anew, as the runner's rule did - all on
    the guest's clock, since the device reports a delivery only after the session took the prompt; past the bound
    `final` `exhausted` with the count - the case stays in the audit (the device's `session.target_moved`) for the
-   people of the workgroup.
+   people of the workgroup. A case past the bound carries the count on to the next case of the same kind (without a
+   delivery, as none was made): the session stays past the bound until another turn comes between.
 5. **The answer**: `ordered` with the rows of the open pull requests (`heads`) and the count, listed to the session's
    device by the notices of kind `moved_target` (`agent_hub.notices.moved_target`), which name them by repository and
    number; the device gets the hint `notice_now` after the commit.
@@ -179,12 +180,14 @@ _PULLS = (
 )
 """The task's own pull requests in the hub's state (step 3; the index `core_pull_task_task`)."""
 _PREVIOUS = (
-    "SELECT o.answers, f.turn_at, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id"
+    "SELECT o.event, o.answers, f.turn_at, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id"
     " AND d.event = 'delivered') FROM hub.moved_target_event o JOIN hub.moved_target_event f ON f.id = o.case_id"
-    " WHERE o.session_id = %s AND o.event = 'ordered' AND o.case_id <> %s ORDER BY o.at DESC LIMIT 1"
+    " WHERE o.session_id = %s AND (o.event = 'ordered' OR (o.event = 'final' AND o.reason = 'exhausted'))"
+    " AND o.case_id <> %s ORDER BY o.at DESC LIMIT 1"
 )
-"""The session's previous answer: its count, the end of the turn its case reported (the guest's clock) and whether it
-was delivered (step 4; the index `moved_target_event_session`)."""
+"""The session's previous counted decision - an answer, or a case past the bound (`exhausted`) - with its count, the
+end of the turn its case reported (the guest's clock) and whether an answer was delivered (step 4; the partial index
+`moved_target_event_session`, whose predicate is the same)."""
 
 
 def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]:
@@ -349,14 +352,17 @@ def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str
     after the previous case's turn ended, and this turn is the first one after that turn end: the session's `working`
     transition right before this turn's start is not later than the previous case's turn end. Any other turn between
     the two cases - a person's prompt, text typed into the pane, a turn that ended without a case - starts the row anew,
-    as the runner's rule before P9b did (reset by a turn end that is not such a case). Every time compared is the
-    guest's (the session's transitions and the cases' `turn_at`), never the hub's."""
+    as the runner's rule before P9b did (reset by a turn end that is not such a case). A previous case past the bound
+    (`exhausted`) carries the count on as well - nothing was delivered for it, so the delivery is not asked - so a
+    session that goes on ending its platform prompts' turns for the same reason stays past the bound until another
+    turn comes between. Every time compared is the guest's (the session's transitions and the cases' `turn_at`), never
+    the hub's."""
     previous = connection.execute(_PREVIOUS, (case.session_id, case.id)).fetchone()
     if previous is None or turn is None:
         return 1
-    answers, previous_end, delivered = previous
+    event, answers, previous_end, delivered = previous
     started, reason = turn
-    if not delivered or reason != PLATFORM_TURN or started <= previous_end:
+    if (event == ORDERED and not delivered) or reason != PLATFORM_TURN or started <= previous_end:
         return 1
     before = connection.execute(_TURN_BEFORE, (case.session_id, started)).fetchone()
     if before is None or before[0] > previous_end:

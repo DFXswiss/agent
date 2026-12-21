@@ -414,6 +414,56 @@ def test_the_answers_stop_after_two_in_a_row(ops: Ops) -> None:
     ]
 
 
+def _past_the_bound(ops: Ops) -> tuple[str, datetime, datetime]:
+    """A session answered twice and then past the bound (`exhausted`, 3): the session, the exhausted case's turn end
+    and the hub's time of its decision."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    ended = now - timedelta(minutes=9)
+    for round_ in range(3):
+        _report(ops, session, ended)
+        _decide(ops, now + timedelta(minutes=5 * round_))
+        if round_ < store.MAX_ANSWERS:
+            ended = _answered(ops, session, now + timedelta(minutes=5 * round_ + 1))
+    return session, ended, now + timedelta(minutes=10)
+
+
+def test_past_the_bound_a_platform_prompts_case_stays_past_it_with_the_next_count(ops: Ops) -> None:
+    """Review 1 of #1970 at 1353685: after `exhausted` nothing is answered, and the next case of a platform prompt's
+    turn right after it is `exhausted` with the next count - the row does not start over (the runner counted on until
+    a turn end that was no such case)."""
+    session, ended, decided_at = _past_the_bound(ops)
+    for count in (4, 5):
+        began = ended + timedelta(minutes=1)
+        _turn(ops, session, began, "platform_prompt")  # another prompt of the platform, ending for the same reason
+        ended = began + timedelta(minutes=1)
+        _report(ops, session, ended)
+        decided_at += timedelta(minutes=5)
+        assert _decide(ops, decided_at) == {"exhausted": 1}
+        assert [row for row in _events(ops, session) if row[0] in ("ordered", "final")][-1] == (
+            "final",
+            "exhausted",
+            count,
+        )
+    assert _notices(ops) == []
+
+
+@pytest.mark.parametrize("platform_after", [False, True], ids=["persons-turn", "persons-turn-then-platform"])
+def test_past_the_bound_a_persons_prompt_starts_the_count_over(ops: Ops, platform_after: bool) -> None:
+    session, ended, decided_at = _past_the_bound(ops)
+    _turn(ops, session, ended + timedelta(minutes=1))  # a person's prompt
+    ended += timedelta(minutes=2)
+    if platform_after:  # and a platform prompt's turn right after it
+        _turn(ops, session, ended + timedelta(minutes=1), "platform_prompt")
+        ended += timedelta(minutes=2)
+    _report(ops, session, ended)
+    assert _decide(ops, decided_at + timedelta(minutes=5)) == {"ordered": 1}
+    assert [row for row in _events(ops, session) if row[0] in ("ordered", "final")][-1] == ("ordered", None, 1)
+
+
 def test_a_person_s_prompt_resets_the_count(ops: Ops) -> None:
     _runner(ops)
     now = _now(ops)

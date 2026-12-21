@@ -181,6 +181,22 @@ def _turn_before(ops: Ops, session: str, now: Any) -> list[float]:
     return durations
 
 
+def _previous(ops: Ops, session: str) -> list[float]:
+    """The durations of step 4's read of the session's previous counted decision (`store._PREVIOUS`: an answer or a
+    case past the bound) for the measured session, whose answers the timed decisions above wrote; its plan names the
+    partial index `moved_target_event_session`, whose predicate is the statement's."""
+    durations: list[float] = []
+    with transaction(ops.hub.pool) as connection:
+        params = (session, str(uuid7()))
+        plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + store._PREVIOUS, params).fetchall())
+        assert "moved_target_event_session" in plan, plan
+        for _ in range(WARM + CALLS):
+            began = time.perf_counter()
+            assert connection.execute(store._PREVIOUS, params).fetchone() is not None
+            durations.append(time.perf_counter() - began)
+    return durations
+
+
 @pytest.mark.timing
 def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -266,6 +282,7 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
         # every step ran: the session, the legitimate reasons, the pull requests, the bound and the answer's write
         assert decided.event == store.ORDERED, decided
     timed["turn_before"] = _turn_before(ops, session, now)
+    timed["previous"] = _previous(ops, session)
     for name, durations in timed.items():
         measured = durations[WARM:]
         print("ms max/p99/median", name, [round(value, 1) for value in figures(measured)])

@@ -40,9 +40,11 @@ CREATE TABLE hub.moved_target_event (
 -- one decision and one delivery per case, also against two deciders at once
 CREATE UNIQUE INDEX moved_target_event_decided ON hub.moved_target_event (case_id) WHERE event IN ('final', 'ordered');
 CREATE UNIQUE INDEX moved_target_event_delivered ON hub.moved_target_event (case_id) WHERE event = 'delivered';
--- the cases the job decides, oldest first, and the session's earlier cases (answers in a row)
+-- the cases the job decides, oldest first, and the session's earlier counted decisions (answers in a row): its answers
+-- and the cases past the bound, which carry the count on
 CREATE INDEX moved_target_event_found ON hub.moved_target_event (at, id) WHERE event = 'found';
-CREATE INDEX moved_target_event_session ON hub.moved_target_event (session_id, at DESC) WHERE event = 'ordered';
+CREATE INDEX moved_target_event_session ON hub.moved_target_event (session_id, at DESC)
+  WHERE event = 'ordered' OR (event = 'final' AND reason = 'exhausted');
 
 REVOKE ALL ON hub.moved_target_event FROM PUBLIC;
 GRANT SELECT, INSERT ON hub.moved_target_event TO {writer};
