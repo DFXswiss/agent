@@ -436,13 +436,14 @@ def step(
         and before.number is not None
         and (before.repo, before.number) != (read[0].repo, read[0].number)
     )
-    if read is not None and (before.repo, before.number) != (read[0].repo, read[0].number):
+    if swapped:
         # a newer pull request became the task's: the one before keeps its own state among the others, and a pull
-        # request kept there before goes on from its own (the addendum "Every open pull request")
-        if before.repo is not None and before.number is not None and before.step != machine.CLOSED:
-            kept[key_of(before.repo, before.number)] = before.json(now)
-        earlier = kept.pop(key_of(read[0].repo, read[0].number), None)
-        before = machine.State.of(earlier) if earlier is not None else before
+        # request kept there before goes on from its own, any other one starts from its own empty state - its rounds
+        # are its own, never those of the pull request before (the addendum "Every open pull request")
+        if before.step != machine.CLOSED:
+            kept[key_of(cast(str, before.repo), cast(int, before.number))] = before.json(now)
+        earlier = kept.pop(key_of(read[0].repo, read[0].number), None)  # type: ignore[index]
+        before = machine.State.of(earlier) if earlier is not None else machine.State()
     wakes = {"online_seconds": online_seconds, "effects": effects} if read is not None else None
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
@@ -529,8 +530,9 @@ def delivered(
     connection: Connection, task_id: UUID, order_id: UUID, session_id: UUID, now: datetime, *, device: UUID
 ) -> bool:
     """The job `order_id` of the task reached the session: its `delivered_at` is set once and audited by the device
-    (`task.mode_driver` with the current step); whether it changed (False: the mode is off, the job is no longer the
-    task's current one, or it was delivered before)."""
+    (`task.mode_driver` with the step of its pull request, and its `number` for a pull request besides the task's
+    newest); whether it changed (False: the mode is off, the job is no longer a job of the task's newest or of another
+    open pull request of it - the addendum "Every open pull request" -, or it was delivered before)."""
     row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
     if row is None:
         return False

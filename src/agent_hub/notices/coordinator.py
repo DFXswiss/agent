@@ -7,13 +7,14 @@
   the same prompt and the guest takes it once. The job of every other open pull request of the task (the driver
   state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, each its own prompt.
 - `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
-  `refused` change nothing - the job stays listed. A job that is not the task's current job of a session the device
-  runs is `404 not_found`. A repeated `delivered` of a job whose `delivered_at` the read already finds set is answered
-  from that read, unchanged, without locking the mode's row: the lock made the repetition a write transaction with a
-  durable commit of its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set
-  one stays set). Otherwise the mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503`
-  with `Retry-After` and the device reports again, and `store.delivered` decides under the lock, also for a report
-  that raced another one past the read.
+  `refused` change nothing - the job stays listed. A job that is no job of the task's newest or of another open pull
+  request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, is `404 not_found`. A
+  repeated `delivered` of a job whose `delivered_at` the read already finds set is answered from that read,
+  unchanged, without locking the mode's row: the lock made the repetition a write transaction with a durable commit of
+  its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set one stays set).
+  Otherwise the mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503` with
+  `Retry-After` and the device reports again, and `store.delivered` decides under the lock, also for a report that
+  raced another one past the read.
 """
 
 from __future__ import annotations

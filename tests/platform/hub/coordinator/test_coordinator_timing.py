@@ -3,8 +3,10 @@
 PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
-whole ASGI stack. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again
-outside the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test)."""
+whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
+state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs and the outcome finds a
+job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
+the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test)."""
 
 from __future__ import annotations
 
@@ -67,12 +69,26 @@ def _jobs(ops: Ops) -> None:
     assert _sweep(ops, _now(ops)) == JOBS
 
 
+def _others(ops: Ops) -> None:
+    """Each of the `JOBS` tasks also keeps an older open pull request with an undelivered job of its own under the
+    driver state's `others` (ADR-1417 addendum "Every open pull request"): the listing and the delivery read them."""
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('others', jsonb_build_object("
+        " 'invented-org/invented-volume#' || ((driver_state ->> 'number')::int + 1000),"
+        " jsonb_set(jsonb_set(driver_state, '{number}', to_jsonb((driver_state ->> 'number')::int + 1000)),"
+        # a UUIDv7 of its own: the newest job's time and version bits, a new random tail
+        " '{order,id}', to_jsonb(substr(driver_state -> 'order' ->> 'id', 1, 24) || substr(md5(random()::text), 1,"
+        " 12))))) WHERE mode = 'coordinator'"
+    )
+
+
 @pytest.mark.timing
 def test_the_coordinator_jobs_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
+    _others(ops)
     owner.execute("ANALYZE hub.task_mode")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING):
     # without it the x86_64 release runners measured `delivered (repeated)` at about 109 ms (staging a97edc83, run
@@ -82,15 +98,17 @@ def test_the_coordinator_jobs_stay_below_100_ms(
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "coordinator"]
-    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 jobs
+    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 200 jobs (each task's newest pull
+    # request's and its older one's)
     assert (len(notices), len(listed)) == (100, JOBS - 1)
-    job = listed[0]
-    path = f"/v1/device/notices/{job['id']}"
+    newest = {str(row[0]) for row in ops.desk.rows("SELECT driver_state -> 'order' ->> 'id' FROM hub.task_mode")}
+    job = next(item for item in listed if item["id"] in newest)
+    other = next(item for item in listed if item["id"] not in newest)  # a job of an older pull request of its task
 
-    def post(outcome: str, state: str) -> Callable[[], Any]:
+    def post(outcome: str, state: str, item: dict[str, Any]) -> Callable[[], Any]:
         def call() -> None:
-            body = {"kind": "coordinator", "outcome": outcome, "session_id": job["session_id"], "covers": [job["id"]]}
-            assert ok(device.post(path, json=body)) == {"state": state}
+            body = {"kind": "coordinator", "outcome": outcome, "session_id": item["session_id"], "covers": [item["id"]]}
+            assert ok(device.post(f"/v1/device/notices/{item['id']}", json=body)) == {"state": state}
 
         return call
 
@@ -101,11 +119,26 @@ def test_the_coordinator_jobs_stay_below_100_ms(
             job["id"],
         )
 
+    def other_undelivered() -> None:
+        ops.desk.execute(
+            "UPDATE hub.task_mode tm SET driver_state = jsonb_set(tm.driver_state, ARRAY['others', o.key, 'order',"
+            " 'delivered_at'], 'null') FROM hub.task_mode t, jsonb_each(t.driver_state -> 'others') o"
+            " WHERE tm.task_id = t.task_id AND tm.mode = 'coordinator' AND o.value -> 'order' ->> 'id' = %s",
+            other["id"],
+        )
+
     routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
         "GET /v1/device/notices (coordinator)": (lambda: ok(device.get("/v1/device/notices")), lambda: None),
-        "POST /v1/device/notices/{id} coordinator held": (post("held", "open"), lambda: None),
-        "POST /v1/device/notices/{id} coordinator delivered": (post("delivered", "delivered"), undelivered),
-        "POST /v1/device/notices/{id} coordinator delivered (repeated)": (post("delivered", "delivered"), lambda: None),
+        "POST /v1/device/notices/{id} coordinator held": (post("held", "open", job), lambda: None),
+        "POST /v1/device/notices/{id} coordinator delivered": (post("delivered", "delivered", job), undelivered),
+        "POST /v1/device/notices/{id} coordinator delivered (repeated)": (
+            post("delivered", "delivered", job),
+            lambda: None,
+        ),
+        "POST /v1/device/notices/{id} coordinator delivered (older pull request)": (
+            post("delivered", "delivered", other),
+            other_undelivered,
+        ),
     }
     _measure(ops, monkeypatch, routes)
 

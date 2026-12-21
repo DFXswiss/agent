@@ -650,18 +650,30 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     assert first.order is not None
     assert (first.number, first.order.kind) == (NUMBER, "review_1")
     _post(ops, str(first.order.id), session)
+    # the older pull request has counted 8 rounds: they stay its own (Review 1 of #1958)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{rounds}', '8') WHERE task_id = %s", task
+    )
     newer, newer_head = NUMBER + 1, "e" * 40
-    _another(ops, task, repo, newer, newer_head)  # a newer pull request becomes the task's
+    second = str(uuid7())  # a second listed repository, which the test unlists later
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-second', now(), 'ok', 60, false)",
+        second,
+        ops.desk.org,
+    )
+    _another(ops, task, second, newer, newer_head)  # a newer pull request becomes the task's
     assert _sweep(ops, now + timedelta(minutes=1)) == 1
     driver = _driver(ops, task)
     kept = machine.State.of(driver[store.OTHERS][store.key_of(REPO, NUMBER)])
-    assert (kept.number, kept.step) == (NUMBER, "review_1")
+    assert (kept.number, kept.step, kept.rounds) == (NUMBER, "review_1", 8)
     assert kept.order is not None
     assert kept.order.id == first.order.id  # the older one goes on from where it stood
     assert kept.order.delivered_at is not None
     newest = _state(ops, task)
     assert newest.order is not None
     assert (newest.number, newest.order.kind, newest.order.head) == (newer, "review_1", newer_head)
+    assert newest.rounds == 0  # its own rounds, not those of the pull request before
     [job] = _jobs(ops)  # the newest one's job; the older one's job was delivered before
     assert job["id"] == str(newest.order.id)
     _post(ops, job["id"], session)
@@ -681,8 +693,33 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     assert {"mode": "coordinator", "step": "fixing", "job": "fix_review", "head": HEAD, "number": NUMBER} in hub
     device = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "device"]
     assert device[-1] == {"mode": "coordinator", "step": "fixing", "number": NUMBER}
-    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = %s", repo, NUMBER)
+    _restored_and_dropped(ops, task, session, repo, second=second, newer=newer, now=now)
+
+
+def _restored_and_dropped(
+    ops: Ops, task: str, session: str, repo: str, *, second: str, newer: int, now: datetime
+) -> None:
+    """`store.delivered` of a job delivered before and of no job of the task; the older pull request becoming the
+    task's newest again from its own state; a newer one after it, and the older one dropped once closed."""
+    fixing = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert fixing.order is not None
+    with transaction(ops.hub.pool) as connection:
+        hand = (UUID(task), fixing.order.id, UUID(session), now)
+        assert not store.delivered(connection, *hand, device=UUID(str(ops.device.id)))  # delivered before
+        nothing = (UUID(task), UUID(int=5), UUID(session), now)
+        assert not store.delivered(connection, *nothing, device=UUID(str(ops.device.id)))  # no job of the task
+    # the newer pull request is no longer the task's: the older one becomes its newest again, from its own state
+    ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", second)
     _sweep(ops, now + timedelta(minutes=4))
+    restored = _state(ops, task)
+    assert restored.order is not None
+    assert (restored.number, restored.order.id, restored.rounds) == (NUMBER, fixing.order.id, fixing.rounds)
+    assert store.OTHERS not in _driver(ops, task)  # the newer one is not the task's any more: not kept
+    _another(ops, task, repo, newer + 1, "f" * 40)
+    _sweep(ops, now + timedelta(minutes=5))
+    assert store.key_of(REPO, NUMBER) in _driver(ops, task)[store.OTHERS]
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = %s", repo, NUMBER)
+    _sweep(ops, now + timedelta(minutes=6))
     assert store.OTHERS not in _driver(ops, task)  # closed: dropped
 
 
