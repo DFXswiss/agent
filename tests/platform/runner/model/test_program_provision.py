@@ -489,9 +489,10 @@ def test_a_running_session_on_the_organizations_subscription_is_renewed_from_its
     organization, so the owner's own record of the same version is another access (`owner_target`)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
-    async def org_opened(_env: Any, org: str, kind: str, record_id: str) -> access.Opened:
+    async def org_opened(_env: Any, org: str, kind: str, record_id: str) -> access.Opened | str:
         assert (org, kind, record_id) == (desired().org_id, "openai_subscription", ORG_RECORD)
-        return access.Opened(TOKEN, cached["rows"][kind][0], ACCOUNT)
+        found = cached["rows"].get(kind)
+        return access.MISSING if found is None else access.Opened(TOKEN, found[0], ACCOUNT)
 
     async def family(_env: Any, _session: Any) -> str:
         return provision.OPENAI
@@ -518,9 +519,54 @@ def test_a_running_session_on_the_organizations_subscription_is_renewed_from_its
     assert not isinstance(own, str)
     assert own is not None
     assert own[0] == access.Stamp(access="subscription", owner_id=OWNER, version=4)
-    # without the organization's cached record nothing renews it
+    # without the organization's record here and none fetched now the gateway keeps what it holds - never None
     cached["rows"].clear()
-    assert asyncio.run(gateways._organization_target(env, session, desired(), given, stamp)) is None  # type: ignore[arg-type]
+    found = asyncio.run(gateways._organization_target(env, session, desired(), given, stamp))  # type: ignore[arg-type]
+    assert found == gateways.KEEP
+
+
+def test_a_renewal_under_the_organizations_order_never_takes_the_owners_own_record(
+    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1979: `gateways.target` of a second-program session under an order `shared` whose organization
+    record is not cached here fetches it on demand (`access.org_opened`, as a start does); when nothing can be fetched
+    it keeps what the gateway holds - it never falls through to the owner's own record, which the order does not
+    name, also when the owner holds one."""
+    from agent_runner.credentials import cache  # noqa: PLC0415
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    fetched: list[str] = []
+    org = desired().org_id
+
+    async def row(_conn: Any, owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
+        # the owner's own record is cached here, the organization's is not
+        return (9, {}) if (owner, kind) == (OWNER, "openai_subscription") else None
+
+    async def org_opened(_env: Any, owner: str, kind: str, record_id: str) -> access.Opened | str:
+        assert (owner, kind, record_id) == (org, "openai_subscription", ORG_RECORD)
+        fetched.append(owner)
+        return cached.get("fetch", access.MISSING)  # type: ignore[no-any-return]
+
+    async def family(_env: Any, _session: Any) -> str:
+        return provision.OPENAI
+
+    monkeypatch.setattr(cache, "cached", row)
+    monkeypatch.setattr(access, "org_opened", org_opened)
+    monkeypatch.setattr(gateways, "family_of_session", family)
+    env = SimpleNamespace(
+        db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None), desired=None, device_kind="org"
+    )
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
+    given = orders.Order(seq=3, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    found = asyncio.run(gateways.target(env, session, (desired(), given)))  # type: ignore[arg-type]
+    assert found == gateways.KEEP  # nothing fetched: kept, not the owner's own record of version 9
+    assert fetched == [org]
+    # fetched on demand: the organization's record is provisioned, its stamp names the organization
+    cached["fetch"] = access.Opened(TOKEN, 2, ACCOUNT)
+    found = asyncio.run(gateways.target(env, session, (desired(), given)))  # type: ignore[arg-type]
+    assert not isinstance(found, str)
+    assert found is not None
+    assert found[0] == access.Stamp(access="subscription", owner_id=org, version=2)
 
 
 def test_the_stored_program_wins_over_an_entry_the_hub_no_longer_lists(

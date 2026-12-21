@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0
 from tests.platform.hub.models.test_pinned import _desk, _order, _record
@@ -148,6 +149,52 @@ def test_a_used_up_organization_subscription_leaves_the_owners_own_record(
     _record(keys, keys.bill.scene.writer.id, KIND)
     served = _child(keys, ops, session)
     assert _order(keys, served)[:2] == ("subscription", "own")
+
+
+def _block(keys: Keys, record: str, session: str) -> None:
+    """The provider refused the record (`401`/`403`, `limits.BLOCKED`, no known end)."""
+    now = _desk(keys).hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'blocked', %s, NULL, %s, %s, %s, %s)",
+        new_id(), record, now - timedelta(minutes=1), _desk(keys).org, session, keys.device.id, now,
+    )  # fmt: skip
+
+
+def _again(keys: Keys, session: str) -> None:
+    """A new decision for the placed session (`access.decide`, the trigger of a refusal)."""
+    hub = keys.hub
+    with hub.pool.connection() as connection, connection.transaction():
+        access.decide(
+            connection,
+            session,
+            hub.clock(),
+            trigger=access.REFUSAL,
+            again=True,
+            catalog=hub.config.model_catalog,
+            root_key=hub.config.platform_root_key,
+        )
+
+
+def test_a_session_on_the_organizations_subscription_keeps_its_order_while_its_provider_refuses_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-081 section 4 point 7 and ADR-818 section 6, as for the owner's own record (`access._holds`): a `401`/`403`
+    of the organization's record follows a renewal as a rule, so a session on it whose owner has no free own record
+    keeps its order (`shared` with the record's ID) instead of failing with `combination_unavailable`; with a free own
+    record of the family it moves there."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    record = _org_record(keys)
+    _holds_key(keys)
+    child = _child(keys, ops, session)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+    _block(keys, record, child)
+    _again(keys, child)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    _again(keys, child)
+    assert _order(keys, child)[:2] == ("subscription", "own")
 
 
 def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(

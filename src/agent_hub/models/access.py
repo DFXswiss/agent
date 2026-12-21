@@ -2413,9 +2413,18 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     the stored record ends the block (`limits.renewed` with the family), and the second program's credentials work
     exactly like the first program's (ADR-818 section 6). A refusal of the runner (`UNUSABLE`) or a used-up record is
     no such case, and neither is a task that has read production logs: its pinned step is left out, fail closed
-    (ADR-775 section 3, `_program_order`)."""
+    (ADR-775 section 3, `_program_order`).
+
+    The organization's subscription of such a family (ADR-1882 as amended on 2026-12-21, `org_program_step`) is held
+    by the same rule: a session on it (`subscription`, `shared` with the record's ID) keeps its order while its provider
+    refuses exactly that record (`org_program_step` `REFUSED` with the same key) and the owner's own record gives no
+    free access - the renewed record ends the block as for the own one."""
+    if order.kind is not None:
+        return False
+    if (current[0], current[1]) == ("subscription", SHARED):
+        return _holds_organization(current, reader)
     own = (current[0], current[1]) == ("subscription", OWN)
-    if not own or order.kind is not None:
+    if not own:
         return False
     pinned = reader.facts.pinned
     if pinned is not None and pinned.further:
@@ -2423,6 +2432,20 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
             return False
         return program_step(reader.connection, reader.facts).state == REFUSED
     return reader.look("subscription").state == REFUSED
+
+
+def _holds_organization(current: Sequence[Any], reader: Reader) -> bool:
+    """`_holds` of a current order on the organization's subscription of a further family: only for a session pinned to
+    that family's subscription (not relayed) whose task has not read production logs, while the provider refuses the
+    very record of the order and the owner's own record is not free (ADR-081 section 4 point 7, ADR-818 section 6)."""
+    facts = reader.facts
+    pinned = facts.pinned
+    if pinned is None or not pinned.further or pinned.relayed or pinned.kind != "subscription" or facts.logs:
+        return False
+    held = org_program_step(reader.connection, facts)
+    if held is None or held.state != REFUSED or held.key != current[2]:
+        return False
+    return program_step(reader.connection, facts).state != FREE
 
 
 def label_of(order: Order) -> str | None:
