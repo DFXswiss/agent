@@ -39,16 +39,15 @@ from tests.platform.hub.automerge.test_decision import (
     decided,
     events,
     facts,
-    item,
     merge_item,
     ordered,
     outcome,
     ready,
-    report,
     setting,
     shown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_watch import item, report
 from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.tasks.support import audit_rows
 
