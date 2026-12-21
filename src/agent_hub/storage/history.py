@@ -401,6 +401,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
         # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
         "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
+        # the own combination of a review subagent of the second program (ADR-1882, 20261221084416_session_combination):
+        # never changed (its trigger refuses it), it goes only with its session
+        "session_combination": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),

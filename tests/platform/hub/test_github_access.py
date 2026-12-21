@@ -522,11 +522,11 @@ def test_the_merge_writer_acts_only_for_the_organization_and_its_scope(
 
 def test_a_workgroup_restriction_and_a_user_without_the_right_are_refused(owner: psycopg.Connection[Any]) -> None:
     """The hub's merge path also needs the person's grant in the request's workgroup (ADR-1660 section 1): a grant of
-    one workgroup covers no request of another, and a person without a grant is covered by none. The grant table
-    admits only the repositories of the owner's mandate, so its name is the one string here that is not invented; no
-    GitHub is involved."""
+    one workgroup covers no request of another, and a person without a grant is covered by none. The grant table checks
+    only the form `owner/name` (migration `20261219110644_merge_repo_scope`; the organization's scope decides access),
+    so the name is invented like every other here; no GitHub is involved."""
     person, other, wg, elsewhere = (UUID(str(uuid7())) for _ in range(4))
-    repo = sorted(grants_repos())[0]
+    repo = "synthetic-org/alpha"
     owner.execute(
         "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)"
         " VALUES (%s, %s, %s, %s, %s, 'develop', false, %s, now())",
@@ -537,12 +537,6 @@ def test_a_workgroup_restriction_and_a_user_without_the_right_are_refused(owner:
     assert grants.covering(owner, wg, person=person, repo=repo, base="develop", now=now[0]) is not None
     assert grants.covering(owner, elsewhere, person=person, repo=repo, base="develop", now=now[0]) is None
     assert grants.covering(owner, wg, person=other, repo=repo, base="develop", now=now[0]) is None
-
-
-def grants_repos() -> frozenset[str]:
-    from agent_hub.merging import MERGE_REPOS  # noqa: PLC0415
-
-    return MERGE_REPOS
 
 
 # --- scenario 5: a hub without a provisioned credential for an organization -----------------------------------------

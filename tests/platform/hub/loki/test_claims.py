@@ -213,3 +213,29 @@ def test_the_desired_state_asks_for_claims_only_with_a_login_and_a_runner_of_mov
     found = device_state.provide(request)  # type: ignore[arg-type]
     assert found["outside_claims"] == ({"api": device_state.API} if sent else OMIT)
     assert seen == ([("device", "capacity.move")] if login else [])
+
+
+def test_a_claim_and_an_admission_take_the_two_locks_in_one_order(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882: every holder of the log-query lock (`service.LOCK`) - a production-log claim and an admission - holds
+    the global audit lock already when it takes it, the one order of the two locks, so a claim and an admission never
+    deadlock. The lock statement here fails (division by zero) in a transaction that does not hold the audit lock."""
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        service,
+        "LOCK",
+        "SELECT pg_advisory_xact_lock(hashtext('hub.loki.query')), 1 / (SELECT count(*)::int FROM pg_locks"
+        " WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND classid = 0"
+        f" AND objid = {AUDIT_LOCK})",
+    )
+    logs.released()
+    _task, session = logs.session()
+    other = logs.scene.other_device
+    remote = child(logs, session, other, state="working")
+    response = claim(logs, remote, other, position=1)
+    assert (response.status_code, response.json()) == (200, {"granted": True})
+    operation = logs.accepted(session)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert store.requests == []
