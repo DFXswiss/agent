@@ -26,6 +26,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
@@ -850,7 +851,7 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     second = _second_repo(ops)
     _another(ops, task, second, NUMBER + 5, "e" * 40)  # the newest one
     events: list[str] = []
-    recorded_audit, recorded_start, recorded_facts = store.audit, openpulls.start_main, store._facts_of
+    recorded_audit, recorded_start, recorded_facts = taskstate.audit, openpulls.start_main, store._facts_of
 
     def audit(*args: Any, **kwargs: Any) -> None:
         events.append(f"audit {kwargs['detail']['step']}")
@@ -972,8 +973,8 @@ def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) 
         early,
     )
     with transaction(ops.hub.pool) as connection:
-        [first] = coordinator_notices.listed(connection, ops.device.id, 1)
-        both = coordinator_notices.listed(connection, ops.device.id, 10)
+        [first] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 1)
+        both = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10)
     kept = machine.State.of(_driver(ops, early)[store.OTHERS]["invented-org/invented-older#7"])
     assert kept.order is not None
     assert first["id"] == str(kept.order.id)  # the oldest job, though it is under `others`
