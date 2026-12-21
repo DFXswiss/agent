@@ -181,8 +181,8 @@ def test_no_new_review2_for_a_head_with_one_of_the_decided_model(ops: Ops) -> No
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
     assert _due(ops, repo) is None  # no Review 2 yet
-    _review2(ops, repo, now, model=OTHER, read=False)
-    assert _due(ops, repo) is None  # its model is not read yet
+    _review2(ops, repo, now, model=None, read=False)
+    assert _due(ops, repo) is None  # a row from before the reader read models: its model is unknown
     _review2(ops, repo, now + timedelta(seconds=1), model=None, result="invalid")
     assert _due(ops, repo) is None  # the newest record is invalid
     _review2(ops, repo, now + timedelta(seconds=2), model=OTHER, result="defects")
