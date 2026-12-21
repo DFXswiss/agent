@@ -490,9 +490,7 @@ def _vms(
     return found, cut
 
 
-ASSIGNMENT_COLUMNS = (
-    "a.ts, a.role, a.image, a.executing, a.check_id, a.check_name, a.head_sha, pr.full_name, pr.number"
-)
+ASSIGNMENT_COLUMNS = "a.ts, a.role, a.image, a.executing, a.check_id, a.check_name, a.head_sha, pr.full_name, pr.number"
 """The assignment of a work VM (`assignment_json`) and the pull request of its CI check's head."""
 ASSIGNMENT_JOINS = (
     "LEFT JOIN hub.workvm_assignment a ON a.vm_id = w.entity_id AND a.session_id = w.session_id"
@@ -646,9 +644,7 @@ def work_state_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> d
 WORKVM_KIND_ORDER = ("work", "ci", "test_run")
 
 
-def overview(
-    connection: Connection, now: datetime, online_seconds: int, work_cap: int | None = None
-) -> dict[str, Any]:
+def overview(connection: Connection, now: datetime, online_seconds: int, work_cap: int | None = None) -> dict[str, Any]:
     """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
     checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
     runs (`agent_hub.platform.routes.get_fleet`). `work_cap`: the hub's cap of the ordinary work VMs now

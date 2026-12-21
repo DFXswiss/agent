@@ -1,6 +1,7 @@
 # FLEET-ASSIGNMENT – which VM on which device carries which CI check or test run, and why work waits
 
-Additive changes (ADR-027 section 3). Follow-up of FLEET and ADR-1836; 03-api.md section 4.11, 08-monitoring.md section 6.2.
+Additive changes (ADR-027 section 3).
+Follow-up of FLEET and ADR-1836; 03-api.md section 4.11, 08-monitoring.md section 6.2.
 
 ## The device state
 

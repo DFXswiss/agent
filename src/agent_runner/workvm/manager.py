@@ -1089,10 +1089,10 @@ class WorkVms:
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.volumes = TaskVolumes()  # the task volumes of the VMs (ADR-776 section 4)
         self.ci_checks: dict[str, Mapping[str, str]] = {}
-        """Per CI VM whose check runs now: the check it carries (`check_id`, `check`, and `sha` when the controller named
-        the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
-        (`agent_runner.ci.area`; the samples report it, `metrics.workvm.assignment_of`). In memory: after a restart the
-        work VM reconciliation deletes the CI VMs left over, so no entry outlives its VM."""
+        """Per CI VM whose check runs now: the check it carries (`check_id`, `check`, and `sha` when the controller
+        named the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
+        (`agent_runner.ci.area`; the samples report it, `metrics.workvm.assignment_of`). In memory: after a restart
+        the work VM reconciliation deletes the CI VMs left over, so no entry outlives its VM."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM

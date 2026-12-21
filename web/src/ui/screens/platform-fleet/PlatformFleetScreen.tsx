@@ -999,7 +999,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             </>
           )}
           {fleet.hardware_total?.pool_ready != null && (
-            <Tile id="pool-ready" label={t('platform-fleet.figure.pool-ready')} value={fleet.hardware_total.pool_ready} />
+            <Tile
+              id="pool-ready"
+              label={t('platform-fleet.figure.pool-ready')}
+              value={fleet.hardware_total.pool_ready}
+            />
           )}
         </div>
       </Card>
@@ -1962,7 +1966,9 @@ function DeviceDetail({
                     session: units.number(device.vm_queue.waiting.session),
                     reasons:
                       Object.entries(device.vm_queue.reasons)
-                        .map(([reason, found]) => `${t(`platform-fleet.queue.reason.${reason}`)} ${units.number(found)}`)
+                        .map(
+                          ([reason, found]) => `${t(`platform-fleet.queue.reason.${reason}`)} ${units.number(found)}`,
+                        )
                         .join(', ') || t('platform-fleet.vm.none'),
                   })}
             </Metric>

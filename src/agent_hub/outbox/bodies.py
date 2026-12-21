@@ -959,11 +959,17 @@ class MetricSample(Strict):
             raise ValueError("only a device sample carries the VM start queue")
         if self.purpose is not None and self.entity_kind != "workvm":
             raise ValueError("only a work VM sample names its purpose")
-        if self.assignment is not None and self.entity_kind != "workvm":
-            raise ValueError("only a work VM sample names its assignment")
-        if self.assignment is not None and self.assignment.ci is not None and self.assignment.role != "ci":
-            raise ValueError("only the VM of a CI check names a check")
+        self._assignment_fits()
         return self
+
+    def _assignment_fits(self) -> None:
+        """FLEET-ASSIGNMENT: only a work VM sample names an assignment, and only a CI VM's names a check."""
+        if self.assignment is None:
+            return
+        if self.entity_kind != "workvm":
+            raise ValueError("only a work VM sample names its assignment")
+        if self.assignment.ci is not None and self.assignment.role != "ci":
+            raise ValueError("only the VM of a CI check names a check")
 
 
 class MetricsBody(Strict):
