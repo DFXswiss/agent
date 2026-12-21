@@ -159,20 +159,6 @@ export function logProblem(input: LogInput): LogProblem | null {
   return null;
 }
 
-/**
- * The remaining estimate a new log `input` leaves on a task whose time was `before` - the hub's rule (`_remaining` of
- * `worklogs/store.py`): `set` its value; `leave` the one before; `auto` the remaining estimate (else the original one)
- * lowered by the logged seconds - by the difference to `replaced`, the seconds of the log a correction replaces -,
- * within 0 and `ESTIMATE_MAX`, none while the task has neither estimate. A repetition of a stored log changes nothing,
- * so where the hub's answer differs, the log was stored by an earlier send (`LogForm`).
- */
-export function remainingAfter(before: TaskTime, input: LogInput, replaced: number): number | null {
-  if (input.adjust === 'set') return input.remaining!;
-  if (input.adjust === 'leave') return before.remaining;
-  const start = before.remaining ?? before.original;
-  return start === null ? null : Math.min(ESTIMATE_MAX, Math.max(0, start - (input.seconds - replaced)));
-}
-
 /** What a write of the time answered: the log (absent for a change of the estimates) and the task's time. */
 export interface TimeAnswer {
   readonly log: WorkLog | null;

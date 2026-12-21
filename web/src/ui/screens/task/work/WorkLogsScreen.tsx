@@ -4,13 +4,18 @@
 // removed - newest first, read in pages of 200 ("Load more" on request), each as the row of the task page with its
 // sealed note and, where allowed, "Correct" and "Void". The notes are read for the rows the windowed list renders, as
 // they come into view (`useNotes`: the newest page of notes once, an older note by its log's ID), so an older log never
-// reads "no note" while one is stored. A void or a correction is applied in place (`useLogPages`): the pages read stay
+// reads "no note" while one is stored. The search covers the person, the duration and the note of every loaded log:
+// every note the store holds counts, and while a search is on the missing notes of the loaded logs are read as well;
+// how many are still being read, or could not be read, is said above the list, so the search never claims notes it has
+// not read. A void or a correction is applied in place (`useLogPages`): the pages read stay
 // and the changed row keeps the focus. A failed read of a further page is said above the list with "Read again"; a
 // failed first read is said instead of the list. The route belongs to work management (`WORK_ROUTE`).
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { SEARCH_KEY } from '../../../../core/calm/query';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { formatDuration, mayCorrect, type WorkLog, WORKLOGS_PAGE_MAX } from '../../../../core/work/worklogs';
 import { FullListPage } from '../../../calm/FullListPage';
+import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { personName } from '../../../names/names';
@@ -62,13 +67,41 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
   const { pages, readOn, apply } = useLogPages(row.task_id, WORKLOGS_PAGE_MAX);
-  // the logs whose rows the windowed list rendered, in the order they came into view: only their notes are read
+  // the logs whose rows the windowed list rendered, in the order they came into view: without a search only their
+  // missing notes are read; the map holds every note the store has of the loaded logs, so the search finds them
   const [wanted, setWanted] = useState<readonly string[]>([]);
   const want = useCallback((id: string) => setWanted((was) => [...new Set([...was, id])]), []);
-  const { notes, statusOf } = useNotes(row, wanted);
+  const loaded = useMemo(() => pages.logs.map((log) => log.worklog_id), [pages.logs]);
+  // a search covers the notes of every loaded log: while it is on, their missing notes are read too (batch after
+  // batch), and what is still being read, or could not be read, is said above the list
+  const [query] = useQueryParam(SEARCH_KEY);
+  const searching = query.trim() !== '';
+  const { notes, statusOf } = useNotes(row, searching ? loaded : wanted, loaded);
+  const pending = searching ? loaded.filter((id) => statusOf(id) === 'loading').length : 0;
+  const unread = searching ? loaded.filter((id) => statusOf(id) === 'error').length : 0;
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   const failedFirst = pages.status === 'error' && pages.logs.length === 0;
+  // a further page that failed: said above the list, "Read again" (or "Load more") reads it again
+  const moreFailed =
+    pages.status === 'error' && !failedFirst ? (
+      <FailedRead
+        textKey="watching.logs.failed"
+        code={pages.code!}
+        retry={readOn}
+        testId="task.worklogs.page.more-failed"
+      />
+    ) : null;
+  const notesLine =
+    pending > 0 ? (
+      <p className="text-sm text-theme-text-muted" role="status" data-testid="task.worklogs.page.notes-pending">
+        {t('watching.logs.notes-pending', { count: pending })}
+      </p>
+    ) : unread > 0 ? (
+      <p className="text-sm text-theme-text-muted" role="status" data-testid="task.worklogs.page.notes-unread">
+        {t('watching.logs.notes-unread', { count: unread })}
+      </p>
+    ) : null;
   const shared: Shared = {
     row,
     logs: pages.logs,
@@ -103,18 +136,14 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
         onLoadMore={readOn}
         testId="task.worklogs.page"
         rowAttributes={(item) => ({ 'data-testid': 'task.worklogs.item', 'data-worklog-row': item.worklog_id })}
-        // a further page that failed: said above the list, "Read again" (or "Load more") reads it again
-        {...(pages.status === 'error' &&
-          !failedFirst && {
-            intro: (
-              <FailedRead
-                textKey="watching.logs.failed"
-                code={pages.code!}
-                retry={readOn}
-                testId="task.worklogs.page.more-failed"
-              />
-            ),
-          })}
+        {...((moreFailed !== null || notesLine !== null) && {
+          intro: (
+            <>
+              {moreFailed}
+              {notesLine}
+            </>
+          ),
+        })}
         empty={
           failedFirst ? (
             <FailedRead

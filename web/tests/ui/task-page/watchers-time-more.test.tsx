@@ -726,48 +726,77 @@ describe('logs, corrections and notes', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
-  it.each([
-    ['set', (form: string) => fireEvent.change(screen.getByTestId(`${form}.remaining`), { target: { value: '1h' } })],
-    ['auto', (form: string) => fireEvent.click(screen.getByTestId(`${form}.adjust.auto`))],
-    ['leave', (form: string) => fireEvent.click(screen.getByTestId(`${form}.adjust.leave`))],
-  ] as const)(
-    'says truthfully when a resend with "%s" met the log stored with "set 3h" before',
-    async (_choice, choose) => {
-      const { t, row } = await world({ time });
-      t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
-      // the first send is stored with "set 3h", its answer lost; the resend gets the stored log and the remaining
-      // estimate of the first send, whatever it chose itself
-      let lose = true;
-      t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
-        const sent = body as { worklog_id: string };
-        if (lose) {
-          lose = false;
-          throw new HubError('unavailable', 503);
-        }
-        return { worklog: { ...log(t, 3), worklog_id: sent.worklog_id }, time: { ...time, remaining: 10800 } };
-      });
-      mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
-      fireEvent.click(await screen.findByTestId('task.time.log.open'));
-      fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
-      fireEvent.click(screen.getByTestId('task.time.log.form.adjust.set'));
-      fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '3h' } });
-      fireEvent.click(screen.getByTestId('task.time.log.form.save'));
-      await screen.findByTestId('task.time.log.form.refused');
-      choose('task.time.log.form');
-      fireEvent.click(screen.getByTestId('task.time.log.form.save'));
-      await waitFor(() =>
-        expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
-          'The log of 1h on #9 Fix the login was already stored by an earlier send; the remaining estimate is as that send left it: 3h.',
-        ),
-      );
-      expect(screen.getByTestId('task.time.log.live')).not.toHaveTextContent('logged on');
-      // the same log both times
-      const sent = t.client
-        .of(`POST /v1/tasks/${TASK}/worklogs`)
-        .map((call) => (call.body as { worklog_id: string }).worklog_id);
-      expect(new Set(sent).size).toBe(1);
+  /** A log of 1h whose first send fails (503) and whose second send the hub answers with `remaining`. */
+  async function resend(
+    first: { adjust: 'set' | 'auto'; remaining?: string },
+    second: 'set' | 'auto' | 'leave',
+    remaining: number,
+  ) {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    let lose = true;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string };
+      if (lose) {
+        lose = false;
+        throw new HubError('unavailable', 503);
+      }
+      return { worklog: { ...log(t, 3), worklog_id: sent.worklog_id }, time: { ...time, remaining } };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId(`task.time.log.form.adjust.${first.adjust}`));
+    if (first.remaining !== undefined) {
+      fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: first.remaining } });
+    }
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await screen.findByTestId('task.time.log.form.refused');
+    fireEvent.click(screen.getByTestId(`task.time.log.form.adjust.${second}`));
+    if (second === 'set') {
+      fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '1h' } });
+    }
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() => expect(screen.queryByTestId('task.time.log.form')).toBeNull());
+    // the same log both times
+    const sent = t.client
+      .of(`POST /v1/tasks/${TASK}/worklogs`)
+      .map((call) => (call.body as { worklog_id: string }).worklog_id);
+    expect(new Set(sent).size).toBe(1);
+    return screen.getByTestId('task.time.log.live');
+  }
+
+  it('says the log was stored before only when the hub did not take a "set" of the resend: a real repetition', async () => {
+    // the first send is stored with "set 3h", its answer lost; the resend with "set 1h" gets the stored log and 3h
+    const live = await resend({ adjust: 'set', remaining: '3h' }, 'set', 10800);
+    expect(live).toHaveTextContent(
+      'The log of 1h on #9 Fix the login was already stored by an earlier send, so the remaining estimate set now was not taken: it is 3h.',
+    );
+    expect(live).not.toHaveTextContent('logged on');
+  });
+
+  it.each(['auto', 'leave'] as const)(
+    'says what holds after a real repetition met by a resend with "%s": logged, the remaining estimate now, no claim',
+    async (second) => {
+      // the first send is stored with "set 3h"; the answer to "auto" or "leave" cannot tell a repetition
+      const live = await resend({ adjust: 'set', remaining: '3h' }, second, 10800);
+      expect(live).toHaveTextContent('1h logged on #9 Fix the login. The remaining estimate is now 3h.');
+      expect(live).not.toHaveTextContent('earlier send');
     },
   );
+
+  it('never claims an earlier send when the first send was not stored (the probe of review 1)', async () => {
+    // remaining 6h; the first "auto" send fails and stores nothing; the remaining estimate became 4h meanwhile; the
+    // resend is stored fresh and the hub answers 3h
+    const live = await resend({ adjust: 'auto' }, 'auto', 10800);
+    expect(live).toHaveTextContent('1h logged on #9 Fix the login. The remaining estimate is now 3h.');
+    expect(live).not.toHaveTextContent('earlier send');
+    cleanup();
+    // a "set" of a resend stored fresh is taken: logged, with the estimate it set
+    const set = await resend({ adjust: 'set', remaining: '3h' }, 'set', 3600);
+    expect(set).toHaveTextContent('1h logged on #9 Fix the login. The remaining estimate is now 1h.');
+    expect(set).not.toHaveTextContent('earlier send');
+  });
 
   it('says "logged" when the resend was the send the hub took, and reads no page of notes again', async () => {
     const { t, row } = await world({ time });

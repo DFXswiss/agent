@@ -277,6 +277,75 @@ describe('the full list of the work logs', () => {
     expect(pagesOfNotes()).toBe(1);
   });
 
+  it('finds the stored note of a row not rendered, without a request (the probe of review 1)', async () => {
+    const { t } = await world();
+    // 200 logs on one page; the note of log 150 is in the store; the window renders fewer rows
+    putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(150), { note: 'Paired with Bob' })]);
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 200), next_before: null, time }));
+    mountPage(t, 'worklogs');
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item').length).toBeGreaterThan(0));
+    expect(document.querySelector(`[data-worklog="${id(150)}"]`)).toBeNull();
+    const reads = t.client.of(`GET /v1/scopes/${t.wg}/events`).length;
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(1));
+    expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(150));
+    // the newest page held every note of the task: nothing more is read, nothing said as pending
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(reads);
+    expect(screen.queryByTestId('task.worklogs.page.notes-pending')).toBeNull();
+  });
+
+  it('reads the missing notes of every loaded log when a search starts, says it calmly, then finds them', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 200), next_before: null, time }));
+    // more than 1000 notes: the newest page holds none of these logs; the note of log 150 is read by its ID
+    const held = { open: null as null | (() => void) };
+    let seq = 3000;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, async (_body, target) => {
+      const ref = new URLSearchParams(target.split('?')[1]).get('ref');
+      if (ref === null) return { events: [], next_before: 900, head: 1200 };
+      if (ref === id(150)) {
+        await new Promise<void>((resolve) => (held.open = resolve));
+        putSealed(t.store, t.wg, [sealed(t.wg, (seq += 1), 'task.worklog', ref, { note: 'Paired with Bob' })]);
+      }
+      return { events: [], next_before: null, head: 1200 };
+    });
+    mountPage(t, 'worklogs');
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item').length).toBeGreaterThan(0));
+    const rendered = t.client.of(`GET /v1/scopes/${t.wg}/events`).filter((call) => call.target.includes('ref=')).length;
+    expect(rendered).toBeLessThan(200);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
+    // the notes not read are read now, batch after batch, and said as pending
+    expect(await screen.findByTestId('task.worklogs.page.notes-pending')).toHaveTextContent(
+      /^Notes still being read for the search: \d+ …$/,
+    );
+    await waitFor(() => expect(held.open).not.toBeNull());
+    await act(async () => held.open!());
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(1));
+    expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(150));
+    expect(screen.queryByTestId('task.worklogs.page.notes-pending')).toBeNull();
+    // every loaded log's note read once, none twice, the newest page once
+    const refs = t.client
+      .of(`GET /v1/scopes/${t.wg}/events`)
+      .map((call) => new URLSearchParams(call.target.split('?')[1]).get('ref'));
+    expect(refs.filter((ref) => ref === null)).toHaveLength(1);
+    expect(new Set(refs.filter((ref) => ref !== null)).size).toBe(200);
+    expect(refs).toHaveLength(201);
+  });
+
+  it('says how many notes the search does not cover when their reads failed', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 3), next_before: null, time }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountPage(t, 'worklogs');
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(3));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
+    expect(await screen.findByTestId('task.worklogs.page.notes-unread')).toHaveTextContent(
+      'Notes that could not be read, so the search does not cover them: 3.',
+    );
+  });
+
   it('says a note that could not be read as a failure, distinct from no note', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 2), next_before: null, time }));

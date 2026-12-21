@@ -42,7 +42,6 @@ import {
   notesOf,
   type NotesKnown,
   parseDuration,
-  remainingAfter,
   rowTime,
   startedAt,
   type TaskTime,
@@ -136,10 +135,12 @@ export type NoteStatus = 'loading' | 'ready' | 'error';
  * what is new is read: the newest page of notes once, then the notes of logs not asked for before - a log logged,
  * corrected or voided here, a row that came into view -, never the newest page again and never a note twice. The reads
  * go one after the other, so a list that changes while one runs never starts it again. A log whose read failed is said
- * as a failure; it is asked for again when the list changes. The hook belongs to one task: its page is rendered anew
- * for another task (`TaskScreen`, `WorkLogsScreen`).
+ * as a failure; it is asked for again when the list changes. `cover` (default `ids`) names the logs whose notes the map
+ * holds as the store has them - every loaded log of the full list, so its search finds a stored note also of a row not
+ * rendered, without a request. The hook belongs to one task: its page is rendered anew for another task (`TaskScreen`,
+ * `WorkLogsScreen`).
  */
-export function useNotes(row: DetailSectionProps['row'], ids: readonly string[]) {
+export function useNotes(row: DetailSectionProps['row'], ids: readonly string[], cover: readonly string[] = ids) {
   const { app } = useAppEnv();
   const key = ids.join(',');
   const [known, setKnown] = useState<NotesKnown | null>(null);
@@ -169,7 +170,8 @@ export function useNotes(row: DetailSectionProps['row'], ids: readonly string[])
   }, [app, row.org_id, row.wg_id, row.task_id, key]);
   const statusOf = (id: string): NoteStatus =>
     known !== null && known.ids.has(id) ? 'ready' : failed.has(id) ? 'error' : 'loading';
-  const select = useMemo(() => notesOf(row.wg_id, key === '' ? [] : key.split(',')), [row.wg_id, key]);
+  const covered = cover.join(',');
+  const select = useMemo(() => notesOf(row.wg_id, covered === '' ? [] : covered.split(',')), [row.wg_id, covered]);
   const notes = useStore(select, app.store);
   return { notes, statusOf };
 }
@@ -469,26 +471,30 @@ export function LogForm({
   // replaces (the task and the person are the form's): a send after a lost answer with the same of them is the same log,
   // which the hub takes once and answers again, also with another note or another change of the remaining estimate;
   // another start or length is another log with an ID of its own
-  // with the time of the task before the ID's first send, and whether the ID went out before (a send after a lost answer)
-  const id = useRef<{ readonly id: string; readonly key: string; readonly before: TaskTime; sent: boolean } | null>(
-    null,
-  );
+  // and whether the ID went out before (a send after a failed one, which may or may not have reached the hub)
+  const id = useRef<{ readonly id: string; readonly key: string; sent: boolean } | null>(null);
   const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
   useEffect(() => first.current?.focus(), []);
-  // the hub answered a repetition with the log it stored before and left the remaining estimate as that send had it
-  // (whatever this send chose - "set", "auto" or "leave"): the form says so, with the estimate, instead of "logged"
-  const repeated = useRef<{ readonly remaining: number | null } | null>(null);
-  const words = (log: WorkLog) =>
-    repeated.current !== null
-      ? t('watching.log.stored-before', {
-          task,
-          duration: formatDuration(log.seconds),
-          remaining: estimateText(t, repeated.current.remaining),
-        })
-      : t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
-          task,
-          duration: formatDuration(log.seconds),
-        });
+  // What the form says after a resend. The hub answers a repetition with the stored log and the task's time, with no
+  // mark of its own (`_repeated` of `worklogs/store.py`), and the log's `created_at` is on the hub's clock, so only a
+  // "set" the hub did not take shows it for certain - a new log writes "set" in its own transaction: then the form says
+  // that an earlier send stored the log. For "auto" and "leave" the answer cannot tell, so the form says what holds -
+  // the log is logged, and the remaining estimate is now the hub's - without a word about an earlier send.
+  const outcome = useRef<{ readonly before: boolean; readonly remaining: number | null } | null>(null);
+  const words = (log: WorkLog) => {
+    const duration = formatDuration(log.seconds);
+    if (outcome.current?.before === true) {
+      return t('watching.log.stored-before', {
+        task,
+        duration,
+        remaining: estimateText(t, outcome.current.remaining),
+      });
+    }
+    const logged = t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', { task, duration });
+    return outcome.current === null
+      ? logged
+      : `${logged} ${t('watching.log.remaining-now', { remaining: estimateText(t, outcome.current.remaining) })}`;
+  };
   const saveNote = async (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
@@ -578,17 +584,16 @@ export function LogForm({
     setPending(true);
     say(t('watching.log.pending', { task }));
     const key = JSON.stringify([input.startedAt, input.seconds, input.replaces ?? null]);
-    if (id.current?.key !== key) id.current = { id: newLogId(app.tasks), key, before: rowTime(row)!, sent: false };
+    if (id.current?.key !== key) id.current = { id: newLogId(app.tasks), key, sent: false };
     const sent = id.current;
     const resend = sent.sent;
     sent.sent = true;
     try {
       const answer = await logWork(app.tasks, row, input, sent.id);
       const log = answer.log!;
-      // a resend whose choice for the remaining estimate the hub did not take: the log was stored by an earlier send
-      // whose answer was lost, and the estimate stands as that send left it
-      const expected = remainingAfter(sent.before, input, replaces?.seconds ?? 0);
-      repeated.current = resend && answer.time.remaining !== expected ? { remaining: answer.time.remaining } : null;
+      // after a resend: an untaken "set" proves the earlier send stored the log; otherwise the answer cannot tell
+      const remaining = answer.time.remaining;
+      outcome.current = resend ? { before: input.adjust === 'set' && remaining !== input.remaining, remaining } : null;
       if (answer.noted) {
         onDone(words(log), log);
         return;
