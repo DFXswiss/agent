@@ -330,3 +330,27 @@ def test_a_task_of_the_second_program_takes_the_ordinary_path(keys: Keys, monkey
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
     assert entries[child]["agent_program"] == CODEX  # the task's pin
+
+
+def test_a_registration_decides_the_review_child_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 / E-87: the check H4b, the child's placement and its creation reuse one decision of the registration;
+    the next registration decides anew."""
+    from agent_hub.agents import review_child  # noqa: PLC0415
+
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    real = review_child.decide
+    calls: list[str] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(str(kwargs.get("model")))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(review_child, "decide", counted)
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    assert calls == [ASTRA]
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    assert calls == [ASTRA, ASTRA]

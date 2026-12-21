@@ -27,7 +27,16 @@ from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
 from agent_hub.sessions import review2 as state_review2
-from agent_runner.github import a38_models, approval_policy, pulls, review2_decision, review_rule, vendor_names
+from agent_runner.github import (
+    a38_models,
+    approval_policy,
+    automerge,
+    pulls,
+    ready_rule,
+    review2_decision,
+    review_rule,
+    vendor_names,
+)
 from tests.platform.runner.github.test_review_rule import REPO as RULE_REPO
 from tests.platform.runner.github.test_review_rule import github as rule_github
 
@@ -117,7 +126,8 @@ def test_the_device_decides_nothing_for_a_base_with_a_preferred_model() -> None:
     assert isinstance(review2_decision.DecisionMissing("x"), approval_policy.PolicyInvalid)
     # a device state without the field (a hub before ADR-1882, or a state of another form) names no decision: the
     # device refuses visibly and takes no model of its own, also not the base's `review2_model` (ADR-820 §4, §5)
-    for state in ({"sessions": []}, {"state": "pending_certification"}):
+    without: tuple[dict[str, Any], ...] = ({"sessions": []}, {"state": "pending_certification"})
+    for state in without:
         review2_decision.take(state)
         with pytest.raises(review2_decision.DecisionMissing):
             review2_decision.model("develop", base)
@@ -209,7 +219,8 @@ def test_the_merge_refuses_as_unreadable_while_the_decision_is_unknown(
             self.code = code
 
     # no device state, and a device state of an older hub without the field: refused visibly, never the base's model
-    for state in (None, {"sessions": []}):
+    states: tuple[dict[str, Any] | None, ...] = (None, {"sessions": []})
+    for state in states:
         review2_decision.take(state)
         with pytest.raises(Refused) as refused:
             asyncio.run(
@@ -437,3 +448,34 @@ def test_the_name_rule_lets_the_verified_astra_texts_through_only_in_the_record(
     assert vendor_names.findings(text) != []
     prose = text.replace("No defects.", "GPT-6.3 Astra found nothing.")
     assert vendor_names.findings(prose, permitted) != []
+
+
+def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Ready rule of a base with a preferred model refuses with `decision_missing review2_models` while the device
+    holds no decision of the hub (ADR-820 sections 4 and 5), like the merge's review rule."""
+
+    async def branches(*_args: Any) -> tuple[str, str]:
+        return "develop", "develop"
+
+    async def trusted(*_args: Any) -> dict[str, Any]:
+        return {}
+
+    async def unknown(*_args: Any) -> review_rule.Requirement:
+        raise review2_decision.DecisionMissing("no device state yet")
+
+    monkeypatch.setattr(automerge, "_branches", branches)
+    monkeypatch.setattr(automerge, "trusted_config", trusted)
+    monkeypatch.setattr(ready_rule, "need_of", unknown)
+    pull = {"head": {"sha": HEAD}, "node_id": "PR_node"}
+
+    class Refused(Exception):
+        def __init__(self, code: str, *, message: str) -> None:
+            super().__init__(message)
+            self.code = code
+
+    with pytest.raises(Refused) as refused:
+        asyncio.run(ready_rule.refusal(rule_github(), REPO, 7, pull=pull, failure=Refused))
+    assert refused.value.code == "rights_denied"
+    assert str(refused.value).startswith("ready_rule=review_unreadable: ")
+    assert str(refused.value).endswith(f"({review2_decision.MISSING})")
+    assert ready_rule.refusal_text("review_unreadable") == ready_rule.refusal_text("review_unreadable", None, None)

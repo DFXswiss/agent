@@ -153,6 +153,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, cast
@@ -858,7 +859,11 @@ def _review_decision(
     second program for a first-program task, its refusal, or None for every other request."""
     if request.type != SUBAGENT_REQUEST:
         return None
-    return review_child.decide(
+    # decided once per registration (`_REVIEWED`): the check H4b, the child's placement and its creation reuse it
+    kept = _REVIEWED.get()
+    if kept is not None and request.operation_id in kept:
+        return kept[request.operation_id]
+    found = review_child.decide(
         connection,
         task_id=task.id,
         owner=task.owner_id,
@@ -867,6 +872,17 @@ def _review_decision(
         model=None if request.child_model is None else str(request.child_model),
         features=features,
     )
+    if kept is not None:
+        kept[request.operation_id] = found
+    return found
+
+
+_REVIEWED: ContextVar[dict[str, combinations.Combination | review_child.Refused | None] | None] = ContextVar(
+    "reviewed", default=None
+)
+"""The review-child decision of the registration under way, by operation (`_review_decision`, ADR-1882): `register`
+starts each registration with an empty one, so the decision and its reads (the task's production logs, the owner's
+records) run once per registration, never across two."""
 
 
 def _review_child(
@@ -1130,6 +1146,7 @@ def register(
     `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
     request.check_form()
+    _REVIEWED.set({})  # this registration's review-child decision, decided once (`_review_decision`)
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")

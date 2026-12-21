@@ -39,7 +39,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.loki import params as query_params
 from agent_hub.loki.params import Query
@@ -283,6 +283,11 @@ def _audit(
 def admit(connection: Connection, device: UUID, request: Request, now: datetime, *, configured: bool) -> Admission:
     """Admit one attempt (module docstring) inside the caller's transaction; `Refused` (audited) or `HubError`."""
     operation = _operation(connection, device, request)
+    # ADR-1882: the global audit lock first, as the registration of an operation holds it while it decides a review
+    # child of another provider (`agent_hub.agents.review_child.decide` reads whether the task read production logs):
+    # the two wait for each other, so a log query and such a child never both pass; the audit row below takes the same
+    # lock again (it is re-entrant), and the order audit lock -> `LOCK` is the only one, so no deadlock arises
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute(LOCK)
     try:
         query = _checked(connection, operation, request, now, configured)

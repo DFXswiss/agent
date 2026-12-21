@@ -68,15 +68,31 @@ class Refused:
 LOGS, CREDENTIAL = "logs_read", combinations.CREDENTIAL
 
 
+_PREFERRED: dict[int, dict[str, str]] = {}
+"""The preferred Review 2 models of the shipped policy with their programs, per shipped policy (`preferred_program`)."""
+
+
 def preferred_program(model: str) -> str | None:
-    """The program of `model` when it is the preferred Review 2 model of a base of the shipped policy, else None."""
+    """The program of `model` when it is the preferred Review 2 model of a base of the shipped policy, else None. The
+    map is read once per shipped policy (a fact of the release, ADR-1191: no request parses the policy again); a policy
+    that does not load names none."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
-    try:
-        bases = policy.load().rule.bases.values()
-    except ValueError:
-        return None
-    return next((base.review2_program for base in bases if base.review2_preferred == model), None)
+    key = id(policy.SHIPPED)
+    found = _PREFERRED.get(key)
+    if found is None:
+        try:
+            bases = list(policy.load().rule.bases.values())
+        except ValueError:
+            bases = []
+        found = {
+            base.review2_preferred: base.review2_program
+            for base in bases
+            if base.review2_preferred is not None and base.review2_program is not None
+        }
+        _PREFERRED.clear()  # one release has one map: a test's other policy replaces it
+        _PREFERRED[key] = found
+    return found.get(model)
 
 
 def decide(
