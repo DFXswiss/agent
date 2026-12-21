@@ -78,6 +78,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'device.resume',
   'device.retire',
   'device.vm_class',
+  'device.decision',
   'device_request.answered',
   'device_request.delivered',
   'device_request.expired',

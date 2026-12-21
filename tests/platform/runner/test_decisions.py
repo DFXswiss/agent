@@ -275,3 +275,16 @@ def test_the_step_runs_before_the_areas_that_need_the_values() -> None:
     services read the values when they start."""
     (step,) = reconcile.STEPS
     assert (step.order, step.name) == (35, "decisions")
+
+
+def test_the_former_settings_a_device_still_sets_are_reported_once(tmp_path: Path) -> None:
+    """A device whose environment still sets a former setting (for example `GUEST_OPERATOR_ROOT=on` of an
+    organisation's device) says so at the hub once per daemon, so its admin sets the value at the hub instead."""
+    enqueued: list[dict[str, Any]] = []
+    decided.install()
+    run = _run(tmp_path, {"state": "active", "decisions": section(dict(decided.PLATFORM))}, enqueued)
+    run.context.config.moved = ("GUEST_OPERATOR_ROOT", "SESSION_IDLE_SECONDS")
+    for _ in range(2):
+        asyncio.run(reconcile.decisions_step(run, ask=None))
+    assert run.context.log.lines == ["runner.decisions config_moved names=GUEST_OPERATOR_ROOT,SESSION_IDLE_SECONDS\n"]
+    assert [body["detail"] for body in enqueued] == [{"alert": "config_moved", "value": 2}]

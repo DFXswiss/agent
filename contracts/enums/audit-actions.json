@@ -354,6 +354,10 @@
       "group": "device"
     },
     {
+      "action": "device.decision",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },

@@ -794,6 +794,17 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `?before=&limit=` (optional) → devices of the org and platform devices assigned to its workgroups: `{device_id,kind,state,online,last_seen_at,agent_version,capacity,assigned_wgs,assigned_org,vms:[{vm_id,wg_id,state,sessions}],retired}` (`assigned_org`: assigned to the whole organization, ADR-075 §5; `vms` only of workgroups the caller may read;
     `retired`: null, or `{at,by,reason}` for a device a platform operator retired, ADR-1006 - its row stays with `state: "removed"` and no VMs while it is still an active member of the org, and the clients leave it out of their device lists and show its owed removal to the org's admins); without paging at most 10 000 (`truncated`)
 
+- Endpoint: `PUT /v1/orgs/{org}/devices/{device}/operator-root` **(ADR-820, WP-00)**
+  - Right: org:admin
+  - Request → Response: `{guest_operator_root}` (true, false, or null to withdraw the override) →
+    `{field,scope,kind,device_id,value,changed}`: an admin of the organisation that owns the device sets whether the
+    runner account gets root in the guest VMs of that one device (ADR-465 section 6; the device state's
+    `decisions.guest_operator_root`, `hub.device_decision`); null lets the default of organisation devices (off) apply.
+    The same value again writes nothing (`changed: false`); a change writes the audit row `device.decision` and sends
+    the device a `reconcile` hint. `403 forbidden` for anyone but an admin of the organisation, `404 not_found` for a
+    device that is no active device of the organisation (a platform device too), `400 request_invalid` for another
+    value.
+
 ### 4.6 Tasks and sessions
 
 - Endpoint: `POST /v1/tasks`
@@ -3356,6 +3367,19 @@ row a reader does not see.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
     `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
+- Endpoint: `PUT /v1/platform/decisions` **(ADR-820, WP-00)**
+  - Right: platform:operator
+  - Request → Response: `{field,value,scope,kind?,device_id?}` → `{field,scope,kind,device_id,value,changed}`: a
+    platform operator sets one decision of the devices (a leaf of the device state's `decisions`, for example
+    `idle.session_s` or `guest_operator_root`) as the platform default (`scope: "platform"`), the default of one device
+    kind (`"kind"` with `kind` `platform` or `org`) or the override of one device (`"device"` with `device_id`);
+    `value` null withdraws a kind default or a device override, never the platform default nor the kind default of a
+    field that has no platform default (`guest_operator_root`). The value has the form of its leaf
+    (`agent_hub.device.decisions.LEAVES`); `vm_size.memory_mib` and `vm_size.disk_gib` follow from the cores and the
+    class and are never stored. The same value again writes nothing (`changed: false`); a change writes the audit row
+    `device.decision {field,scope,kind,value,value_sha256}` (a text by its SHA-256) and, for a device, sends it a
+    `reconcile` hint. `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed
+    device, `400 request_invalid` for anything else.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
   - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).

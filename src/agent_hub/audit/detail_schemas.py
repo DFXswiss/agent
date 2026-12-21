@@ -626,6 +626,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["platform_seq"],
     },
     "device.connect": {"properties": {"channel": [{"type": "string", "enum": ["ws"]}]}, "required": ["channel"]},
+    "device.decision": {
+        "properties": {
+            "field": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}([.][a-z][a-z0-9_]{0,31})?$"}],
+            "scope": [{"type": "string", "enum": ["platform", "kind", "device"]}],
+            "kind": [{"type": "string", "enum": ["platform", "org"]}, {"type": "null"}],
+            "value": [{"type": "boolean"}, {"type": "integer", "minimum": 0}, {"type": "null"}],
+            "value_sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}],
+        },
+        "required": ["field", "scope", "kind", "value", "value_sha256"],
+    },
     "device.disconnect": {"properties": {"channel": [{"type": "string", "enum": ["ws"]}]}, "required": ["channel"]},
     "device.enroll": {
         "properties": {

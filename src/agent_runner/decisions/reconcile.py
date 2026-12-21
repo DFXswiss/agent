@@ -44,9 +44,9 @@ def missing(found: dict[str, object] | None) -> list[str]:
     return sorted(name for name in decisions.LEAVES if name not in found)
 
 
-async def _alert(run: Run, field: str, count: int) -> None:
-    """The audit row `runner.alert` `{alert: decision_missing, value: <missing leaves>}` with the device as target; a
-    store that cannot take it leaves the line `runner.decisions alert_unrecorded`."""
+async def _alert(run: Run, field: str, count: int, *, alert: str = ALERT) -> None:
+    """The audit row `runner.alert` `{alert, value: <count>}` (`decision_missing` with the missing leaves, or
+    `config_moved`) with the device as target; a store that cannot take it leaves `alert_unrecorded`."""
     identity = getattr(run.context, "identity", None)
     device = getattr(getattr(identity, "device", None), "id", None)
     body = {
@@ -54,7 +54,7 @@ async def _alert(run: Run, field: str, count: int) -> None:
         "result": "failed",
         "target_kind": "device",
         "target_id": str(device),
-        "detail": {"alert": ALERT, "value": count},
+        "detail": {"alert": alert, "value": count},
     }
     try:
         async with run.pool.connection() as conn, conn.transaction():
@@ -67,6 +67,26 @@ REPORTED = "_decisions_reported"
 """The context attribute with the missing leaves this daemon reported last (once per change, also at its start)."""
 PENDING = "_decisions_restart_pending"
 """The context attribute set while a restart for new decisions was asked for and held back by the bound."""
+
+
+MOVED = "_decisions_moved_reported"
+"""The context attribute set once the former settings this daemon found were reported (`_moved`)."""
+MOVED_ALERT = "config_moved"
+
+
+async def _moved(run: Run) -> None:
+    """Once per daemon: the former settings of `config.MOVED_TO_HUB` its environment still sets, as the audit row
+    `runner.alert` `{alert: "config_moved", value: <count>}` and one line naming them, so an operator sees at the hub
+    which device still carries a value (for example `GUEST_OPERATOR_ROOT=on` of an organisation's device) that must be
+    set at the hub instead (`PUT /v1/orgs/{org}/devices/{device}/operator-root`, `PUT /v1/platform/decisions`)."""
+    if getattr(run.context, MOVED, False):
+        return
+    setattr(run.context, MOVED, True)
+    names = tuple(getattr(run.context.config, "moved", ()))
+    if not names:
+        return
+    _line(run.context, f"config_moved names={','.join(names)}")
+    await _alert(run, "config_moved", len(names), alert=MOVED_ALERT)
 
 
 async def _restart(run: Run, ask: Any) -> None:
@@ -84,6 +104,7 @@ async def decisions_step(run: Run, ask: Any = None) -> None:
     """The step (module docstring)."""
     if run.desired is None:
         return
+    await _moved(run)
     found = decisions.parse(run.desired.get(decisions.FIELD))
     before = decisions.current()
     gaps = missing(found)

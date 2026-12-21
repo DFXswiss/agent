@@ -1,0 +1,124 @@
+"""The audited ways to set the decisions of the devices (ADR-820, WP-00; `agent_hub.device.decisions`):
+`PUT /v1/platform/decisions` for a platform operator (platform default, kind default, device override) and
+`PUT /v1/orgs/{org}/devices/{device}/operator-root` for an admin of the organisation that owns the device; each writes
+the audit row `device.decision`, answers within 100 ms (ADR-1191) and reaches the device in its next device state."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.placement.test_placement import grant_operator
+from tests.platform.hub.tasks.support import Desk, audit_rows
+
+BUDGET_S = 0.1
+
+
+def _put(actor: Actor, body: dict[str, Any], *, contract: bool = True) -> Any:
+    return actor.browser.put("/v1/platform/decisions", json=body, extensions={"contract": contract})
+
+
+def _root(actor: Actor, org: str, device: str, value: object, *, contract: bool = True) -> Any:
+    path = f"/v1/orgs/{org}/devices/{device}/operator-root"
+    return actor.browser.put(path, json={"guest_operator_root": value}, extensions={"contract": contract})
+
+
+def _decisions(fleet: Fleet, device: Actor) -> dict[str, Any]:
+    found: dict[str, Any] = fleet.client(device).get("/v1/device/state").json()["decisions"]
+    return found
+
+
+def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, fleet: Fleet) -> None:
+    desk = Desk(org_device_scene(world))
+    device, operator = desk.scene.device, desk.scene.writer
+    body = {"field": "idle.session_s", "value": 900, "scope": "device", "device_id": device.id}
+    assert _put(operator, body).status_code == 403  # no platform role
+    grant_operator(desk, fleet, operator)
+    answer = _put(operator, body)
+    assert (answer.status_code, answer.json()) == (
+        200,
+        {
+            "field": "idle.session_s",
+            "scope": "device",
+            "kind": None,
+            "device_id": device.id,
+            "value": 900,
+            "changed": True,
+        },
+    )
+    assert _put(operator, body).json()["changed"] is False  # the same value again writes nothing
+    assert _decisions(fleet, device)["idle"]["session_s"] == 900
+    assert _put(operator, {"field": "idle.vm_s", "value": 1200, "scope": "kind", "kind": "org"}).status_code == 200
+    assert _put(operator, {"field": "pool.workvm", "value": 0, "scope": "platform"}).status_code == 200
+    url = {"field": "browser.search_url", "value": "https://search.example/?q={q}", "scope": "platform"}
+    assert _put(operator, url).status_code == 200
+    found = _decisions(fleet, device)
+    assert (found["idle"]["vm_s"], found["pool"]["workvm"], found["browser"]["search_url"]) == (1200, 0, url["value"])
+    assert _put(operator, {**body, "value": None}).json()["changed"] is True  # the override withdrawn
+    assert _decisions(fleet, device)["idle"]["session_s"] == 1800
+    rows = audit_rows(desk, "device.decision")
+    assert [row[3] for row in rows] == [
+        {"field": "idle.session_s", "scope": "device", "kind": None, "value": 900, "value_sha256": None},
+        {"field": "idle.vm_s", "scope": "kind", "kind": "org", "value": 1200, "value_sha256": None},
+        {"field": "pool.workvm", "scope": "platform", "kind": None, "value": 0, "value_sha256": None},
+        {
+            "field": "browser.search_url",
+            "scope": "platform",
+            "kind": None,
+            "value": None,
+            "value_sha256": rows[3][3]["value_sha256"],
+        },
+        {"field": "idle.session_s", "scope": "device", "kind": None, "value": None, "value_sha256": None},
+    ]
+    assert {str(row[1]) for row in rows} == {operator.id}
+    for refused in (
+        {**body, "value": 59},  # outside its form
+        {**body, "field": "vm_size.memory_mib"},  # computed by the hub, never stored
+        {**body, "scope": "kind"},  # a kind default names a kind, not a device
+        {"field": "idle.vm_s", "value": None, "scope": "platform"},  # the platform default is never withdrawn
+        {"field": "guest_operator_root", "value": None, "scope": "kind", "kind": "org"},  # no platform default
+    ):
+        assert _put(operator, refused, contract=False).status_code == 400, refused
+    assert _put(operator, {**body, "device_id": new_id()}).status_code == 404
+    assert len(audit_rows(desk, "device.decision")) == 5
+
+
+def test_an_admin_of_the_organisation_sets_operator_root_of_its_device(world: World, fleet: Fleet) -> None:
+    desk = Desk(org_device_scene(world))
+    scene = desk.scene
+    org, device = scene.draft.id, scene.device
+    assert _decisions(fleet, device)["guest_operator_root"] is False  # the default of an organisation's device
+    assert _root(scene.writer, org, device.id, True).status_code == 403  # a member, no admin
+    answer = _root(scene.admin, org, device.id, True)
+    assert (answer.status_code, answer.json()["changed"], answer.json()["value"]) == (200, True, True)
+    assert _decisions(fleet, device)["guest_operator_root"] is True
+    assert _root(scene.admin, org, device.id, True).json()["changed"] is False
+    assert _root(scene.admin, org, device.id, None).json()["changed"] is True
+    assert _decisions(fleet, device)["guest_operator_root"] is False  # the kind default again
+    assert _root(scene.admin, org, new_id(), True).status_code == 404
+    assert _root(scene.admin, org, device.id, "on", contract=False).status_code == 400
+    other = world.public_org()
+    assert _root(other.founder, other.id, device.id, True).status_code == 404  # not a device of that organisation
+    assert [row[3]["value"] for row in audit_rows(desk, "device.decision")] == [True, None]
+
+
+def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
+    """ADR-1191: every request within 100 ms (a few statements, each an index lookup)."""
+    desk = Desk(org_device_scene(world))
+    scene = desk.scene
+    grant_operator(desk, fleet, scene.writer)
+    worst = 0.0
+    for value in (600, 700, 800, 900, 1000):
+        started = time.perf_counter()
+        response = _put(
+            scene.writer, {"field": "idle.vm_s", "value": value, "scope": "device", "device_id": scene.device.id}
+        )
+        worst = max(worst, time.perf_counter() - started)
+        assert response.status_code == 200
+        started = time.perf_counter()
+        response = _root(scene.admin, scene.draft.id, scene.device.id, value % 200 == 0)
+        worst = max(worst, time.perf_counter() - started)
+        assert response.status_code == 200
+    assert worst < BUDGET_S, worst

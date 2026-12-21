@@ -34,3 +34,15 @@ Additive.
 
 - `enums/error-codes.json`: `decision_missing`, client-only (never sent by the hub): the runner's refusal of work whose
   decision the hub has not sent, with the field (`decision_missing <field>`).
+
+## Setting the decisions (Review 1 of #1966)
+
+- `api/platform-decision.{request,response}.json`: `PUT /v1/platform/decisions` (platform:operator) sets a decision as
+  the platform default, a kind default or a device override; null withdraws a kind default or an override.
+- `api/org-device-operator-root.{request,response}.json`: `PUT /v1/orgs/{org}/devices/{device}/operator-root`
+  (org:admin) sets `guest_operator_root` of one device of the organisation.
+- `audit/device.decision.json`: the audit row of every change, `{field, scope, kind, value, value_sha256}`.
+- `enums/audit-actions.json`: `device.decision` (group `device`).
+- A runner of this release reports the former settings its environment still sets once per start as
+  `runner.alert {alert: "config_moved", value: <count>}`, so the hub shows the devices whose admin sets a value at the
+  hub instead.

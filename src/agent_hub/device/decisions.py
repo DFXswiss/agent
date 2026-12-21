@@ -31,6 +31,7 @@ rise for it (ADR-1932). One statement per device state (ADR-1191): an index look
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -43,7 +44,10 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import vm_size
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.registry import (
     DECISION_FIELDS,
     OPERATION_DECISION_FIELDS,
@@ -360,3 +364,126 @@ def write(
         " DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
         (UUID(uuid7()), device_id, kind, field, None if value is None else Jsonb(value), now, actor),
     )
+
+
+ACTION = "device.decision"
+"""The audit action of a changed decision (`set_value`, `set_operator_root`)."""
+SCOPES = ("platform", "kind", "device")
+OPERATOR_ROOT = "guest_operator_root"
+
+
+def _stored(connection: Connection, field: str, *, device_id: UUID | None, kind: str | None) -> object:
+    """The value stored for `field` in exactly one scope (None: none), one index lookup."""
+    params: tuple[object, ...]
+    if device_id is not None:
+        where, params = "device_id = %s", (device_id,)
+    elif kind is not None:
+        where, params = "device_kind = %s", (kind,)
+    else:
+        where, params = "device_id IS NULL AND device_kind IS NULL", ()
+    row = connection.execute(
+        f"SELECT value FROM hub.device_decision WHERE {where} AND field = %s", (*params, field)
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def _flat(value: object) -> dict[str, str | int | None]:
+    """The audit form of a value: a number or a boolean as it is, a text by its SHA-256 (a search URL may be longer
+    than a flat audit value)."""
+    if isinstance(value, str):
+        return {"value": None, "value_sha256": hashlib.sha256(value.encode()).hexdigest()}
+    return {"value": cast(int | None, value), "value_sha256": None}
+
+
+def _change(
+    connection: Connection,
+    user: UUID,
+    field: str,
+    value: object,
+    *,
+    scope: str,
+    kind: str | None,
+    device_id: UUID | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """Write one decision and its audit row; the same value again writes nothing (`changed` false)."""
+    answer: dict[str, Any] = {
+        "field": field,
+        "scope": scope,
+        "kind": kind,
+        "device_id": None if device_id is None else str(device_id),
+        "value": value,
+    }
+    if _stored(connection, field, device_id=device_id, kind=kind) == value:
+        unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
+        return {**answer, "changed": False}
+    write(connection, field, value, now=now, device_id=device_id, kind=kind, actor=user)
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=ACTION,
+            result="ok",
+            device_id=device_id,
+            target_kind="device" if device_id is not None else "platform",
+            target_id=str(device_id) if device_id is not None else field,
+            detail={"field": field, "scope": scope, "kind": kind, **_flat(value)},
+        ),
+    )
+    return {**answer, "changed": True}
+
+
+def set_value(
+    connection: Connection,
+    user: UUID,
+    *,
+    field: str,
+    value: object,
+    scope: str,
+    kind: str | None,
+    device_id: UUID | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """`PUT /v1/platform/decisions` (03-api.md section 4.11): a platform operator sets the value of `field` for the
+    platform (`scope` platform), one device kind or one device; null withdraws a kind default or a device override
+    (`write`). `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
+    `400 request_invalid` for a field, value or scope outside the form."""
+    from agent_hub.platform.fleet import is_admin  # noqa: PLC0415 - the platform area imports the device area
+    from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415
+
+    if not is_admin(connection, user, OPERATOR_ROLES):
+        raise HubError("forbidden")
+    if scope not in SCOPES or (scope == "kind") != (kind is not None) or (scope == "device") != (device_id is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/scope"]})
+    if device_id is not None:
+        found = connection.execute(
+            "SELECT 1 FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE", (device_id,)
+        ).fetchone()
+        if found is None:
+            raise HubError("not_found")
+    try:
+        return _change(connection, user, field, value, scope=scope, kind=kind, device_id=device_id, now=now)
+    except DecisionInvalid:
+        raise HubError("request_invalid", detail={"pointers": ["/value"]}) from None
+
+
+def set_operator_root(
+    connection: Connection, user: UUID, org: UUID, device: UUID, value: bool | None, *, now: datetime
+) -> dict[str, Any]:
+    """`PUT /v1/orgs/{org}/devices/{device}/operator-root` (03-api.md section 4.5): an admin of the organization that
+    owns the device sets whether the runner account gets root in the guest VMs of that one device (ADR-465 section 6,
+    ADR-820); null withdraws the override and the kind default (off) applies. `403 forbidden` for anyone but an admin
+    of the organization, `404 not_found` for a device that is not an active device of the organization."""
+    from agent_hub.orgs.rights import org_role  # noqa: PLC0415 - the orgs area imports the device area
+
+    if org_role(connection, org, user) != "admin":
+        raise HubError("forbidden")
+    found = connection.execute(
+        "SELECT 1 FROM hub.device WHERE id = %s AND kind = 'org' AND owner_org = %s AND state <> 'removed' FOR UPDATE",
+        (device, org),
+    ).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    return _change(connection, user, OPERATOR_ROOT, value, scope="device", kind=None, device_id=device, now=now)
