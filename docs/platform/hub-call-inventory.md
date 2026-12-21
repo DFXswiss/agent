@@ -357,6 +357,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): right after a restart up to 129.2 ms, before the job `subscriptions.warm_signatures` 127.4 to 222.3 ms; repair option C, a pull request of its own (owner decision of 2026-12-21 on #1942, below).
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
 - Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
@@ -378,6 +379,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Still over 100 ms after #1942: single requests right after a restart (117.3 and 103.1 ms in one run, the other requests of their series 70 to 84 ms, no statement over 100 ms and no full collection), and every request right after a restart before the job has judged the records (127.4 to 167.4 ms: the decision checks the 1,000 signatures itself), about 75 ms per 1,000 records after the start.
 - On #1942's merge head 50efadb, with develop's `released_in` (#1930's final form: the statement unchanged, without JIT), one run on another one-core work VM: this route 75.5 to 98.0 ms warm, 95.0 to 129.2 ms right after a restart once the job has run (6 of 20 requests at 100 ms or more with one owner, 20 of 20 with ten owners) and 202.0 to 222.3 ms before the job; both test items failed.
 - On that VM the job took 117.6 to 189.7 ms per 1,000 records and the release statement 5.7 to 26.9 ms, the figures of [A11](#a11): the work outside the statement was slower there, not the statement.
+- Known violation at 1,000 candidates after #1942, none of it held (source `tests/platform/hub/models/test_access_candidates_timing.py`, one-core work VMs, heads 1e6a80c and 50efadb as above).
+- Over 100 ms: single requests right after a restart once the job has run (up to 117.3 ms on 1e6a80c, up to 129.2 ms on 50efadb), with warm requests up to 98.0 ms on 50efadb.
+- Over 100 ms: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (127.4 to 167.4 ms on 1e6a80c, 202.0 to 222.3 ms on 50efadb).
+- The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR.
 - Ten owners cost about 1 ms more than one owner (each owner's key read once by `verdict.Writers`).
 - Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 370, 77.9 ms, 7.0 ms / 0 of 5, 42.7 ms, 4.8 ms.
@@ -1078,8 +1083,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/operations` (until #1734 M31).
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
-- Repair: none yet.
-- Measured: by #1384, #1478 and #1842; until #1734 held as M31.
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs): right after a restart up to 107.7 ms, before the job `subscriptions.warm_signatures` 119.9 to 239.3 ms (below).
+- Repair: none yet; for the access decision at 1,000 candidates option C, a pull request of its own (owner decision of 2026-12-21 on #1942, below).
+- Measured: by #1384, #1478, #1842 and #1942; until #1734 held as M31.
 - Until #1734 this entry was M31 (held); its record follows.
 - Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
 - 100 requests of each kind per run, three runs: with the hand-over median 14.1 to 19.5 ms, p99 31.3 to 31.9 ms, slowest 35.3 ms; a hand-over without a route (`params_lost`) 11.6 to 16.5 ms, p99 20.3 to 27.4 ms, slowest 30.5 ms; without a hand-over 12.1 to 16.1 ms, p99 18.4 to 25.5 ms, slowest 31.0 ms; 0 over 100 ms.
@@ -1103,6 +1109,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - At 1,000 candidates, after #1942 with a former rewrite of the statement by #1930: 58.8 to 81.4 ms warm and 68.5 to 101.4 ms right after a restart with new pool connections once the job has run (slowest of 20 in each of five runs, one and ten owners).
 - Still over 100 ms after #1942: one request of 101.4 ms right after a restart (the other requests of its series 70 to 78 ms), and every request right after a restart before the job `subscriptions.warm_signatures` has judged the records (119.9 to 160.6 ms).
 - On #1942's merge head 50efadb with develop's `released_in`, the run of [V7](#v7) on another one-core work VM: 68.2 to 85.1 ms warm, 84.8 to 107.7 ms right after a restart once the job has run (1 of 20 requests at 100 ms or more, ten owners) and 191.5 to 239.3 ms before the job.
+- Known violation at 1,000 candidates after #1942, none of it held (source `tests/platform/hub/models/test_access_candidates_timing.py`, one-core work VMs, heads 1e6a80c and 50efadb as above).
+- Over 100 ms: single requests right after a restart once the job has run (101.4 ms on 1e6a80c, 107.7 ms on 50efadb).
+- Over 100 ms: every request in the window after a start before the job `subscriptions.warm_signatures` has judged the records (119.9 to 160.6 ms on 1e6a80c, 191.5 to 239.3 ms on 50efadb).
+- The owner decided on 2026-12-21 (option D on #1942) that #1942 is finished as it is and these overruns stay recorded here; their repair is option C, the organization's candidate list prepared in the background (ADR-1191 section 4), a pull request of its own with its ADR.
 - Per round p50 / p95 / p99 / slowest in ms:
 
 | Case | Side | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 | Total |
@@ -2234,6 +2244,8 @@ A `COMMIT` over 100 ms in a request that decides a session's model access, found
 - Not the row: the row of 1,000 candidates holds 240 KB of JSON before and 41 to 45 KB after compression (about 49 KB of WAL per decision); 300 commits of such a row took at most 0.40 ms (0.12 ms for 10 candidates), at most 2.5 ms during a checkpoint with many dirty buffers, and no `COMMIT` of 1,600 further decisions took more than 2.0 ms.
 - [V7](#v7) records a `COMMIT` of 168.8 ms in run 10 of the volume test as well.
 - Repair: none; the cause (the work VM's disk, the server, a lock) is not known.
+- An open overrun, not held: measured in an earlier timing run of #1942 on a one-core work VM (its head not recorded), source `tests/platform/hub/models/test_access_candidates_timing.py`, not reproduced since.
+- The owner's decision of 2026-12-21 (option D on #1942) keeps it recorded here; option C, a pull request of its own, removes the decision's work from the request, and whether that removes this `COMMIT` is not known.
 
 ## Candidates the owner must decide
 
