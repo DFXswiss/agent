@@ -80,21 +80,6 @@ What stood in the way:
 
 ## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
 
-Production showed on 2026-12-21 that the request of decision 4 never reached the hub.
-The runner's formal check of `subagent.request` (`agent_runner.operations.checks.check`, step 7) admitted only a model that the packaged model catalog allows for some access kind, and that catalog lists only the first program's models.
-So `subagent.request` with `model_id` `gpt-6.3-astra` and the profile `review` failed on the device with `model_not_allowed`, and no pull request into `develop` could get its Review 2.
-
-1. **The device hands the case on.**
-   A `subagent.request` with the rights profile `review` whose model the packaged catalog does not list passes the runner's check with only its syntax checked.
-   The runner neither names nor reads the Review 2 model, the approval policy or the further programs' model lists ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)).
-   Every other profile, a request without a profile, and a session without a recorded access keep the catalog check and its `model_not_allowed`.
-2. **The hub decides and refuses the rest** (check H4b, `agent_hub.operations.register._combination_refusal`).
-   The reviewer of decision 4 gets its own combination as before.
-   Any other model outside the task's pin stays refused before any child or device exists:
-   - for a task pinned to the first program, `rejected` `params_invalid`, unchanged;
-   - for a task pinned to the second program, a model of its family's table is an ordinary child of the task, any other is `params_invalid`, unchanged;
-   - for a task pinned to the third program, `combination_unavailable` with the detail `subagents`, unchanged;
-   - for a task without a pin, or while the switch `multi_agent` is off, a `review` request whose model the hub's catalog does not offer is now `rejected` `model_not_allowed`, the code the runner gave before.
-3. **Why not a list on the device.**
-   A copy of the second program's models in the runner would be a second source of the hub's family table (`agent_hub.agents.programs`), and reading the Review 2 model from the device state would put a choice back on the device.
-   The device has nothing to decide here: the hub alone knows whether the program is accepted, whether the task read production logs and whether the owner holds a record of the family.
+The runner's check of `subagent.request` (step 7) admitted only models of its packaged catalog, the first program's, so the request of decision 4 failed on the device with `model_not_allowed`.
+The truth stays with the hub ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)): a request with the profile `review` whose model that catalog does not list passes the runner with its syntax checked only; every other request keeps the catalog check.
+The hub decides it in check H4b: the reviewer of decision 4 as before, a pinned task's refusals unchanged, and for a task without a pin (or with `multi_agent` off) a model its catalog does not offer is `rejected` `model_not_allowed`.
