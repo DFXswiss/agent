@@ -386,6 +386,75 @@ def test_a_refusal_of_the_own_binding_during_the_check_drops_its_result(key: rsa
     assert made.head_read_installation() == (SECOND_INSTALLATION, SECOND_ACCOUNT_ID)
 
 
+def test_a_refusal_and_new_verification_of_the_own_binding_during_the_check_drop_its_result(
+    key: rsa.RSAPrivateKey,
+) -> None:
+    """The own binding is refused and verified again while the head read installation is asked for at GitHub: the
+    provider is verified when the check ends, so only the count of refusals tells, and the result is dropped
+    (`unverified`) until the head read installation is verified again itself."""
+    accounts = Accounts()
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+
+    def refused_and_verified_again() -> None:
+        made._refuse("org_not_bound")
+        made.verify()
+
+    accounts.meanwhile.append(refused_and_verified_again)
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "unverified"
+    assert made.ready()
+    assert made.head_read_installation() is None
+    made.verify()
+    assert made.head_read_installation() is None
+    assert made.verify_head_read() is not None
+
+
+class _ReleaseHook:
+    """The provider's lock, which runs `hook` once right after the first release that follows `armed()`: a refusal of
+    another job thread that takes the lock exactly then."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.hook: Any = None
+        self.armed = False
+
+    def __enter__(self) -> Any:
+        return self.inner.__enter__()
+
+    def __exit__(self, *exc: object) -> Any:
+        found = self.inner.__exit__(*exc)
+        if self.armed and self.hook is not None:
+            hook, self.hook = self.hook, None
+            hook()
+        return found
+
+
+def test_a_refusal_right_after_the_check_is_never_undone_by_the_store(key: rsa.RSAPrivateKey) -> None:
+    """The own binding is refused by another job thread at the first moment the lock is free after the head read
+    installation was checked: whatever `verify_head_read` stored before that refusal is dropped by it, and nothing
+    is stored after it - the check and the store are one hold of the lock."""
+    accounts = Accounts()
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    hooked = _ReleaseHook(made._lock)
+    made._lock = hooked  # type: ignore[assignment]
+    checked = made._head_checked
+
+    def check_then_arm(installation_id: int, account_id: int) -> Any:
+        found = checked(installation_id, account_id)
+        hooked.hook, hooked.armed = (lambda: made._refuse("org_not_bound")), True
+        return found
+
+    made._head_checked = check_then_arm  # type: ignore[method-assign]
+    made.verify_head_read()
+    assert made.head_read_installation() is None
+    made.verify()
+    assert made.ready()
+    assert made.head_read_installation() is None
+
+
 def test_a_stale_verification_reads_nothing_until_the_next_one(key: rsa.RSAPrivateKey) -> None:
     accounts = Accounts()
     made = _verified(accounts, key)

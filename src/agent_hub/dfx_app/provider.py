@@ -771,16 +771,12 @@ class DfxAppProvider:
             head = self._head_checked(bound.installation_id, bound.account_id)
         except DfxAppError as error:
             raise self._refuse_head(error.code, error.status) from None
-        with self._lock:
+        with self._lock:  # the check and the store under one hold: no `_refuse` can fall between them
             if self._refusals != refusals or self._refusal is not None or self._verified is None:
-                # the provider's own binding was refused while GitHub was asked (`_refuse` in another job thread): the
-                # result of that check is dropped and stays refused until the next verification of both
-                refused = self._refusal or "unverified"
-            else:
-                refused = None
-        if refused is not None:
-            raise self._refuse_head(refused)
-        with self._lock:
+                # the provider's own binding was refused while GitHub was asked (`_refuse` in another job thread),
+                # also when it verified again since: the result of that check is dropped and stays refused until the
+                # next verification of the head read installation itself
+                raise self._refuse_head(self._refusal or "unverified")
             kept = self._head
             if kept is not None and kept.installation_id != head.installation_id:
                 for key in [key for key in self._tokens if key.installation_id == kept.installation_id]:
