@@ -958,6 +958,21 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             />
           )}
           <Tile id="vms" label={t('platform-fleet.col.vms.short')} value={counts.vms} />
+          {/* ADR-1836: the test VMs (part of the inventory above, each once) per kind, apart from the ordinary work;
+              an older hub sends none */}
+          {counts.testVms !== null && (
+            <Tile
+              id="tests"
+              label={t('platform-fleet.figure.tests')}
+              value={counts.testVms.ci + counts.testVms.test_run}
+              hint={t('platform-fleet.summary.tests', {
+                ci: units.number(counts.testVms.ci),
+                test_run: units.number(counts.testVms.test_run),
+                active_ci: units.number(counts.activeTestVms?.ci ?? 0),
+                active_test_run: units.number(counts.activeTestVms?.test_run ?? 0),
+              })}
+            />
+          )}
         </div>
       </Card>
       <Card testId="platform-fleet.filters">

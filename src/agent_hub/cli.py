@@ -37,7 +37,7 @@ import uvicorn
 from fastapi import FastAPI
 from uvicorn.config import LOGGING_CONFIG
 
-from agent_hub import __version__
+from agent_hub import __version__, github_access
 from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.health.memory import LOGGER as MEMORY_LOGGER
@@ -163,6 +163,9 @@ def serve_command(_args: argparse.Namespace) -> int:
     disabled = boundary.start_line(config.public.origin, config.real_access_ignored)
     if disabled is not None:  # outside the production hub no real DFX access (ADR-1759 section 0): one line, no value
         print(disabled, file=sys.stderr)
+    refused = github_access.start_line(config.github_refused, config.features.environment)
+    if refused is not None:  # a credential not provisioned for this hub and organization is not loaded (ADR-1778)
+        print(refused, file=sys.stderr)
     return serve(config)
 
 
