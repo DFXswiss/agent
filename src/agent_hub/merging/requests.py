@@ -530,9 +530,7 @@ def _for_task(
     return {"merge_request": made}
 
 
-def _scope_refusal(
-    connection: Connection, wg: UUID, target: Target, base: str, *, org: UUID, task: UUID
-) -> str | None:
+def _scope_refusal(connection: Connection, wg: UUID, target: Target, base: str, *, org: UUID, task: UUID) -> str | None:
     """Why a session's request is outside its scope (module docstring), None when it is not: a release base
     (`release_pull`), a link the person set off under any key epoch (`opt_out`, `OPT_OUT`), the workgroup's switch off
     (`switch_off`)."""

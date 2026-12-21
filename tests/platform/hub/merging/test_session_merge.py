@@ -247,6 +247,14 @@ def test_an_opt_out_under_an_older_key_epoch_still_holds(checkpoints: Checkpoint
         desk.org,
     )
     desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        desk.wg,
+        old,
+        task,
+        session,
+    )
+    desk.execute(
         "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
         " VALUES (%s, 1, %s, 'off', '{}'::jsonb, %s, now())",
         desk.wg,
