@@ -456,10 +456,13 @@ function Landing({ org }: { readonly org: string }) {
         <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <Heading org={org} />
           <ReadAt at={read.readAt} />
+          {/* the filter of the whole page, part of its head: the chart and the counts read its choice */}
+          <div className="w-full min-w-0">
+            <PersonBar org={org} />
+          </div>
         </header>
-        <PersonBar org={org} />
-        {/* the open pull requests over time, at the top of the page (`OpenPullHistory`, ADR-1516 section 8); it reads
-            the same responsible person from the address as the counts below */}
+        {/* the open pull requests over time, at the very top of the page directly below its head, the summary directly
+            after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10) */}
         <OpenPullHistory org={org} />
         <Read read={read} />
         {answer !== null &&
