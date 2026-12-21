@@ -652,10 +652,13 @@ describe('"Capture task"', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(posted(t)).toHaveLength(2));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toBeEnabled());
-    // a choice of the person: a new request with it
+    // a choice of the person after a lost answer: asked first, then a new request with it on the person's word
     fireEvent.click(screen.getByTestId('tickets.capture.handling.orchestrator'));
     fail = false;
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(posted(t)).toHaveLength(2);
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
     await screen.findByTestId('tickets.capture.done');
     const [first, second, third] = posted(t);
     // the lost request was a plain to-do; it is repeated as it was, not started by the preselection read later
@@ -708,13 +711,28 @@ describe('"Capture task"', () => {
     expect(screen.getByTestId('tickets.capture.handling.todo')).toBeEnabled();
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await waitFor(() => expect(posted(t)).toHaveLength(2));
-    // another handling: a new request (a captured to-do now)
-    fail = false;
+    // another handling after a lost answer: asked first; the old input sends the same request with its handling shown
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toBeEnabled());
     fireEvent.click(screen.getByTestId('tickets.capture.handling.todo'));
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
+    await waitFor(() => expect(posted(t)).toHaveLength(3));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.handling.session')).toBeChecked());
+    // then a new request on the person's word (a captured to-do now)
+    fail = false;
+    await waitFor(() =>
+      expect(screen.getByTestId('tickets.capture.lost.retry')).not.toHaveAttribute('aria-disabled', 'true'),
+    );
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.todo'));
+    // the question of the earlier try is still shown: Enter in the form submits
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
     await screen.findByTestId('tickets.capture.done');
-    const [first, second, third] = posted(t);
+    const [first, second, again, third] = posted(t);
     expect(second).toEqual(first);
+    expect(again).toEqual(first);
     expect(first).toMatchObject({ handling: 'session' });
     expect(third!.events).toHaveLength(1);
     expect(third).toMatchObject({ handling: 'todo' });

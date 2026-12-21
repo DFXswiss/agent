@@ -663,11 +663,13 @@ describe('"Create"', () => {
       'The answer was lost, so the task may already be captured. "Try again" sends the same request again',
     );
     expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveFocus();
-    // "Try again" sends the same request (it fails once more), and "Cancel" asks again
+    // "Try again" sends the same request (it fails once more); the question stays with its focus
     fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
-    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
-    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    await waitFor(() =>
+      expect(screen.getByTestId('tickets.capture.lost.retry')).not.toHaveAttribute('aria-disabled', 'true'),
+    );
+    expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveFocus();
     fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
     expect(screen.queryByTestId('work.create.dialog')).toBeNull();
     // the reproduction: Create again, the same title - the dialog offers to finish the kept capture
@@ -691,6 +693,187 @@ describe('"Create"', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
     await open();
     expect(screen.queryByTestId('work.create.resume')).toBeNull();
+  });
+
+  it('keeps the focus in the dialog while "Try again" of the question is on its way, fails again and succeeds', async () => {
+    const { t } = await world();
+    let mode: 'lose' | 'hold' | 'ok' = 'lose';
+    let refuse = true;
+    const pending = held<unknown>();
+    t.client.on('POST /v1/tasks', (body) => {
+      if (mode === 'lose') throw new HubError('unavailable', 503);
+      if (mode === 'hold') return pending.promise;
+      const id = (body as { task_id: string }).task_id;
+      t.client.on(`PUT /v1/tasks/${id}/fields`, () => {
+        if (refuse) throw new HubError('conflict', 409);
+        return { task: taskRow(t, { task_id: id, issue_type: 'bug' }) };
+      });
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg, main_session_id: null }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    const dialog = screen.getByTestId('work.create.dialog');
+    const inDialog = () => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    };
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'bug ' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Focus kept' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    // the error line says the truth: the task may exist
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveTextContent(
+      'The answer was lost; the task may already be captured:',
+    );
+    expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    const retry = screen.getByTestId('tickets.capture.lost.retry');
+    expect(retry).toHaveFocus();
+    // on its way: the question stays, its button keeps the focus and is only marked busy
+    mode = 'hold';
+    fireEvent.click(retry);
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    expect(screen.getByTestId('tickets.capture.lost.retry')).toBe(retry);
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveFocus();
+    inDialog();
+    // a press while it is on its way sends nothing, "Close anyway" does nothing
+    fireEvent.click(retry);
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(2);
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+    // it fails again: the question stays with the focus on "Try again"
+    await act(async () => pending.reject(new HubError('unavailable', 503)));
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'cancel');
+    expect(retry).toHaveFocus();
+    inDialog();
+    // it succeeds, the type is refused: the question is answered, the focus on "Save"
+    mode = 'ok';
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('tickets.capture.work-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toHaveFocus());
+    expect(screen.getByTestId('tickets.capture.submit')).toHaveTextContent('Save');
+    inDialog();
+    refuse = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(screen.getByTestId('work.create.show')).toHaveFocus();
+    inDialog();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it('asks before a changed input follows a lost answer, in the overview form too: the old input or a new task', async () => {
+    const { t } = await world();
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (lose) throw new HubError('unavailable', 503);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    const title = () => screen.getByTestId('tickets.capture.title');
+    fireEvent.change(title(), { target: { value: 'Old title' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveTextContent(
+      'The answer was lost; the task may already be captured:',
+    );
+    // a changed input is not sent as a new task unasked
+    fireEvent.change(title(), { target: { value: 'New title' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(screen.getByTestId('tickets.capture.lost.text')).toHaveTextContent(
+      'The answer of your last capture was lost, so that task may already be captured',
+    );
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveFocus());
+    expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveTextContent('Try again with the old input');
+    expect(screen.getByTestId('tickets.capture.lost.close')).toHaveTextContent('Capture as a new task');
+    // the old input: the same request, the form shows its input again; it is lost once more
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    await waitFor(() => expect(title()).toHaveValue('Old title'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'cancel'));
+    expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveFocus();
+    // changed again, a new task on the person's word: a new task ID
+    fireEvent.change(title(), { target: { value: 'Another' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    lose = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    expect(await screen.findByTestId('tickets.capture.done')).toBeInTheDocument();
+    const bodies = t.client.of('POST /v1/tasks').map((call) => call.body as { task_id: string });
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]!.task_id).toBe(bodies[0]!.task_id);
+    expect(bodies[2]!.task_id).not.toBe(bodies[0]!.task_id);
+  });
+
+  it('keeps a request in doubt after a refusal of its retry: the first try may have captured it', async () => {
+    const { t } = await world();
+    let answer: HubError = new HubError('unavailable', 503);
+    t.client.on('POST /v1/tasks', () => {
+      throw answer;
+    });
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'In doubt' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    // the same request again, refused this time (a conflict: the first may have landed)
+    answer = new HubError('conflict', 409);
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'conflict'));
+    expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent('may already be captured');
+    // a changed input still asks first
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Changed' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(2);
+  });
+
+  it('says a refusal of the hub as before and takes a changed input as a new task without a question', async () => {
+    const { t } = await world();
+    let refuse = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (refuse) throw new HubError('forbidden', 403);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Refused' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'false');
+    expect(screen.getByTestId('tickets.capture.error')).not.toHaveTextContent('may already be captured');
+    // a changed input goes as a new request without a question
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Changed' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.cancel')).not.toBeDisabled());
+    // "Cancel" closes at once, and nothing is kept for the next dialog
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+    await open();
+    expect(screen.queryByTestId('work.create.resume')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+    refuse = false;
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Accepted' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
   });
 
   it('lets a kept capture go on "Start a new task", which then sends a new request', async () => {

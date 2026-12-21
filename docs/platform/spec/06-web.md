@@ -5146,12 +5146,13 @@ and nothing of it is read.
   if the owner decides for a project).
   `/o/:org/topics` is a page of the category "Tasks" (navigation entry `topics`, current on every page below it): the
   first ten topics of the organization by name (code-point order, as the agent tool), each its name with its key prefix
-  as a link to its shell, and "Show all topics" to `/o/:org/topics/all`, the full list in the sub-page shell (list id
-  `topics`) with a search over key prefix and name.
+  as a link to its shell, and with more than ten "Show all {n}" (C3) to `/o/:org/topics/all`, the full list in the
+  sub-page shell (list id `topics`) with a search over key prefix and name.
   A topic is the newest verified `topic.profile` of the organization's scope, its prefix the newest `topic.key`; both
   are opened by the reader's client; the list, its full list and the shell of a topic read both again at every visit,
   side by side, and are held to the page budget (§12.2a), while the sidebar reads them once per sign-in like the
-  topics of the capture form; the landing page states no number (D-906-11, cases 2 and 5: the full list counts and searches what the reader opened).
+  topics of the capture form; "Show all {n}" and the full list count and search what the reader opened (D-906-11,
+  cases 2 and 5, recommendation (a)).
   A reader whose verified log gives no right on the organization's scope (a support person of a released workgroup)
   has no topic and reads none (invariant 16): the list and its full list show the empty state, the shell says that the
   organization has no such topic - never "loading" -, and the navigation entry and the sidebar section are hidden for
@@ -5220,6 +5221,10 @@ and nothing of it is read.
   (never offered in another, kept across a visit there); opened again, the dialog says that the last capture may have
   gone through and the form finishes it with the same task ID and the handling it was sealed with, or "Start a new
   task" lets it go.
+  The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
+  After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
+  ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form; a refusal of
+  the hub (a 4xx) is said as before.
   After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
   the focus to the first field of the new form.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is

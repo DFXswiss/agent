@@ -313,8 +313,9 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.person'), { target: { value: t.me.id } });
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'unavailable');
+    // the answer was lost: the error line says that the task may exist already
     expect(screen.getByTestId('tickets.capture.error').textContent).toBe(
-      'The task could not be captured: Service unavailable',
+      'The answer was lost; the task may already be captured: Service unavailable',
     );
     fail = false;
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));

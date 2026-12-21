@@ -2565,8 +2565,9 @@ of work management").
   2. The list of topics is a page of its own as well as a section of the sidebar: the sidebar is not shown on a phone
      and on the icon rail, and the page is the one place of the list (C3: the sidebar shows eight, the landing page
      ten, the full list all).
-     A topic is a sealed object: the client orders the topics by name and the full list counts and searches what the
-     reader opened (D-906-11, cases 2 and 5); the landing page states no number.
+     A topic is a sealed object: the client orders the topics by name, and the landing page's "Show all {n}" (C3, more
+     than ten topics) and the full list count and search what the reader opened (D-906-11, cases 2 and 5,
+     recommendation (a)).
   3. The summary of a topic is the shell's index and the view this package registers itself: the topic's name, its
      key prefix and the link to the task overview with the topic's filter, the one place of its tasks (E-61) - no
      second list of tasks.
@@ -2611,6 +2612,10 @@ of work management").
      per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
      finish it with the same task ID and the handling it was sealed with ("Start a new task" lets it go, said
      truthfully).
+     The question stays while its request is on its way (its buttons only marked busy), so the focus never falls to
+     the body; after a lost answer the form's error line says that the task may already be captured, and a changed
+     input is not sent as a new task unasked: the form asks first ("Try again with the old input" / "Capture as a new
+     task"), in the dialog and in the overview's form; a refusal of the hub (a 4xx) is said as before and asks nothing.
      A read of the topic's types that never answers keeps "Capture task" waiting: the base has no wait after which a
      hanging read is said as failed, so none is invented here.
 - *The switch* (invariants 10 and 11).
@@ -3009,6 +3014,8 @@ three; a package that adds another names it in its pull request.
   - For: the routes, the entry "Topics" and the header item `work`, each behind the switch; the registry of a topic's views follows the same discovery
 - Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:146`)
   - For: every new page and the full list of topics
+- Reused: the shared link text "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`), as `PullsScreen` and `ReposScreen` use them
+  - For: the landing page of the topics with more than ten (C3)
 - Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
   - For: the dialogs, the lazy parts and the announcements
 - Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
