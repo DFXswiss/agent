@@ -73,6 +73,8 @@ export function MentionPicker({
   const [active, setActive] = useState(0);
   const [said, setSaid] = useState({ text: '', round: 0 });
   const opener = useRef<HTMLButtonElement>(null);
+  // a press of the pointer on the picker's button: its blur leaves the picker open for the click that closes it
+  const pressed = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const caret = useRef(0);
   const id = useId();
@@ -141,7 +143,11 @@ export function MentionPicker({
         aria-expanded={open}
         aria-controls={open ? `${id}-panel` : undefined}
         disabled={disabled}
+        onMouseDown={() => {
+          pressed.current = true;
+        }}
         onClick={() => {
+          pressed.current = false;
           // the button closes an open picker (its blur onto the button left it open for this click)
           if (open) {
             close();
@@ -182,13 +188,13 @@ export function MentionPicker({
             }}
             onKeyDown={onKeyDown}
             onBlur={(event) => {
-              // a click into the list keeps it open, and so does the press on the picker's own button, whose click
-              // then closes it; leaving the panel elsewhere closes it without taking the focus away
+              // a click into the list keeps it open, and so does the press of the pointer on the picker's own button,
+              // whose click then closes it; leaving the panel elsewhere - also by Shift+Tab onto that button - closes
+              // it without taking the focus away
               const to = event.relatedTarget as Node | null;
-              if (
-                to !== opener.current &&
-                !event.currentTarget.closest('[data-testid="chat.mention.panel"]')?.contains(to)
-              ) {
+              const press = pressed.current && to === opener.current;
+              pressed.current = false;
+              if (!press && !event.currentTarget.closest('[data-testid="chat.mention.panel"]')?.contains(to)) {
                 setOpen(false);
                 setSearch('');
               }

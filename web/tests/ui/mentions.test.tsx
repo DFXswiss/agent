@@ -76,12 +76,31 @@ describe('the mention picker', () => {
     const opener = screen.getByTestId('chat.mention.open');
     fireEvent.click(opener);
     const search = await screen.findByTestId('chat.mention.search');
-    // a pointer press on the button: the search loses the focus to it, then the click
+    // a pointer press on the button: the search loses the focus to it, the picker stays for the click, which closes it
+    fireEvent.mouseDown(opener);
     fireEvent.blur(search, { relatedTarget: opener });
+    expect(screen.getByTestId('chat.mention.panel')).toBeInTheDocument();
     fireEvent.click(opener);
     expect(screen.queryByTestId('chat.mention.panel')).toBeNull();
     expect(opener).toHaveAttribute('aria-expanded', 'false');
     await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('closes when the focus leaves the picker by Shift+Tab onto its own button', async () => {
+    const { t, row } = await world();
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    const opener = screen.getByTestId('chat.mention.open');
+    fireEvent.click(opener);
+    const search = await screen.findByTestId('chat.mention.search');
+    await waitFor(() => expect(search).toHaveFocus());
+    // Shift+Tab: the focus moves from the search to the button without a press of the pointer
+    act(() => opener.focus());
+    expect(screen.queryByTestId('chat.mention.panel')).toBeNull();
+    expect(opener).toHaveAttribute('aria-expanded', 'false');
+    expect(opener).toHaveFocus();
+    // the next press of the button opens it again
+    fireEvent.click(opener);
+    expect(await screen.findByTestId('chat.mention.panel')).toBeInTheDocument();
   });
 
   it('shows at most eight people with the shared note of how many match, and a search narrows them', async () => {
