@@ -55,6 +55,20 @@ def forget() -> None:
     _HELD[0] = _UNSET
 
 
+def preferred_decided(model_id: str, bases: Mapping[str, Any]) -> bool:
+    """`model_id` is the preferred Review 2 model of a base of `bases` (`BaseRule.review2_preferred`) and the newest
+    device state names it the hub's decision for that base - the hub names the preferred model only once the release
+    accepts its program (ADR-1882 decisions 2 and 3). False without a device state or a decision for it: the device
+    takes the hub's decision and decides nothing of its own (ADR-820)."""
+    held = _HELD[0]
+    if held is _UNSET or not held:
+        return False
+    return any(
+        getattr(base, "review2_preferred", None) == model_id and held.get(name) == model_id
+        for name, base in bases.items()
+    )
+
+
 def model(name: str, base: Any) -> str | None:
     """The model Review 2 into the base `name` must name now (module docstring); `DecisionMissing` when the hub's
     decision is needed and not known."""

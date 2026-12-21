@@ -73,6 +73,7 @@ What stood in the way:
 
 - Decision 4 gave the reviewer only the task owner's own record of the family (`agent_hub.agents.review_child.decide`, the loop over `access.has_record` of the owner; the access decision `program_step` reads only the owner's own record, and the runner's `_program_own` takes only the source `own`).
 - Only one person holds such a record, so the Review 2 of every other owner's pull request into `develop` was refused with `combination_unavailable`, and no such pull request could merge.
+- Before the hub was even asked, the runner's check of `subagent.request` (`agent_runner.operations.checks.check`) refused every `model_id` outside the first program's packaged catalog with `model_not_allowed`, so the reviewer of decision 4 was unreachable on every device.
 
 ### Owner decision (verbatim)
 
@@ -100,7 +101,11 @@ The subscription of the second program is held by the organization exactly like 
    It renews a running session from the organization's cached version (`model.gateways._organization_target`); the stamp names the organization, so the owner's own record of the same version is another access.
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
-6. **What stays.**
+6. **The device's check of the request.**
+   A `subagent.request` of the rights profile `review` whose `model_id` is the preferred Review 2 model of a base, and which the newest device state names as the hub's decision for that base (`review2_decision.preferred_decided`), passes the runner's catalog check.
+   The hub decides it ([ADR-820](820-a-device-decides-nothing.md)) and refuses it with `combination_unavailable` when no access serves it.
+   Any other profile or model, a device without the hub's decision and a decision of the base's other model keep `model_not_allowed`; the first program's catalog gets no model of the second program.
+7. **What stays.**
    No credential is copied to a session; the device opens the sealed record and provisions its gateway as for the owner's own record.
    ADR-775 section 3 holds unchanged: a task that has read production logs gets no reviewer and no session of the family, whichever record exists.
    The placement of the reviewer is unchanged: its candidates are the devices of the task's workgroup, which read `OCK` (KM-35, ADR-1892 section 2).
