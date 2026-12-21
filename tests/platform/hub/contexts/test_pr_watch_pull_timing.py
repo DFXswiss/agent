@@ -40,12 +40,12 @@ from tests.platform.hub.quiet import quiet
 JOIN = """
 UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL, read_error = NULL,
   read_failure = NULL, read_failure_at = NULL WHERE org_id = %(org)s AND full_name IS NOT NULL;
-INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, pull_repo_id, pull_number)
+INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)
 SELECT l.wg_id, l.epoch, l.tag, 'clean', now(), now(), p.repo_id, p.number
 FROM (SELECT wg_id, epoch, tag, row_number() OVER (ORDER BY tag) AS n FROM hub.pr_link WHERE wg_id = %(wg)s) l
 JOIN (SELECT repo_id, number, row_number() OVER (ORDER BY repo_id, number) AS n FROM hub.core_pull
   WHERE org_id = %(org)s) p ON p.n = l.n
-ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET pull_repo_id = EXCLUDED.pull_repo_id, pull_number = EXCLUDED.pull_number;
+ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET repo_id = EXCLUDED.repo_id, number = EXCLUDED.number;
 ANALYZE hub.pr_link_watch, hub.core_repo
 """
 """Every link of the workgroup joined to a pull request of the seed, every repository read by a reader that is `ok`."""

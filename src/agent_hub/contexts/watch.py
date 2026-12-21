@@ -141,7 +141,7 @@ itself. It decides centrally **who** watches what and keeps the result:
   sealed tag, so the hub learns which pull request it is only from the device: a report item of a link of a workgroup
   of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) names it in the clear (`pull {repo, number}`) when the
   repository is one the assignment lists (`core_repos`, the coordinated core repositories as `GET /v1/device/core-repos`
-  lists them, ADR-1137 section 6); the hub keeps it on the link's watch row (`pull_repo_id`, `pull_number`, by the
+  lists them, ADR-1137 section 6); the hub keeps it on the link's watch row (`repo_id`, `number`, by the
   report's two set-based writes, no statement of its own) only for a listed coordinated core repository of the core
   organization, and ignores every other name. From then on the link's assignment item carries `pull`, the reader's row
   (state, head, base, the merge state with the head and base tip GitHub computed it for, whether that is current, and
@@ -334,9 +334,9 @@ neither created nor adopted it - the link `involvement.register` made, which no 
 `POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`). Kept in
 `agent_hub.tasks.obligations`, whose fix check leaves such a link out (its time is always the hub's)."""
 _PULL_STATE = (
-    " LEFT JOIN hub.core_repo cr ON cr.id = w.pull_repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
+    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
     " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
-    " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.pull_number"
+    " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
 )
 """The reader's row of a link's core pull request (`hub.pr_link_watch.pull_*`, module docstring "The state from the
 hub's reader"): only of a listed coordinated repository whose newest read did not fail while the reader runs (`ok`), so
@@ -573,8 +573,8 @@ _CORE_PULL = (
 in lower case): a name of no listed coordinated core repository of the link's organization joins none and is not kept
 (module docstring, "The state from the hub's reader")."""
 _POLLED_MANY = (
-    "UPDATE hub.pr_link_watch w SET polled_at = %s, reason = k.reason, pull_repo_id = COALESCE(cr.id, w.pull_repo_id),"
-    " pull_number = CASE WHEN cr.id IS NULL THEN w.pull_number ELSE k.number END"
+    "UPDATE hub.pr_link_watch w SET polled_at = %s, reason = k.reason, repo_id = COALESCE(cr.id, w.repo_id),"
+    " number = CASE WHEN cr.id IS NULL THEN w.number ELSE k.number END"
     " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::uuid[], %s::text[], %s::int[])"
     f" k(wg, epoch, tag, reason, org, repo, number){_CORE_PULL}"
     " WHERE w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag"
@@ -583,7 +583,7 @@ _POLLED_MANY = (
 kept one stays)."""
 _UPSERT_MANY = (
     "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
-    " conflict_at, reason, pull_repo_id, pull_number) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
+    " conflict_at, reason, repo_id, number) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
     " k.checked_at, k.polled_at, k.conflict_since, k.conflict_at, k.reason, cr.id,"
     " CASE WHEN cr.id IS NOT NULL THEN k.number END FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[],"
     " %s::text[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::text[], %s::uuid[],"
@@ -592,9 +592,9 @@ _UPSERT_MANY = (
     ' ORDER BY k.wg, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag)'
     " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
     " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
-    " reason = EXCLUDED.reason, pull_repo_id = COALESCE(EXCLUDED.pull_repo_id, hub.pr_link_watch.pull_repo_id),"
-    " pull_number = CASE WHEN EXCLUDED.pull_repo_id IS NULL THEN hub.pr_link_watch.pull_number"
-    " ELSE EXCLUDED.pull_number END"
+    " reason = EXCLUDED.reason, repo_id = COALESCE(EXCLUDED.repo_id, hub.pr_link_watch.repo_id),"
+    " number = CASE WHEN EXCLUDED.repo_id IS NULL THEN hub.pr_link_watch.number"
+    " ELSE EXCLUDED.number END"
 )
 """`_UPSERT` of several links in one statement, in the order of their keys, keeping the pull request an item names
 (`_CORE_PULL`; none named: the kept one stays); a key occurs at most once (`report` takes a link named twice item by

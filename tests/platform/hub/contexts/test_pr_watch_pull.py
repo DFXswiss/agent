@@ -86,10 +86,7 @@ def core_pull(checkpoints: Checkpoints, repo_id: str, *, mergeable: str | None =
 
 
 def kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
-    return [
-        tuple(row)
-        for row in checkpoints.outbox.desk.rows("SELECT pull_repo_id::text, pull_number FROM hub.pr_link_watch")
-    ]
+    return [tuple(row) for row in checkpoints.outbox.desk.rows("SELECT repo_id::text, number FROM hub.pr_link_watch")]
 
 
 def named(number: int = NUMBER, repo: str = "Example-Org/Example-Repo") -> dict[str, Any]:
