@@ -109,6 +109,8 @@ FACTS: dict[str, Fact] = {
     "mac_booking": Fact(OPTIONAL, "ADR-1106"),
     "dispatch_pull": Fact(WITH_TYPE, "ADR-1259"),
     "merge_release": Fact(OUTDATED, "ADR-695", types=frozenset({"github.merge"}), fallback="rights_denied"),
+    # ADR-1905: without it the runner would merge on the device itself; the hub asks its own merge request instead
+    "merge_target": Fact(OUTDATED, "ADR-1905", types=frozenset({"github.merge"}), fallback="rights_denied"),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),

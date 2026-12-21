@@ -1,5 +1,7 @@
 {
   "schema": "acceptance/v1",
   "source": "images/atk-gate.json",
-  "accepted": []
+  "accepted": [
+    "codex-app-server"
+  ]
 }
