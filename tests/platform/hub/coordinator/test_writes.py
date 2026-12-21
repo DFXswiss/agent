@@ -213,6 +213,21 @@ def test_the_pass_goes_round_from_the_last_task_and_survives_a_failing_task(
     assert _pass(ops, now, writer) == {"error": 1}
 
 
+def test_a_task_whose_row_another_transaction_holds_is_left_for_the_next_pass(ops: Ops, writer: Writer) -> None:
+    """Review 1 of #1950: a listed task whose mode row another transaction holds (`store.ROW` skips it) counts
+    nothing in the pass, and its write stays open for the next one."""
+    now = _now(ops)
+    task, _session_id, _repo = _labelled(ops, now)
+    with transaction(ops.hub.pool) as holder:
+        holder.execute(
+            "SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator' FOR UPDATE", (task,)
+        ).fetchone()
+        assert _pass(ops, now, writer) == {}
+    assert writer.calls == []
+    assert _state(ops, task).writes[0].open is True
+    assert _pass(ops, now, writer) == {"done": 1}
+
+
 def test_a_record_the_guard_would_not_count_is_refused_and_nothing_is_done_without_a_mode_row(
     ops: Ops, writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
