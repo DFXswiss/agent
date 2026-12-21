@@ -54,7 +54,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   Authors: an active admin, an admin's agent that is not revoked, or a device that holds the key.
 - **Platform devices**: `OCK` is never sealed for the platform key (amended after the review after the merge of #1913): a platform device holds it only as a device reader, that is while it is assigned to a workgroup of the organization (KM-35), like every other device.
   The organization's member platform devices outside its workgroups therefore read neither its subscriptions nor its company records; the readers stay those of the owner's decision of 2026-12-21 (the devices of KM-35 and the admins).
-  A central executor measures and renews the organization's subscriptions only while it is assigned to one of its workgroups; otherwise the organization's own devices that hold `OCK` do.
+  A central executor measures and renews the organization's subscriptions only while it is assigned to one of its workgroups; otherwise the organization's own devices that hold `OCK` do (superseded on 2026-12-21: only a central executor, section 6 "Amended 2026-12-21").
   Records written before this amendment by a member platform device outside the organization's workgroups (a renewal it made while it held `OCK` through the platform key) carry an author no reader accepts any more: every runner refuses such a version (`wrap_unauthorized`), so it is neither measured nor renewed.
   A login over it and `org-rotate` open the stored version and refuse it too (`author_not_writer`; `org-rotate` is all or nothing, so one such version blocks the rotation of the whole organization).
   The remedy opens nothing: an admin removes that subscription (`agent-platform subscriptions remove --id <id>`, `DELETE /v1/subscriptions/{id}`, which checks the right and not the record).
@@ -105,6 +105,18 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   Elected, its readings and renewals are refused, and the organization's subscriptions wait until the organization's key rotates (`rotation_due` marks it due, `agent-platform subscriptions org-rotate`).
   Both cases are rare steps of the operator; filtering them in the election needs a fact of the log in the tables, left for a later change (test `test_a_device_the_log_excludes_but_that_holds_a_wrap_is_still_a_candidate`).
   The elected device measures the organization's subscriptions (`quota` items, `quota.need`) and renews them without a request (`renewal.may_renew`); a renewal handed to a central executor goes to one that holds `OCK` (`writes_for`).
+
+**Amended 2026-12-21 (owner, pull request #1962): only the central executor.**
+The owner's words (about 20:45 UTC, verbatim): "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess"; runner devices are Lima VM hosts only (ADR-538, rule E-78).
+This replaces the election above and the sentence of section 2 that the organization's own devices measure when no central executor is assigned:
+
+- Only a central executor that takes the measurement and holds the current epoch of `OCK` is elected for an organization's subscriptions; no other device - platform runner device or device of an organization - is a candidate, also while no central executor runs.
+  While none is elected, nobody measures or renews them; no device takes the duty back (ADR-092 section 2).
+- Among devices, only the devices named by a valid central certificate are readers of `OCK` (rule W2 of an organization's `cred` scope); the admins and their agents stay readers.
+  A device that held an earlier epoch keeps it until the next rotation (`rotation_due`, `agent-platform subscriptions org-rotate`), which wraps the new epoch for no runner device.
+- The organization's company GitHub records under `OCK` follow the same rule: their device readers are the central executors.
+- The deviation above (a device the log no longer names a reader stays a candidate) is narrowed to central executors.
+- The activation in production is central-executor.md section 13; the code is in the pull requests of the same task that that section names as its gate 3.
 
 ### 7. Performance
 

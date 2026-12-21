@@ -40,6 +40,7 @@ announced a central function.
 - **D-538-1, still open - devices of an organization.**
   They are outside: for a device of an organization no function
   is central, it keeps measuring and renewing as today, and it hands nothing over.
+  Narrowed by the owner on 2026-12-21 (§13): no device but a central executor measures, renews or holds the key of a subscription an organization owns (ADR-1892 §6 as amended), whatever its kind.
 
 ## 1. Prerequisites
 
@@ -76,7 +77,8 @@ Until the proposal is confirmed (the orchestrator's confirmation of 2026-12-19 a
 For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait for that confirmation and approval, and step 3 is done only when step 4 can follow at once.
 The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without an approved sandbox it has none to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
 This hold is the decision of pull request #1448 in reply to a review finding, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule; the owner may reverse it.
-Pull request #1860 keeps it in force after the container mode was built, so that only a person's approval releases it; that approval is not given yet.
+Pull request #1860 keeps it in force after the container mode was built, so that only a person's approval releases it.
+**The owner gave that approval on 2026-12-21** (about 20:45 UTC, verbatim): "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess" - the subscriptions are managed on the hub host, by the central executor, with nothing in between; the hold ends with it, and §13 is the order of the activation in production.
 Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6).
 So until the hold ends the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host.
 The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
@@ -573,3 +575,92 @@ Until that entry exists, an operator runs the steps below by hand with every rel
   Do it with `sudo systemctl edit --full agent-runner.service` (`AGENT_RUNNER_LOGIN_CONTAINER_IMAGE`), then `sudo systemctl daemon-reload`, then restart.
   The way back is green only once `agent-runner doctor` shows `login_container` ok `ready` as well.
   The script's own way back (exit 2) does this by itself (`login_image_back=…`).
+
+## 13. Activation in production: every subscription on the hub host (2026-12-21)
+
+**The order.**
+The owner decided on 2026-12-21 that every subscription, of persons and of organizations, is measured and renewed by the central executor on the hub host only, and that no runner device holds an organization's key, measures or renews (ADR-538, rule E-78, ADR-1892 §6 as amended).
+The owner's words (about 20:45 UTC, verbatim): "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess".
+They are the approval of the container mode of the logins on the hub host (§2), and they exclude every interim: no transfer back to a person and no runner device with an organization's key, also while the 77 subscriptions of the organization DFX are not measured.
+
+**Who does what.**
+- **Owner**: every step with the platform root key ([platform-root-key.md](platform-root-key.md)): the invitation, the certification, the central certificate and, if needed, the platform access of DFX; and the rotation of DFX's key as an admin of DFX (any admin of DFX may run it).
+- **Operator** (the orchestrator): every other step, on the hub host as an administrator and through the hub's read-only owner connection.
+
+**Why the 77 come back without a new login.**
+Since the transfer (19:54-20:02 UTC) no device holds DFX's current key and is elected, so nobody measures or renews them; the access tokens run out one by one, the refresh tokens stay valid.
+Once the executor holds DFX's key and is elected, its first round renews every such subscription from its refresh token and measures it again.
+Only a subscription whose refresh token the provider refuses then needs a new login ([subscription-relogin.md](subscription-relogin.md)); after this activation that login runs in a container on the hub host.
+
+### 13.1 Gates before step 13.4
+
+1. **V20** of the hub-call inventory is repaired and confirmed on GitHub's runners (§11): the executor calls those routes on every reconcile.
+2. **The hub host's runner is at the current production release** (§12, by hand until the release command has the entry): `agent-runner doctor` shows no `fail`, `os` ok `linux-container`, `login_container` ok `ready`, and `hub.device.runner_version` of the host is the version the hub expects.
+3. **The code of the order is in production before step 13.7** (hub, runners and the admin's `agent-platform`):
+   the election that names only central executors for an organization's subscriptions and no runner device for any owner once an executor measures (`agent_hub.usage.polling`, `agent_hub.credentials.renewal`), and the key rule that makes an organization's key readable among devices only by central executors (rule W2 of an organization's `cred` scope, hub, runner and web core).
+   Exception for speed: if the read of step 13.2 shows that no device other than the executor is assigned to a workgroup of DFX, step 13.7 may run before the key rule is released, because the rotation then wraps for the admins, their agents and the executor only.
+   Steps 13.4 to 13.6 do not wait for this gate.
+
+### 13.2 Read DFX's state (operator, read-only, before and after each step)
+
+```sql
+-- platform access of DFX (the executor joins only an organization with platform access, ADR-471)
+SELECT platform_access FROM hub.org WHERE id = '<DFX>';
+-- the devices assigned to a workgroup of DFX now (every one is a reader of DFX's key until the key rule is released)
+SELECT DISTINCT d.device_id, dv.kind FROM hub.wg_device d JOIN hub.wg w ON w.id = d.wg_id
+  JOIN hub.device dv ON dv.id = d.device_id WHERE w.org_id = '<DFX>' AND d.unassigned_seq IS NULL;
+-- the holders of DFX's current key
+SELECT k.recipient_id, dv.kind FROM hub.key_wrap k LEFT JOIN hub.device dv ON dv.id = k.recipient_id
+  WHERE k.scope = 'cred' AND k.scope_id = '<DFX>'
+  AND k.epoch = (SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = '<DFX>');
+```
+
+### 13.3 DEV and STG first
+
+Run steps 13.4 to 13.9 on the hub host of DEV, then of STG, with a test organization that owns one subscription transferred to it (`agent-platform subscriptions transfer`), and let its access token run out before step 13.7: the check of 13.9 must show the renewal from the refresh token.
+Production follows as soon as DEV and STG are green; it waits for nothing else.
+
+### 13.4 Install (operator, hub host)
+
+§2 "The hub host's settings": the service account, its rootless Docker engine with the delegated cgroup controllers, the login image of the release's Playwright version, `agent-runner service install --user <account> --profile platform` with `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE`.
+If an installation exists already (the one of runner version 6), §12 updates it instead.
+Check: `agent-runner doctor` as the service account, as in gate 2.
+
+### 13.5 Enrol, certify, name it (owner and operator, in one sitting)
+
+1. Owner: `agent-hub platform invite-device --key-file <key> --hub https://<hub>` - hand the code to the operator confidentially.
+2. Operator, as the service account: `agent-runner enroll --platform --hub https://<hub> --code <code>`; note the `device_id`.
+3. Owner: compare the `device_id`, then `agent-hub platform certify-pending --key-file <key> --hub https://<hub> --device <device id>`.
+4. Owner, at once: `agent-hub platform central --key-file <key> --hub https://<hub> --device <device id>`; check with `agent-hub platform central` that the device is under `valid`.
+
+With `LOGIN_SANDBOX=container` the host runs no VM and reports no VM capacity (§2), so no session can be placed on it between steps 3 and 4.
+Check: `agent-runner doctor` shows `hub` ok and `hardware_only` ok `central_executor`; the log shows `runner.platform_key`; `GET /v1/device/state` of any runner device names `measurement` and `requests` in `central.functions`.
+
+### 13.6 DFX's workgroups (owner, only if needed)
+
+If `platform_access` of 13.2 is false: `agent-hub platform grant-org-access --key-file <key> --hub https://<hub> --org <DFX>`.
+The executor then joins DFX by itself (ADR-471); check with the second read of 13.2 that it is listed.
+
+### 13.7 DFX's key to the executor (an admin of DFX)
+
+Only after gate 3: `agent-platform subscriptions org-rotate --org <DFX>`.
+It draws a new epoch of DFX's key, wraps it for the readers of the released rule - the admins, their agents and the executor, no runner device - and seals every record of DFX under it in one request.
+Check: the third read of 13.2 lists the executor and no other device.
+A refusal `author_not_writer` names a record written by a device that is no reader: ADR-1892 §2 gives its remedy.
+
+### 13.8 Model access of sessions (operator)
+
+The sessions of DFX use its subscriptions through the executor's model relay, since no runner device holds DFX's key any more: `RELAY_URL` and `RELAY_LISTEN` on the executor and its TLS front, as [model-access.md](model-access.md) says.
+Measurement and renewal do not wait for this step.
+
+### 13.9 Verify
+
+- §5, every row.
+- `agent-platform subscriptions summary` (or "My subscriptions" of an admin of DFX): the 77 subscriptions are no longer "not verifiable" and each has a reading younger than 30 minutes within one hour of step 13.7.
+- The executor's log shows a renewal of every subscription whose access token had run out (`runner.renewal` lines) and no subscription moved to "waiting for login" except those whose refresh token the provider refused.
+- No runner device's log shows `runner.quota reported` or a renewal for any owner, and `quota_poll_owners` of every platform runner device is empty (a device of an organization keeps the users of D-538-1 only).
+
+### 13.10 Way back
+
+§7 (decertify).
+By the owner's order nothing replaces the executor: while it is decertified or offline nobody measures or renews, and no runner device takes the duty back (ADR-092 §2).
