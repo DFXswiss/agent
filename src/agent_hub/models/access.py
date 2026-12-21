@@ -1738,6 +1738,23 @@ def cause_of(trigger: str, order: Order, former: moves.Former | None) -> dict[st
     return cause
 
 
+def _further(facts: Facts) -> bool:
+    """The session is pinned to the family of a further program (ADR-1027): none of its orders is one of the first
+    program's subscriptions of the organization, also its order on the organization's subscription of the family
+    (`org_program_step`, `shared` with the record's ID)."""
+    return facts.pinned is not None and facts.pinned.further
+
+
+def _logged_source(facts: Facts, order: Order) -> str | None:
+    """`source` of the decision log row (`hub.access_decision`): the order's, except NULL for the order of a further
+    family's session on its organization's subscription (ADR-1882 as amended). The log's readers of the first
+    program's subscriptions of the organization - the end of an outage (`notifications.rules._SERVED` over the partial
+    index `access_decision_served`, `source IN ('shared', 'file')`) - so never count it, while the record's ID stays in
+    `chosen` and keeps the limits' key of the row (`limits.ACCESS_KEY`: the key column first). The current order
+    (`hub.session_access`) keeps `shared`, which the runner reads."""
+    return None if order.source == SHARED and _further(facts) else order.source
+
+
 def record(
     connection: Connection,
     facts: Facts,
@@ -1773,7 +1790,13 @@ def record(
     row = connection.execute(RECORD, values).fetchone()
     assert row is not None  # the upsert returns its row
     seq = int(row[0])
-    connection.execute(LOGGED, {**values, "id": uuid7(int(facts.now.timestamp() * 1000)), "seq": seq})
+    logged = {
+        **values,
+        "id": uuid7(int(facts.now.timestamp() * 1000)),
+        "seq": seq,
+        "source": _logged_source(facts, order),
+    }
+    connection.execute(LOGGED, logged)
     LOG.info(
         "access.chosen session=%s device=%s trigger=%s seq=%d kind=%s source=%s key=%s wait=%s reason=%s applied=%s"
         " candidates=%s",
@@ -2048,7 +2071,9 @@ def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
         obeys=facts.obeys,
         urgency=facts.urgency,
         fable=model is not None and quotas.model_family(model) == quotas.FABLE,
-        source=order.source,
+        # a further family's session is never on the first program's subscriptions of the organization, also not on
+        # its organization's subscription of the family (`shared`, ADR-1882 as amended): no hold by their figure
+        source=None if _further(facts) else order.source,
         waits=order.wait_until is not None,
         now=facts.now,
         waiting=facts.waiting,

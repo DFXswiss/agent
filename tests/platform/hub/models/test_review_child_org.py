@@ -19,7 +19,7 @@ import pytest
 from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0
-from tests.platform.hub.models.test_pinned import _desk, _order, _record
+from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
 
@@ -195,6 +195,56 @@ def test_a_session_on_the_organizations_subscription_keeps_its_order_while_its_p
     _record(keys, keys.bill.scene.writer.id, KIND)
     _again(keys, child)
     assert _order(keys, child)[:2] == ("subscription", "own")
+
+
+def _pinned_main(keys: Keys) -> tuple[str, str]:
+    """A main session of a task pinned to the second program's subscription (the workgroup's default) on the
+    organization's record, its owner without an own record of the family: the session and the record."""
+    from agent_hub.device.features import MODEL_ACCESS_ORDER  # noqa: PLC0415
+
+    desk = _desk(keys)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        keys.device.id,
+    )
+    desk.online(keys.device)
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    record = _org_record(keys)
+    _holds_key(keys)
+    _task, session = desk.started()
+    assert _order(keys, session)[:3] == ("subscription", "shared", record)
+    return session, record
+
+
+def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_first_programs_pool(
+    keys: Keys,
+) -> None:
+    """Review 1 of #1979: the order of a second-program session on its organization's subscription is `shared`, which
+    the rules of the first program's subscriptions of the organization read as theirs. The hold by urgency never holds
+    such a session by their figure (`access._subject` names no source: `Subject.pooled` is false although it is a main
+    session that obeys), and its decision is no moment those subscriptions served again (the decision log names no
+    source, so `notifications.rules._SERVED` over the partial index `access_decision_served` finds nothing and a
+    running outage of the organization is not ended or told again)."""
+    from agent_hub.notifications import rules  # noqa: PLC0415
+
+    session, record = _pinned_main(keys)
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        facts = access.facts_of(connection, session, hub.clock(), hub.config.platform_root_key)
+        assert facts is not None
+        reader = access.Reader(connection, facts, hub.config.model_catalog, facts.org)
+        order = access.Order("subscription", access.SHARED, record)
+        subject = access._subject(connection, facts, reader, None, order)
+        assert (subject.depth, subject.hosted, subject.obeys) == (0, False, True)
+        assert not subject.pooled
+        assert connection.execute(rules._SERVED, (facts.org,)).fetchone() is None
+    assert keys.rows("SELECT source, chosen FROM hub.access_decision WHERE session_id = %s ORDER BY seq", session) == [
+        (None, record)
+    ]
+    assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
+        ("shared", record)
+    ]
 
 
 def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(

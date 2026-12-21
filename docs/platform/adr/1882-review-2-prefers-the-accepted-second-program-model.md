@@ -96,6 +96,9 @@ The subscription of the second program is held by the organization exactly like 
    It takes the task owner's own record of the same family and model only when the organization holds none, the session's device does not hold `OCK`, or the organization's record is used up or refused.
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
+   Such a session is no session of the first program's subscriptions of the organization: the hold by urgency never holds it by their figure (`access._subject` names no source for a session pinned to a further family).
+   Its row of the decision log names no source (`access._logged_source`), so it is no moment they served again (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends no outage of them.
+   The log row keeps the record's ID in `chosen`; the current order keeps `shared`, which the runner reads; no schema or index changes.
 4. **The runner.**
    The runner opens such an order as the organization's record (`model.access.org_opened`: the cache keys the `cred` scope by the owner's ID, the organization's for its records), only with exactly the ordered ID, never through the pool of the first program's subscriptions.
    It renews a running session from the organization's cached version (`model.gateways._organization_target`); the stamp names the organization, so the owner's own record of the same version is another access.
