@@ -19,7 +19,7 @@ from agent_runner.github import approval_policy
 
 from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import REPO
-from .run10_kit import R10, refused, run10
+from .run10_kit import R10, hub_requested, refused, run10
 
 SHIPPED = json.loads(approval_policy.PATH.read_text("utf-8"))
 BLOCKING = "Second review, defects that must be fixed"
@@ -94,8 +94,8 @@ def test_a_merge_without_review_2_of_the_head_is_refused(
         assert repo(github).pulls[1].state == "open"
         post(github, SECOND_RUN, head)
         done = await r.run(sid, "github.merge", merge(head), key="both")
-        assert done.state == "succeeded", done.answer
-        assert repo(github).pulls[1].state == "closed"
+        hub_requested(r, done, head)  # ADR-1905: the hub's executor merges, the device nothing
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -390,8 +390,8 @@ def test_a_cancelled_run_a_newer_run_replaced_does_not_count(
         ran(github, head, PR_CHECK, "check", "success", at=4)
         ran(github, head, STATIC, "static", "success", at=5)
         done = await r.run(sid, "github.merge", merge(head), key="newest")
-        assert done.state == "succeeded", done.answer
-        assert repo(github).pulls[1].state == "closed"
+        hub_requested(r, done, head)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 

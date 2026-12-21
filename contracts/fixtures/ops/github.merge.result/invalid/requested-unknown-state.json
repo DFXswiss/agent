@@ -1,0 +1,10 @@
+{
+  "requested": true,
+  "request_id": "01a298ba-0000-7000-8000-000000001905",
+  "number": 1893,
+  "base": "develop",
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "state": "merging",
+  "reason": null,
+  "merge_sha": null
+}
