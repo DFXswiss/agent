@@ -11162,16 +11162,7 @@
         },
         "repo": {
           "type": "string",
-          "enum": [
-            "dfxswiss/agent",
-            "dfxswiss/app",
-            "dfxswiss/backend",
-            "dfxswiss/front-api",
-            "dfxswiss/wallet-api",
-            "dfxswiss/packages",
-            "dfxswiss/docs",
-            "dfxswiss/intern"
-          ]
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
         },
         "base": {
           "type": "string",
@@ -11240,16 +11231,7 @@
         },
         "repo": {
           "type": "string",
-          "enum": [
-            "dfxswiss/agent",
-            "dfxswiss/app",
-            "dfxswiss/backend",
-            "dfxswiss/front-api",
-            "dfxswiss/wallet-api",
-            "dfxswiss/packages",
-            "dfxswiss/docs",
-            "dfxswiss/intern"
-          ]
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
         },
         "number": {
           "type": "integer",

@@ -79,7 +79,17 @@ def store(
         return []  # an older report, or a record that is not the owner's subscription
     if blocker is None or (before is not None and before[0] == blocker):
         return []
-    return notify(connection, owner, f"{blocker}:{record}:{cause}", now)
+    ref = f"{blocker}:{record}:{cause}"
+    # an organization's subscription (ADR-1892): every active admin of it is told, alike
+    admins = [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))]
+    return [row for person in admins or [owner] for row in notify(connection, person, ref, now)]
+
+
+_ORG_ADMINS = (
+    "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND role = 'admin' AND removed_seq IS NULL"
+    " ORDER BY principal_id"
+)
+"""The active admins of an organization that owns a subscription; none for a user's subscription."""
 
 
 def notify(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:

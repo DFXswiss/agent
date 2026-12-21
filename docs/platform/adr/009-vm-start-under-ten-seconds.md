@@ -1,6 +1,7 @@
 # ADR-009: VM start below ten seconds (KONZEPT §14.3)
 
 Status: Accepted (2026-11-21)
+Amended by [ADR-1824](1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md) (2026-12-19): a device keeps the warm VMs of this ADR and of its addendum only while the hub's switch `warm_vm_pool` is on; otherwise it creates every VM on demand.
 
 - [KONZEPT](../KONZEPT.md): §3, §14.3
 - Deviates from DESIGN.md: no

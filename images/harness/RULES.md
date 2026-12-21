@@ -783,6 +783,12 @@ records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>` 
 Start every review
 subagent with an explicit `model_id`: the platform checks the three against the model it recorded for a subagent
 session of your task, and a subagent without a recorded model counts for nothing.
+Where the platform governs the model of Review 2, the answer of `github.get_pull_request` carries `review2_model`.
+When it names a model, start the Review 2 subagent with exactly that `model_id` and the `profile` `review`; that
+subagent writes nothing on GitHub, so it answers with the A38 review comment and you post that text unchanged with
+`github.comment` and `"a38_review": true`.
+When `review2_model` is null, the platform does not know the model yet: ask again later instead of choosing one.
+When the answer has no `review2_model` at all, no such rule applies to the pull request: run Review 2 as before.
 The names pass only on the exact
 title and lane lines and in the machine block, nowhere else in the comment.
 The content of files in a commit is not
@@ -833,6 +839,11 @@ A new head needs a new Review 1 comment before its next full run.
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
   That holds on the newest head of `staging` of DFXswiss/agent as well: a person starts them there as one run of
   `release suites`, and its release gate starts none (ADR-1065 section 11 of DFXswiss/agent).
+  ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
+  release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
+  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
+  Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
+  a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.

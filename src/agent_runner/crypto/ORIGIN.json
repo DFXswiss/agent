@@ -237,7 +237,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/log/vectors.py",
-      "sha256": "a0d2c0afb791ebbb340aea7b331116e852843df32636bd94f667f1d6506abb48",
+      "sha256": "6a22df8a012c3fa111aba2a6d12e50a3ba069bb405636969a8ea1dbd82c61efe",
       "source": "src/agent_hub/log/vectors.py"
     },
     {
@@ -249,7 +249,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/wraps.py",
-      "sha256": "ea11dd541142e437e658cb643ba5073b5c811299e89bfa6904fde1cc44103d2b",
+      "sha256": "49e511ae48fcef4422ee64a20a0028c8c3879d08dc9649485855832175b9b805",
       "source": "src/agent_hub/log/wraps.py"
     },
     {

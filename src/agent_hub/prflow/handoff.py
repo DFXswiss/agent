@@ -14,8 +14,9 @@ An outcome per intent:
 - `enqueued`: the queue took the request, or answered the first request of the same key (a repeated pass).
 - `refused:<reason>`: the queue refused it - `not_open`, `base_mismatch`, `stale_head` (the reader's row moved since the
   plan), `duplicate` (a live request of the pull request exists, a person's for example), `frozen`, `request_invalid`
-  (a repository outside the mandate) or `not_found`. A refused handoff is not tried again for the same head: the next
-  head is planned anew, and a person can always ask through the Agent.
+  (a malformed repository name) or `not_found` (also a repository outside the organization's authorized scope). A
+  refused handoff is not tried again for the same head: the next head is planned anew, and a person can always ask
+  through the Agent.
 
 Each call runs in a savepoint, so a refusal leaves the pull request's recorded intents in place. Off, nothing is called.
 """

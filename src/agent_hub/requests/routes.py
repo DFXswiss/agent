@@ -41,6 +41,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -182,6 +183,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             slot=slot,
             root_key=context.config.platform_root_key,
             kinds=store.request_kinds(context.config.features),
+            org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
         )
         if created.replayed:
             return created, []

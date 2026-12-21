@@ -281,7 +281,8 @@ finishes it on that device alone).
 ### 1.2 A release that raises the runner version
 
 The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-89](../KONZEPT.md#e-89), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
-A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release whose commit raises `MINIMUM` (`src/agent_hub/device/runner_version.py`, the first one is #1299; since [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) only for VM operation) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release that raises only `RUNNER_VERSION` keeps the usual order: its hub accepts the older runners.
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.
 The order an operator follows:
@@ -322,8 +323,8 @@ the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
 call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
-(`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
-`workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
+(`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+`workvm install --runner-account <account>` (no quota, #1855) as root with the
 daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
 and adds what the release needs; its pf reload
@@ -334,8 +335,8 @@ browser `<runner home>/ms-playwright` exists), when there is none - the plan the
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
 A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
 A host red with another exit code after a failed image build is the red line instead.
-A device has work VMs when the daemon's settings carry that quota or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image on both.
-A device installed without the quota in its settings gets `workvm=quota_missing` and the red line `reason=workvm_quota_missing` (exit 4, after the other host parts): the release guesses no quota, so set it as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says and release again.
+A device has work VMs when the daemon's settings carry the retired quota setting or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image and installs the work VM host part on both, never with a quota (#1855).
+A volume made before #1855 keeps its quota until a person moves it with `workvm unquota` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device)); the release never touches a volume.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
 (`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there; a stripped device that
@@ -534,10 +535,6 @@ The daily backup and the organization exports
     A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
     Read the `output` lines first: `image.log` is written only for a failed Lima step.
-- Line: `reason=workvm_quota_missing` (exit 4)
-  - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
-  - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again.
-    In `all` the red skips `cleanup`, so the old release directories stay until the quota is set and a release runs again
 - Line: `reason=workvm_volume_unreadable` (exit 1)
   - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
   - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again

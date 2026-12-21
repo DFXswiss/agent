@@ -8,6 +8,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 |---|---|
 | `all` on a device that runs the previous release | prepare, drain, store clone, switch, hub connection, images; 0 |
 | a release before the drain command | `drain=unsupported`, the switch goes on |
+| a switch to a release without the drain command after a drain | the line names the drain, no `resume` |
 | busy operations at the end of the wait | named, the switch goes on |
 | the drain ends only once the new release is healthy, or after the way back | `operations resume` then |
 | drain, daemon stop, cluster stop or store clone fails | old release runs on (started again), drain ended, exit 1 |
@@ -699,7 +700,7 @@ def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
     with_workvms(device)
     device.claude = "2.0.9"  # the host still runs the version of the previous golden
     assert main(device, "all", "--commit", NEW) == 0
-    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert device.installs == [["workvm", "install", "--runner-account", "runner"]]
     install = next(call for call in device.calls if call[:2] == ["/usr/bin/env", "-i"])
     assert str(device.base / "releases" / NEW / ".venv/bin/python") in install  # the switched runner's command
     assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
@@ -886,32 +887,25 @@ def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) 
 
 
 def test_a_device_installed_without_the_quota_setting_still_has_work_vms(device: FakeDevice) -> None:
-    """The volume of the slot homes is mounted but the daemon's settings lack the quota (the daemon serves work VMs
-    without it): the release builds the work image and names the missing quota red instead of passing the installation
-    by as `not_installed` release after release."""
+    """The volume of the slot homes is mounted but the daemon's settings lack the retired quota: the release builds the
+    work image and installs the work VM host part without any quota (#1855: the volume has none), never
+    `not_installed` and never red for the missing setting."""
     with_workvms(device, "")
     device.mounts.add(ru.WORKVM_HOME)
     (device.base / ru.BUILT).write_text(json.dumps({"golden": OLD}), encoding="utf-8")  # never built by a release
     (device.base / ru.WORKVM_INSTALLED).unlink()  # never installed by a release
-    assert main(device, "all", "--commit", NEW) == 4
+    assert main(device, "all", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build host=do" in stripped(device)
     assert any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
-    assert device.installs == []  # no quota is guessed
-    assert "release.host workvm=quota_missing claude=current program=current" in stripped(device)
-    assert device.lines[-1] == "release.red phase=all reason=workvm_quota_missing exit=4"
-    # with the quota set the next release installs it again
-    with_workvms(device)
-    device.lines.clear()
-    device.changes = {"runner": True, "golden": False, "workvm": False}
-    assert main(device, "all", "--commit", OTHER) == 0
-    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert device.installs == [["workvm", "install", "--runner-account", "runner"]]
     assert "release.host workvm=installed claude=current program=current" in stripped(device)
+    assert not any("workvm_quota_missing" in line for line in device.lines)
 
 
-def test_a_failed_image_build_stays_the_red_line_when_the_quota_is_missing_too(device: FakeDevice) -> None:
-    """The host parts still run after the failed build and name the missing quota, but the build's failure is the red
-    line (`images_and_host`)."""
+def test_a_failed_image_build_stays_the_red_line_and_the_host_part_installs(device: FakeDevice) -> None:
+    """The host parts still run after the failed build - without the retired quota the work VM host part installs as
+    always -, and the build's failure is the red line (`images_and_host`)."""
     with_workvms(device, "")
     device.mounts.add(ru.WORKVM_HOME)
     (device.base / ru.WORKVM_INSTALLED).unlink()
@@ -919,7 +913,7 @@ def test_a_failed_image_build_stays_the_red_line_when_the_quota_is_missing_too(d
     assert main(device, "switch", "--commit", NEW) == 0
     device.image_rc["image"] = 1
     assert main(device, "images", "--commit", NEW) == 4
-    assert "release.host workvm=quota_missing claude=current program=current" in stripped(device)
+    assert "release.host workvm=installed claude=current program=current" in stripped(device)
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
 
 
@@ -1310,6 +1304,15 @@ def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_
     assert "release.drain busy executing=1 types=test.run" in device.lines
     assert "drain=busy" in line(device, f"release.switch commit={OTHER[:12]}")
     assert device.resumed == [OTHER]
+
+
+def test_a_switch_back_to_a_release_before_the_drain_reports_the_drain_that_ran(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    (device.base / "releases" / NEW / ru.DRAIN_MODULE).unlink()  # the target is a release from before the drain
+    assert main(device, "switch", "--commit", NEW) == 0
+    # the old release drained: the line names that drain, and only the resume the new release lacks is left out
+    assert f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running" in stripped(device)
+    assert device.resumed == []
 
 
 def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(device: FakeDevice) -> None:
@@ -1904,7 +1907,7 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     assert "release.images.golden state=failed" in stripped(device)
     # no further image after the failed build, but the host parts still follow the switched runner
     assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
-    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert device.installs == [["workvm", "install", "--runner-account", "runner"]]
     assert "release.host workvm=installed claude=current program=current" in stripped(device)
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))["golden"] == OLD  # not recorded

@@ -17,7 +17,10 @@
   decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
   `task.mode_driver {mode, step}` by the hub, last in the transaction - both through the record's own writer
   (`agent_hub.modes.store.keep_hub_driver`). The hub deletes nothing (E-66): the row's history keeps every earlier
-  state (`hub.keep_row`).
+  state (`hub.keep_row`). While the hub keeps no pull request of the task, the state names why (`start_reason_of`,
+  auto-merge's reasons of a link without facts, with `read_failed` and `read_throttled` GitHub's error and the account's
+  quota, E-88), and a new reason or code is audited `task.mode_driver {mode, step, reason, read_*?}`, so a task that
+  stays in `start` says why (second live test of the mode, 2026-12-21); a changed time or count alone is no new row.
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
   (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
@@ -39,7 +42,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.autofix import store as autofix
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, reads
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import (
     COORDINATOR_CHECK_TRIAGE,
@@ -224,6 +227,42 @@ def facts(
     return found, device
 
 
+_WHY = (
+    "SELECT r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL, r.reader, r.reader_reset_at,"
+    " r.reconcile_seconds, r.read_error, r.read_failure, r.read_failure_status, r.read_failure_words,"
+    " r.read_failure_at, r.read_failure_remaining, r.read_failure_reset_at, p.id IS NOT NULL, f.failure"
+    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
+    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title')"
+    " ORDER BY 1 DESC, ct.number DESC LIMIT 1"
+)
+"""What the hub keeps of the task's pull request when `_PULL` finds none (`start_reason_of`): a listed one first."""
+
+
+FAILED_READS = ("read_failed", "read_throttled")
+"""The reasons whose failed read the state and the audit keep (`State.start_code`, `State.start_read`): GitHub's error
+and the account's quota, never a silent wait (E-88)."""
+_READ = (("status", "read_status"), ("at", "read_at"), ("remaining", "read_remaining"), ("reset_at", "read_reset_at"))
+"""`reads.reason_of`'s detail by auto-merge's audit names (`contracts/audit/pr.auto_merge.json`); GitHub's free-text
+message stays with the link's state, as in auto-merge's audit."""
+
+
+def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
+    """Why the hub keeps no pull request of the task (`State.start_reason`): auto-merge's reason of a link without facts
+    (`agent_hub.automerge.reads.reason_of`) - `not_tied` without a pull request the hub tied to the task, `not_core` for
+    one in a repository the hub does not coordinate, `read_failed` (`not_configured`, ...) or `read_throttled` while the
+    reader cannot read it, `not_read_yet` before it read it - and for `read_failed` and `read_throttled` the failed read
+    from the hub's own records (code, status, time, remaining points, reset time; only those the hub holds)."""
+    row = connection.execute(_WHY, (task_id,)).fetchone()
+    reason, detail = reads.reason_of(reads.NOT_TIED if row is None else reads.Read(True, *row))
+    if reason not in FAILED_READS:
+        return reason, None, ()
+    code = detail.get("code")
+    read = tuple(sorted((name, detail[key]) for key, name in _READ if detail.get(key) is not None))
+    return reason, None if code is None else str(code), read
+
+
 def in_ms(now: datetime) -> datetime:
     """The time as the driver state keeps it (milliseconds, `format_time`)."""
     return now.replace(microsecond=now.microsecond // 1000 * 1000)
@@ -237,11 +276,19 @@ def step(connection: Connection, task_id: UUID, now: datetime, switches: Switche
     now = in_ms(now)
     before = machine.State.of(row[0])
     read = facts(connection, task_id, switches, now)
-    after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()))
+    why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
+    after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     if after == before:
         return None
     task = TaskRow(*row[1:])
-    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=after.step != before.step)
+    # audited once per new reason or code: a moving time or count of the same failed read is kept, never audited again
+    new_reason = (after.start_reason, after.start_code) != (before.start_reason, before.start_code)
+    audited = after.step != before.step or (after.start_reason is not None and new_reason)
+    reason: dict[str, str | int] = {"reason": after.start_reason} if after.start_reason is not None else {}
+    if after.start_code is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
+        reason["read_code"] = after.start_code
+    reason.update(after.start_read)
+    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=audited, why=reason)
     told = after.order is not None and after.order != before.order
     return Stepped(after.step, read[1] if read is not None and told else None)
 

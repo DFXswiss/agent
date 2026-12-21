@@ -1,4 +1,4 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `sessions`, `pending_prompts`,
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `sessions`, `pending_prompts`,
 `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
@@ -17,10 +17,18 @@
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
 
+- `warm_pool` (ADR-1824): whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs -
+  before any demand: the switch `warm_vm_pool` of the hub's environment (`src/agent_hub/features.json`). False: the
+  device creates a VM only for a request and gives back the ready reserve VMs it holds; the runner reads an absent
+  field as false. A constant of the configuration: no statement reads it.
+
 - `work_max_cpus` (ADR-1836): the most cores of an ordinary work VM (`agent_hub.sessions.work_cap`), 1 while the switch
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
   `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
+
+- `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
+  a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -143,11 +151,12 @@ from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, test_rule, work_cap
+from agent_hub.sessions import controls, prompts, review2, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -377,13 +386,16 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" {access.REQUIRED_MODEL},"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
-        " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
-        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id,"
+        " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+        " COALESCE(sc.provider_family,"
+        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+        " COALESCE(sc.model_id, t.model_id),"
         " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
         f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
+        " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
         " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
         f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
@@ -439,10 +451,14 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
+        "warm_pool": request.config.features.enabled(WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
+        # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
+        review2.FIELD: review2.models(),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -460,9 +476,11 @@ SECTION = Section(
         "default_cpus",
         density.FIELD,
         "test_rule",
+        "warm_pool",
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
+        review2.FIELD,
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

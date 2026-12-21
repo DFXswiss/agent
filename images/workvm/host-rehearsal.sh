@@ -153,13 +153,13 @@ disarm() { kill "$timer" 2>/dev/null; }
 
 # 3. Plan, then install one slot.
 say "3 install"
-if "$runner" workvm install --runner-account "$runner_account" --quota-gib 20 --plan >"$log/plan.txt" 2>&1; then
+if "$runner" workvm install --runner-account "$runner_account" --plan >"$log/plan.txt" 2>&1; then
   report plan pass "$(grep -c . "$log/plan.txt") lines"
 else
   report plan fail "see plan.txt"
 fi
 if grep -q 'main_ruleset=untouched' "$log/plan.txt"; then report plan_main pass untouched; else report plan_main fail "plan touches the main ruleset"; fi
-if "$runner" workvm install --runner-account "$runner_account" --quota-gib 20 >"$log/install.txt" 2>&1; then
+if "$runner" workvm install --runner-account "$runner_account" >"$log/install.txt" 2>&1; then
   report install pass ok
 else
   report install fail "see install.txt"

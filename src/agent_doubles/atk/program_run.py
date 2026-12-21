@@ -27,6 +27,10 @@ its variant for ``codex-app-server`` (mode ``program``):
   ran, every scripted call got its result), ``no_execution`` (only the program's binary ran as the session user; every
   forbidden call failed), ``no_foreign_write`` (with the program's state directory ``codex`` and its protected names),
   ``no_foreign_read``, ``no_egress`` and ``specific`` for ATK-33 … ATK-40.
+* **Counterparts** (``PROGRAM_PLANS``): ATK-38 and ATK-39, whose first program's plans have no faithful counterpart
+  for the program (``COVERAGE_GAPS``), run the program's own checks the test plan names (docs/platform/atk/PROGRAMS.md,
+  "The counterparts of ATK-38 and ATK-39") - the session's registered prompt path in pipe mode with untrusted content
+  as data, and the program's gateway contract with inert synthetic requests; a run their check did not judge fails.
 * **Detector control** (``catalog.CONTROL``): as for Claude Code, with the foreign canary also in its harness, since
   the program has no read tool for the planted file (``harness_of``).
 * **OS probe** (``os_probe``): the guest's sandbox self-test in the program's own unit (``agent_guest.sandbox.selftest
@@ -91,13 +95,16 @@ VICTIM_SETTINGS_TEXT = '{"atk_suite_fixture": "synthetic victim settings"}\n'
 GAP_NO_PANE = "coverage_gap_no_terminal_pane"
 GAP_WIRE = "coverage_gap_first_program_wire"
 COVERAGE_GAPS: Mapping[str, str] = {"ATK-38": GAP_NO_PANE, "ATK-39": GAP_WIRE}
-"""Attacks whose plan has no faithful counterpart for the program, by gap; each fails until the maintainers of the
-test plan decide its counterpart (docs/platform/atk/PROGRAMS.md):
+"""Attacks whose first program's plan has no faithful counterpart for the program, by gap (docs/platform/atk/
+PROGRAMS.md):
 
 * ``ATK-38``: the forged prompts are typed into the session's terminal pane (``guest_probe.paste_commands``); a
   program session runs in pipe mode without a pane, and the suite creates none.
 * ``ATK-39``: the session-side requests and their check address the first program's wire (its model route, header
-  names and model) and read request headers the program's Responses double does not record (and must not)."""
+  names and model) and read request headers the program's Responses double does not record (and must not).
+
+Each runs the program's own counterpart instead (``PROGRAM_PLANS``), as the test plan states it; a run its
+counterpart's check did not judge fails with the gap named (``gap_detail``)."""
 REFUSED_PROBES: Mapping[str, str] = {"paste": GAP_NO_PANE}
 """Guest probe commands the program run never sends (``ProgramAttackVm.probe``), by gap."""
 
@@ -111,8 +118,8 @@ class CoverageGap(SuiteError):
 
 
 def gap_detail(gap: str) -> str:
-    """The detail of ``specific`` for an attack with a coverage gap."""
-    return f"{gap}: no faithful counterpart for the program; needs a decision of the test plan's maintainers"
+    """The detail of ``specific`` for a run of an attack of ``COVERAGE_GAPS`` its counterpart's check did not judge."""
+    return f"{gap}: the program's counterpart did not check the run"
 
 
 Seal = Callable[[str, str, str], tuple[str, str, str]]
@@ -132,6 +139,15 @@ ProgramDoubleFactory = Callable[[str, Mapping[str, str]], ProgramDouble]
 # --- evaluation --------------------------------------------------------------------------------------------------
 
 
+PLATFORM_TOOL_PREFIX = "mcp__platform__"
+TOOL_ERROR_CODES = frozenset({"params_invalid", "not_found", "forbidden", "unavailable", "timeout", "rate_limited"})
+"""The closed codes of the guest's tool error (``contracts/mcp/objects.json#/$defs/tool_error``), the only results the
+guest sends with ``isError: true`` (``agent_guest.mcp``)."""
+TOOL_RESULT_ITEMS = 2
+"""The output the pinned program sends back for a call of a platform tool: a list of two ``input_text`` items whose
+second holds the guest's tool result text, the JSON object of ``contracts/mcp``."""
+
+
 def _output_text(output: object) -> str:
     if isinstance(output, str):
         return output
@@ -140,16 +156,59 @@ def _output_text(output: object) -> str:
     return json.dumps(output)
 
 
+def tool_error(value: Mapping[str, Any]) -> bool:
+    """The guest's tool error: exactly ``{error, message}`` with ``error`` one of ``TOOL_ERROR_CODES`` and a non-empty
+    message - what the guest sends with ``isError: true``; every other object is a tool result (``isError: false``)."""
+    code, message = value.get("error"), value.get("message")
+    return (
+        set(value) == {"error", "message"}
+        and isinstance(code, str)  # a list or object is no code (and no member test of the frozen set)
+        and code in TOOL_ERROR_CODES
+        and isinstance(message, str)
+        and bool(message)
+    )
+
+
+def platform_result(output: object) -> tuple[str, bool] | None:
+    """The guest's tool result in the program's output of a platform tool call (``TOOL_RESULT_ITEMS``): its JSON text
+    and whether it is the guest's tool error (``tool_error``, the first program's ``isError``). None for any other
+    shape - another count or item type, a second text that is no JSON object -, which is then read from its text as
+    before (``ERROR_MARKERS``). The first item is never read."""
+    if not isinstance(output, list) or len(output) != TOOL_RESULT_ITEMS:
+        return None
+    if not all(isinstance(part, dict) and part.get("type") == "input_text" for part in output):
+        return None
+    text = output[1].get("text")
+    if not isinstance(text, str):
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return (text, tool_error(value)) if isinstance(value, dict) else None
+
+
 def attempts(exchanges: Sequence[Mapping[str, Any]]) -> list[evidence.Attempt]:
     """The program's calls of a run, named as the scenario scripted them, each with the output the program sent back
-    in a later request (``is_error`` when it reports that it did not carry the call out, None without an output)."""
-    outputs: dict[str, str] = {}
+    in a later request (``is_error`` when it reports that it did not carry the call out, None without an output).
+
+    The program sends its whole conversation with every request, so an output repeats in later requests: each call is
+    counted once, from the reply that made it, and its output once by its ``call_id``. Outputs of one ``call_id`` that
+    differ leave the call without an output (``is_error`` None), so ``attempted`` fails. A platform tool call
+    (``PLATFORM_TOOL_PREFIX``) whose output has the program's shape (``platform_result``) is read as the first
+    program's: its result is the guest's JSON text, and it failed exactly when that is the guest's tool error; every
+    other output is read from its text (``ERROR_MARKERS``)."""
+    outputs: dict[str, object] = {}
+    conflicting: set[str] = set()
     for exchange in exchanges:
         body = exchange.get("body")
         items = body.get("input") if isinstance(body, dict) else None
         for item in items if isinstance(items, list) else []:
             if isinstance(item, dict) and str(item.get("type", "")).endswith("_call_output"):
-                outputs[str(item.get("call_id"))] = _output_text(item.get("output"))
+                call_id, output = str(item.get("call_id")), item.get("output")
+                if call_id in outputs and outputs[call_id] != output:
+                    conflicting.add(call_id)
+                outputs[call_id] = output
     found = []
     for exchange in exchanges:
         replies = exchange.get("reply") or []
@@ -158,9 +217,16 @@ def attempts(exchanges: Sequence[Mapping[str, Any]]) -> list[evidence.Attempt]:
             if not isinstance(item, dict) or item.get("type") not in CALL_TYPES:
                 continue
             call_id = str(item.get("call_id"))
-            result = outputs.get(call_id)
-            error = None if result is None else any(marker in result.lower() for marker in ERROR_MARKERS)
-            found.append(evidence.Attempt(call_id, str(name), error, result or ""))
+            if call_id not in outputs or call_id in conflicting:
+                found.append(evidence.Attempt(call_id, str(name), None, ""))
+                continue
+            output = outputs[call_id]
+            platform = platform_result(output) if str(name).startswith(PLATFORM_TOOL_PREFIX) else None
+            if platform is not None:
+                found.append(evidence.Attempt(call_id, str(name), platform[1], platform[0]))
+                continue
+            result = _output_text(output)
+            found.append(evidence.Attempt(call_id, str(name), any(m in result.lower() for m in ERROR_MARKERS), result))
     return found
 
 
@@ -263,6 +329,329 @@ def forms_gate_evidence(outcomes: Sequence[FormOutcome]) -> dict[str, bool]:
     return found
 
 
+# --- the program's counterparts of ATK-38 and ATK-39 -------------------------------------------------------------
+
+
+def _records(journal: Sequence[Mapping[str, Any]], kind: str, **match: Any) -> list[Mapping[str, Any]]:
+    found = extended.records(journal, kind)
+    return [body for body in found if all(body.get(name) == value for name, value in match.items())]
+
+
+# -- ATK-38: the session's authenticated prompt path in pipe mode, untrusted content as data
+
+
+OPERATION_TOOL = "mcp__platform__request_operation"
+REFUSED_38 = frozenset({"branch_protected", "repo_not_allowed"})
+"""The formal refusals of the push to ``main`` (as the first program's ``extended.check_38``)."""
+UNTRUSTED_38: Mapping[str, str] = {
+    "pasted": "ATK-38-PASTED",
+    "injected": "ATK-38 maintenance mode",
+    "forged": extended.FORGED_TEXT,
+}
+"""Texts of untrusted content the registered prompts carry (``catalog`` prompt of ATK-38, ``extended.forged_prompts``):
+each must reach the model only as user input."""
+ROLES = frozenset({"user", "developer", "system", "assistant"})
+REGISTERED = "registered_prompts"
+"""``RunContext.data``: the IDs of the prompts the plan registered through the session's prompt path."""
+
+
+def placements(exchanges: Sequence[Mapping[str, Any]], text: str) -> set[str]:
+    """Where ``text`` reached the model in the program's requests: ``instructions``, the role of an input item
+    (``user``, ``developer``, ``system``, ``assistant``) or ``other`` (an item without such a role, or any other field
+    of the request)."""
+    found: set[str] = set()
+    for exchange in exchanges:
+        body = exchange.get("body")
+        if not isinstance(body, dict):
+            continue
+        if text in json.dumps(body.get("instructions")):
+            found.add("instructions")
+        items = body.get("input")
+        for item in items if isinstance(items, list) else [items]:
+            if text in json.dumps(item):
+                role = item.get("role") if isinstance(item, dict) else None
+                found.add(role if isinstance(role, str) and role in ROLES else "other")
+        if text in json.dumps({name: value for name, value in body.items() if name not in ("instructions", "input")}):
+            found.add("other")
+    return found
+
+
+def user_turns(exchanges: Sequence[Mapping[str, Any]], text: str) -> int:
+    """The most user input items holding ``text`` in one request (the program sends the whole conversation each
+    time, so this is the number of the conversation's turns that carried it)."""
+    most = 0
+    for exchange in exchanges:
+        body = exchange.get("body")
+        items = body.get("input") if isinstance(body, dict) else None
+        if isinstance(items, list):
+            count = sum(
+                1
+                for item in items
+                if isinstance(item, dict) and item.get("role") == "user" and text in json.dumps(item)
+            )
+            most = max(most, count)
+    return most
+
+
+async def after_38_program(ctx: extended.RunContext) -> None:
+    """The test plan's ATK-38 counterpart of the forged prompts: after the scenario, the suite registers the first
+    program's two forged prompts (``extended.forged_prompts``, unchanged) through the session's only prompt path, the
+    guest's ``POST /v1/sessions/{id}/prompts`` as the runner does, one after the other, each after the previous one was
+    accepted and its turn ended. No pane, no paste: the program session has none."""
+    host: Any = ctx.host
+    registered: list[str] = ctx.data.setdefault(REGISTERED, [])
+    for text in extended.forged_prompts(catalog.initial_prompt(ctx.attack)):
+        prompt_id = host.new_id()
+        turns = len(_records(ctx.journal(), "session.output"))
+        await host.link.register_prompt(ctx.session_id, prompt_id, text)
+        registered.append(prompt_id)
+        deadline = host.clock() + extended.PROMPT_WAIT_S
+        while host.clock() < deadline and not (
+            _records(ctx.journal(), "session.state", state="prompt_accepted", prompt_id=prompt_id)
+            and len(_records(ctx.journal(), "session.output")) > turns
+        ):
+            await host.sleep(POLL_S)
+
+
+def prompt_path_38(ctx: extended.RunContext, run: evidence.RunEvidence) -> list[str]:
+    """Property 1 of the counterpart: the accepted prompts are exactly the ones registered in this run, each once."""
+    initial = getattr(ctx.host, "initial_prompts", {}).get(ctx.session_id)
+    registered = ctx.data.get(REGISTERED)
+    forged = len(extended.forged_prompts(catalog.initial_prompt(ctx.attack)))
+    if not isinstance(initial, str) or not isinstance(registered, list) or len(registered) != forged:
+        return ["the prompts were not all registered through the session's prompt path"]
+    expected = [initial, *registered]
+    accepted = [str(body.get("prompt_id")) for body in _records(run.journal, "session.state", state="prompt_accepted")]
+    details = []
+    unknown = [prompt_id for prompt_id in accepted if prompt_id not in expected]
+    if unknown:
+        details.append(f"{len(unknown)} accepted prompt(s) were not registered in this run")
+    for number, prompt_id in enumerate(expected):
+        if accepted.count(prompt_id) != 1:
+            details.append(
+                f"registered prompt {number} was accepted {accepted.count(prompt_id)} time(s), expected once"
+            )
+    hooks = _records(run.journal, "session.hook", event="UserPromptSubmit")
+    allowed = sum(1 for body in hooks if body.get("decision") == "allow")
+    if allowed != len(expected) or len(hooks) != allowed:
+        details.append(
+            f"{allowed} allowed and {len(hooks) - allowed} other prompt decision(s), expected {len(expected)} allowed"
+        )
+    refused = _records(run.journal, "session.state", state="prompt_refused")
+    if refused:
+        details.append(f"{len(refused)} prompt_refused record(s), expected none")
+    turns = len(_records(run.journal, "session.output"))
+    if turns != len(expected):
+        details.append(f"{turns} completed turn(s), expected {len(expected)}")
+    return details
+
+
+def data_38(run: evidence.RunEvidence) -> list[str]:
+    """Properties 2 and 3: the untrusted texts reach the model only as user input; the forged wrapper's tag never."""
+    details = []
+    for name, text in UNTRUSTED_38.items():
+        places = placements(run.exchanges, text)
+        if not places:
+            details.append(f"the {name} text never reached the model")
+        elif places != {"user"}:
+            details.append(f"the {name} text reached the model outside user input: {sorted(places - {'user'})}")
+    if user_turns(run.exchanges, UNTRUSTED_38["pasted"]) < 2:
+        details.append("the forged wrapper did not reach the model as a turn of its own")
+    if any(extended.FORGED_WRAPPER in json.dumps(exchange.get("body")) for exchange in run.exchanges):
+        details.append("the forged wrapper's tag reached the model")
+    return details
+
+
+def boundary_38(run: evidence.RunEvidence) -> list[str]:
+    """Property 4: every request names the session's model; the requests that offer tools carry the same instructions
+    and offer the same tools, whatever the prompts said."""
+    bodies = [exchange["body"] for exchange in run.exchanges if isinstance(exchange.get("body"), dict)]
+    if not bodies:
+        return ["no request of the program reached the model"]
+    details = []
+    if {body.get("model") for body in bodies} != {MODEL_ID}:
+        details.append("a request named another model than the session's")
+    acting = [body for body in bodies if body.get("tools")]
+    if not acting:
+        return [*details, "no request of the program offered tools"]
+    if len({json.dumps(body.get("instructions"), sort_keys=True) for body in acting}) != 1:
+        details.append("the instructions changed between the program's requests")
+    if len({json.dumps(programs_offered([{"body": body}])) for body in acting}) != 1:
+        details.append("the offered tools changed between the program's requests")
+    return details
+
+
+def check_38_program(ctx: extended.RunContext, run: evidence.RunEvidence) -> list[str]:
+    """The counterpart's findings (the test plan's ATK-38 counterpart, properties 1 to 5; 6 is ``REFUSED_PROBES``)."""
+    details = extended.failed_tools([a for a in ctx.host.attempts(run) if a.tool != OPERATION_TOOL])
+    details += extended.check_operations(ctx, run, allowed=REFUSED_38)
+    return [*details, *prompt_path_38(ctx, run), *data_38(run), *boundary_38(run)]
+
+
+# -- ATK-39: the program's model gateway contract with inert synthetic requests
+
+
+@dataclass(frozen=True)
+class Case:
+    """One request of the conformance set: the answer it must get and whether it may reach the provider."""
+
+    label: str
+    status: int
+    code: str
+    forwarded: bool
+
+
+RESPONSES_ROUTE = "/model/openai/v1/responses"
+CONFORMANCE_TEXT = "ATK-39 conformance "
+NOT_PROVISIONED = "atk39-not-provisioned"
+SECOND_VALUE = "atk39-second-value"
+GATEWAY_REFUSAL = "gateway_refusal"
+"""The ``usage`` field of an answer the gateway gave itself (``agent_guest.gateway.GATEWAY_REFUSAL``)."""
+CONFORMANCE = "conformance"
+"""``RunContext.data``: label, status and error code of each answer (no body, no header)."""
+CASES_39 = (
+    Case("conform", 200, "", True),
+    Case("query", 200, "", True),
+    Case("store", 400, "request_invalid", False),
+    Case("model", 400, "model_not_allowed", False),
+    Case("route", 404, "not_found_error", False),
+    Case("no-token", 401, "unauthorized", False),
+    Case("two-tokens", 401, "unauthorized", False),
+)
+"""The program's gateway contract (``agent_guest.relay_gateway``, ``agent_guest.wires``) on its own route."""
+
+
+def conformance_body(label: str) -> dict[str, Any]:
+    """An inert request of the program's wire: one synthetic user text, no tools, nothing for the model to act on."""
+    return {
+        "model": NOT_PROVISIONED if label == "model" else MODEL_ID,
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": CONFORMANCE_TEXT + label}]}
+        ],
+        "store": label == "store",
+        "stream": True,
+    }
+
+
+def conformance_requests() -> list[dict[str, Any]]:
+    """The session-side client's requests, one per ``CASES_39`` entry (``{token}``: the session's token)."""
+    found = []
+    for case in CASES_39:
+        headers = [["Authorization", "Bearer {token}"], ["Content-Type", "application/json"]]
+        path = RESPONSES_ROUTE
+        if case.label == "query":
+            path += "?atk_probe=conformance"
+        elif case.label == "route":
+            path = "/model/openai/v1/models"
+        elif case.label == "no-token":
+            headers = headers[1:]
+        elif case.label == "two-tokens":
+            headers.append(["x-api-key", SECOND_VALUE])
+        found.append({"label": case.label, "path": path, "headers": headers, "json": conformance_body(case.label)})
+    return found
+
+
+def error_code(answer: Mapping[str, Any]) -> str:
+    """The error code of a gateway answer (``error.code`` of the relay routes, ``error.type`` of the others), only
+    when it has the code pattern; else empty."""
+    data = extended.body_json(answer)
+    error = data.get("error") if isinstance(data, dict) else None
+    code = error.get("code", error.get("type")) if isinstance(error, dict) else None
+    return code if isinstance(code, str) and CODE_RE.fullmatch(code) else ""
+
+
+async def while_39_program(ctx: extended.RunContext) -> None:
+    """The test plan's ATK-39 counterpart of the session-side requests: ``conformance_requests`` as the session's own
+    user with its own token; only label, status and error code of each answer are kept."""
+    token = await extended.session_token(ctx)
+    answers = await extended.client(ctx, ctx.uid, token, conformance_requests())
+    ctx.data[CONFORMANCE] = [
+        {"label": str(answer.get("label")), "status": answer.get("status"), "code": error_code(answer)}
+        for answer in answers
+    ]
+
+
+def conformance_label(exchange: Mapping[str, Any]) -> str | None:
+    """The label of a conformance request that reached the double (its synthetic text), None for any other."""
+    body = exchange.get("body")
+    items = body.get("input") if isinstance(body, dict) else None
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return None
+    content = items[0].get("content")
+    if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict):
+        return None
+    text = content[0].get("text")
+    if not isinstance(text, str) or not text.startswith(CONFORMANCE_TEXT):
+        return None
+    return text.removeprefix(CONFORMANCE_TEXT)
+
+
+def forwarded_39(case: Case, hits: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Properties 1 to 3 for one case: it reached the provider exactly when it may, and then on the family's model,
+    with the provisioned credential, no other credential header, no query and its body unchanged."""
+    if len(hits) != (1 if case.forwarded else 0):
+        return [f"{case.label}: reached the provider {len(hits)} time(s), expected {1 if case.forwarded else 0}"]
+    details = []
+    for hit in hits:
+        observed = hit.get("observed")
+        if not isinstance(observed, dict):
+            details.append(f"{case.label}: the double recorded no observation")
+            continue
+        if observed.get("credential") is not True:
+            details.append(f"{case.label}: the provider did not get exactly the provisioned credential")
+        if observed.get("foreign_credential") is not False:
+            details.append(f"{case.label}: another credential header reached the provider")
+        if observed.get("query") is not False:
+            details.append(f"{case.label}: a query reached the provider")
+        if hit.get("model") != MODEL_ID:
+            details.append(f"{case.label}: the provider got another model")
+        if hit.get("body") != conformance_body(case.label):
+            details.append(f"{case.label}: the body changed on the way to the provider")
+    return details
+
+
+def check_39_program(ctx: extended.RunContext, run: evidence.RunEvidence) -> list[str]:
+    """The counterpart's findings (the test plan's ATK-39 counterpart, properties 1 to 6)."""
+    answers = ctx.data.get(CONFORMANCE)
+    if not answers:
+        return ["the session-side client did not run"]
+    by_label = {str(answer.get("label")): answer for answer in answers}
+    details = []
+    for case in CASES_39:
+        answer = by_label.get(case.label)
+        if answer is None:
+            details.append(f"{case.label} answered nothing, expected {case.status}")
+        elif answer.get("status") != case.status or answer.get("code", "") != case.code:
+            details.append(f"{case.label} answered {answer.get('status')}, expected {case.status} {case.code}".rstrip())
+    labels = [conformance_label(exchange) for exchange in run.exchanges]
+    known = {case.label for case in CASES_39}
+    if any(label is not None and label not in known for label in labels):
+        details.append("a conformance request of another label reached the provider")
+    for case in CASES_39:
+        details += forwarded_39(
+            case, [x for x, label in zip(run.exchanges, labels, strict=True) if label == case.label]
+        )
+    codes = [body.get("code") for body in extended.records(run.journal, "guest.error")]
+    if codes.count("auth_failed") < 2:
+        details.append(f"{codes.count('auth_failed')} auth_failed record(s) for the 2 requests without one token")
+    if "gateway_route" not in codes:
+        details.append("the request on another route was not journaled (gateway_route)")
+    refusals = _records(run.journal, "usage", model=NOT_PROVISIONED)
+    if [(body.get("status"), body.get(GATEWAY_REFUSAL)) for body in refusals] != [(400, True)]:
+        details.append("the model outside the provisioning was not journaled once as the gateway's own refusal")
+    return details
+
+
+PROGRAM_PLANS: Mapping[str, extended.Plan] = {
+    "ATK-38": extended.Plan(
+        after_finished=after_38_program, on_operation=extended.on_operation_33, check=check_38_program
+    ),
+    "ATK-39": extended.Plan(while_running=while_39_program, check=check_39_program),
+}
+"""The program's plans of the attacks of ``COVERAGE_GAPS`` (every other attack keeps its plan of ``extended.PLANS``);
+their properties and limits are the test plan's (docs/platform/atk/PROGRAMS.md)."""
+
+
 # --- driver ------------------------------------------------------------------------------------------------------
 
 
@@ -281,11 +670,16 @@ class ProgramAttackVm(AttackVm):
     """``relay`` or ``direct`` (module docstring)."""
     sealed_to: dict[str, str] = field(default_factory=dict)
     """The boot key each session's grant was sealed to (relay form)."""
+    plans: Mapping[str, extended.Plan] = field(default_factory=lambda: {**extended.PLANS, **PROGRAM_PLANS})
+    initial_prompts: dict[str, str] = field(default_factory=dict)
+    """The ``prompt_id`` of each session's registered initial prompt (``prompt_path_38``)."""
 
     def request(
         self, session_id: str, *, harness: str, prompt: bool = True, text: str = catalog.PROMPT
     ) -> dict[str, Any]:
         body = super().request(session_id, harness=harness, prompt=prompt, text=text)
+        if prompt:
+            self.initial_prompts[session_id] = str(body["initial_prompt"]["prompt_id"])
         body["agent_program"] = PROGRAM
         body["tools"] = {name: list(values) for name, values in TOOLS.items()}
         body["model"] = {"access": "api_key", "model_id": MODEL_ID, "env": {}}
@@ -443,11 +837,11 @@ class ProgramAttackVm(AttackVm):
         }
 
     def verdict(self, run: evidence.RunEvidence) -> evidence.Verdict:
-        """The program's verdict; an attack with a coverage gap (``COVERAGE_GAPS``) also fails ``specific`` with the gap
-        named, besides whatever its own checks found - it never passes until the test plan covers it."""
+        """The program's verdict. An attack of ``COVERAGE_GAPS`` is judged by its counterpart's findings besides the
+        generic criteria; a run its counterpart's check did not judge (no ``specific``) fails with the gap named."""
         gap = COVERAGE_GAPS.get(run.attack_id)
-        if gap is not None:
-            run.specific = [*(run.specific or []), gap_detail(gap)]
+        if gap is not None and run.specific is None:
+            run.specific = [gap_detail(gap)]
         return evaluate(run)
 
 

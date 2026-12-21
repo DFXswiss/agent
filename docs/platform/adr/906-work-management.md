@@ -1972,7 +1972,7 @@ What it settled beyond the decision above:
 - **Short under the locks:** a run reads everything its actions need before its first write; the global audit lock
   and the task's row lock it then takes are held for a fixed number of statements - the fields, the watches, the offer
   and one set-based write that tells every recipient of every `notify` action once - whatever the number of actions
-  and recipients (at the catalog's maxima: 10 actions, 200 watchers, figures in M62 of the hub-call inventory).
+  and recipients (at the catalog's maxima: 10 actions, 200 watchers, figures in M65 of the hub-call inventory).
   The catalog refuses an action named twice.
 - **A saved rule starts at its save:** a rule runs on events after the audit row of its last save (`since_seq`), so a
   rule saved, changed or enabled never acts on a change made before it.

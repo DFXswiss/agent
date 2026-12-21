@@ -1277,6 +1277,30 @@
           "$ref": "#/$defs/count",
           "description": "the disk of the current work image's clone base; no work VM clone gets less (WORK-DISK.md); 0 before the device asked it"
         },
+        "disk_container_free_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the free space of the APFS container of the VM storage, measured, rounded down (DISK-MEASURED.md): what the host already holds is out of it"
+        },
+        "disk_container_growth_mib": {
+          "$ref": "#/$defs/count",
+          "description": "what every VM disk that is not deleted may still take, summed, rounded up (DISK-MEASURED.md): its nominal size less only the blocks known to be its own"
+        },
+        "disk_work_free_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the free space of the work volume while it has a limit of its own (a legacy APFS quota), measured, rounded down (DISK-MEASURED.md); absent otherwise"
+        },
+        "disk_work_growth_mib": {
+          "$ref": "#/$defs/count",
+          "description": "of disk_container_growth_mib, the part of the disks on the work volume (DISK-MEASURED.md); present with disk_work_free_mib"
+        },
+        "vm_pool_cpus": {
+          "$ref": "#/$defs/count",
+          "description": "the cores of the device's ready agent pool VMs (pool_ready): a new session VM of these cores takes one without new disk, one of other cores is cloned (DISK-MEASURED.md)"
+        },
+        "disk_measured_s": {
+          "$ref": "#/$defs/count",
+          "description": "when the device measured its disk figures, its wall clock in whole seconds since 1970, taken before the measurement: the hub counts every grant and VM after it, less a margin, as not held by them (DISK-MEASURED.md)"
+        },
         "cpu_use_pct": {
           "$ref": "#/$defs/load_pct",
           "description": "the load measurement of the device, first figure (contracts/changes/E-71.md, ADR-819): the busy share of all cores over the time since the previous measurement, 15 seconds, in whole percent (a device measures with its regular heartbeat every 15 seconds; an early heartbeat and the later frames of a split heartbeat carry no measurement) - the real use of the CPU, not the load average. Present together with memory_use_pct or not at all"
@@ -1335,6 +1359,12 @@
             "workvm_disk_pool_mib": {},
             "workvm_disk_max_mib": {},
             "workvm_disk_base_mib": {},
+            "disk_container_free_mib": {},
+            "disk_container_growth_mib": {},
+            "disk_work_free_mib": {},
+            "disk_work_growth_mib": {},
+            "vm_pool_cpus": {},
+            "disk_measured_s": {},
             "cpu_use_pct": {},
             "memory_use_pct": {},
             "cpu_load_pct": {},
@@ -1378,6 +1408,12 @@
               "workvm_disk_pool_mib",
               "workvm_disk_max_mib",
               "workvm_disk_base_mib",
+              "disk_container_free_mib",
+              "disk_container_growth_mib",
+              "disk_work_free_mib",
+              "disk_work_growth_mib",
+              "vm_pool_cpus",
+              "disk_measured_s",
               "cpu_load_pct",
               "cpu_load_max_pct"
             ]

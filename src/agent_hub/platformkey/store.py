@@ -267,10 +267,13 @@ def _after(text: str | None) -> tuple[str, int, int]:
 def _cred_page(
     connection: Connection, held: list[int], after: str | None
 ) -> tuple[list[dict[str, object]], str | None]:
+    # users' keys only: the rows an organization's key left while #1892 and #1913 sealed it for the platform key
+    # (ADR-1892, amended) stay stored but reach no platform device
     rows = connection.execute(
-        "SELECT user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig FROM hub.platform_cred_wrap"
-        " WHERE platform_epoch = ANY(%s) AND (user_id, cred_epoch, platform_epoch) > (%s::uuid, %s, %s)"
-        " ORDER BY user_id, cred_epoch, platform_epoch LIMIT %s",
+        "SELECT c.user_id, c.cred_epoch, c.platform_epoch, c.wrap, c.wrapped_by, c.sig FROM hub.platform_cred_wrap c"
+        " WHERE c.platform_epoch = ANY(%s) AND (c.user_id, c.cred_epoch, c.platform_epoch) > (%s::uuid, %s, %s)"
+        " AND EXISTS (SELECT 1 FROM hub.user_identity u WHERE u.user_id = c.user_id)"
+        " ORDER BY c.user_id, c.cred_epoch, c.platform_epoch LIMIT %s",
         (held, *_after(after), PAGE + 1),
     ).fetchall()
     page = [

@@ -1,6 +1,7 @@
 # ADR-1778: GitHub access is the organization's decision, and DEV and STG never hold real DFX access
 
 Status: Accepted (2026-12-19, owner decisions); the hub resolves every GitHub path through the organization's own installation and scope from this pull request on.
+Amended on 2026-12-19 by the owner's clarification carried out in #1783: the merge path admits a repository by the organization's kept and coordinated scope, not by a hardcoded list (section 6).
 
 - [KONZEPT](../KONZEPT.md): [E-29](../KONZEPT.md#e-29), [E-64](../KONZEPT.md#e-64), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -40,7 +41,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 2. **Scope**: the intersection of what the installation reaches as GitHub reports it and what the organization lists.
    `InstalledRepositories` reads `GET /installation/repositories` with a token that may read metadata only, at most every 300 seconds and at most 1,000 repositories, outside every request and transaction, and keeps the answer in the process (a failed read keeps the last answer; before the first answer the scope is empty).
    `Scope.refresh(connection)` reads the organization's listed rows of `hub.core_repo` in one statement keyed by `org_id` (index `core_repo_org`) at the start of a job's pass ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
-   A name of `core_repos.json` or of the merge mandate is in no scope unless the installation reaches it and the organization lists it.
+   A name of `core_repos.json`, the reader's inventory, which grants nothing by itself, is in no scope unless the installation reaches it and the organization lists it.
 3. **The organization of every call**: `Scope.permits(org, repo)` holds only for the installation's organization; every path checks the organization it acts for before it calls (section 2).
 4. **Scoped client**: `client_of(context)` builds the installation's App client with the scope as its predicate (`GitHubApp(scope=...)`); a REST path `/repos/{owner}/{name}/...` or a GraphQL query whose `owner` and `name` lie outside the scope, or a call that names no repository, is refused `not_found (404)` before a token is asked or a request is sent.
    No other module of the hub constructs `GitHubApp` (a test holds that); the unscoped `pulls.github_app.from_environ` is removed.
@@ -115,8 +116,9 @@ This replaces the first version of this ADR in the same pull request, which keye
 ### 6. Not changed here, owned elsewhere
 
 - The orchestration's live writer and its environment list of #1780 (`prflow.jobs`, `prflow.live.LIVE_ENVIRONMENTS`) are reworked by #1793 to write only through the writer registered for the intent's own organization; this pull request no longer touches `prflow`.
-- The merge grants and merge requests admit only the repositories of the owner's mandate (`merging.MERGE_REPOS` and the `CHECK` of `hub.merge_grant` and `hub.merge_request`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 1).
-  That list is an owner mandate of which repositories the hub merges, enforced in the database; turning it into the organization's own configuration needs a migration and its own decision, so it stays, and the writer's organization and scope checks apply on top of it.
+- Which repositories the hub merges is the merge path's own scope of #1783 ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 1): a merge request is admitted only for a repository the hub keeps for the requesting organization, listed and coordinated (`merging.requests.PULL`).
+  A merge grant is a person's permission for any repository of the form `owner/name`, used only within that scope; migration `20261219110644_merge_repo_scope` checks only the name's form, and no list in the code or the schema decides.
+  The owner's clarification of 2026-12-19 is the decision this section first left open: a hardcoded repository list is no authorization decision, and the fail-closed refusal stays, enforced by the organization's kept and coordinated scope; this pull request does not change that scope, and the writer's organization and scope checks apply on top of it.
 - The shared credential provider of the one App ([ADR-1759](1759-one-github-app-for-dfx-agent.md), on develop with #1759 and #1770) keeps its own organization binding (the installation and account the organization chose in its company record), its production check by origin (section 0 there) and its key delivery over the secrets socket; this pull request changes none of them.
   It adds only the read of what the chosen installation reaches (`installed_repositories`), which the merge writer intersects with the organization's list (section 5); the provisioning record of section 3 binds the reader App's credential, not the provider's.
 
