@@ -4,6 +4,7 @@ Status: Proposed (2026-12-21).
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10 (which light checks a merge requires) and [ADR-902](902-no-ci-before-review-1.md) (the gate dispatches `platform-static` for every pull request).
 It amends [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md) (`platform-static` is a required workflow) and [ADR-1471](1471-a-merge-queue-on-develop.md) (its alternative "`static` as a second required check").
 It amends [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-static` also runs on the merge queue of develop).
+It amends [ADR-1145](1145-one-review-comment-per-head.md) (the CI controller counts a head as started only when each light workflow has a run on it).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -59,6 +60,10 @@ It amends [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-static` also runs 
    Allowed by name is only `platform-release-source.yml`, which fails a pull request into `staging` that the release bot did not open and runs no test; the test asserts that it really starts for `staging` alone, so the list holds no dead entry.
    `auto-release-pr.yaml` and `platform-release-gate.yml` need no entry, since every trigger of theirs that reaches `staging` reaches `develop` too.
    Today only `platform-static.yml` and `platform-pr-check.yml` run tests automatically for `staging`, and both run on `develop` as well; the heavy suites start only by hand or as called workflows.
+7. The CI controller counts a head as started (`gate_started`, ADR-1145) only when each light workflow the repository has has a run on it, not when one has.
+   A Review 1 comment from before `platform-static` became required dispatched only `platform-pr-check`; with one run counting, the controller never started the gate again for the missing `static`, so such a pull request stayed at `light_missing`.
+   The gate dispatches only the workflows without a run on the head, so the restart costs only the missing one.
+   A head the controller already recorded as gated in its ledger is not read again; for such an open pull request a person dispatches the gate once (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 
 ## Consequences
 

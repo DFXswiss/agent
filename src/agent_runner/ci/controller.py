@@ -1253,7 +1253,7 @@ class Controller:
         self.log(f"ci.gate number={pull.number} sha={pull.head_sha[:12]} outcome={outcome}")
 
     async def _gate_outcome(self, repository: Repository, pull: Pull, known: bool) -> str | None:
-        """The reads and the start of `_gate` at GitHub: `ran` (a light workflow has a run on the head), `dispatched`
+        """The reads and the start of `_gate` at GitHub: `ran` (each light workflow has a run on the head), `dispatched`
         or `absent` (`dispatch_gate`); None when nothing is to be started now - no Review 1 comment of the head (read
         here for a head the controller does not follow), the comment's gate may still dispatch (`gate_due`), or GitHub
         did not answer (logged). A repository whose trusted `.github/pr-guard.json` names `lifecycle.light_workflows`

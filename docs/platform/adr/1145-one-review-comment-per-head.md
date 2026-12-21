@@ -1,6 +1,7 @@
 # ADR-1145: One review comment of a kind per head, and the label `ci` without a second comment
 
 Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amends [ADR-902](902-no-ci-before-review-1.md) (what happens when the label `ci` comes after the Review 1 comment) and [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md) (the platform's own Review 1 sets `ci` right before it)
+Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the CI controller counts a head as started only when each light workflow has a run on it.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -32,6 +33,7 @@ Instead the platform starts the gate itself:
   The App asks for `actions: write` for such an update.
 - After a person set `ci` on GitHub, the platform's CI controller starts the gate: it already polls the open pull requests, and for a pull request whose light checks may start (no draft, or a draft with `ci`) and whose current head has a Review 1 comment the A38 guard counts, it dispatches the gate on the pull request's base branch once per pull request and head (kept in its ledger).
   It dispatches nothing when a light workflow (`platform-pr-check`, `platform-static`) has a run on the head already, because then the gate started them; a heavy suite a person started does not count.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 7: it dispatches nothing only when each light workflow the repository has has a run on the head.
   It dispatches only when the comment's own gate cannot have started them: the label `ci` came after the Review 1 comment, or the gate's own run of that comment has ended without a dispatch.
   Only a comment of the first review run is the Review 1 comment: a defect-free Review 2 of the head is never taken for it.
   The gate names each run after its pull request and comment (`run-name`: `gate pr <n> comment <id>`), because a run of the comment event carries no pull request and every comment of the repository starts one; the controller pages the gate's runs created within ten minutes of the comment until it finds that run (`GATE_RUN_CREATED_S`).
