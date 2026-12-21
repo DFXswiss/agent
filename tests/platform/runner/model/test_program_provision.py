@@ -298,14 +298,69 @@ def test_a_record_that_does_not_open_refuses_the_order(provide: Any, opened: str
 
 @pytest.mark.parametrize(
     "given",
-    [order("platform"), order("subscription", source=orders.SHARED), order("subscription", source=orders.FILE)],
+    [order("platform"), order("api_key", source=orders.SHARED), order("subscription", source=orders.FILE)],
 )
-def test_only_an_own_record_exists_for_the_family(provide: Any, given: orders.Order) -> None:
+def test_only_an_own_record_or_the_organizations_subscription_exists_for_the_family(
+    provide: Any, given: orders.Order
+) -> None:
+    """No DFX access, no token file and no shared API key: the family's accesses are the owner's own record and the
+    organization's subscription (ADR-1882 as amended, `test_the_program_runs_on_the_organizations_subscription`)."""
     env = Env(access.Opened(KEY, 1))
     with pytest.raises(ordered.Refused) as refused:
         provide(env, desired(), given)
     assert refused.value.reason == orders.ORDER_INVALID
     assert env.asked == []
+
+
+ORG_RECORD = "01930001-0000-7000-8000-0000000000r1"
+"""The organization's record of the family an order `shared` names (ADR-1882 as amended on 2026-12-21)."""
+
+
+def test_the_program_runs_on_the_organizations_subscription(provide: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An order `shared` of the kind `subscription` for a session of the second program names the organization's
+    record of the family: opened as the organization's record (`access.org_opened` with the session's organization,
+    the kind and the ordered ID), never the owner's own and never the first program's pool; the stamp names the
+    organization, the production-log check runs as for the own record, and no first-program limit measures it."""
+    asked: list[tuple[str, str, str]] = []
+
+    async def org_opened(_env: Any, org: str, kind: str, record_id: str) -> access.Opened:
+        asked.append((org, kind, record_id))
+        return access.Opened(TOKEN, 3, ACCOUNT, record_id)
+
+    monkeypatch.setattr(access, "org_opened", org_opened)
+    env = Env(access.Opened(KEY, 1))
+    given = orders.Order(seq=1, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    found = provide(env, desired(), given)
+    assert asked == [(desired().org_id, "openai_subscription", ORG_RECORD)]
+    assert env.asked == []  # the owner's own record is not opened
+    assert env.outside == [desired().session_id]
+    assert found.stamp == access.Stamp(access="subscription", owner_id=desired().org_id, version=3)
+    assert found.key is None
+    assert ordered.key_of(env, desired(), given) is None
+    assert found.credential["wire"] == "openai-responses"
+    assert found.credential["extra_headers"] == [{"name": "chatgpt-account-id", "value": ACCOUNT}]
+    assert schemas().errors(SCHEMA, found.credential) == []
+
+
+def test_the_organizations_record_opens_only_as_the_ordered_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`access.org_opened`: the organization's cached record of the kind serves only when its ID is the ordered one;
+    another record (replaced meanwhile) is no access of the order (`MISSING`)."""
+
+    async def opened(_env: Any, owner: str, _kind: str) -> access.Opened:
+        assert owner == desired().org_id
+        return access.Opened(TOKEN, 2, ACCOUNT, ORG_RECORD)
+
+    monkeypatch.setattr(access, "_opened", opened)
+    env = SimpleNamespace(context=SimpleNamespace())
+    org = desired().org_id
+    found = asyncio.run(access.org_opened(env, org, "openai_subscription", ORG_RECORD))
+    assert isinstance(found, access.Opened)
+    assert found.version == 2
+    other = asyncio.run(access.org_opened(env, org, "openai_subscription", "01930001-0000-7000-8000-0000000000r2"))
+    assert other == access.MISSING
+    assert asyncio.run(access.org_opened(SimpleNamespace(context=None), org, "openai_subscription", ORG_RECORD)) == (
+        access.MISSING
+    )
 
 
 def test_a_relay_only_program_has_no_direct_path(provide: Any) -> None:
@@ -409,6 +464,48 @@ def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cac
     cached["asked"].clear()
     assert asyncio.run(gateways.owner_target(env, session, desired())) is None  # type: ignore[arg-type]
     assert cached["asked"] == ["openai_subscription"]
+
+
+def test_a_running_session_on_the_organizations_subscription_is_renewed_from_its_record(
+    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`gateways._ordered_entry` of a second-program session on an order `shared`: renewed like the own record from the
+    organization's cached version (`_organization_target`), never through the first program's pool; the stamp names the
+    organization, so the owner's own record of the same version is another access (`owner_target`)."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    async def org_opened(_env: Any, org: str, kind: str, record_id: str) -> access.Opened:
+        assert (org, kind, record_id) == (desired().org_id, "openai_subscription", ORG_RECORD)
+        return access.Opened(TOKEN, cached["rows"][kind][0], ACCOUNT, record_id)
+
+    async def family(_env: Any, _session: Any) -> str:
+        return provision.OPENAI
+
+    monkeypatch.setattr(access, "org_opened", org_opened)
+    monkeypatch.setattr(gateways, "family_of_session", family)
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
+    given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    cached["rows"]["openai_subscription"] = (4, {})
+    found = asyncio.run(gateways._organization_target(env, session, desired(), given, None))  # type: ignore[arg-type]
+    assert not isinstance(found, str)
+    assert found is not None
+    stamp, body = found
+    assert stamp == access.Stamp(access="subscription", owner_id=desired().org_id, version=4)
+    assert body is not None
+    assert body["wire"] == "openai-responses"
+    # the same version held: nothing is opened again
+    again = asyncio.run(gateways._organization_target(env, session, desired(), given, stamp))  # type: ignore[arg-type]
+    assert again == (stamp, None)
+    # the owner's own record of the same version is another access: opened, not kept
+    access.provisions(env.context).stamps[session.id] = stamp
+    own = asyncio.run(gateways.owner_target(env, session, desired()))  # type: ignore[arg-type]
+    assert not isinstance(own, str)
+    assert own is not None
+    assert own[0] == access.Stamp(access="subscription", owner_id=OWNER, version=4)
+    # without the organization's cached record nothing renews it
+    cached["rows"].clear()
+    assert asyncio.run(gateways._organization_target(env, session, desired(), given, stamp)) is None  # type: ignore[arg-type]
 
 
 def test_the_stored_program_wins_over_an_entry_the_hub_no_longer_lists(

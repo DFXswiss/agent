@@ -1,0 +1,131 @@
+"""The organization's subscription of the second agent program (ADR-1882 as amended on 2026-12-21, ADR-1892).
+
+An admin logs it in on a device that holds the organization's credential key (`program.login` naming the
+organization); the device stores it as the organization's primary `openai_subscription` record under that key
+(`PUT /v1/device/credentials/{org}/openai_subscription` answering the request), reads it back, and the elected measuring
+device renews it without a request. Every admin's list carries it, and the rotation of the organization's key seals
+it again with the organization's other records. A member that is no admin, a device without the key and a request
+without an admin get nothing.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
+from tests.platform.hub.github.support import Studio
+from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
+
+KIND = "openai_subscription"
+Json = dict[str, Any]
+
+
+def _record(studio: Studio, author: Any, *, version: int = 1, record_id: str | None = None, epoch: int = 1) -> Json:
+    return studio.desk.record(
+        studio.org_actor,
+        KIND,
+        version=version,
+        epoch=epoch,
+        author=author,
+        key=studio.org_key(epoch),
+        body=PROGRAM_LOGIN,
+        record_id=record_id,
+    )
+
+
+def _login(studio: Studio, sender: Any) -> str:
+    """An admin's `program.login` of the organization's subscription to the scene's device."""
+    device = studio.scene.device
+    envelope = studio.desk.request(sender, device, "program.login", body={**LOGIN_BODY, "owner": studio.org})
+    sent = sender.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    return str(envelope["header"]["id"])
+
+
+def _store(studio: Studio, record: Json, expected: int, **extra: Any) -> Any:
+    client = studio.desk.client(studio.scene.device)
+    body = {"record": record, "expected_version": expected, **extra}
+    return client.put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body)
+
+
+def test_an_admin_logs_the_organizations_subscription_in_and_its_device_stores_it(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    program_device(desk, scene.device)
+    request_id = _login(studio, scene.admin)
+    record = _record(studio, scene.device)
+    written = _store(studio, record, 0, request_id=request_id)
+    assert (written.status_code, written.json()) == (200, {"version": 1})
+    assert studio.rows(
+        "SELECT owner_kind, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s", studio.org, KIND
+    ) == [("org", True)]
+    # a device that holds the organization's key reads it; one that does not, gets `404`
+    read = desk.client(scene.device).get(f"/v1/device/credentials/{studio.org}/{KIND}")
+    assert (read.status_code, read.json()) == (200, {"record": record})
+    stranger = desk.client(desk.stranger_device()).get(f"/v1/device/credentials/{studio.org}/{KIND}")
+    assert stranger.status_code == 404
+    # every admin's list carries it, the sealed record itself
+    listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
+    assert listed["program_records"] == [{"kind": KIND, "record": record}]
+    # the same request never writes another kind of the organization, and nobody writes it without a request
+    key = studio.desk.record(
+        studio.org_actor, "openai_api_key", epoch=1, author=scene.device, key=studio.org_key(1), body={"key": "k"}
+    )
+    other = desk.client(scene.device).put(
+        f"/v1/device/credentials/{studio.org}/openai_api_key",
+        json={"record": key, "expected_version": 0, "request_id": request_id},
+    )
+    assert other.status_code == 403
+
+
+def test_a_member_that_is_no_admin_cannot_log_the_organizations_subscription_in(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    program_device(desk, scene.device)
+    envelope = desk.request(scene.writer, scene.device, "program.login", body={**LOGIN_BODY, "owner": studio.org})
+    refused = scene.writer.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert refused.status_code in (403, 404), refused.text
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", studio.org) == [(0,)]
+
+
+def test_the_elected_device_renews_the_organizations_subscription_without_a_request(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    program_device(desk, scene.device)
+    first = _record(studio, scene.device)
+    assert _store(studio, first, 0, request_id=_login(studio, scene.admin)).status_code == 200
+    record_id = first["header"]["id"]
+    _online(studio, scene.device)
+    renewed = _record(studio, scene.device, version=2, record_id=record_id)
+    answer = _store(studio, renewed, 1, renewal=True)
+    assert (answer.status_code, answer.json()) == (200, {"version": 2})
+
+
+def test_the_rotation_of_the_organizations_key_takes_its_subscription_of_the_second_program(desk: Any) -> None:
+    """`rotate_org` is all or nothing over every record of the organization: the record must come with the next
+    version under the new epoch, and a rotation without it is `409 version_conflict`."""
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    program_device(desk, scene.device)
+    first = _record(studio, scene.device)
+    assert _store(studio, first, 0, request_id=_login(studio, scene.admin)).status_code == 200
+    readers = [scene.device, scene.other_device, scene.admin]
+    without = _key_epoch(studio, 2, readers)
+    assert (without.status_code, without.json()["error"]) == (409, "version_conflict")
+    resealed = studio.desk.record(
+        studio.org_actor,
+        KIND,
+        record_id=first["header"]["id"],
+        version=2,
+        epoch=2,
+        author=scene.admin,
+        key=studio.org_key(2),
+        body=PROGRAM_LOGIN,
+    )
+    rotated = _key_epoch(studio, 2, readers, [resealed])
+    assert rotated.status_code == 200, rotated.text
+    assert studio.rows("SELECT version, epoch FROM hub.credential WHERE owner_id = %s", studio.org) == [(2, 2)]

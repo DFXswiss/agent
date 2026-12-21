@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-21).
 Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (2026-12-21): the raise of the hub's minimum runner version to 7 is withdrawn; while the minimum is below 7, the preferred model takes effect only once the GitHub gates that read it no longer run on a runner.
+Amended on 2026-12-21 by the owner's decision on the subscription of the second program (section "Amendment of 2026-12-21: the organization's subscription"): decision 4 takes the organization's subscription of the family first, the task owner's own record after it.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions); builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
@@ -43,8 +44,8 @@ What stood in the way:
    A base without a preferred model needs no device state.
 4. **The reviewer of an accepted program.**
    A `subagent.request` of a session of a task of the first program that asks with the rights profile `review` for the preferred model of an accepted program gets a child that runs that program with its own combination (`hub.session_combination`, migration `20261221084416_session_combination`); the task and every other session of it keep the task's pin.
-   The child's access is the task owner's own record of the program's family - the subscription where there is one, else the API key -, opened like that of any session of the program; no credential is copied.
-   The hub refuses such a request with `combination_unavailable`, never with another model, when the task has read production logs (ADR-775 section 3: its sessions stay with Anthropic) or the owner holds no own record of the family.
+   The child's access is the subscription of the program's family that the task's organization holds (amendment of 2026-12-21 below), else the task owner's own record of the family - the subscription where there is one, else the API key -, opened like that of any session of the program; no credential is copied.
+   The hub refuses such a request with `combination_unavailable`, never with another model, when the task has read production logs (ADR-775 section 3: its sessions stay with Anthropic) or neither the organization nor the owner holds a record of the family.
    The child goes only to a device that announces the program's runtime; access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is refused while such a reviewer runs.
    Any other profile, model or program takes the ordinary path, which refuses a model outside the task's pin: there is no general way across providers.
 5. **Selection before the review runs.**
@@ -70,10 +71,61 @@ What stood in the way:
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
 - The release with that record reaches the hub and the devices, whose goldens then announce the program.
-- The task owner holds an own record of the family that serves `gpt-6.3-astra`.
+- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
 
 ## Consequences
 
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-21: the organization's subscription
+
+### Defect
+
+- Decision 4 gave the reviewer only the task owner's own record of the family (`agent_hub.agents.review_child.decide`, the loop over `access.has_record` of the owner; the access decision `program_step` reads only the owner's own record, and the runner's `_program_own` takes only the source `own`).
+- Only one person holds such a record, so the Review 2 of every other owner's pull request into `develop` was refused with `combination_unavailable`, and no such pull request could merge.
+
+### Owner decision (verbatim)
+
+"gpt abo muss in der dfx orga sein, analog den 77 claude abps"
+
+The subscription of the second program is held by the organization exactly like its first-program subscriptions ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), not as a person's own login.
+
+### Decision
+
+1. **The record.**
+   An organization holds at most one `openai_subscription` record, its primary record of the kind (`records.ORG_PRIMARY_KINDS`), sealed under its credential key `OCK` like its first-program subscriptions; the migration `20261221215857_org_program_subscription` widens `credential_org_check` for it, and the unique index `credential_owner_primary` keeps it to one.
+   One record per organization, not a list: the body is the program's device-code login, and the organization needs one login of the family; a further subscription of the family would need the use mirror and the pool of ADR-788, which the family does not have.
+2. **Login.**
+   An admin of the organization runs `agent-platform program login --org <org_id>`.
+   The request `program.login` names the organization (`owner` in the sealed body, `org_id` in plaintext, `ORG_SUBSCRIPTION_KINDS` behind the switch `org_subscriptions`) and goes to a device that reads `OCK`.
+   That device stores the login with `PUT /v1/device/credentials/{org}/openai_subscription` answering the request (`writes_for`), sealed under the current epoch of `OCK`.
+   Renewal and quota reading are those of ADR-1892 section 6 and of the owner's own login: the elected measuring device of the organization renews it without a request (`renewal: true`) and reports its windows under the record.
+3. **Use by every session of the organization.**
+   A session pinned to the second program's family - the Review 2 reviewer of decision 4 and every session of a task pinned to the program - takes the record of the task's organization first (`access.org_program_step`).
+   It takes the task owner's own record of the same family and model only when the organization holds none, the session's device does not hold `OCK`, or the organization's record is used up or refused.
+   The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
+   The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
+4. **The runner.**
+   The runner opens such an order as the organization's record (`model.access.org_opened`: the cache keys the `cred` scope by the owner's ID, the organization's for its records), only with exactly the ordered ID, never through the pool of the first program's subscriptions.
+   It renews a running session from the organization's cached version (`model.gateways._organization_target`); the stamp names the organization, so the owner's own record of the same version is another access.
+5. **The same list and the rotation.**
+   `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
+6. **What stays.**
+   No credential is copied to a session; the device opens the sealed record and provisions its gateway as for the owner's own record.
+   ADR-775 section 3 holds unchanged: a task that has read production logs gets no reviewer and no session of the family, whichever record exists.
+   The placement of the reviewer is unchanged: its candidates are the devices of the task's workgroup, which read `OCK` (KM-35, ADR-1892 section 2).
+   On a device without a wrap of the current epoch the organization's record is not usable until the next look (`RECHECK`): the session takes the owner's own record, else it gets the wait of an access that is not usable now (a reviewer that has not started fails with `model_quota_exhausted`, and its parent asks again).
+
+### The existing own login
+
+- The own login of the task owner stays until the organization's works; nothing deletes it.
+- The organization's subscription is a new login (`agent-platform program login --org <org_id>`), not a move of the own record: a moved record would leave no fallback, and two copies of one login would share one refresh token, which the provider rotates with every renewal, so one copy would die at the other's renewal.
+- Once a Review 2 has run on the organization's subscription (its order `shared`), the owner may remove the own login with `agent-platform credentials delete --kind openai_subscription`.
+
+### Not covered
+
+- After the device stores the organization's record, the open decisions of the organization's waiting sessions are made again by the periodic job (`agent_hub.models.occasions`), not at once in the write's transaction as for an owner's own record.
+- A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
+- There is no logout or removal route of the organization's record yet; a new login over it replaces the login.

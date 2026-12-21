@@ -1,0 +1,187 @@
+"""ADR-1882 as amended on 2026-12-21 through the real hub: the organization's subscription of the second program.
+
+The owner decided that the second program's subscription is held by the organization like its first-program
+subscriptions (ADR-1892), not as a person's own login. The Review 2 reviewer of every task of the organization - and
+every other session pinned to the second program's family - then runs on it before its owner's own record. Only the
+facts this change does not own are simulated, as in `test_review_child`: the release's acceptance, the records (rows of
+`hub.credential`), the organization's credential key held by the scene's device (a wrap of its current epoch) and a
+device that announces the program's runtime. The registration, the child's combination, its access order and the
+device state are the hub's own code against PostgreSQL.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import T0
+from tests.platform.hub.models.test_pinned import _desk, _order, _record
+from tests.platform.hub.models.test_review_child import ASTRA, CODEX, _accepted, _instructed, _main, _review
+from tests.platform.hub.orgs.support import new_id
+
+KIND = "openai_subscription"
+
+
+def _org_record(keys: Keys) -> str:
+    """The organization's subscription of the second program: its one primary record of the kind (the migration
+    `20261221215857_org_program_subscription` admits it)."""
+    record = new_id()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, true)",
+        record,
+        _desk(keys).org,
+        KIND,
+        b"ct",
+        bytes(64),
+        T0,
+        T0,
+    )
+    return record
+
+
+def _holds_key(keys: Keys) -> None:
+    """The scene's device holds the organization's credential key: a wrap of its current epoch
+    (`eligibility.ORG_KEY_HOLDER`)."""
+    org = _desk(keys).org
+    keys.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        org,
+        T0,
+    )
+    keys.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        org,
+        keys.device.id,
+        b"\x00" * 80,
+        keys.bill.scene.admin.id,
+        b"\x00" * 64,
+        T0,
+    )
+
+
+def _child(keys: Keys, ops: Any, session: str) -> str:
+    operation, answer = _review(ops, session, *_instructed())
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    return str(answer["child_session_id"])
+
+
+def test_the_review_2_of_an_owner_without_an_own_record_runs_on_the_organizations_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The defect: the reviewer took only its task owner's own record of the family, so every other owner's Review 2
+    was refused with `combination_unavailable`. With the organization's subscription the request is accepted, the child
+    runs the second program on the subscription kind, and its order is the organization's record (`shared` with its
+    ID) - no record of the owner, no first-program record."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    record = _org_record(keys)
+    _holds_key(keys)
+    child = _child(keys, ops, session)
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        child,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+    entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
+    assert entries[child]["access"]["source"] == "shared"
+    assert entries[child]["access"]["subscription_id"] == record
+
+
+def test_the_organizations_subscription_comes_before_the_owners_own_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    record = _org_record(keys)
+    _holds_key(keys)
+    child = _child(keys, ops, session)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+
+
+def test_a_device_without_the_organizations_key_runs_the_owners_own_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's own record of the same family and model is the fallback: on a device that does not hold the
+    organization's key (no wrap of its current epoch) the organization's record is not usable now, the own one is."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    _org_record(keys)
+    child = _child(keys, ops, session)
+    assert _order(keys, child)[:2] == ("subscription", "own")
+
+
+def test_a_used_up_organization_subscription_leaves_the_owners_own_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Used up by a limit the hub keeps under the record's ID (`limits.ACCESS_KEY` of a `shared` order): the own record
+    serves; without one the child waits for the release - never another model, program or family."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    record = _org_record(keys)
+    _holds_key(keys)
+    now = _desk(keys).hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+        new_id(),
+        record,
+        now - timedelta(minutes=1),
+        now + timedelta(hours=1),
+        _desk(keys).org,
+        session,
+        keys.device.id,
+        now,
+    )
+    waiting = _child(keys, ops, session)
+    kind, source, _key, cause = _order(keys, waiting)
+    assert (kind, source) == (None, None)
+    assert cause["reason"] == "model_quota_exhausted"
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    served = _child(keys, ops, session)
+    assert _order(keys, served)[:2] == ("subscription", "own")
+
+
+def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3 holds for the organization's subscription as for the owner's own record: refused, no child."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _org_record(keys)
+    _holds_key(keys)
+    desk = _desk(keys)
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100, 'backward', 'ok', 3, %s, %s)",
+        new_id(), desk.org, desk.wg, task, session, desk.scene.writer.id, desk.scene.device.id,
+        now - timedelta(hours=1), now, now, now,
+    )  # fmt: skip
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+
+
+def test_an_organization_holds_at_most_one_record_of_the_kind(keys: Keys) -> None:
+    """The migration's check and the unique index `credential_owner_primary`: an organization's record of the kind is
+    its primary one, and a second one is refused."""
+    _org_record(keys)
+    with pytest.raises(Exception, match="credential_owner_primary"):
+        _org_record(keys)
+    with pytest.raises(Exception, match="credential_org_check"):
+        keys.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " owner_kind, created_at, is_primary) VALUES (%s, %s, 'openai_api_key', 1, 1, 'h', %s, %s, %s, 'org', %s,"
+            " true)",
+            new_id(), _desk(keys).org, b"ct", bytes(64), T0, T0,
+        )  # fmt: skip
