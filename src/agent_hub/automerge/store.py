@@ -139,8 +139,8 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   the reason it cannot (`_not_handed`); it never goes to a device (WP-29a). A link the workgroup
   holds (`workgroup_off`, `no_merge_account`) is no candidate, is not reported by the device and gets no event: its
   reason is only shown (`views`). A new head resets the refusals. While an attempt is open, a report without its
-  outcome changes nothing: the assignment carries the attempt (while the link may carry it out, else its ID only)
-  until the device reports it.
+  outcome changes nothing: the executor's attempt settles from its request (`_executed`), and an attempt a device
+  holds from a hub before WP-29a is named by its ID only (`pending_attempt`) until the device reports it.
 - **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
   word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.reason_of`
   names from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`,
@@ -939,12 +939,15 @@ def _tell(decision: Decision, attempted: tuple[str | None, str | None]) -> dict[
     return told
 
 
-def _write(connection: Connection, key: Key, before: State | None, after: State | None, now: datetime) -> None:
+def _write(
+    connection: Connection, key: Key, before: State | None, after: State | None, now: datetime
+) -> datetime | None:
+    """Store the decided state; the row's `updated_at` afterwards: `now` when it was written, else as it was."""
     if after is not None and after.reason != NOT_ELIGIBLE and after.class_reason is not None:
         # the column is set only while the row waits `not_eligible` (ADR-1276), also after an outcome moved it on
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
-        return
+        return None if before is None else before.updated_at
     *values, detail, why, handed = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
@@ -960,6 +963,7 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         " handed = EXCLUDED.handed, updated_at = EXCLUDED.updated_at",
         (*key, *values, None if detail is None else Jsonb(detail), why, handed, now),
     )
+    return now
 
 
 def _audit(
@@ -1504,6 +1508,56 @@ def _stopped(
     return None
 
 
+SETTLED: dict[Key, tuple[Any, ...]] = {}
+"""The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
+on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order and
+whether the link is decided by its class. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+SETTLED_MAX = 20_000
+"""At most this many entries; the cache is emptied once it would grow beyond (a miss only costs the full decision)."""
+
+
+def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
+    """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
+    head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
+    return (found.built_at, head, link.merge_order, link.by_class)
+
+
+def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
+    """Remember a decision that ended in a wait of `HAND_OVER` on facts of a known build (`SETTLED`), forget any
+    other; `stamp`: the state row's `updated_at` after the decision (`_write`)."""
+    if state is None or state.state != WAITING or state.reason not in HAND_OVER or stamp is None:
+        SETTLED.pop(key, None)
+        return
+    if found is None or found.built_at is None:
+        SETTLED.pop(key, None)
+        return
+    if len(SETTLED) >= SETTLED_MAX and key not in SETTLED:
+        SETTLED.clear()
+    SETTLED[key] = (stamp, state.reason, *_mark(link, found))
+
+
+def _settled(
+    connection: Connection, key: Key, link: Link, state: State | None, found: hubfacts.Kept, *, memo: Prefetched
+) -> bool:
+    """Whether the link still waits for the hand-over with nothing new to decide (WP-29a): its last decision was that
+    wait (`SETTLED`), its state row, the build of its kept facts, its head, its merge order and its class mode are the
+    same, it names no conditions of its own (approvals, named checks, a quiet time: their facts are not in the build),
+    and the same obstacle still holds (`_unhandable`, or the hand-over off), so deciding its facts again would decide
+    the same wait. Any change, a new build of the facts above all, decides the link in full, so a shown reason is never
+    older than the build it was decided on."""
+    cached = SETTLED.get(key)
+    if cached is None or state is None or state.state != WAITING or state.reason not in HAND_OVER:
+        return False
+    if cached != (state.updated_at, state.reason, *_mark(link, found)):
+        return False
+    conditions = link.conditions
+    if conditions.github_approvals or conditions.checks or conditions.quiet_minutes:
+        return False
+    if not merging_policy.hands_over():
+        return state.reason == EXECUTOR_UNAVAILABLE
+    return _unhandable(connection, link, found, memo) == state.reason
+
+
 def _decided(
     connection: Connection,
     key: Key,
@@ -1528,6 +1582,10 @@ def _decided(
     ):
         # the hub took the order of this head back and the organization's merges are still frozen: the link stays as
         # it is, without deciding its facts again at every report (ADR-1191, the report route); a new head is decided
+        return None
+    if found is not None and _settled(connection, key, link, decision.state, found, memo=memo):
+        # the link waits for the hand-over on the same build of its facts and the same obstacle holds: the same wait
+        # again, without deciding its facts at every report (ADR-1191, the report route)
         return None
     # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
     facts = None if found is None else hubfacts.facts_of(found, link.conditions)
@@ -1606,7 +1664,10 @@ def decide(
         # facts is told once per change of the reason instead (`_facts`)
         decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
         link = replace(link, state=decision.state)
-    _write(connection, key, before, decision.state, now)
+    stamp = _write(connection, key, before, decision.state, now)
+    # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
+    # rolls back matches no row read later, so it only costs a full decision
+    _settle(key, decision.state, stamp, link, prefetched.kept.get(key))
     detail = None if decision.state is None else decision.state.detail
     for event in decision.events:
         _audit(connection, link, scope, event, facts=facts, now=now, read=detail)

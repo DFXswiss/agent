@@ -1048,6 +1048,45 @@ def test_a_pull_request_with_an_outcome_shows_no_old_state(checkpoints: Checkpoi
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
 
 
+def test_a_wait_for_the_hand_over_is_not_decided_again_on_the_same_build(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-29a, ADR-1191: a link that waits `executor_unavailable` is not decided anew while its state row, the build of
+    its kept facts and its head stay and the hand-over stays off (`store._settled`, memory only); a new build of the
+    facts, a person's conditions and new facts that break a condition are decided in full at once."""
+    ready(checkpoints)
+    built: list[Any] = []
+    decide_facts = store._facts
+
+    def counted(decision: Any, link: Any, found: Any, now: Any, unread: Any = None) -> None:
+        built.append(found)
+        decide_facts(decision, link, found, now, unread)
+
+    monkeypatch.setattr(store, "_facts", counted)
+    held = {"state": "waiting", "reason": "executor_unavailable", "attempt": None}
+    assert decided(checkpoints, merge_item(facts())) == [held]
+    assert len(built) == 1
+    clock = checkpoints.outbox.hub.clock
+    # the same build of the facts (the report names none of its own): the same wait, no decision of the facts
+    status, body = report(checkpoints, item("clean", auto_merge={"facts": None, "attempt": None}))
+    assert (status, body["items"][0]["auto_merge"]["reason"]) == (200, "executor_unavailable"), body
+    assert len(built) == 1
+    # a new build of the same head that breaks a condition: decided in full, the new reason shown at once
+    clock.advance(1)
+    assert decided(checkpoints, merge_item(facts(review2="defects"))) == [
+        {"state": "waiting", "reason": "review2", "attempt": None}
+    ]
+    assert len(built) == 2
+    # a new build that holds every condition again, then a person's conditions: each decided in full
+    clock.advance(1)
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS))) == [held]
+    assert setting(checkpoints, "on", {"github_approvals": 1})[0] == 200
+    before = len(built)
+    report(checkpoints, item("clean", auto_merge={"facts": None, "attempt": None}))
+    assert len(built) == before + 1
+    assert shown(checkpoints)["reason"] == "approvals"
+
+
 def test_an_outdated_attempt_is_decided_again_on_the_same_report(checkpoints: Checkpoints) -> None:
     ready(checkpoints)
     first = ordered(checkpoints)

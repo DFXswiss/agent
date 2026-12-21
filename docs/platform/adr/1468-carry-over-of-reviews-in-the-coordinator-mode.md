@@ -91,6 +91,7 @@ The decision, as the task's order states it:
 - `github.merge`, the device's re-check of auto-merge right before the merge call (`agent_runner.github.automerge.merge_checks`), the Ready rule of ADR-1298 and the approval gate `agent/approval` read only the A38 review comments on GitHub, with the guard's protected parser (`agent_cli.a38_review`).
 - They run on a device and cannot read the hub's record: a device route or an order field for it is new device work under E-88 and E-89 (a new route on the inventory, a raised runner version), which this change does not build.
 - Auto-merge's hub facts are left strict as well, so the hub orders no merge its device would refuse.
+- Status of 2026-12-21 (WP-29a, RG-04): the device's re-check of auto-merge (`automerge.merge_checks`) is removed with the device's merge; the hub's merge executor merges, and auto-merge's hub facts still count no carried review, so a carried head is still not merged by auto-merge.
 - Consequence: a carried head is not merged by auto-merge, and `github.merge` refuses it with `review_rule=review_head_mismatch`; a person who merges it on GitHub owes no review, because the merge obligation counts the record.
 - In DFXswiss/agent the gate does not judge yet and almost every pull request is merged by a person, so the saving holds there.
 - Private repositories carry nothing (section 4): their full suite needs a Review 1 comment of the head, which a record is not.

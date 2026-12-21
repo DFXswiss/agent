@@ -108,11 +108,11 @@ differently on the same tip was never told.
    reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 7. **Auto-merge** (ADR-695 section 10, `automerge`): an assignment item that carries `auto_merge` is a link the hub
-   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for such a link that may not
-   carry it out - no candidate, or restarted by a person's setting - the hub orders nothing: `attempt` null with the
-   attempt's ID in `pending_attempt`, and `identity_id` null while the workgroup holds it; nothing is read or carried
-   out, the stored outcome is reported, and an attempt this device has no row for is recorded and reported `outdated`,
-   `automerge.unbegun`). Its report item carries
+   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for every such link whose
+   attempt the hub's merge executor does not hold - a candidate or not - the hub orders nothing: `attempt` null with
+   the attempt's ID in `pending_attempt`, and `identity_id` null while the workgroup holds it; nothing is read or
+   carried out, the stored outcome is reported, and an attempt this device has no row for is recorded and reported
+   `outdated`, `automerge.unbegun`). Its report item carries
    `auto_merge {facts, attempt}` with `facts` null (the hub builds them, ADR-1316 P5) and the oldest outcome the hub
    has not taken. The device never merges (RG-04, WP-29a: only the hub's merge executor merges): an attempt an older
    hub still orders, in the assignment or in its answer, is recorded `outdated` like a pending one it has no row for,
@@ -1494,8 +1494,9 @@ def _target(link: Link) -> automerge.Target:
 
 
 async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
-    """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
-    carried out, the outcome the hub has not taken); attempt null when the device's own records fail. Its
+    """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt an older hub still orders
+    recorded `outdated`, never carried out, and the outcome the hub has not taken); attempt null when the device's own
+    records fail. Its
     requests are the type of work `automerge.KIND` (background work, counted as its own consumer; `automerge`
     module docstring, "Consumer")."""
     caller = quota.CALLER.set((automerge.KIND, link.session_id))

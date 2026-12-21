@@ -13,10 +13,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   reads a blob once, not on every build.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
-  `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the device's attempt checks under
-  the merge lock right before the merge call (`merge_checks`: the workgroup's protected branches, merge criteria and
-  separate duties are sealed for the hub; ADR-1316 decision A), and the facts of a link (`named_checks`, the head and
-  facts keys), which the decision takes from the kept row and `hub.core_check` (`facts_of`).
+  `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
+  right before its write with the workgroup's kept constraints (`agent_hub.mergepolicy.constraints.KeptCriteria`,
+  ADR-1316 D-7 as amended on 2026-12-19; no device checks it since WP-29a), and the facts of a link (`named_checks`,
+  the head and facts keys), which the decision takes from the kept row and `hub.core_check` (`facts_of`).
 - **Triage** (ADR-1467): the build of the pull request of a task in the working mode `coordinator` (`Due.coordinated`)
   adds the fact `triage`, the coordinator's view of the red checks (`agent_hub.coordinator.checks`); auto-merge's
   decision does not read it (`facts_of` takes only the fields of `Facts`).
@@ -929,6 +929,10 @@ class Kept:
     """Whether the repository is in its organization's scope for the hub's merges: kept by the hub for the organization,
     listed and coordinated (the same scope `merging.requests` admits; the reader of ADR-1137 keeps the set), read with
     the facts (`kept_many`); False where a caller builds `Kept` itself."""
+    built_at: datetime | None = None
+    """When the hub built these facts (`hub.core_pull_facts.built_at`, read with them by `kept_many`): a new build is
+    new facts, so a link waiting for the hand-over is decided anew (`agent_hub.automerge.store._settled`); None where a
+    caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
@@ -1002,6 +1006,7 @@ def kept_many(
             str(row[17]),
             str(row[18]),
             bool(row[19]),
+            cast(datetime | None, row[10]),
         )
     return found
 
