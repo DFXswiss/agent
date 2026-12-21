@@ -74,7 +74,7 @@ RELEASED = (
 duplicates (`released_in` asks each once) - and asking the record's use for each (`?`), not by walking the elements of
 its use: the planner estimates a hundred rows for every `jsonb_array_elements_text`, so at 1,000 released records the
 estimate of the former statement passed the JIT thresholds and JIT compiling took about 80 of its 82-140 ms; this one
-stays far below them (3-5 ms, the same rows in the same order; `test_subscription_release_timing.py`)."""
+stays far below them (3-5 ms, the same rows in the same order; `test_release_statement_timing.py`)."""
 
 
 @dataclass(frozen=True)
