@@ -3,9 +3,11 @@
 // setting of the most repositories it may hold (`pull_overview` of `scripts/hub_test_volume.py`), and the lane runs no
 // GitHub reader, so most counts are a dash: the landing page is measured as a calm page without any exception (owner
 // decision of 2026-12-18) - its summary and the first ten rows -, the sub-page with the whole table, the page of the
-// first repository (no current read: no row), the former addresses that lead there and the setting page with the long
-// list, beside the org's membership, workgroups and devices at volume.
+// first repository (the core repository, whose read the seed keeps current: its open pull requests in two pages), the
+// former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
+// devices at volume.
 // The tests run in this order in the project's one worker.
+import { expect } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import { openView, type ViewSpec } from './views.ts';
 
@@ -48,9 +50,21 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
     id: 'route:/o/:org/pulls/repos/:owner/:name',
     path: orgPath(volume.data, '/pulls/repos/DFXswiss/agent'),
     primary: (page) => page.getByTestId('open-pulls.repo.back'),
-    ready: (page) => page.getByTestId('open-pulls.repo.empty').or(page.getByTestId('open-pulls.repo.rows')),
+    // its open pull requests: the list must show rows (the seed keeps the repository's read current)
+    ready: (page) => page.getByTestId('open-pulls.repo.row').first(),
     also: ['list:open-pulls.repo'],
   });
+  // the hub's count and the newest open pull request first: of the seed's `core_pulls` every third one is merged
+  const page = volume.page;
+  const pulls = volume.data.counts.core_pulls ?? 0;
+  const open = pulls - Math.floor(pulls / 3);
+  const newest = pulls % 3 === 0 ? pulls - 1 : pulls;
+  await expect(page.getByTestId('open-pulls.repo.open')).toContainText(String(open));
+  await expect(page.getByTestId('open-pulls.repo.row').first()).toHaveAttribute('data-number', String(newest));
+  await expect(page.getByTestId('open-pulls.repo.row').first().getByTestId('open-pulls.repo.pull-title')).toHaveText(
+    `Volume pull request ${newest}`,
+  );
+  await expect(page.getByTestId('open-pulls.repo.empty')).toHaveCount(0);
 });
 
 // the former addresses are replaced by the ones above
