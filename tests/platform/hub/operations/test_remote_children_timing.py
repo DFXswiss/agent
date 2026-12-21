@@ -172,6 +172,25 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     return ops, child
 
 
+@pytest.fixture
+def former_session_list(seeded: tuple[Ops, str]) -> list[float]:
+    """For the record, outside the pass condition: the former one statement of the device's session list at the
+    hub's normal settings (the plan with parallel workers and JIT it chooses from its estimate), five calls, timed in
+    this fixture's setup, where the statement budget reports a statement over 100 ms instead of failing the test.
+    Empty on the base branch's source (`BEFORE`), which runs that statement in the route itself."""
+    ops, _child = seeded
+    if BEFORE:
+        return []
+    former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
+    found = []
+    with statement_budget.fixture_setup("former_session_list"), ops.hub.pool.connection() as connection:
+        for _ in range(5):
+            started = time.perf_counter()
+            connection.execute(former, (device_state.LOGS_READ_OUTCOME, UUID(ops.device.id))).fetchall()
+            found.append(time.perf_counter() - started)
+    return found
+
+
 def _calls(call: Callable[[], object]) -> list[float]:
     """The duration of each of `TRIES` calls in seconds, each on its own (ADR-1191 section 2: every single call)."""
     found = []
@@ -247,9 +266,13 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
-    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
 ) -> None:
     ops, child = seeded
+    print(
+        "\nE-87 the former session list (for the record, not held): every call ms"
+        f" {[round(value * 1000, 1) for value in former_session_list]}"
+    )
     device, now = UUID(ops.device.id), ops.hub.clock()
     [(sessions,)] = _reference(ops, "SELECT count(*) FROM hub.session")
     [(on_device,)] = _reference(
