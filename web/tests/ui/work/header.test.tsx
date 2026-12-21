@@ -2156,6 +2156,84 @@ describe('"Create"', () => {
     expect(ids[1]).toBe(ids[0]);
   });
 
+  // The capture form without an owner (the task overview, a workgroup's list), with the switch off and on: a submit whose
+  // form went - at each await of `submit` - goes on as on develop: the capture and its custom values are sent once,
+  // and a refusal or a lost answer after it went changes nothing more. Only the form of the dialog of "Create" stops
+  // before its POST (the table above).
+  const OWNERLESS = (
+    ['during the uniqueness check', 'during the sealing', 'before the POST answers', 'during the fields write'] as const
+  ).flatMap((point) => ([false, true] as const).map((on) => [point, on] as const));
+  it.each(OWNERLESS)('lets a form without an owner that went %s go on as before (switch on: %s)', async (point, on) => {
+    const { t } = await world(on);
+    const CODE = '0190f000-0000-7000-8000-00000000c0de';
+    putSealed(t.store, t.org, [
+      sealed(t.org, 610, 'topic.fields', TOPIC, { fields: [{ id: CODE, name: 'Code', type: 'text', unique: true }] }),
+    ]);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
+    const check = held<unknown>();
+    const post = held<unknown>();
+    const write = held<unknown>();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () =>
+      point === 'during the uniqueness check' ? check.promise : { tasks: [], next_before: null },
+    );
+    const accepted = accept(t.wg);
+    t.client.on('POST /v1/events', () => (point === 'during the fields write' ? write.promise : accepted()));
+    t.client.on('POST /v1/tasks', (body) => {
+      const id = (body as { task_id: string }).task_id;
+      const row = { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+      return point === 'before the POST answers' ? post.promise : row;
+    });
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Left behind' } });
+    fireEvent.change(within(screen.getByTestId('tickets.capture.field')).getByTestId('tickets.capture.field.input'), {
+      target: { value: 'C-7' },
+    });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    // the page is left at the await: the form unmounts
+    if (point === 'during the uniqueness check')
+      await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1));
+    if (point === 'before the POST answers') await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    if (point === 'during the fields write')
+      await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    cleanup();
+    if (point === 'during the uniqueness check') check.resolve({ tasks: [], next_before: null });
+    if (point === 'before the POST answers') {
+      const id = (t.client.of('POST /v1/tasks')[0]!.body as { task_id: string }).task_id;
+      post.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] });
+    }
+    if (point === 'during the fields write') write.resolve(accepted());
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // sent once, its values once - as on develop
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it.each(
+    (['refused', 'lost'] as const).flatMap((outcome) => ([false, true] as const).map((on) => [outcome, on] as const)),
+  )(
+    'lets a form without an owner whose capture is %s after it went send nothing more (switch on: %s)',
+    async (outcome, on) => {
+      const { t } = await world(on);
+      const post = held<unknown>();
+      t.client.on('POST /v1/tasks', () => post.promise);
+      mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+      fireEvent.click(screen.getByTestId('tickets.capture.open'));
+      fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Left behind' } });
+      await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+      fireEvent.submit(screen.getByTestId('tickets.capture'));
+      await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+      cleanup();
+      post.reject(outcome === 'refused' ? new HubError('request_invalid', 400) : new HubError('unavailable', 503));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    },
+  );
+
   it('drops a type the chosen topic does not offer once its list is read, with a parent that no longer fits', async () => {
     const { t } = await world();
     capture(t);

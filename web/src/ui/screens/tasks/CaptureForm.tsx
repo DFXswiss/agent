@@ -78,7 +78,8 @@ interface CapturedWrites {
  * The one state machine of the draft, driven by the request's own steps in `submit`, whether the form is still mounted
  * or went meanwhile (never by an effect alone, so no window between two steps leaves a stale draft):
  * - gone before the POST (during the uniqueness check or the sealing of the request): nothing is sent and nothing
- *   changes - the submit stops before any request of it goes out;
+ *   changes - the submit stops before any request of it goes out (only a form with an owner: the overview's form,
+ *   which has none, sends as before);
  * - posted: the request is handed over the moment it goes (`sending`, with its sealed request and task ID); a retry of
  *   a lost request is `sending` again, like a first send;
  * - captured (`POST /v1/tasks` answered): the request is cleared at once, mounted or not - nothing of it is offered
@@ -399,9 +400,10 @@ export function CaptureForm({
             : // "One session" or "Orchestrator session": started with its first prompt
               await prepareStarted(app.tasks, { ...ticket, handling: sent });
       }
-      // gone before any request of this submit went out (during the uniqueness check or the sealing): nothing is sent,
-      // nothing is kept - the owner's draft stays as it was (`CaptureDraft`)
-      if (!alive.current) return;
+      // a form with an owner (the dialog of "Create") gone before any request of this submit went out (during the
+      // uniqueness check or the sealing): nothing is sent, nothing is kept - the owner's draft stays as it was
+      // (`CaptureDraft`); a form without one (the task overview, a workgroup's list) sends as before
+      if (onKeep !== undefined && !alive.current) return;
       if (row === null) {
         const request = prepared!;
         const sealed: Kept = {

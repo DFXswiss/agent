@@ -2552,6 +2552,9 @@ of work management").
   again with the old input" / "Capture as a new task", or "Back to the form", which sends nothing).
   The guard changes no request the form sends; the handling of a lost answer holds back the new request of a changed
   input until the person answers the question, and sends the kept request as it was when the person chooses it.
+  Nothing else of that form changes: a submit whose page is left goes on as on develop, at every await - also before
+  its POST -, and a refusal or a lost answer after that sends nothing more; only the form of the dialog of "Create"
+  stops before its POST when it went.
   A third change holds with the switch off as well, outside the capture form: the shared calm read state
   (`web/src/ui/calm/ReadState.tsx`), which the topics use, moves the focus to the heading of the page once a "Reload"
   pressed in it read successfully, never to the body - live also on the pages that already use it, the cost
@@ -2678,6 +2681,7 @@ of work management").
   Three changes also hold with the switch off (above): the capture form's guard against a second submit, its handling
   of a lost answer, and the focus of the shared read state (`ReadState`), which moves to the page's heading after a
   successful "Reload" on the cost monitoring, AI value, open pull request and monitoring pages.
+  No other change holds with the switch off: a capture form left during its submit sends as before.
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
   check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.5
@@ -3054,7 +3058,7 @@ three; a package that adds another names it in its pull request.
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
-- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:133`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
   - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
 - Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
@@ -3097,7 +3101,7 @@ three; a package that adds another names it in its pull request.
   - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
 - Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
   - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
-- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:99`, `:113`, `:118`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:133`)
+- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:100`, `:114`, `:119`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:134`)
   - For: driven by the request's own steps from the moment it goes, also after the form went, the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:311`) offers a lost request or a captured task whose writes failed when its dialog opens, in the organization it was made in, and says a capture still on its way
 - Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:44`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
 - Added: `keepCapture` (`web/src/ui/work/HeaderWork.tsx:298`), the rule of "Create" that takes a step of a request only into a draft of that request

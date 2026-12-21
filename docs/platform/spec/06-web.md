@@ -5150,6 +5150,9 @@ second submit, and its handling of a lost answer (the error line and the questio
 The third is of the shared read state of §9.3 (`ReadState`), which the topics use: once a "Reload" pressed in it read
 successfully, the focus moves to the heading of the page, never to the body - also on the cost monitoring, AI value,
 open pull request and monitoring pages that already use it.
+No other change holds with the switch off: the capture form of the overview and of a workgroup's list, left during its
+submit, goes on as before at every await, also before its POST; only the form in the dialog of "Create" (below) stops
+there.
 
 - **Topics.**
   The word is "Topic" / "Thema" (open decision D-906-1 of ADR-906, whose statements about a project level change only

@@ -125,7 +125,8 @@ export default function CreateDialog({
       busy={holding || waiting(draft)}
     >
       <div ref={body} className="contents" data-testid="work.create.body">
-        <p ref={pending} tabIndex={-1} className="sr-only" role="status" data-testid="work.create.busy">
+        {/* the focus target while a submit runs, no live region: it is read once, when it takes the focus */}
+        <p ref={pending} tabIndex={-1} className="sr-only" data-testid="work.create.busy">
           {busy ? t('worknav.create.busy') : ''}
         </p>
         {done !== null ? (
