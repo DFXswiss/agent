@@ -1955,6 +1955,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
+### M62
+
+- Calls: the person's step confirmation of ADR-1750 gap G1 (behind `step_confirmation`), measured around the hub app's whole ASGI stack, 100 calls each after 10 warm ones, slowest / p99 / median in ms; 0 of 600 over 100 ms (`tests/platform/hub/stepconfirm/test_step_confirmation_timing.py`).
+- Volume: 200,000 rows of `hub.step_confirmation` of other users and agents, used, declined and expired, and 2,000 rows of the measured user and agent on other targets.
+- The gate refusing a new request of an agent (a new row, its audit and the refusal): 4.5 / 4.5 / 3.1; naming the same open request again: 2.6 / 2.6 / 2.0; consuming a confirmed request and admitting it: 7.3 / 7.2 / 5.0.
+- `GET /v1/me/step-confirmations` with 50 open confirmations and the cut: 2.3 / 2.3 / 2.1.
+- `POST /v1/me/step-confirmations/{confirmation_id}/confirm` with a fresh passkey assertion: 6.1 / 6.1 / 3.6.
+- `POST /v1/me/step-confirmations/{confirmation_id}/decline`: 3.3 / 3.3 / 2.8.
+- Statements on a new connection, first and warm execution in ms: the consumption 0.6 and 0.2, the lookup of the open or declined request 0.5 and 0.1, the insert 0.3 and 0.1, the person's open list 0.5 and 0.2.
+- Measured: 2026-12-21 on a work VM with 4 cores and PostgreSQL 16, head of #1840 after the merge of develop fe0570f.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2444,9 +2455,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
 | DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
 | PUT | `/v1/me/settings` | browser | plain | violation [V25](#v25) |
-| GET | `/v1/me/step-confirmations` | browser | plain | not measured |
-| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | not measured |
-| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | not measured |
+| GET | `/v1/me/step-confirmations` | browser | plain | holds [M62](#m62) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | holds [M62](#m62) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | holds [M62](#m62) |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |
