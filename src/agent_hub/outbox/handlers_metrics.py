@@ -35,15 +35,17 @@ a few milliseconds off each time, and every such sample kept a new version of th
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import MEMORY_COLUMNS
-from agent_hub.outbox.base import ItemContext, moment, session_on_device
+from agent_hub.outbox.base import ItemContext, moment
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
 COLUMNS = (
@@ -134,39 +136,112 @@ def session_of_workvm(item: ItemContext, session_id: str) -> None:
         raise HubError("forbidden")
 
 
-def check_entity(item: ItemContext, sample: MetricSample) -> bool:
-    """The sampled entity belongs to the pushing device (module docstring); False: drop the samples of the entity."""
+VMS = "SELECT id, device_id FROM hub.vm WHERE id = ANY(%s::text[])"
+"""The device of each VM the item samples (`Owners`): one read by the primary key for at most 1000 IDs."""
+SESSIONS = (
+    "SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = ANY(%s::uuid[])"
+)
+"""Device, workgroup and pull-request link of each session the item names (`Owners`), as `session_on_device` and
+`session_of_workvm` read them one by one: one read by the primary key and `pr_link_session` for at most 1000 IDs."""
+NEWEST_WORKVM = (
+    "SELECT e.id, n.device_id, n.session_id FROM unnest(%s::text[]) AS e(id)"
+    " JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
+    " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) n ON true"
+)
+"""Device and session of the newest stored sample of each work VM the item samples (`Owners`): per ID the same backward
+primary key probe with `LIMIT 1` that `check_entity` made one statement each, now in one statement."""
+
+
+@dataclass(frozen=True)
+class Owners:
+    """What `check_entity` needs to know about the entities of one item, read in three bounded statements before the
+    item's checks (`owners`) instead of one or two statements per entity (task 01a298c9, ADR-1191).
+
+    Every read is by key, has no side effect and happens in the item's transaction before any of its writes, as the
+    reads one by one did; the checks then run over the samples in their order with the same rules, so the first sample
+    that fails still decides the error (`forbidden`, `not_found` or `request_invalid` of its time), and the samples of
+    a work VM of another device or session are still dropped. An entity missing from a map is one the read did not
+    find (`None`), exactly as `fetchone()` was."""
+
+    vms: dict[str, UUID]
+    sessions: dict[UUID, tuple[UUID | None, UUID, bool]]
+    newest: dict[str, tuple[UUID, UUID | None]]
+
+
+def owners(item: ItemContext, body: MetricsBody) -> Owners:
+    """The `Owners` of the entities `handle` checks: each entity's first sample (the one `check_entity` sees), at most
+    the 1000 samples of the item (`MetricsBody`); a kind the item does not sample reads nothing."""
+    vms: set[str] = set()
+    sessions: set[UUID] = set()
+    workvms: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    for sample in body.samples:
+        key = (sample.entity_kind, sample.entity_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        if sample.entity_kind == "vm":
+            vms.add(sample.entity_id)
+        elif sample.entity_kind == "workvm":
+            assert sample.session_id is not None  # `MetricSample` requires it for a work VM
+            sessions.add(UUID(sample.session_id))
+            workvms.add(sample.entity_id)
+        elif sample.entity_kind == "session":
+            sessions.add(UUID(sample.entity_id))
+    connection = item.connection
+    found_vms = {row[0]: row[1] for row in connection.execute(VMS, (sorted(vms),))} if vms else {}
+    found_sessions = (
+        {row[0]: (row[1], row[2], row[3]) for row in connection.execute(SESSIONS, (sorted(sessions),))}
+        if sessions
+        else {}
+    )
+    newest = (
+        {row[0]: (row[1], row[2]) for row in connection.execute(NEWEST_WORKVM, (sorted(workvms),))} if workvms else {}
+    )
+    return Owners(found_vms, found_sessions, newest)
+
+
+def check_entity(item: ItemContext, sample: MetricSample, known: Owners) -> bool:
+    """The sampled entity belongs to the pushing device (module docstring); False: drop the samples of the entity.
+    The same rules and the same order of checks as `session_on_device` and `session_of_workvm`, over `known`."""
     if sample.entity_kind == "device":
         if sample.entity_id != str(item.device):
             raise HubError("forbidden")
     elif sample.entity_kind == "vm":
-        row = item.connection.execute("SELECT device_id FROM hub.vm WHERE id = %s", (sample.entity_id,)).fetchone()
-        if row is None:
+        device = known.vms.get(sample.entity_id)
+        if device is None:
             raise HubError("not_found")
-        if row[0] != item.device:
+        if device != item.device:
             raise HubError("forbidden")
     elif sample.entity_kind == "workvm":
         assert sample.session_id is not None  # `MetricSample` requires it for a work VM
-        session_of_workvm(item, sample.session_id)
-        row = item.connection.execute(
-            "SELECT device_id, session_id FROM hub.metric_sample WHERE entity_kind = 'workvm' AND entity_id = %s"
-            " ORDER BY ts DESC LIMIT 1",
-            (sample.entity_id,),
-        ).fetchone()
-        return row is None or (row[0] == item.device and str(row[1]) == sample.session_id)
+        session = known.sessions.get(UUID(sample.session_id))
+        if session is None:
+            raise HubError("not_found")
+        device, wg, linked = session
+        if device != item.device and not (item.view().reads_wg(wg) and linked):
+            raise HubError("forbidden")
+        newest = known.newest.get(sample.entity_id)
+        return newest is None or (newest[0] == item.device and str(newest[1]) == sample.session_id)
     else:
-        session_on_device(item, sample.entity_id)
+        session = known.sessions.get(UUID(sample.entity_id))
+        if session is None:
+            raise HubError("not_found")
+        if session[0] != item.device:
+            raise HubError("forbidden")
     return True
 
 
 def handle(item: ItemContext, body: MetricsBody) -> None:
     """Insert the samples."""
+    known = owners(item, body)
     checked: dict[tuple[str, str], bool] = {}
     rows = []
     for sample in body.samples:
         key = (sample.entity_kind, sample.entity_id)
         if key not in checked:
-            checked[key] = check_entity(item, sample)
+            checked[key] = check_entity(item, sample, known)
         if not checked[key]:
             continue
         rows.append(
