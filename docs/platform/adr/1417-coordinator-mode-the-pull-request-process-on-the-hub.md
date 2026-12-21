@@ -202,6 +202,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head, else `checks_pending`.
 - `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
 - After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).
+- `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 

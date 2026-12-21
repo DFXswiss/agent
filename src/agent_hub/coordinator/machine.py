@@ -49,7 +49,8 @@ and offers again (`store.step`), and the hub starts a main session for it when t
 recorded): a step that waits without a job names why (`State.wait_reason`, `_waiting`), as `start` does with
 `start_reason`. In `checks` it is auto-merge's read reason of facts the hub cannot decide on, with its code and failed
 read (`Facts.wait`), else `light_missing` or `checks_pending`; in `conflict` it is `auto_fix` or `conflict_list`; after
-the job `rerun` it is `rerun_pending`. A new job or step clears it; a new reason or code is a new state.
+the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the step names its own
+reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
@@ -106,13 +107,15 @@ REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 """Why the machine asks the person (`Order.reason` of the job `ask`)."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, LIGHT_MISSING = "checks_pending", "light_missing"
-AUTO_FIX, CONFLICT_LIST, RERUN_PENDING = "auto_fix", "conflict_list", "rerun_pending"
-WAITS = (CHECKS_PENDING, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING)
+AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
+WAITS = (CHECKS_PENDING, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN)
 """Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
 auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
 head still run or have not started; `light_missing` - a light workflow the lifecycle requires has no run on the head;
 `auto_fix` - auto-fix (ADR-1088) orders the fix of the conflict; `conflict_list` - the hub's list of the files of both
-sides is not built yet (ADR-1469); `rerun_pending` - the re-run of the job `rerun` has not shown yet (ADR-1467)."""
+sides is not built yet (ADR-1469); `rerun_pending` - the re-run of the job `rerun` has not shown yet (ADR-1467);
+`turn_open` - the session's turn runs, so the machine decides nothing (point 3) and the reason of the wait before it may
+no longer hold."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -587,6 +590,9 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if state.waiting:
         state = _unconfirmed(facts, state, now)
+    if not facts.turn_ended and state.wait_reason is not None:
+        # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
+        state = _waiting(state, (TURN_OPEN, None, ()))
     if not facts.turn_ended or state.waiting or state.step == ASKED:
         return state
     return _head(facts, state, now, make_id)

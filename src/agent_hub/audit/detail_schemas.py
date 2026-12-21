@@ -4381,6 +4381,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "auto_fix",
                         "conflict_list",
                         "rerun_pending",
+                        "turn_open",
                     ],
                 }
             ],

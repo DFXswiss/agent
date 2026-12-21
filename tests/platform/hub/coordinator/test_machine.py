@@ -145,6 +145,15 @@ def test_a_silent_wait_names_its_reason() -> None:
     assert step(facts(mergeable="conflict", overlap_pending=True), listing, timedelta(minutes=1)) == listing
     closed = step(facts(open=False), later)
     assert (closed.step, closed.wait_reason, closed.wait_read) == (machine.CLOSED, None, ())
+    # the session's turn opens during the wait (Review 1 of #1944): the reason before may not hold, `turn_open`
+    busy = step(replace(pending, ci="success", turn_ended=False), later, timedelta(minutes=9))
+    assert (busy.step, busy.wait_reason, busy.order) == (machine.CHECKS, "turn_open", None)
+    unread = step(replace(pending, turn_ended=False), later, timedelta(minutes=9))
+    assert unread.wait_reason == "turn_open"  # unreadable facts too: nothing is decided while the turn runs
+    again = step(pending, busy, timedelta(minutes=10))  # the turn ended: the step names its own reason again
+    assert (again.step, again.wait_reason, again.wait_code) == (machine.CHECKS, "read_failed", "not_configured")
+    reviewing = delivered(step(facts(), State()))
+    assert step(facts(turn_ended=False), reviewing, timedelta(minutes=1)) == reviewing  # a job is its reason
 
 
 def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:

@@ -630,19 +630,24 @@ def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None
     _checks(ops, repo, "pending", built=later + timedelta(minutes=1))
     _sweep(ops, later + timedelta(minutes=1))
     assert _state(ops, task).wait_reason == "checks_pending"
+    _session(ops, session, "working")  # a person prompts the session: its turn runs (Review 1 of #1944)
     _checks(ops, repo, "success", built=later + timedelta(minutes=2))
+    assert _sweep(ops, later + timedelta(minutes=2)) == 0
+    assert (_state(ops, task).step, _state(ops, task).wait_reason) == ("checks", "turn_open")
+    _session(ops, session, "idle")
     assert _sweep(ops, later + timedelta(minutes=2)) == 1
     state = _state(ops, task)
     assert state.order is not None
     assert (state.step, state.order.kind, state.wait_reason) == ("closing", "closing", None)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     checks = {"mode": "coordinator", "step": "checks"}
-    assert hub[-6:] == [
+    assert hub[-7:] == [
         checks,  # the entry into `checks` is a step row of its own, the measurement counts it (Review 1 of #1944)
         {**checks, "reason": "not_read_yet"},
         {**checks, "reason": "read_failed", "read_code": "not_configured"},
         {**checks, "reason": "light_missing"},
         {**checks, "reason": "checks_pending"},
+        {**checks, "reason": "turn_open"},
         {"mode": "coordinator", "step": "closing", "job": "closing", "head": HEAD},
     ]
 
