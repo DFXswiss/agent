@@ -12,11 +12,13 @@ web, with the user's rights and without a freshness rule; this route is the devi
 decides whether the row may stand in for GitHub (E-76: the hub decides, the device carries the answer out).
 
 **Who may read**: a device assigned to a workgroup of the core organization (`AGENT_HUB_CORE_REPOS_ORG`), as for
-`GET /v1/device/core-repos` (`pulls.tasks.device_list`), for a session placed on that device (`session`); for every
-other device, and for a repository that is not a listed, coordinated core repository of that organization, the answer
-is `{kept: false, reason: "not_core"}`, for another device's or an unknown session `session` - the device then reads
-GitHub as before. Nothing is written; three indexed statements (the session's primary key, `core_repo_listed_name` with
-the unique key `(repo_id, number)` of `hub.core_pull`, and `operation_task`).
+`GET /v1/device/core-repos` (`pulls.tasks.device_list`), for a session of the core organization placed on that device
+(`session`; as `pulls.tasks.check_pull`, a pull request is named in the clear only for a session of the core
+organization). For every other device, a session of another organization (a device may serve several) and a
+repository that is not a listed, coordinated core repository of that organization the answer is `{kept: false,
+reason: "not_core"}`, for another device's or an unknown session `session` - the device then reads GitHub as before.
+Nothing is written; three indexed statements (the session's primary key, `core_repo_listed_name` with the unique key
+`(repo_id, number)` of `hub.core_pull`, and `operation_task`).
 
 **When the hub answers** (`kept` true), else `{kept: false, reason}` and the device reads GitHub as before:
 
@@ -74,7 +76,7 @@ WINDOW = timedelta(days=1)
 """How far back the task's writes are looked for: an older one still running is the platform's defect, not this
 read's."""
 REASONS = ("not_core", "session", "reader", "not_kept", "stale", "mergeable", "written")
-_SESSION = "SELECT task_id FROM hub.session WHERE id = %s AND device_id = %s"
+_SESSION = "SELECT task_id, org_id FROM hub.session WHERE id = %s AND device_id = %s"
 _PULL = (
     "SELECT r.reader, r.read_error, p.number, p.title, p.state, p.draft, p.head, p.head_sha, p.base, p.mergeable,"
     " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.ci, GREATEST(p.read_at, r.reconciled_at)"
@@ -133,6 +135,8 @@ def device_pull(
     placed = connection.execute(_SESSION, (session, device)).fetchone()
     if placed is None:
         return {"kept": False, "reason": "session"}
+    if str(placed[1]) != core_org:  # a pull request in the clear only for a session of the core organization
+        return {"kept": False, "reason": "not_core"}
     row = connection.execute(_PULL, (number, core_org, repo.lower())).fetchone()
     reason = _why(row, now)
     if row is None or reason is not None:

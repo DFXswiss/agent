@@ -420,6 +420,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497)
   - Type: counter
   - Labels: –
+  - Unanswered: a case whose task has a mode with the hub's turn rule `answer_turn_end` false (the coordinator mode, ADR-1417 addendum of 2026-12-21) is counted and reported the same way, logged as `runner.github moved_target unanswered`, and not answered.
 - Metric: `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628)
   - Type: counter
   - Labels: –

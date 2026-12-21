@@ -171,7 +171,8 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
 - **The account's quota.**
   On 2026-12-21 the GitHub account of the sessions ran out of its quota at least four times; operations waited up to about 25 minutes, review reads among them, and one review was lost because the head moved meanwhile.
   The sessions read the state the hub's reader already keeps (ADR-1137).
-  - The hub answers `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` (`agent_hub.pulls.device_pull`, right `device:wg`, read audit `read.device.core_pull`) for a session placed on a device of a workgroup of the core organization.
+  - The hub answers `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` (`agent_hub.pulls.device_pull`, right `device:wg`, read audit `read.device.core_pull`) for a session of the core organization placed on a device of a workgroup of that organization.
+    A session of another organization gets `not_core`: as `agent_hub.pulls.tasks.check_pull`, the hub names a pull request in the clear only for the core organization.
     It answers the pull request's state, draft, title, branches, head, the base commit of its merge state, GitHub's merge state and the CI of its head.
     It answers only while the newer of the row's read and the repository's last complete reconciliation (ADR-1490) is at most 120 seconds old, the reader is `ok` and an open pull request has GitHub's merge state of exactly its head.
     It also needs the session's task to have no write whose effect the reader may not have read yet: a push, a rebase, a change of a pull request or an issue, a dispatch, a re-run or a merge still running, or finished after that state less 5 seconds (`kept` true).

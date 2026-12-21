@@ -92,6 +92,11 @@ def test_a_fresh_core_pull_request_is_answered_from_the_hub(ops: Ops, core_org: 
     ops.desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", other)
     assert error(client.get(path(other))) == (200, {"kept": False, "reason": "session"})
     assert error(client.get(path(new_id()))) == (200, {"kept": False, "reason": "session"})
+    # a session of another organization on the same device (a device may serve several) reads GitHub with its own
+    # identity: the hub names a core pull request in the clear only to a session of the core organization
+    foreign = ops.session()[1]
+    ops.desk.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", new_id(), foreign)
+    assert error(client.get(path(foreign))) == not_core
     # a device of no workgroup of the core organization reads GitHub
     core_org(new_id())
     assert error(client.get(path(session))) == not_core

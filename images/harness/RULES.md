@@ -914,6 +914,8 @@ The platform checks every
 turn end of a main session whose task opened a pull request through the platform: a turn that ends with a moved target
 branch as its reason while GitHub reports no conflict is counted, shown to the people of the workgroup and answered
 with this rule.
+In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
+work (section "Working mode: coordinator").
 
 ## Migrations and references in parallel branches
 
@@ -1182,6 +1184,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
    task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
+   No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
+   `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
+   you see them with your next prompt.
 3. Never merge, close or replace the pull request, and never open a second one for the same change.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
    apply again.
