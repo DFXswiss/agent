@@ -11,8 +11,10 @@ of another agent of the user (`DELETE /v1/me/agents/{agent_id}`, a route of `age
 
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -21,10 +23,13 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub import features
+from agent_hub.agents import scope
+from agent_hub.agents.routes import AgentConfirm
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import routes as org_routes
 from agent_hub.stepconfirm import gate
+from agent_hub.vault.routes import VmBody
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.auth.authenticator import FakeAuthenticator, FakeCredential, point_of
 from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
@@ -176,6 +181,52 @@ def test_the_decisive_fields_are_the_safe_scalars_of_a_json_object_body() -> Non
     for other in (b"", b"[true]", b"not json", b"\xff", b"[" * 100_000):
         assert gate.decisive(other) == {}
     assert gate.Step.of("PUT", "/v1/x", b"/v1/x", b"", b'{"confirm": false}').fields == {"confirm": False}
+
+
+def _optional_scalars(schema: dict[str, Any]) -> set[str]:
+    """The optional top-level boolean and integer properties of a request contract: a handler fills them in."""
+    required = set(schema.get("required", []))
+    return {
+        name
+        for name, spec in schema.get("properties", {}).items()
+        if name not in required and isinstance(spec, dict) and spec.get("type") in ("boolean", "integer")
+    }
+
+
+def test_every_default_a_step_fills_in_is_shown_to_the_person() -> None:
+    """For each step of the person (and the trust entry), every optional boolean or integer field of its request
+    contract has its default in `gate.DEFAULTS`, so a field the agent leaves out still reaches the person's list; a new
+    step or a new optional field is red here until it is named."""
+    contracts = Path(__file__).resolve().parents[4] / "contracts"
+    index = json.loads((contracts / "api" / "INDEX.json").read_text(encoding="utf-8"))
+    requests = {(item["method"], item["path"]): item["request"] for item in index["endpoints"]}
+    steps = [*scope.ORCHESTRATOR_EXCEPTIONS, ("POST", org_routes.LOG_ROUTE)]
+    found: dict[tuple[str, str], set[str]] = {}
+    for step in steps:
+        request = requests.get(step)
+        if request is None:
+            continue
+        schema = json.loads((contracts / request).read_text(encoding="utf-8"))
+        optional = _optional_scalars(schema)
+        if optional:
+            found[step] = optional
+    assert found == {step: set(values) for step, values in gate.DEFAULTS.items()}
+    assert dict(gate.DEFAULTS[("PUT", "/v1/vault/items/{id}/vm")]) == {
+        "minutes": VmBody.model_fields["minutes"].default,
+        "confirm": VmBody.model_fields["confirm"].default,
+    }
+    assert dict(gate.DEFAULTS[("POST", "/v1/me/agents")]) == {"gen": AgentConfirm.model_fields["gen"].default}
+
+
+def test_a_field_the_agent_leaves_out_is_named_with_the_default_the_handler_takes() -> None:
+    route = "/v1/vault/items/{id}/vm"
+    ident = "0193d5c4-8f00-7000-8000-000000000001"
+    sparse = gate.Step.of("PUT", route, b"/v1/vault/items/a/vm", b"", b'{"task_id": "' + ident.encode() + b'"}')
+    assert sparse.fields == {"task_id": ident, "minutes": 480, "confirm": False}
+    full = gate.Step.of("PUT", route, b"/v1/vault/items/a/vm", b"", b'{"task_id": null, "minutes": 5, "confirm": true}')
+    assert full.fields == {"task_id": None, "minutes": 5, "confirm": True}
+    assert gate.Step.of("PUT", route, b"/v1/vault/items/a/vm", b"", b"[]").fields == {}
+    assert gate.decisive(b'{"a": true}', {"b": 1}) == {"a": True, "b": 1}
 
 
 def test_an_expired_confirmation_admits_nothing(checkpoints: Checkpoints) -> None:

@@ -36,6 +36,7 @@ import enum
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -71,6 +72,16 @@ SAFE_INTEGER = 2**53 - 1
 """The largest integer a decisive field keeps: the web client shows it exactly (a JavaScript number)."""
 FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {
+    # `agent_hub.vault.routes.VmBody`: the release lasts the longest time and the owner's confirmation of each
+    # session is off when the body leaves them out (`store.MAX_VM_MINUTES`)
+    ("PUT", "/v1/vault/items/{id}/vm"): {"minutes": 480, "confirm": False},
+    # `agent_hub.agents.routes.AgentConfirm`: no generation, so the agent is confirmed without an identity of its own
+    ("POST", "/v1/me/agents"): {"gen": None},
+}
+"""The decisive fields a gated route's handler fills in when the body leaves them out: the person sees what the
+request decides, also what the agent did not send. `tests/platform/hub/stepconfirm` holds it equal to every optional
+boolean or integer field of the request contract of each step."""
 
 
 def _decisive_value(value: object) -> bool:
@@ -81,12 +92,13 @@ def _decisive_value(value: object) -> bool:
     return isinstance(value, str) and UUID_TEXT.fullmatch(value) is not None
 
 
-def decisive(body: bytes) -> dict[str, Any]:
+def decisive(body: bytes, defaults: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The decisive fields of a request's body, which the person sees before confirming it (the steps whose body is the
     decision: `allow` of a held message, `confirm` and `business` of a release, `task_id` and `minutes` of a VM
-    release): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, at
-    most `FIELDS_MAX`. Text and nested values are left out, so no secret reaches the list; the confirmation stays bound
-    to the SHA-256 of the exact body. A body that is no JSON object has none."""
+    release): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then
+    each of the route's `defaults` the body leaves out, as the handler fills it in, at most `FIELDS_MAX`. Text and
+    nested values are left out, so no secret reaches the list; the confirmation stays bound to the SHA-256 of the
+    exact body. A body that is no JSON object has none."""
     try:
         parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
@@ -98,6 +110,9 @@ def decisive(body: bytes) -> dict[str, Any]:
         if len(found) == FIELDS_MAX:
             break
         if FIELD_NAME.fullmatch(name) and _decisive_value(value):
+            found[name] = value
+    for name, value in (defaults or {}).items():
+        if name not in parsed and len(found) < FIELDS_MAX:
             found[name] = value
     return found
 
@@ -149,7 +164,8 @@ class Step:
             raise HubError("request_invalid")
         target = raw.decode("ascii")
         digest = hashlib.sha256(body).digest()
-        return cls(method=method, route=route, target=target, request_sha256=digest, fields=decisive(body))
+        fields = decisive(body, DEFAULTS.get((method, route)))
+        return cls(method=method, route=route, target=target, request_sha256=digest, fields=fields)
 
 
 def raw_path(scope: Any) -> bytes:

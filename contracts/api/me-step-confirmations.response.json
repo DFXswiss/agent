@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmations.response.json",
   "title": "GET /v1/me/step-confirmations response",
-  "description": "Body of a successful response to GET /v1/me/step-confirmations (ADR-1750 gap G1, feature step_confirmation): the caller's open confirmations of steps of the person - undecided and unexpired - newest first, at most 50; cut is true when more are open. Each names the agent whose request it is, the step (method and route template), its concrete target and its times; the person confirms one in the web client with a passkey assertion, the web client and the user's agents read the same list.",
+  "description": "Body of a successful response to GET /v1/me/step-confirmations (ADR-1750 gap G1, feature step_confirmation): the caller's open confirmations of steps of the person - undecided and unexpired - newest first, at most 50; cut is true when more are open. Each names the agent whose request it is, the step (method and route template), its concrete target, the decisive fields of its body (fields, with the defaults the handler fills in) and its times; the person confirms one in the web client with a passkey assertion, the web client and the user's agents read the same list.",
   "type": "object",
   "properties": {
     "confirmations": {
