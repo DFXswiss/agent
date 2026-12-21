@@ -17,10 +17,10 @@ import pytest
 
 from agent_runner.credentials import subscriptions
 from agent_runner.crypto.log.state import USER
-from agent_runner.model import hosted, orders
+from agent_runner.model import gateways, hosted, operator, ordered, orders
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.relay import book as relay_books
-from agent_runner.relay import families, resolver
+from agent_runner.relay import families, resolver, tasks
 
 OWNER = "01a269d0-0000-7000-8000-000000000006"
 OTHER = "01a269d0-0000-7000-8000-000000000016"
@@ -127,35 +127,109 @@ def record(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(resolver, "store_session", nothing)
 
 
-def _named(_owner: str, use: object, org: str) -> bool:
-    """The sealed use names the organization (the pool plays no part here)."""
-    return isinstance(use, dict) and org in use.get("orgs", [])
+def _daemon(monkeypatch: pytest.MonkeyPatch, desired: Any) -> Any:
+    """A daemon context of a central executor: its book of verified logs (`orgs.book.ATTRIBUTE`), no identity (so
+    `operator.platform_of` gives no platform state and the pool plays no part) and the session service whose desired
+    state `hosted._desired` reads (`gateways.running_service`)."""
+    context = SimpleNamespace(pool=None, config=SimpleNamespace(relay_url="https://relay.example", identity=None))
+    setattr(context, BOOK, Book())
+    service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+    monkeypatch.setattr(gateways, "running_service", lambda found: service if found is context else None)
+    return context
 
 
-def _secret(served: Any) -> Any:
-    found = resolver.ExecutorResolver(
-        SimpleNamespace(pool=None, config=SimpleNamespace()),
-        platform_key=lambda: None,
-        sealed=_named,
-        served=served,
-    )
-    return asyncio.run(found.secret(_listed(PRIVATE), families.FAMILIES["claude"].kinds["subscription"]))
+def _built(monkeypatch: pytest.MonkeyPatch, desired: Any) -> resolver.ExecutorResolver:
+    """The relay as `relay.tasks.build` makes it for the daemon (`_daemon`), with its real `sealed` and `served`."""
+    context = _daemon(monkeypatch, desired)
+    context.identity = SimpleNamespace(device=SimpleNamespace(device_id="executor"))
+    monkeypatch.setattr(tasks, "central_secrets", lambda _context: SimpleNamespace(platform_key=lambda: None))
+    env = SimpleNamespace(outbox=SimpleNamespace(enqueue=lambda *_args: None), clock=lambda: 0.0)
+    built = tasks.build(context, env, hub=None)
+    found = built.resolver
+    assert isinstance(found, resolver.ExecutorResolver)
+    # `operator.platform_of` asks the identity: none here, so no verified platform state (the pool plays no part)
+    context.identity = None
+    return found
 
 
-def test_the_relay_admits_the_admins_private_organization_by_the_same_rule(record: None) -> None:
-    assert _secret(lambda org, owner: {ADMINED} if (org, owner) == (PRIVATE, OWNER) else frozenset()).value == (
-        "ADMINTOKEN"
-    )
-    # off (the default), or an organization the sealed use does not name: refused as before
-    assert _secret(lambda _org, _owner: frozenset()) == orders.SEALED_USE
-    assert _secret(lambda _org, _owner: {MEMBER_ONLY}) == orders.SEALED_USE
-    assert (
-        asyncio.run(
-            resolver.ExecutorResolver(
-                SimpleNamespace(pool=None, config=SimpleNamespace()),
-                platform_key=lambda: None,
-                sealed=_named,
-            ).secret(_listed(PRIVATE), families.FAMILIES["claude"].kinds["subscription"])
-        )
-        == orders.SEALED_USE
-    )
+def _secret(found: resolver.ExecutorResolver, org: str) -> Any:
+    return asyncio.run(found.secret(_listed(org), families.FAMILIES["claude"].kinds["subscription"]))
+
+
+def test_the_relay_admits_the_admins_private_organization_by_the_same_rule(
+    record: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`relay.tasks.build` -> `ExecutorResolver.served` (its keyword, `tasks.py`) -> `hosted.private_served` ->
+    `_desired(context)` and `admin_orgs` over the executor's verified logs -> the sealed use
+    (`operator.sealed_use_allows`) of the record, which names `ADMINED` only."""
+    found = _built(monkeypatch, ON)
+    assert found.served(PRIVATE, OWNER) == {ADMINED}
+    assert found.served(ADMINED, OWNER) == frozenset()  # an organization that is not private
+    assert found.served(PRIVATE, OTHER) == frozenset()  # not the private organization's only user
+    assert _secret(found, PRIVATE).value == "ADMINTOKEN"
+    assert _secret(found, MEMBER_ONLY) == orders.SEALED_USE  # its own organization: the sealed use does not name it
+    # the hub's switch off (the desired state does not name it): refused as before
+    off = _built(monkeypatch, {"subscriptions": {"api": 8}})
+    assert off.served(PRIVATE, OWNER) == frozenset()
+    assert _secret(off, PRIVATE) == orders.SEALED_USE
+    # the admin role gone from the executor's verified log: refused
+    demoted = _built(monkeypatch, ON)
+    book = getattr(demoted.context, BOOK)
+    book.logs[ADMINED] = log_of(private=False, users={OWNER: "member"})
+    assert _secret(demoted, PRIVATE) == orders.SEALED_USE
+    # without a running service there is no desired state: nothing is added
+    monkeypatch.setattr(gateways, "running_service", lambda _context: None)
+    assert hosted.private_served(demoted.context, PRIVATE, OWNER) == frozenset()
+
+
+def test_the_daemons_desired_state_is_read_when_none_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`private_served` without `desired` (the relay, the renewal of a bound session through `of_session`) reads the
+    daemon's newest desired state (`_desired`); `of_desired` passes the desired state of its environment."""
+    context = _daemon(monkeypatch, ON)
+    assert hosted.private_served(context, PRIVATE, OWNER) == {ADMINED}
+    session = SimpleNamespace(id="s", parent_id="p", depth=1, org_id=PRIVATE, owner_id=OWNER)
+    assert asyncio.run(hosted.of_session(context, session)) == {PRIVATE, ADMINED}
+    item = SimpleNamespace(session_id="s", parent_session_id="p", depth=1, org_id=PRIVATE, owner_id=OWNER)
+    # the environment's desired state wins over the daemon's: off there, nothing is added
+    env = SimpleNamespace(context=context, desired={"subscriptions": {"api": 8}})
+    assert asyncio.run(hosted.of_desired(env, item)) == {PRIVATE}
+    assert asyncio.run(hosted.of_desired(SimpleNamespace(context=context, desired=ON), item)) == {PRIVATE, ADMINED}
+
+
+# --- the runner's check of an order (`model.ordered.entry`) ---
+
+
+def _ordered(monkeypatch: pytest.MonkeyPatch, released: frozenset[str], desired: Any = ON) -> Any:
+    """`ordered.entry` of an order on the shared record for a session of `PRIVATE` whose device lists the record for
+    `released` and whose sealed use names `ADMINED`."""
+    context = _daemon(monkeypatch, desired)
+    name = operator.SHARED_PREFIX + RECORD
+    pool = operator.Pool(directory=None, orgs=frozenset())
+    pool.released = {name: released}
+    pool.shared[name] = operator.Entry((0, 0, 1, 0), "TOKEN", None)
+    pool.uses[name] = operator.Use(owner=RECORD_OWNER, pool=False, orgs=frozenset({ADMINED}), version=1)
+
+    async def refreshed(_context: Any) -> Any:
+        return pool
+
+    monkeypatch.setattr(operator, "refreshed", refreshed)
+    env = SimpleNamespace(context=context, desired=desired)
+    item: Any = SimpleNamespace(session_id="s", parent_session_id=None, depth=1, org_id=PRIVATE, owner_id=OWNER)
+    order = orders.Order(2, "subscription", orders.SHARED, RECORD)
+    return asyncio.run(ordered.entry(env, item, order))
+
+
+def test_the_runners_check_admits_a_row_of_the_admins_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    name, token, _identity = _ordered(monkeypatch, frozenset({ADMINED}))
+    assert (name, token) == (operator.SHARED_PREFIX + RECORD, "TOKEN")
+    for released, desired in (
+        (frozenset({MEMBER_ONLY}), ON),  # the row names neither the session's organization nor an admin one
+        (frozenset({ADMINED}), {"subscriptions": {"api": 8}}),  # the switch off
+    ):
+        with pytest.raises(ordered.Refused) as refused:
+            _ordered(monkeypatch, released, desired)
+        assert refused.value.reason == orders.NOT_RELEASED
+    # the row names the session's own organization, the sealed use only the admin's: refused by the sealed use
+    with pytest.raises(ordered.Refused) as refused:
+        _ordered(monkeypatch, frozenset({PRIVATE}), {"subscriptions": {"api": 8}})
+    assert refused.value.reason == orders.SEALED_USE

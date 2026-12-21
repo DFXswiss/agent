@@ -22,6 +22,7 @@ import pytest
 from agent_hub.models import access
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared
+from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
@@ -37,10 +38,11 @@ ADMIN_ORGS = 3
 """The organizations the owner is an active admin of (the scene's and two more)."""
 RELEASED = 60
 """Released subscriptions per organization (production: "a few dozen", ADR-788 consequences): the private
-organization's session has three times the candidates of a session of one of them. The decision costs about 0.15 ms
-per candidate in the hub's own code (the verdict of each record, `agent_hub.subscriptions.verdict`), so it passes
-100 ms near 600 candidates for a session of any organization alike; with 5 x 200 it took 159 ms on a work VM (one
-core), against 42 ms for a session of one organization of 200 (pull request #1907)."""
+organization's session has three times the candidates of a session of one of them. The decision costs about 0.1 ms
+per candidate in the hub's own code, more right after a restart (the verdict of each record,
+`agent_hub.subscriptions.verdict`), for a session of any organization alike: with 5 x 200 the private organization's
+decision took 289 to 456 ms on develop's release statement and 97 to 203 ms with the one of pull request #1930 on a
+work VM with one core (`docs/platform/hub-call-inventory.md`, M65), which this test therefore does not assert."""
 NOISE = 20_000
 """Other organizations with three members each, and as many private organizations of one user each."""
 SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
@@ -172,6 +174,13 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
     figures["GET /v1/orgs/{org}/models (private organization)"] = _slowest(
         lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models"))
     )
+    figures["GET /v1/orgs/{org}/quotas (private organization)"] = _slowest(
+        lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/quotas"))
+    )
+    with keys.hub.pool.connection() as connection:
+        figures["urgency live_figures (the job, with the admin's organizations)"] = _slowest(
+            lambda: urgency_store.live_figures(connection, T0, None, admin=True)
+        )
     record = str(order.key)
     body = {**usage_body(session, requests=1, input_tokens=10), "subscription_id": record}
     figures["POST /v1/device/outbox (usage of the private organization's session)"] = _slowest(
