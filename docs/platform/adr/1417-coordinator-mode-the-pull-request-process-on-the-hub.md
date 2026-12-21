@@ -225,7 +225,8 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 - Each pull request's jobs reach the session as today, each its own prompt, the oldest job first (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
 - The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
 - A wake (addendum "No silent stall") starts at most one session in a pass: a second job of the same pass finds the session the first one started.
-- A merged or closed pull request besides the newest drops out of `others`.
+- A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number` - and then drops out of `others`; one that is no longer the task's (its link or its repository gone) drops without a decision.
+- The audit rows of every pull request of a decision are written last in its transaction, after every read, wake and write (ADR-1191 section 3: the global audit lock is taken last).
 - No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest is carried over and scoped (above).
 
 ## Later

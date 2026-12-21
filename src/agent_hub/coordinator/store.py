@@ -14,9 +14,11 @@
   are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
-  decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
-  `task.mode_driver {mode, step}` by the hub, last in the transaction - both through the record's own writer
-  (`agent_hub.modes.store.keep_hub_driver`). The hub deletes nothing (E-66): the row's history keeps every earlier
+  decides (`machine.decide`), a changed state is written to `driver_state` through the record's own writer
+  (`agent_hub.modes.store.keep_hub_driver`), and a new step is audited `task.mode_driver {mode, step}` by the hub: the
+  audit rows of every pull request of the decision (`_rows`) are written last in the transaction, after every read,
+  wake and write, so the global audit lock is always taken last (ADR-1191 section 3). The hub deletes nothing
+  (E-66): the row's history keeps every earlier
   state (`hub.keep_row`). While the hub keeps no pull request of the task, the state names why (`start_reason_of`,
   auto-merge's reasons of a link without facts, with `read_failed` and `read_throttled` GitHub's error and the account's
   quota, E-88), and a new reason or code is audited `task.mode_driver {mode, step, reason, read_*?}`, so a task that
@@ -36,7 +38,9 @@
   request becomes the task's, the state of the one before moves there, so it never starts over (the addendum "Every
   open pull request" of ADR-1417; before it the driver followed only the newest pull request). One seen for the first
   time is kept from the first decision that judges its head (`first_seen`); only the newest one is carried over and
-  scoped (`_facts_of`, `own`), and every writer of the newest one's state keeps `others` (`with_others`).
+  scoped (`_facts_of`, `own`), and every writer of the newest one's state keeps `others` (`with_others`). A kept one
+  that is merged or closed is decided once more - the machine's `closed`, audited with its number - and dropped
+  (`_closed`).
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`), of any pull request of the
   task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
@@ -479,7 +483,7 @@ def step(
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     after = _woken(connection, task, after, now, wakes)
-    told = _audited(connection, task, before, after, now, extra={})
+    rows, told = _rows(before, after, extra={})
     # every other open pull request of the task: decided with its own state, its rows naming its number
     others_after: dict[str, Any] = {}
     for found in others(connection, task_id, switches, now, read[0]) if read is not None else ():
@@ -491,15 +495,45 @@ def step(
         if decided is None:
             continue  # seen first while its session's turn runs: kept from the first decision that judges its head
         now_state = _woken(connection, task, decided, now, wakes)
-        told = _audited(connection, task, was, now_state, now, extra={"number": found.number}) or told
+        more, new = _rows(was, now_state, extra={"number": found.number})
+        rows, told = rows + more, told or new
         others_after[key] = kept[key] if key in kept and now_state == was else now_state.json(now)
+    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, then dropped
+    for key, value in kept.items():
+        if key not in others_after:
+            rows += _closed(connection, task_id, machine.State.of(value), switches, now)
     if after == before and not swapped and others_after == kept and set(others_after) == stored_keys:
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
     modes.keep_hub_driver(connection, task, MODE, state, now=now, audited=False)
+    # the audit rows of every pull request of the decision last, after every read, wake and write: the global audit
+    # lock is always taken last in a transaction (ADR-1191 section 3)
+    for detail in rows:
+        audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, read[1] if read is not None and told else None)
+
+
+_ONE = _PULLS.format(open=" AND r.full_name = %s AND p.number = %s")
+"""One pull request of the task the hub keeps, by its repository and number (`_closed`)."""
+
+
+def _closed(
+    connection: Connection, task_id: UUID, was: machine.State, switches: Switches | None, now: datetime
+) -> list[dict[str, Any]]:
+    """The audit rows of a kept pull request besides the newest that is no longer open (`step`): merged or closed, it
+    is decided once more with its own facts - the machine's `closed` -, its rows naming its number; one the hub no
+    longer keeps as the task's (its link or its repository gone) is no pull request of the task any more and drops
+    without a decision, as before the addendum "Every open pull request"."""
+    if was.repo is None or was.number is None:
+        return []
+    pull = connection.execute(_ONE, (task_id, was.repo, was.number)).fetchone()
+    if pull is None or pull[3] == "open":
+        return []  # an open one is decided by the loop of `step`
+    found = _facts_of(connection, task_id, pull, switches, now, own=False)[0]
+    decided = machine.decide(found, was, now, lambda: UUID(uuid7()))
+    return _rows(was, decided, extra={"number": was.number})[0]
 
 
 def first_seen(state: machine.State, found: machine.Facts) -> machine.State | None:
@@ -533,25 +567,20 @@ def _woken(
     return wake(connection, task, state, now, online_seconds=wakes["online_seconds"], effects=wakes["effects"])
 
 
-def _audited(
-    connection: Connection,
-    task: TaskRow,
-    before: machine.State,
-    after: machine.State,
-    now: datetime,
-    *,
-    extra: dict[str, int],
-) -> bool:
-    """The audit rows of one pull request's decision (`extra`: the number of a pull request besides the task's newest,
-    the addendum "Every open pull request"); whether its device is to be told (a new job, or one overdue)."""
+def _rows(before: machine.State, after: machine.State, *, extra: dict[str, int]) -> tuple[list[dict[str, Any]], bool]:
+    """The details of the audit rows of one pull request's decision, in their order (`extra`: the number of a pull
+    request besides the task's newest, the addendum "Every open pull request"), which `step` writes last; and whether
+    its device is to be told (a new job, or one overdue)."""
+    rows: list[dict[str, Any]] = []
     if after == before:
-        return False
+        return rows, False
     old, order = before.order, after.order
     # the job became overdue: it stays undelivered after the decision (a result that counted as its delivery is none)
     overdue = old is not None and order is not None and order.id == old.id and order.overdue and not old.overdue
     if overdue:
-        detail = {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED, **extra}
-        audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
+        rows.append(
+            {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED, **extra}
+        )
     # audited once per new reason or code: a moving time or count of the same failed read is kept, never audited again
     # the reason of `start`, else the reason of a silent wait in another step (item 6b): never both at once
     named = (after.start_reason, after.start_code, after.start_read)
@@ -566,17 +595,16 @@ def _audited(
     # counts every entry into a step as that step (`scripts/measure_pr_process.py` `audit_steps`)
     if new_step or new_job:
         job = _job(cast(machine.Order, order)) if new_job else {}
-        audit(connection, HUB, "task.mode_driver", task, now, detail={"mode": MODE, "step": after.step, **job, **extra})
+        rows.append({"mode": MODE, "step": after.step, **job, **extra})
     if named[0] is not None and (named[:2] != earlier or new_step):
         reason: dict[str, str | int] = {"mode": MODE, "step": after.step, "reason": named[0]}
         if named[1] is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
             reason["read_code"] = named[1]
         reason.update(named[2])
-        audit(connection, HUB, "task.mode_driver", task, now, detail={**reason, **extra})
+        rows.append({**reason, **extra})
     if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
-        detail = {"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED, **extra}
-        audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
-    return new_job or overdue
+        rows.append({"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED, **extra})
+    return rows, new_job or overdue
 
 
 def delivered(
