@@ -23,7 +23,8 @@ The review does not change files.
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
   Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
-  Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1;
+  Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1, except subscriptions;
+  since [E-95](docs/platform/KONZEPT.md#e-95) (2026-12-21) only the central executor measures and renews any subscription and, among devices, reads an organization's key;
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
   „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“

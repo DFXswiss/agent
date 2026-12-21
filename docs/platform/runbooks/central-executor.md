@@ -658,7 +658,10 @@ A daemon that runs and is online on Linux runs with `AGENT_RUNNER_LOGIN_SANDBOX=
 `agent-runner doctor` reads the settings from the environment of the shell that calls it, not from the unit, so from a plain shell of `agentrun` it fails `os` `unsupported` whatever the unit says.
 The unit does not start an `agent-runner` program either: it starts its interpreter with `-m agent_runner run` (after the adopt of §12 `<base>/current/.venv/bin/python`).
 Every `agent-runner` command checks the platform when it loads its settings, so from a plain shell on Linux each one refuses with `unsupported_os`.
-**The hub host's doctor**: every `agent-runner` command on the hub host (or another Linux host of a central executor) in this runbook - §2 to §5, §12 and §13, the doctor and the `enroll --platform` of DEV and STG alike - runs with the unit's environment and the unit's own interpreter, `sudo -u agentrun env $ENV "$PY" -m agent_runner <command>`; for the doctor:
+**The hub host's doctor**: every `agent-runner` command on the hub host (or another Linux host of a central executor) in this runbook - §2 to §5, §12 and §13, the doctor and the `enroll --platform` of DEV and STG alike - runs with the unit's environment and the unit's own interpreter, `sudo -u agentrun env $ENV "$PY" -m agent_runner <command>`.
+The exception are `agent-runner service install` and `service uninstall`: they run as root, the install before a unit exists.
+The install takes the settings of §2 (`AGENT_RUNNER_LOGIN_SANDBOX=container`, `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE=<image ID>` and the rest) from root's environment, for example `sudo env AGENT_RUNNER_LOGIN_SANDBOX=container … agent-runner service install --user agentrun --profile platform`.
+For the doctor:
 
 ```sh
 systemctl show agent-runner.service -p Environment --value      # the unit's settings
@@ -710,9 +713,20 @@ A refusal `author_not_writer` names a record written by a device that is no read
 
 ### 13.8 Model access of sessions (operator)
 
-The sessions of DFX use its subscriptions through the executor's model relay, since no runner device holds DFX's key any more.
-The executor gets `RELAY_URL` and `RELAY_LISTEN` and its TLS front, as [model-access.md](model-access.md) says; the release rule of gate 3 lets the hub give such a session the subscription.
+The sessions of DFX use its subscriptions through the executor's model relay, since no runner device holds DFX's key any more; the release rule of gate 3 lets the hub give such a session the subscription.
 Measurement and renewal do not wait for this step.
+
+**This step switches the relay on for every session of the platform, not only for DFX.**
+Once a valid executor announces `central.relay`, the hub names the function `relay` and lists every live session on every platform device to it (`agent_hub.central.relay`).
+Every such session with a boot key then takes the relay form at its next start or renewal of its provisioning, and a start without a grant fails `model_access_unavailable` (ADR-538 section 3a, "Rollout").
+An order of the kind `file` (an operator pool token) is refused `missing` at the relay until the operator's secrets are imported.
+
+1. On the operator's machine with the root key: import the operator's secrets, platform key and management key first, then every pool token ([model-access.md §1a](model-access.md#1a-the-operators-secrets-at-the-central-executor-adr-538-step-p3)).
+   Each command must print `stored` for the executor.
+2. On the hub host: the TLS front for the relay's address and the settings `AGENT_RUNNER_RELAY_URL=https://<name>/relay/v1` and `AGENT_RUNNER_RELAY_LISTEN=<host:port>` behind it (both or neither, [05-runner.md §10.2a](../spec/05-runner.md), ADR-538 section 3a), in the unit as §12 says for `Environment=`, then `systemctl daemon-reload` and a restart.
+3. Check: `central.functions` of `GET /v1/device/state` names `relay` and `secrets`; the hub holds a grant for new sessions (`SELECT count(*) FROM hub.relay_grant WHERE created_at > now() - interval '10 minutes'`); a new session of any organization answers its first model request; and 13.9's session check for DFX passes.
+4. Way back: remove both settings and restart; the hub names no `relay` any more, and every relayed session is provisioned directly again at its next renewal (ADR-538 section 3a, "Rollout").
+   DFX's sessions then have no access to the 77 subscriptions until the relay returns, because no runner device holds DFX's key.
 
 ### 13.9 Verify
 

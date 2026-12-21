@@ -4258,6 +4258,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-66](#e-66) und [E-87](#e-87) bleiben unverändert.
 - **Umsetzung:** offen – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
 
+<a id="e-95"></a>
+
+### E-95 – Jedes Abo misst und erneuert nur der zentrale Ausführer auf dem Hub-Host
+
+- **Datum:** 2026-12-21
+- **Regel:** Jedes Abo, einer Person wie einer Organisation, misst und erneuert nur der zentrale Ausführer auf dem Hub-Host.
+  Sobald ein zentraler Ausführer misst, misst und erneuert kein anderes Gerät ein Abo, weder ein Runner-Gerät der Plattform noch ein Gerät einer Organisation, auch nicht nach dem Entzug des letzten Ausführers.
+  Den Schlüssel der Abos einer Organisation lesen unter den Geräten nur zentrale Ausführer.
+  Es gibt keine Übergangslösung: keine Rückübertragung an eine Person und kein Runner-Gerät mit dem Schlüssel einer Organisation, auch solange die Abos der Organisation nicht gemessen werden.
+- **Wortlaut:** „ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess“ (Entscheid des Auftraggebers vom 2026-12-21, etwa 20:45 UTC).
+  Dieselben Worte sind die Freigabe des Container-Modus der Logins auf dem Hub-Host (central-executor.md §2).
+- **Bezug:** Schränkt die Ausnahme der Geräte einer Organisation bis D-538-1 ([E-62](#e-62), [A25](#a-25) Punkt 3, Zeile „E-62 Geräte einer Organisation“ in Teil D) für Abos ein.
+  Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
+  Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
+- **Umsetzung:** offen – die Aktivierung ist central-executor.md §13, der Code ihr Gate 3.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4438,7 +4454,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   die Geräte der Plattform.
   Für eigene Geräte einer Organisation bleiben bis zum Entscheid D-538-1 nur ihre Zuordnung
   zur Organisation und die Funktionen der Zeile „E-62 Geräte einer Organisation“ in Teil D erlaubt; alles Übrige gilt
-  auch dort. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
+  auch dort.
+  Für Abos gilt seit [E-95](#e-95) (2026-12-21) auch dort: Sie misst, erneuert und entschlüsselt (Abos einer Organisation) nur der zentrale Ausführer. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
   ist: Betriebssystem, Fernzugang (auch der des
   Release-Befehls, bis ein Gerät sein Release selbst holt) und Überwachung durch den Betreiber.
   Er führt keine Arbeit der Plattform aus und
@@ -4791,6 +4808,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
     und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6)
+    Eingeschränkt durch [E-95](#e-95) (2026-12-21): Abos misst und erneuert kein solches Gerät, sobald ein zentraler Ausführer misst, und den Schlüssel der Abos einer Organisation liest es nicht mehr
   - Schließt: Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket
 - Regel / Stelle: [E-62](#e-62) Registry-Token des CI-Controllers
   - Gebauter Stand heute: Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet).

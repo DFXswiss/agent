@@ -59,7 +59,7 @@ That holds also for an owner no central executor is eligible for and also after 
 An organization's subscriptions are measured and renewed by a central executor only, and its credential key is read among devices only by central executors ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6 as amended).
 This narrows the exception of section 6 and D-538-1 for every subscription.
 The `CK` of persons sealed for the platform key stays on the runner devices until P5 and P6, which remain the steps that remove it; they are not built, and this is an open point of the owner's order, not an accepted interim (central-executor.md section 13.11).
-The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor is certified in production, so the step makes no call there.
+The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor was certified in production, so the step made no call there; that hold ended on 2026-12-21 (amendment above, central-executor.md section 13).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
