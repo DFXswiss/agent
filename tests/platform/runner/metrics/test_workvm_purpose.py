@@ -1,6 +1,7 @@
 """The purpose of a work VM in its samples (ADR-1836 section 4): `work`, `test_run` or `ci` by the VM's scope, named
-only while the hub takes it (`report_vm_purpose`), and one sample of state `deleted` for a test or CI VM that ended
-between two rounds - a run shorter than the sampling interval is known as well."""
+only while the hub takes it (`report_vm_purpose`), and one sample of state `deleted` for every work VM whose deletion
+the runner confirmed, a login VM excepted (task 01a297b9) - a test run shorter than the sampling interval is known as
+well, and an ordinary work VM leaves the overviews at once."""
 
 from __future__ import annotations
 
