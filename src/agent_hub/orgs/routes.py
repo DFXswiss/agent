@@ -44,7 +44,7 @@ from agent_hub.orgs.append import (
     trust_entry,
 )
 from agent_hub.orgs.genesis import Created, create_org
-from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit
+from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit, raw_path
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
 
@@ -307,7 +307,9 @@ async def _trust_gate(context: HubContext, principal: Principal, request: Reques
         and steps_confirmable(principal)
     ):
         raw = request.scope.get(BODY_KEY)
-        step = Step.of("POST", LOG_ROUTE, request.url.path, request.scope.get("query_string", b""), bytes(raw or b""))
+        step = Step.of(
+            "POST", LOG_ROUTE, raw_path(request.scope), request.scope.get("query_string", b""), bytes(raw or b"")
+        )
         agent = cast(UUID, principal.attributes.get("agent_id"))
         if await asyncio.to_thread(admit, context, user_id(principal), agent, step) is Outcome.ADMITTED:
             return

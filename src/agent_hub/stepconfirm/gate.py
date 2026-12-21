@@ -53,6 +53,8 @@ TTL = timedelta(minutes=5)
 AUDIT = "auth.step_confirmation"
 TARGET_BYTES = 1024
 """The longest concrete target (path and query) the gate binds; a longer one is `400 request_invalid`."""
+PRINTABLE = frozenset(range(0x21, 0x7F))
+"""The bytes of a target: printable ASCII without the space, as the contract's `target` pattern names them."""
 DECLINED = {"reason": "confirmation_declined"}
 """The detail of the refusal of a request the person declined, until its row expires."""
 BODY_KEY = "agent_hub.request_body"
@@ -94,13 +96,24 @@ class Step:
     request_sha256: bytes
 
     @classmethod
-    def of(cls, method: str, route: str, path: str, query: bytes, body: bytes) -> Step:
-        """The step of a request: its method, route template, concrete target (path, and `?query` when it has one)
-        and the SHA-256 of its exact body."""
-        target = path + ("?" + query.decode("latin-1") if query else "")
-        if len(target.encode("utf-8")) > TARGET_BYTES:
+    def of(cls, method: str, route: str, raw_path: bytes, query: bytes, body: bytes) -> Step:
+        """The step of a request: its method, route template, concrete target (the path as the agent sent it, still
+        percent-encoded, and `?query` when it has one) and the SHA-256 of its exact body. A target of other bytes than
+        printable ASCII, or longer than `TARGET_BYTES`, is `400 request_invalid`: the person confirms exactly the
+        target the agent sent, and the contract's `target` names only those bytes."""
+        raw = raw_path + (b"?" + query if query else b"")
+        if len(raw) > TARGET_BYTES or not set(raw) <= PRINTABLE:
             raise HubError("request_invalid")
+        target = raw.decode("ascii")
         return cls(method=method, route=route, target=target, request_sha256=hashlib.sha256(body).digest())
+
+
+def raw_path(scope: Any) -> bytes:
+    """The path of an ASGI request as it came, still percent-encoded (`raw_path`; the encoded `path` without it)."""
+    found = scope.get("raw_path")
+    if isinstance(found, bytes):
+        return found.split(b"?", 1)[0]
+    return str(scope.get("path", "")).encode("utf-8")
 
 
 def audit(

@@ -339,13 +339,27 @@ def test_a_step_is_bound_to_its_query_and_a_target_too_long_is_refused() -> None
     """The target a confirmation is bound to is the path with its query; one over `TARGET_BYTES` is refused before a
     row exists (`400 request_invalid`), so no confirmation is stored for a target the person could not read."""
     route = "/v1/me/agents/{agent_id}"
-    plain = gate.Step.of("DELETE", route, "/v1/me/agents/a", b"", b"")
-    queried = gate.Step.of("DELETE", route, "/v1/me/agents/a", b"all=1", b"")
+    plain = gate.Step.of("DELETE", route, b"/v1/me/agents/a", b"", b"")
+    queried = gate.Step.of("DELETE", route, b"/v1/me/agents/a", b"all=1", b"")
     assert (plain.target, queried.target) == ("/v1/me/agents/a", "/v1/me/agents/a?all=1")
-    other_body = gate.Step.of("DELETE", route, "/x", b"", b"{}")
+    other_body = gate.Step.of("DELETE", route, b"/x", b"", b"{}")
     assert plain.request_sha256 == queried.request_sha256 != other_body.request_sha256
-    longest = "/v1/me/agents/" + "a" * (gate.TARGET_BYTES - len("/v1/me/agents/"))
-    assert gate.Step.of("DELETE", route, longest, b"", b"").target == longest
+    longest = b"/v1/me/agents/" + b"a" * (gate.TARGET_BYTES - len(b"/v1/me/agents/"))
+    assert gate.Step.of("DELETE", route, longest, b"", b"").target == longest.decode()
     with pytest.raises(HubError) as refused:
-        gate.Step.of("DELETE", route, longest + "a", b"", b"")
+        gate.Step.of("DELETE", route, longest + b"a", b"", b"")
     assert refused.value.code == "request_invalid"
+
+
+def test_a_step_binds_the_path_as_the_agent_sent_it() -> None:
+    """The target stays percent-encoded, as the agent sent it and as the contract's `target` names it (printable ASCII
+    without the space); a path with other bytes is refused before a row exists, so the person never confirms a decoded
+    path that differs from the request."""
+    route = "/v1/passkeys/{credential_id}"
+    assert gate.Step.of("DELETE", route, b"/v1/passkeys/a%20b", b"", b"").target == "/v1/passkeys/a%20b"
+    for raw in (b"/v1/passkeys/a b", "/v1/passkeys/é".encode(), b"/v1/passkeys/a\x7f"):
+        with pytest.raises(HubError) as refused:
+            gate.Step.of("DELETE", route, raw, b"", b"")
+        assert refused.value.code == "request_invalid"
+    assert gate.raw_path({"raw_path": b"/v1/passkeys/a%20b?x=1", "path": "/v1/passkeys/a b"}) == b"/v1/passkeys/a%20b"
+    assert gate.raw_path({"path": "/v1/passkeys/a"}) == b"/v1/passkeys/a"

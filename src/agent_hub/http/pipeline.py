@@ -75,6 +75,7 @@ from agent_hub.http.routing import (
 )
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
 from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit
+from agent_hub.stepconfirm.gate import raw_path as step_raw_path
 
 LOG = logging.getLogger("agent_hub.http")
 UNROUTED = RouteSpec(auth="anon", rights=("anon",), read_resource=None, max_body=REQUEST_BODY_BYTES, streaming=False)
@@ -380,7 +381,7 @@ class HubPipeline:
         route runs: admitted once with a confirmed one, else refused (`agent_hub.stepconfirm.gate.admit`). An account
         without a passkey keeps the gate without the feature (`check_auth` without `confirmed_steps`)."""
         method = str(scope.get("method", "GET"))
-        step = Step.of(method, path, str(scope["path"]), bytes(scope.get("query_string", b"")), body)
+        step = Step.of(method, path, step_raw_path(scope), bytes(scope.get("query_string", b"")), body)
         agent = acting_agent(principal)
         outcome = await asyncio.to_thread(admit, context, cast(UUID, principal.principal_id), cast(UUID, agent), step)
         if outcome is Outcome.NO_PASSKEY:
