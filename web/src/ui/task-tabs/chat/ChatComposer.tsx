@@ -145,7 +145,6 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
     composer;
   const label = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const focusAfter = useFocusAfter();
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -236,22 +235,43 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
           {t(failure.key, { reason: error(failure.code).title })}
         </p>
       )}
-      {composer.mentions !== null && (
-        <MentionNotice
-          task={task}
-          outcome={composer.mentions}
-          // the notice's button goes once the hub answered: the prompt takes the focus, never the body; after another
-          // failure the button stays and keeps it
-          retry={(failed) => {
-            focusAfter(() => {
-              const button = form.current?.querySelector<HTMLElement>('[data-testid="chat.mention.retry"]') ?? null;
-              if (button === null) return field.current;
-              return button.getAttribute('aria-disabled') === 'true' ? null : button;
-            });
-            void composer.tellAgain(failed);
-          }}
-        />
-      )}
+      <ComposerMentions task={task} composer={composer} prompt={() => field.current} />
     </form>
+  );
+}
+
+/**
+ * The notice of the mentions of the last prompt of a prompt input (`MentionNotice`): whom the hub mentioned and skipped,
+ * or the failure with "Try again". Both inputs show it - the chat's and the terminal tab's (`ClaudeInput`) - since both
+ * send through `useComposer`. The notice's button goes once the hub answered: the prompt (`prompt`) takes the focus,
+ * never the body; after another failure the button stays and keeps it.
+ */
+export function ComposerMentions({
+  task,
+  composer,
+  prompt,
+}: {
+  readonly task: TaskRow;
+  readonly composer: Composer;
+  readonly prompt: () => HTMLElement | null;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter();
+  if (composer.mentions === null) return null;
+  return (
+    <div ref={box} data-testid="chat.mention.notice">
+      <MentionNotice
+        task={task}
+        outcome={composer.mentions}
+        retry={(failed) => {
+          focusAfter(() => {
+            const button = box.current?.querySelector<HTMLElement>('[data-testid="chat.mention.retry"]') ?? null;
+            if (button === null) return prompt();
+            return button.getAttribute('aria-disabled') === 'true' ? null : button;
+          });
+          void composer.tellAgain(failed);
+        }}
+      />
+    </div>
   );
 }

@@ -10,6 +10,7 @@ import { mentionText } from '../../src/core/work/watchers';
 import { ChatComposer } from '../../src/ui/task-tabs/chat/ChatComposer';
 import Markdown from '../../src/ui/task-tabs/chat/Markdown';
 import { MentionText } from '../../src/ui/task-tabs/chat/MentionText';
+import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
 import { names, putSealed, setSwitch } from '../core/work/fixtures';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
@@ -204,6 +205,29 @@ describe('the mentions of a sent prompt', () => {
     await act(async () => first.resolve(null));
     expect(screen.queryByTestId('chat.mention.skipped')).toBeNull();
     expect(screen.getByTestId('chat.mention.mentioned')).toBeInTheDocument();
+  });
+
+  it('says the outcome of a mention sent from the terminal tab as the chat does, and a failure with Try again', async () => {
+    const { t, admin } = await world();
+    let fail = true;
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, <TerminalTab orgId={t.org} taskId={TASK} />);
+    fireEvent.change(prompt(), { target: { value: `Ask ${mentionText('Ada', admin)}` } });
+    fireEvent.keyDown(prompt(), { key: 'Enter' });
+    const failed = await screen.findByTestId('chat.mention.failed');
+    expect(failed).toHaveTextContent('The prompt was sent, but the mentions could not be named to the hub');
+    expect(within(screen.getByTestId('task.terminal')).getByTestId('chat.mention.notice')).toContainElement(failed);
+    fail = false;
+    const retry = within(failed).getByTestId('chat.mention.retry');
+    retry.focus();
+    fireEvent.click(retry);
+    const answered = await screen.findByTestId('chat.mention.answered');
+    expect(within(answered).getByTestId('chat.mention.mentioned')).toHaveTextContent(/^Mentioned: .+\.$/);
+    // the button went with the answer: the terminal's prompt takes the focus, never the body
+    await waitFor(() => expect(prompt()).toHaveFocus());
   });
 
   it('sends no mention and offers no picker while the switch is off, and reads the prompt as plain text', async () => {
