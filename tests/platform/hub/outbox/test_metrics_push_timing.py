@@ -5,11 +5,11 @@ and against new work VM IDs (their first samples).
 
 Every request is measured at the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2), the first push of
 each case apart; every statement the route ran is read from the hub's own figures (`agent_hub.http.timing.TIMINGS`,
-per shape: count, total and slowest). All of it is printed (`pytest -s`). This route is open in ADR-1191 section 5 for
-the size of its body; held to the bound here is what the entity checks of the item cost: each of their statements
-(`handlers_metrics.VMS`, `SESSIONS`, `NEWEST_WORKVM`), and the hub's statement budget holds every other statement of
-the route to 100 ms as in every hub test (`tests/platform/hub/statement_budget.py`). The test makes no assumption about
-the handler's statements beyond reading their figures, so the same file measures the handler before this change.
+per shape: count, total and slowest). All of it is printed (`pytest -s`). Held to the bound of 100 ms: every one of the
+`2 x (CALLS + 2)` requests, first pushes included, and the slowest of every statement shape of the route; the hub's
+statement budget also fails any statement over it (`tests/platform/hub/statement_budget.py`). The test makes no
+assumption about the handler's statements beyond reading their figures, so the same file measures other versions of
+the handler as well.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ BOUND_SECONDS = 0.100
 ROUTE = "POST /v1/device/outbox"
 CHECK_TABLES = ("hub.vm ", "hub.session", "hub.pr_link", "hub.metric_sample", "unnest(")
 """What the shape text of an entity check names within its shown start (`timing.SQL_SHOWN` characters): the reads of
-VMs, sessions and their pull-request links, and the newest sample of a work VM, before and after this change."""
+VMs, sessions and their pull-request links, and the newest sample of a work VM, one by one or set-based."""
 SEED = """
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, reachable, state, cpus)
 SELECT 'workvm', 'wvm-e' || lpad(to_hex(g), 3, '0') || lpad(to_hex(v), 4, '0'),
@@ -89,12 +89,15 @@ def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monke
 
     lines: list[str] = []
     checks: dict[str, float] = {}
+    requests: list[float] = []
+    statements: dict[str, float] = {}
     for prefix, name in (("e", "work VMs with a stored newest sample"), ("f", "new work VMs")):
         timer.seen.clear()
         reset()
         push(prefix, 0, 0)  # the first (cold) push of its case, printed apart (ADR-1191 counts every request)
         first = timer.seen[0]
         push(prefix, 1, 0)
+        requests.extend(timer.seen)
         gc.collect()
         timer.seen.clear()
         before = route_statements()
@@ -102,7 +105,10 @@ def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monke
         for group in range(2, GROUPS):
             push(prefix, group, 0)
         seen = list(timer.seen)
+        requests.extend(seen)
         after = route_statements()
+        for text, (_count, _total, largest) in [*before.items(), *after.items()]:
+            statements[text] = max(statements.get(text, 0.0), largest)
         lines.append(
             f"{name}: first push {first * 1000:.1f} ms; {CALLS} pushes median {statistics.median(seen) * 1000:.1f} ms,"
             f" slowest {max(seen) * 1000:.1f} ms ({sum(one > BOUND_SECONDS for one in seen)} over 100 ms)"
@@ -115,10 +121,14 @@ def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monke
                     f"  {count / CALLS:.0f}x per push, {total / CALLS * 1000:.1f} ms per push, slowest"
                     f" {largest * 1000:.1f} ms: {text[:110]}"
                 )
-                if text.startswith("SELECT") and any(name in text for name in CHECK_TABLES):
+                if text.startswith("SELECT") and any(table in text for table in CHECK_TABLES):
                     checks[f"{name}: {text[:60]}"] = max(checks.get(f"{name}: {text[:60]}", 0.0), largest)
     shown = "\n".join(lines)
     print(f"metrics push at the hub ({GROUPS * SAMPLES} work VMs with {HISTORY} samples each):\n{shown}")
     job_summary(f"`outbox/test_metrics_push_timing.py`: {'; '.join(lines)}")
     assert checks, "the entity checks ran no statement"
-    assert all(seconds < BOUND_SECONDS for seconds in checks.values()), checks
+    assert len(requests) == 2 * (CALLS + 2)
+    over = [round(seconds * 1000, 1) for seconds in requests if seconds > BOUND_SECONDS]
+    assert not over, f"requests over 100 ms: {over}"
+    slow = {text: round(seconds * 1000, 1) for text, seconds in statements.items() if seconds > BOUND_SECONDS}
+    assert not slow, f"statements over 100 ms: {slow}"
