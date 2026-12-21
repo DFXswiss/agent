@@ -43,6 +43,7 @@ No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is alre
 
 - A work start (`capacity.starts`) gets its grant only where its disk fits now, with what it takes back by itself
   (`workvm_disk_reclaim_mib`); the clone base of the work image is the least a work VM needs (`workvm_disk_base_mib`).
+  Its grant reserves that larger disk (`hub.work_start.disk_mib`), also after its ticket closed, until a measurement holds it.
 - A session placement (`scheduler.core.Candidate.fit`) needs the disk of the new session VMs it adds - the pending
   sessions' and its own, 15 GiB per core of the workgroup's session VM on the device's class -, of which a ready agent
   pool VM of the same cores needs none; the work image's base never binds it, and its own workgroup's pending session

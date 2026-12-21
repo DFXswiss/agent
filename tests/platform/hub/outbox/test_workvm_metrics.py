@@ -302,6 +302,23 @@ def test_a_short_test_run_is_recorded_from_its_one_ended_sample(outbox: Outbox) 
     assert outbox.desk.rows("SELECT vm_id, purpose FROM hub.test_vm") == [(WVM, "test_run")]
 
 
+def test_the_ended_sample_of_an_ordinary_work_vm_is_its_newest_in_any_order(outbox: Outbox) -> None:
+    """Task 01a297b9: the one `deleted` sample of an ordinary work VM (purpose `work`) is taken, records no test VM and
+    stays its newest in `hub.metric_latest` - a `running` sample delivered after it (an outbox replayed after a
+    reconnection) and the same `deleted` sample twice (a runner restart) change nothing."""
+    _task, session = outbox.session()
+    running = sample("workvm", WVM, outbox.now(-30), session_id=session, cpus=1, purpose="work")
+    ended = sample("workvm", WVM, outbox.now(-15), session_id=session, cpus=1, purpose="work", state="deleted")
+    assert outbox.statuses(item(1, "metrics", {"samples": [ended]})) == [(1, "ok", None)]
+    assert outbox.statuses(item(2, "metrics", {"samples": [running]})) == [(2, "ok", None)]
+    again = sample("workvm", WVM, outbox.now(), session_id=session, cpus=1, purpose="work", state="deleted")
+    assert outbox.statuses(item(3, "metrics", {"samples": [ended, again]})) == [(3, "ok", None)]
+    assert outbox.desk.rows(
+        "SELECT state FROM hub.metric_latest WHERE entity_kind = 'workvm' AND entity_id = %s", WVM
+    ) == [("deleted",)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.test_vm") == [(0,)]
+
+
 def test_a_purpose_of_a_foreign_vm_records_nothing(outbox: Outbox) -> None:
     """The purpose counts only after the checks of the sample: a work VM of another session or device is no test VM of
     the pushing device (no fabricated VM)."""

@@ -32,6 +32,7 @@ from typing import Any, cast
 from agent_hub.github import identities
 from agent_runner.crypto.credential import verify_credential
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, check_cred_wrap, cred_readers
 
 from ..hubfake import HubFake, Json, Request, User, now_ms_text
@@ -249,7 +250,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             check_cred_wrap(wrap, user.id, [log], key["epoch"], skip, require_active=True)
             if (wrap["scope"], wrap["scope_id"]) != (CRED, org):
                 return 400, {"error": "request_invalid"}
-        if not cred_readers([log.state], org, skip) <= {wrap["recipient_id"] for wrap in key["wraps"]}:
+        # the reader devices are required (the hub's rule; ADR-1892 lets an admin be wrapped too)
+        devices = {item for item in cred_readers([log.state], org, skip) if log.state.principals[item].kind == DEVICE}
+        if not devices <= {wrap["recipient_id"] for wrap in key["wraps"]}:
             return 400, {"error": "request_invalid"}
         if "app" in body and found.app_outdated:
             return 409, {"error": "peer_outdated", "detail": {"devices": found.app_outdated}}

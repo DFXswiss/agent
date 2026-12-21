@@ -2,9 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-counts.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-counts request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-counts (03-api.md section 4.20, ADR-1516 section 3): per repository of the organization's open pull request overview setting, in its order, the pull requests GitHub lists as open",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-counts (03-api.md section 4.20, ADR-1516 section 3): per repository of the organization's open pull request overview setting, in its order, the pull requests GitHub lists as open; person (optional, a user ID) counts only the open pull requests whose responsible task, in a workgroup the caller reads, is that person's (ADR-1516 section 6)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "person": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

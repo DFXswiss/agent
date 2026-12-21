@@ -34,7 +34,7 @@ import fnmatch
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
@@ -130,7 +130,21 @@ class BaseRule:
 Accepted = Callable[[str], bool]
 
 
-def decide(base: BaseRule, accepted: Accepted | None = None) -> tuple[str | None, str | None]:
+class Decidable(Protocol):
+    """What `decide` reads of a base: a `BaseRule`, or the device's base the review rule's copy judges
+    (`agent_hub.automerge.rules.review.Base`)."""
+
+    @property
+    def review2_model(self) -> str | None: ...
+
+    @property
+    def review2_preferred(self) -> str | None: ...
+
+    @property
+    def review2_program(self) -> str | None: ...
+
+
+def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | None, str | None]:
     """`(model, pending)`: the model Review 2 into `base` must name now and why the preferred one does not apply
     (ADR-1882 section 1, module docstring): the preferred model while its program is accepted
     (`agent_hub.agents.acceptance.accepted`, or `accepted`), else the base's `review2_model` with the reason

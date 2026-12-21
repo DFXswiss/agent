@@ -290,6 +290,14 @@
       "group": "credential"
     },
     {
+      "action": "subscription.transfer_start",
+      "group": "credential"
+    },
+    {
+      "action": "subscription.transfer_item",
+      "group": "credential"
+    },
+    {
       "action": "telegram.status",
       "group": "credential"
     },
@@ -743,6 +751,18 @@
     },
     {
       "action": "read.device.wraps",
+      "group": "read"
+    },
+    {
+      "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.subscription_transfers",
+      "group": "read"
+    },
+    {
+      "action": "read.org.subscription_transfer",
       "group": "read"
     },
     {
@@ -1919,6 +1939,10 @@
     },
     {
       "action": "read.org.pull_open_counts",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_open_list",
       "group": "read"
     },
     {

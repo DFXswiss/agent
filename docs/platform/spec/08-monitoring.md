@@ -1062,7 +1062,9 @@ read in the audit, `read.platform.fleet`):
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
-  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
+  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); a work VM whose newest
+  sample is the one `deleted` sample its runner sends once it confirmed the deletion is listed no more at once, while
+  a work VM that only went silent stays until its 15 min end; VMs set aside after a
   failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; CI VMs (`ci`,
   `16-ci-runners.md` section 17) are the work VMs the hub knows as CI VMs (`hub.ci_vm`, or a `runtime` item of
   `vm_kind` `ci` that arrived before the next rollup pass recorded it), never listed or counted as `work` as well.

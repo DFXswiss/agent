@@ -450,32 +450,42 @@ def test_the_name_rule_lets_the_verified_astra_texts_through_only_in_the_record(
     assert vendor_names.findings(prose, permitted) != []
 
 
-def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The Ready rule of a base with a preferred model refuses with `decision_missing review2_models` while the device
-    holds no decision of the hub (ADR-820 sections 4 and 5), like the merge's review rule."""
-
-    async def branches(*_args: Any) -> tuple[str, str]:
-        return "develop", "develop"
-
-    async def trusted(*_args: Any) -> dict[str, Any]:
-        return {}
-
-    async def unknown(*_args: Any) -> review_rule.Requirement:
-        raise review2_decision.DecisionMissing("no device state yet")
-
-    monkeypatch.setattr(automerge, "_branches", branches)
-    monkeypatch.setattr(automerge, "trusted_config", trusted)
-    monkeypatch.setattr(ready_rule, "need_of", unknown)
-    pull = {"head": {"sha": HEAD}, "node_id": "PR_node"}
+    holds no decision of the hub (ADR-820 sections 4 and 5), like the merge's review rule. The real path: the shipped
+    policy with its preferred model serving the repository, the device's branches, its trusted file and the rule's own
+    `need_of`; only GitHub is faked (the repository and its files, `rule_github`)."""
+    shipped = json.loads(approval_policy.PATH.read_text("utf-8"))
+    assert "review2_model_preferred" in shipped["bases"]["develop"]  # the base names a preferred model
+    data = {**shipped, "environments": SWITCHES, "repositories": ["octo-org/*"]}
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", path)
+    pull = {"head": {"sha": HEAD}, "node_id": "PR_node", "base": {"ref": "develop", "repo": {"default_branch": "main"}}}
 
     class Refused(Exception):
         def __init__(self, code: str, *, message: str) -> None:
             super().__init__(message)
             self.code = code
 
-    with pytest.raises(Refused) as refused:
-        asyncio.run(ready_rule.refusal(rule_github(), REPO, 7, pull=pull, failure=Refused))
-    assert refused.value.code == "rights_denied"
-    assert str(refused.value).startswith("ready_rule=review_unreadable: ")
-    assert str(refused.value).endswith(f"({review2_decision.MISSING})")
+    # no device state, and a device state of an older hub without the field: refused visibly, never the base's model
+    states: tuple[dict[str, Any] | None, ...] = (None, {"sessions": []})
+    for state in states:
+        review2_decision.forget()
+        review2_decision.take(state)
+        github = rule_github()
+        with pytest.raises(Refused) as refused:
+            asyncio.run(ready_rule.refusal(github, RULE_REPO, 7, pull=pull, failure=Refused))
+        assert refused.value.code == "rights_denied"
+        assert str(refused.value).startswith("ready_rule=review_unreadable: ")
+        assert str(refused.value).endswith(f"({review2_decision.MISSING})")
+        # the rule read the trusted file of the default branch before it judged the reviews
+        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" in github.calls
+    # with the hub's decision the requirement the rule judges by is that model, never `review_unreadable`
+    for named in (FABLE, ASTRA):
+        review2_decision.take({"review2_models": {"develop": named}})
+        need = asyncio.run(ready_rule.need_of(rule_github(), RULE_REPO, "develop"))
+        assert need == review_rule.Requirement(named)
     assert ready_rule.refusal_text("review_unreadable") == ready_rule.refusal_text("review_unreadable", None, None)

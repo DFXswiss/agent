@@ -4541,7 +4541,7 @@ covers that.
   - Verdict: stays
   - Kind: bound
   - Where: `src/agent_runner/workvm/unquota.py` `COPY_TIMEOUT`
-  - Decides: that the copy of the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
+  - Decides: that `du` over the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
   - Package: -
 - ID: WV-51
   - Risk: low
@@ -4979,6 +4979,8 @@ covers that.
   - Items: none - a central executor reports its setting `ARCHIVE_URL` to the hub (ADR-538 section 4b point 3) while the hub's level and the root's certificate allow it; nothing is chosen
 - Module: `src/agent_runner/central/credsocket.py`
   - Items: MQ-55
+- Module: `src/agent_runner/central/execution.py`
+  - Items: none - the central executor's execution of the operations the hub routed to it (ADR-538 section 4b point 8, step P4 part 6): it opens only the items it kept from the operation's pre-check, checks the boot key against its verified platform log and ends each operation it does not run once with its result event and step; the hub routes, nothing is chosen
 - Module: `src/agent_runner/central/external.py`
   - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`
@@ -4988,7 +4990,7 @@ covers that.
 - Module: `src/agent_runner/central/operations.py`
   - Items: none - the central executor's part of the operation protocol (ADR-538 section 4b, step P4 part 3): it answers what the hub lists or names for it and seals to the keys of its verified platform log; its copies and pre-check items stay sealed in its store the protocol's 30 minutes, also across a restart; nothing is chosen
 - Module: `src/agent_runner/central/reconcile.py`
-  - Items: none - registers the reconcile steps that call `central/minted.py` and `central/channel.py` with the desired state; nothing is chosen
+  - Items: none - registers the reconcile steps that call `central/minted.py` and `central/channel.py` with the desired state, and the step `central_operations` that calls `central/execution.py` (the protocol of `central/operations.py` and the execution, only while a valid central certificate names the installation); nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`

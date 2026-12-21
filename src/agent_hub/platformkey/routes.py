@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.features import ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.platformkey import store
@@ -129,9 +130,12 @@ async def post_device(context: Context, principal: ActiveDevice, body: DeviceReq
     device, now, root = device_id(principal), context.clock(), context.config.platform_root_key
     keys = [item.model_dump() for item in body.key_wraps]
     creds = [item.model_dump() for item in body.cred_wraps]
+    orgs = context.config.features.enabled(ORG_SUBSCRIPTIONS)
 
     def work(connection: Any) -> tuple[dict[str, int], set[str]]:
-        answer = store.put_device(connection, device=device, key_wraps=keys, cred_wraps=creds, now=now, root_key=root)
+        answer = store.put_device(
+            connection, device=device, key_wraps=keys, cred_wraps=creds, now=now, root_key=root, orgs=orgs
+        )
         others = {str(found) for found in store.platform_devices(connection) if found != device}
         return answer, others
 

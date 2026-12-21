@@ -173,9 +173,12 @@ sessions of another organization; the shared subscriptions get none, so "Who use
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
-`/o/:org/open-pulls/all` all of them; the first is the core repository of `core_pulls`.
+`/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
+(`Seeder.read_core`), so its page `/o/:org/pulls/repos/DFXswiss/agent` lists its open pull requests in two pages.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page."""
+READ_CORE_SECONDS = 60.0
+"""How often the core repository of `core_pulls` is marked read again (`Seeder.read_core`), the reader's interval."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -1455,10 +1458,11 @@ class Seeder:
                 stages.append((str(uuid7()), org.id, repo, number, "staging", "reached", "ancestor", at, sha, at))
                 stages.append((str(uuid7()), org.id, repo, number, "main", "outstanding", None, None, None, at))
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            # read and reconciled now, as the reader of ADR-1137 leaves it; `read_core` keeps the read current
             cursor.execute(
-                "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
-                " VALUES (%s, %s, 'dfxswiss/agent', %s, 'ok', 60)",
-                (repo, org.id, start),
+                "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, read_at,"
+                " reconciled_at) VALUES (%s, %s, 'dfxswiss/agent', %s, 'ok', 60, %s, %s)",
+                (repo, org.id, start, now(), now()),
             )
             cursor.executemany(
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
@@ -1573,17 +1577,44 @@ class Seeder:
             publish(Audience(kind="user", id=requester), "community", {"change": "key", "seq": seq})
         return len(served)
 
+    def read_core(self) -> None:
+        """Marks the core repository of `core_pulls` read and reconciled now, as the reader of ADR-1137 does about once
+        a minute: the lane runs no GitHub reader, and a read older than `overview.STALE_SECONDS` (also one of a cached
+        data set) is no current count, so its page of open pull requests (ADR-1516 section 5) would list no row. Both
+        columns are bump columns of the row's history trigger: no version is kept."""
+        org = self.org
+        if org is None:
+            return
+        at = now()
+        with self.pool.connection() as connection:
+            connection.execute(
+                "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s"
+                " WHERE org_id = %s AND full_name = 'dfxswiss/agent' AND unlisted_at IS NULL",
+                (at, at, org.id),
+            )
+
+    def serve_round(self, read: float | None) -> float | None:
+        """One round of `serve_forever`: `read_core` in the first round (`read` None) and once `READ_CORE_SECONDS` have
+        passed since the newest one at `read` (`time.monotonic`), then `serve_community`; the time of the newest
+        `read_core`. A round that fails leaves `read` as it was, so the next round reads again."""
+        if read is None or time.monotonic() - read >= READ_CORE_SECONDS:
+            self.read_core()
+            read = time.monotonic()
+        self.serve_community()
+        return read
+
     def serve_forever(self) -> None:
-        """`serve_community` once a second for the rest of the process (a failed round is tried again; a failure is
-        printed once until it changes)."""
+        """`serve_round` once a second for the rest of the process (a failed round is tried again; a failure is printed
+        once until it changes)."""
         last = ""
+        read: float | None = None
         while True:
             try:
-                self.serve_community()
+                read = self.serve_round(read)
                 last = ""
             except Exception as error:  # printed; the next round tries again
                 if str(error) != last:
-                    print(f"volume: community key service failed: {error}", flush=True)
+                    print(f"volume: core read or community key service failed: {error}", flush=True)
                 last = str(error)
             time.sleep(1.0)
 
