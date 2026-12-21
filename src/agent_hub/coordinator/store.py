@@ -128,10 +128,10 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
 
 
 _REVIEWS = (
-    "SELECT run, result, comment_id, at, model FROM hub.core_review WHERE repo_id = %s AND number = %s"
+    "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
 )
-"""Every A38 review comment of the head, the newest of each run first (`reviews_of`)."""
+"""Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
 
 
 def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
@@ -141,13 +141,23 @@ def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, mach
     the machine orders Review 2 again with the model its job names (second live test of 2026-12-21: an Opus Review 2
     moved the machine on where develop requires `claude-fable-5-2`)."""
     found: dict[int, machine.Review] = {}
-    for run, result, comment_id, at, named in rows:
+    for run, result, comment_id, at, named, *_read in rows:
         if run in found:
             continue
         if run == 2 and model is not None and result != machine.INVALID and named != model:
             continue
         found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
     return found
+
+
+def review2_unread(rows: list[tuple[Any, ...]], model: str | None) -> bool:
+    """The head counts no Review 2 (`reviews_of`) while a valid Review 2 row of it was written before its model was read
+    (`hub.core_review.model_read` false, migration `20261221172108_core_review_model`): its model is unknown until the
+    reader reads the pull request once more (`agent_hub.pulls.reader`), so the machine holds the decision instead of
+    ordering Review 2 on data not read yet (`machine.Facts.review2_unread`; Review 1 of #1947 on e087fb9)."""
+    if model is None or 2 in reviews_of(rows, model):
+        return False
+    return any(row[0] == 2 and row[1] != machine.INVALID and not row[5] for row in rows)
 
 
 _SESSION = (
@@ -202,6 +212,7 @@ def facts(
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
     reviews = reviews_of(rows, model)
+    unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come
@@ -242,6 +253,7 @@ def facts(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        review2_unread=unread,
     )
     return found, device
 

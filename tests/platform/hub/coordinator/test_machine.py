@@ -235,6 +235,27 @@ def test_only_a_review_2_of_the_policy_s_model_counts() -> None:
     assert store.reviews_of(before, None)[2].comment_id == 21
 
 
+def test_a_review_2_whose_model_was_not_read_holds_the_machine() -> None:
+    """Review 1 of #1947 on e087fb9: a valid Review 2 row written before its model was read (`model_read` false) counts
+    as no Review 2 of the policy's model, but its model is unknown, not another one: the machine orders no Review 2 on
+    it and waits until the reader read the pull request once more (`store.review2_unread`)."""
+    model = "claude-fable-5-2"
+    unread = [(1, machine.NO_DEFECT, 11, NOW, None, True), (2, machine.NO_DEFECT, 21, NOW, None, False)]
+    assert store.review2_unread(unread, model)
+    assert not store.review2_unread(unread, None)  # no model of the policy: the row counts as before
+    read = [unread[0], (2, machine.NO_DEFECT, 21, NOW, None, True)]
+    assert not store.review2_unread(read, model)  # read, and the lanes name no model alike: no Review 2, ordered
+    counted = [*unread, (2, machine.NO_DEFECT, 22, NOW - timedelta(minutes=1), model, True)]
+    assert not store.review2_unread(counted, model)  # a Review 2 of the model counts already
+    invalid = [unread[0], (2, machine.INVALID, 23, NOW, None, False)]
+    assert not store.review2_unread(invalid, model)
+    held = step(facts(review1=clean(1), base="develop", review2_unread=True), State())
+    assert (held.step, held.order) == (machine.OBSERVE, None)  # no job on unread data
+    ordered = step(facts(review1=clean(1), base="develop"), held)
+    assert ordered.order is not None
+    assert ordered.order.kind == "review_2"  # read: the model is another one, Review 2 is ordered
+
+
 def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     reviewed = {"review1": clean(1), "review2": clean(2)}
     waiting = step(facts(**reviewed, ci="pending"), State())

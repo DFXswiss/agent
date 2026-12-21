@@ -175,7 +175,7 @@ The second live test of the mode (2026-12-21, #1880) found three defects of Revi
   The reader now keeps the model number every pass lane of a valid Review 2 names alike (`hub.core_review.model`, migration `20261221172108_core_review_model`).
   Step `review_2` of section 3 counts only a Review 2 of the model the policy requires for the base, or an invalid one (`store.reviews_of`).
   A valid Review 2 of another model is no Review 2 of the head, as ADR-1153 decision 3 counts it, so the machine orders Review 2 again with the model its job names.
-  A row written before the column has no model until the reader reads its pull request again; until then the machine orders Review 2 once more (fail closed).
+  A row written before the column has no model until the reader reads its pull request again (`hub.core_review.model_read` false); until then its model is unknown, and the machine and the supervision hold their decision on the head instead of acting on data not read yet (`store.review2_unread`).
   A reconciliation reads every open pull request whose head has such a row once more, also when GitHub reports it unchanged (`hub.core_review.model_read`, `pulls.reader._differs`), so the old rows and the pull requests' stored runs follow the new counting.
   The hub's supervision of unfinished pull-request work (ADR-1490) counts a Review 2 the same way (`supervision.facts.review2_of`), so a head with only a Review 2 of another model stays unfinished there too.
   The reader's runs of a core pull request count it the same way (`pulls.store.counted_review`), so `review2_result`, `merge_ready` and the overview no longer show such a head as ready to merge.

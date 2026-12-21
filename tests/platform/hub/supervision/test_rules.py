@@ -60,14 +60,23 @@ def test_only_a_review_2_of_the_policy_s_model_counts_for_the_supervision() -> N
     (`facts.review2_of`): where the policy names the model of the base only one of that model or an invalid one."""
     model = coordinator_texts.review2_model("DFXswiss/agent", "develop")
     assert model is not None
-    other = [["no_defect", "another-model"]]
-    assert facts.review2_of("DFXswiss/agent", "develop", other) is None  # no Review 2 of the head: unfinished
-    assert facts.review2_of("DFXswiss/agent", "develop", [["no_defect", None]]) is None  # stored before the column
-    assert facts.review2_of("DFXswiss/agent", "develop", [*other, ["defects", model]]) == "defects"
-    assert facts.review2_of("DFXswiss/agent", "develop", [["invalid", None], *other]) == "invalid"
-    assert facts.review2_of("invented-org/invented-app", "develop", other) == "no_defect"  # no model of the policy
-    assert facts.review2_of("DFXswiss/agent", None, other) == "no_defect"  # no base known
-    assert facts.review2_of("DFXswiss/agent", "develop", []) is None
+    other = [["no_defect", "another-model", "true"]]
+    agent = ("DFXswiss/agent", "develop")
+    assert facts.review2_of(*agent, other) == (None, False)  # no Review 2 of the head: unfinished
+    assert facts.review2_of(*agent, [*other, ["defects", model, "true"]]) == ("defects", False)
+    assert facts.review2_of(*agent, [["invalid", None, "true"], *other]) == ("invalid", False)
+    assert facts.review2_of("invented-org/invented-app", "develop", other) == ("no_defect", False)  # no policy model
+    assert facts.review2_of("DFXswiss/agent", None, other) == ("no_defect", False)  # no base known
+    assert facts.review2_of(*agent, []) == (None, False)
+    # Review 1 of #1947 on e087fb9: a row stored before its model was read counts as no Review 2, and the pull request
+    # is unread, so the supervision takes no case on it until the reader read it once more
+    assert facts.review2_of(*agent, [["no_defect", None, "false"]]) == (None, True)
+    assert facts.review2_of(*agent, [["no_defect", None, "true"]]) == (None, False)  # read: the lanes name none alike
+    assert facts.review2_of(*agent, [["no_defect", None, "false"], ["no_defect", model, "true"]]) == (
+        "no_defect",
+        False,
+    )
+    assert facts.review2_of(*agent, [["invalid", None, "false"]]) == ("invalid", False)
 
 
 def test_a_pull_request_is_finished_only_with_both_clean_reviews_of_its_head() -> None:

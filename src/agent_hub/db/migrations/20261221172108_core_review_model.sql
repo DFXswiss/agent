@@ -15,8 +15,9 @@
 -- (`agent_hub.pulls.reader._differs`, `store.Stored.unmodelled`); that read writes the model and the pull request's runs,
 -- `review2_result`, `merge_ready` and its class anew under the counting of the base's model
 -- (`agent_hub.pulls.store.counted_review`), and marks every row of the pull request read, also one whose comment GitHub
--- no longer lists, so each pull request is read at most once for it. Until that read the coordinator and the
--- supervision count such a row as no Review 2 of the policy's model (fail closed). The columns hold a model number and
+-- no longer lists, so each pull request is read at most once for it. Until that read the model of such a row is
+-- unknown: the coordinator and the supervision hold their decision on the head
+-- (`agent_hub.coordinator.store.review2_unread`), and `merge_ready` stays as stored. The columns hold a model number and
 -- a flag, no personal data; the history trigger copies the whole row (`hub.keep_row()`), so it needs no change. The
 -- previous hub code names its columns in its INSERT and UPDATE, so it runs unchanged and leaves them null and false.
 

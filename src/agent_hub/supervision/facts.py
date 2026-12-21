@@ -21,7 +21,8 @@
   GitHub answers again, `agent_hub.pulls.handoff`) keeps the pull request with `Pull.conflicted`: the rule holds the
   decision for it (`rules.case`) and never takes it for a case. The reviews are the newest
   record of each run at the current head (`hub.core_review`), as the coordinator mode reads them: where the approval
-  policy names the model of Review 2 for the base, only a Review 2 of that model or an invalid one (`review2_of`).
+  policy names the model of Review 2 for the base, only a Review 2 of that model or an invalid one (`review2_of`); a
+  head that counts none while a valid Review 2 record's model was never read leaves the pull request unread.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then
   completed (`hub.core_repo.reconciled_at`, while the repository has no `read_error` and no `read_failure`). The
@@ -57,7 +58,7 @@ import psycopg
 from agent_hub.attention.derive import RUNNING_OPERATION_STATES, derive
 from agent_hub.attention.store import person_input, read_inputs_all
 from agent_hub.coordinator import texts
-from agent_hub.coordinator.store import reviews_of
+from agent_hub.coordinator.store import review2_unread, reviews_of
 from agent_hub.sessions import failover
 
 from .rules import Facts, Pull
@@ -82,11 +83,11 @@ _REVIEW = (
     " AND v.head_sha = p.head_sha AND v.run = {run} ORDER BY v.at DESC, v.comment_id DESC LIMIT 1)"
 )
 _REVIEWS2 = (
-    "ARRAY(SELECT ARRAY[v.result, v.model] FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number"
-    " AND v.head_sha = p.head_sha AND v.run = 2 ORDER BY v.at DESC, v.comment_id DESC)"
+    "ARRAY(SELECT ARRAY[v.result, v.model, v.model_read::text] FROM hub.core_review v WHERE v.repo_id = p.repo_id"
+    " AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2 ORDER BY v.at DESC, v.comment_id DESC)"
 )
-"""Every Review 2 record of the head with its model, the newest first: which one counts is the coordinator's rule
-(`review2_of`)."""
+"""Every Review 2 record of the head with its model and whether the model was read, the newest first: which one counts
+is the coordinator's rule (`review2_of`)."""
 _PULLS = (
     "SELECT DISTINCT ON (p.id) p.id, r.full_name, p.number, p.head_sha,"
     " GREATEST(p.read_at, CASE WHEN r.read_error IS NULL AND r.read_failure IS NULL THEN r.reconciled_at END), "
@@ -116,18 +117,21 @@ _MOVED = (
 `_PULLS` can name, whatever the newest input of a person."""
 
 
-def review2_of(repo: str, base: str | None, records: Sequence[Sequence[str | None]]) -> str | None:
+def review2_of(repo: str, base: str | None, records: Sequence[Sequence[str | None]]) -> tuple[str | None, bool]:
     """The result of the Review 2 the head counts, as the coordinator counts it (`coordinator.store.reviews_of`): the
     newest record, and where the approval policy names the model of Review 2 for the base only one of that model or
     an invalid one (ADR-1153 decision 3; Review 1 of #1947 on d6c41f2: a clean Review 2 of another model, which the
-    guard and auto-merge refuse, left the head finished for the supervision); None without such a record. `records`:
-    `[result, model]` of every Review 2 record of the head, the newest first (`_REVIEWS2`)."""
+    guard and auto-merge refuse, left the head finished for the supervision); None without such a record. With it
+    whether the head counts none while a valid Review 2 record's model was never read (`review2_unread`, Review 1 of
+    #1947 on e087fb9): the pull request is then unread (`Facts.unread`), so the supervision wakes no session on data
+    the reader has not read yet. `records`: `[result, model, model_read]` of every Review 2 record of the head, the
+    newest first (`_REVIEWS2`)."""
     if not records:
-        return None
+        return None, False
     model = texts.review2_model(repo, base)
-    rows = [(2, result, 0, None, named) for result, named in records]
+    rows = [(2, result, 0, None, named, read == "true") for result, named, read in records]
     found = reviews_of(rows, model).get(2)
-    return None if found is None else found.result
+    return (None if found is None else found.result), review2_unread(rows, model)
 
 
 def pull_lock(connection: Connection, pull_id: UUID) -> bool:
@@ -161,18 +165,20 @@ def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = 
     if person_at is not None:
         for row in connection.execute(_PULLS, (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
             pull_id, repo, number, head, read_at, review1, reviews2, base, guarded, conflicted = row
+            review2, model_unread = review2_of(repo, base, reviews2)
             pull = Pull(
                 cast(UUID, pull_id),
                 repo,
                 number,
                 head,
                 review1,
-                review2_of(repo, base, reviews2),
+                review2,
                 guarded=bool(guarded),
                 conflicted=bool(conflicted),
             )
             pulls.append(pull)
-            unread = unread or (ended is not None and read_at < ended)
+            # a Review 2 of the head whose model the reader has not read yet is not read either (`review2_of`)
+            unread = unread or model_unread or (ended is not None and read_at < ended)
     return Facts(
         task_open=bool(task_open),
         coordinator=bool(coordinator),

@@ -22,7 +22,8 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
    the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
    Where the approval policy names the model of Review 2 for the base, the job names it and only a Review 2 record of
-   that model counts (`store.facts`: a record of another model is no Review 2 of the head, ADR-1153 decision 3).
+   that model counts (`store.facts`: a record of another model is no Review 2 of the head, ADR-1153 decision 3); a
+   record whose model the reader has not read yet holds the decision (`Facts.review2_unread`).
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
    `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
@@ -268,6 +269,9 @@ class Facts:
     """The head branch of the pull request, which a dispatch of the light checks names."""
     base: str = ""
     """The base branch of the pull request, the input `base` of a light workflow that takes it (`light.takes_base`)."""
+    review2_unread: bool = False
+    """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
+    (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
 
     @property
     def labelled(self) -> bool:
@@ -543,6 +547,8 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
         review = reviews[run]
         if review is None and _awaits_carry(facts, state, run, now):
             return state
+        if run == 2 and review is None and facts.review2_unread:
+            return state  # a Review 2 of the head whose model the reader has not read yet: no job on unread data
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id, reviews=reviews)
         if review.result == DEFECTS:
