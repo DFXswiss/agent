@@ -1,6 +1,6 @@
 # ADR-1776: Placed test runs - the hub places a test run's VM by itself, and the workspace streams in flight
 
-Status: Accepted (2026-12-19); the implementation of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1 and V4 to V8 stay open (section 9).
+Status: Accepted (2026-12-19); the implementation of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1, V4 to V8 and V10 stay open (section 9).
 
 - [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -104,7 +104,7 @@ Verified on a work VM (PostgreSQL 16), no production device involved:
 
 Required and not verified here: a run between two physical devices with real VMs through a deployed hub, and the platform's own CI on the pull request.
 
-Open gaps of ADR-1774 section 5, each its own change: V1 (the development work VM), V4 (the browser VM), V5 (a subagent's binding to its parent), V6 (CI checks on their controller), V7 (the credentials of an image build), V8 (checkpoints above the hub's bound and runner-local state).
+Open gaps of ADR-1774 section 5, each its own change: V1 (the development work VM), V4 (the browser VM), V5 (a subagent's binding to its parent), V6 (CI checks on their controller), V7 (the credentials of an image build), V8 (checkpoints above the hub's bound and runner-local state), V10 (`AGENTS.md` does not name the rule yet).
 
 ## Consequences
 
