@@ -120,10 +120,11 @@ def test_e_an_archive_never_fires_and_never_hides_a_completion(desk: Desk) -> No
     saved = rule(desk, spec("children_done", NOTICE))
     parent, children = _family(desk, 2)
     _complete(desk, *children)
+    completion = _last_completion(desk, children[1])
     _archived(desk, children[1], "completed")
     run(desk)
     assert runs(desk, parent) == [(saved, "done", 0)]
-    assert _keys(desk, parent) == [f"children:{_last_completion(desk, children[1])}"]
+    assert _keys(desk, parent) == [f"children:{completion}"]
     _archived(desk, children[0], "completed")
     run(desk)
     assert runs(desk, parent) == [(saved, "done", 0)]

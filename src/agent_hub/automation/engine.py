@@ -46,8 +46,9 @@ the fields, the watches, the offer, one set-based write of every notice to every
 of `notify` actions and recipients; the catalog refuses an action named twice.
 
 **Children done** fires once per transition "the last open child was completed"; only a completion fires, a move or an
-archive (a consequence of the hub, `cause`) never does: the completing row of a child after which no child of its parent is open and no child came, went, or was
-completed later (`_children`).
+archive (a consequence of the hub, `cause`) never does: the completing row of a child after which no child of its
+parent is open and no child came, went, or was completed later (`_children`); a move names the parent it left
+(`from_parent_id`), so the job finds a child that went without reading its history (`_moved_away`).
 
 **A saved rule starts at its save.** A rule runs on events after the audit row of its last save (`since_seq`): a rule
 saved, changed or enabled never acts on a change made before.
@@ -264,6 +265,18 @@ consequence of the hub, `cause`), and a `task.close`. The fields route appends i
 `task.fields` row (`agent_hub.tasks.fields.update`), so the last row of such a request is its `task.fields` row."""
 MOVES = "a.action = 'task.fields' AND a.detail ? 'parent_id'"
 """The audit rows that give a task another parent (or none): a `task.fields` row naming `parent_id`."""
+SETTLED_SQL = (
+    "SELECT c.parent_id FROM hub.task c WHERE c.id = %(child)s AND c.parent_id IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task s WHERE s.parent_id = c.parent_id AND s.status <> 'completed')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task s CROSS JOIN LATERAL (SELECT a.action, a.detail, a.result FROM hub.audit a"
+    "  WHERE a.task_id = s.id AND a.seq > %(seq)s ORDER BY a.task_id, a.seq DESC) a"
+    "  WHERE s.parent_id = c.parent_id AND a.action IN ('task.fields', 'task.close')"
+    f"  AND a.result = 'ok' AND ({COMPLETIONS} OR {MOVES}))"
+)
+"""`_children`: the child's present parent when every child of it is completed and none of them has a completion or a
+move after `seq` - one probe of the index `audit_task` per child (at most `CHILDREN_MAX` of
+`agent_hub.workitems.task_fields`), in that index's own order, never the range of the primary key after `seq`, which
+holds the rows of every task."""
 
 
 def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str, Any]) -> list[Event]:
@@ -281,15 +294,8 @@ def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str,
     an event: the job judges the state at the completion only where no child came or went since. The parent the child
     has now is the parent it had at the row exactly then: a move of the child after the row is a move into its present
     parent."""
-    child, seq = row["task_id"], row["seq"]
-    settled = connection.execute(
-        "SELECT c.parent_id FROM hub.task c WHERE c.id = %(child)s AND c.parent_id IS NOT NULL"
-        " AND NOT EXISTS (SELECT 1 FROM hub.task s WHERE s.parent_id = c.parent_id AND s.status <> 'completed')"
-        " AND NOT EXISTS (SELECT 1 FROM hub.task s JOIN hub.audit a ON a.task_id = s.id"
-        "  WHERE s.parent_id = c.parent_id AND a.seq > %(seq)s AND a.action IN ('task.fields', 'task.close')"
-        f"  AND a.result = 'ok' AND ({COMPLETIONS} OR {MOVES}))",
-        {"child": child, "seq": seq},
-    ).fetchone()
+    settled = connection.execute(SETTLED_SQL, {"child": row["task_id"], "seq": row["seq"]}).fetchone()
+    seq = row["seq"]
     if settled is None or _moved_away(connection, row["org_id"], settled[0], seq):
         return []
     return [Event(trigger=catalog.CHILDREN_DONE, key=f"children:{seq}", **{**base, "task": settled[0]})]
@@ -298,10 +304,15 @@ def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str,
 MOVED_AWAY_SQL = (
     "SELECT count(*), bool_or(a.action = 'task.fields' AND a.detail ? 'parent_id'"
     "  AND (NOT a.detail ? 'from_parent_id' OR a.detail ->> 'from_parent_id' = %(parent)s::text))"
-    " FROM (SELECT action, detail FROM hub.audit WHERE org_id = %(org)s AND seq > %(seq)s"
-    "  ORDER BY seq LIMIT %(cap)s) a"
+    " FROM (SELECT action, detail FROM hub.audit WHERE org_id = ANY(%(orgs)s::uuid[]) AND seq > %(seq)s"
+    "  ORDER BY org_id, seq DESC LIMIT %(cap)s) a"
 )
-"""`_moved_away`: one range of the index `audit_org`, at most `WINDOW` + 1 rows, nothing read per row."""
+"""`_moved_away`: one range of the index `audit_org` in its own order (`org_id`, `seq` DESC), at most `WINDOW` + 1
+rows, nothing read per row. The newest rows first: whether the organization holds more than `WINDOW` rows after `seq`,
+and whether one of them is a move from the parent, is the same question in either order. The organization is named as
+an array of one (`orgs`), never as an equality the planner folds into a constant: so `org_id` stays part of the order,
+which only `audit_org` gives, and the planner never takes the primary key, whose range after `seq` holds the rows of
+every organization (with an equality it did: 200,000 rows of another organization read and dropped)."""
 
 
 def _moved_away(connection: Connection, org: UUID, parent: UUID, seq: int) -> bool:
@@ -311,7 +322,7 @@ def _moved_away(connection: Connection, org: UUID, parent: UUID, seq: int) -> bo
     `parent` after `seq` names `parent`. A move that names no parent it left (a row of a hub before that detail) cannot
     tell, and neither can more rows than `WINDOW`: the completion has no event."""
     scanned, moved = cast(tuple[int, bool | None], connection.execute(
-        MOVED_AWAY_SQL, {"org": org, "parent": parent, "seq": seq, "cap": WINDOW + 1}
+        MOVED_AWAY_SQL, {"orgs": [org], "parent": parent, "seq": seq, "cap": WINDOW + 1}
     ).fetchone())  # fmt: skip
     return scanned > WINDOW or bool(moved)
 
