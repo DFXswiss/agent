@@ -2189,6 +2189,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
+  Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
   ADR-902 ersetzt).
   Das
@@ -2210,6 +2211,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar.
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
+  Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
   Zwei Grenzen: Erstens wirken eigene
   Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
@@ -2262,6 +2264,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
+  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
@@ -2275,6 +2278,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
+- **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
+  Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
+  Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
+  Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
 
 <a id="e-60"></a>
 
@@ -3275,6 +3282,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+  **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
+  Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
 
 <a id="e-77"></a>
 
