@@ -1400,8 +1400,10 @@ path is removed only after every running session moved over by itself.
    and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
    the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
    check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices
-   of an organization are outside (section 6, D-538-1): they are candidates of the election as before, finish their
-   own renewals and hand nothing over.
+   of an organization are outside (section 6, D-538-1): they are candidates of the election only for an owner no
+   central executor is eligible for, finish their own renewals and hand nothing over.
+   Amended 2026-12-21 by the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes": once a central executor is eligible for an owner, only central executors
+   are candidates, devices of an organization included (ADR-1892 section 6).
 4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
