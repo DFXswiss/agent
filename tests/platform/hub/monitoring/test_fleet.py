@@ -436,6 +436,9 @@ def test_the_hardware_total_sums_the_disk_of_the_devices_that_reported_it() -> N
         2,
     )
     assert fleet.hardware_total(listed[2:])["disk_total_bytes"] is None
+    # a full disk has a free space of zero: it counts, with its size, and its zero is a sum, not a missing one
+    full = fleet.hardware_total([device(500 * gib, 500 * gib), *listed[2:]])
+    assert (full["disk_total_bytes"], full["disk_free_bytes"], full["disk_devices"]) == (500 * gib, 0, 1)
 
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:

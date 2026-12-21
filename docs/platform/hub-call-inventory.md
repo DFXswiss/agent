@@ -1305,9 +1305,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With #1832 (head b89c35a): cold 69.0 ms, warm 56.3 to 61.6 ms, 8 clients at once 71.2 to 95.6 ms; 0 of 61 requests over 100 ms; the slowest statement 14.1 ms, 21 statements per request.
 - With #1832 (code of head 6e304aa, three runs): cold 69.4, 67.6 and 65.4 ms; warm at most 62.4, 57.6 and 57.9 ms; 8 clients at once at most 101.1, 84.9 and 73.3 ms; 1 of 183 requests over 100 ms (101.1 ms, 8 clients at once in the first run); the slowest statement 14.4 ms.
 - So `GET /v1/platform/fleet` stays a violation at this volume, 20 times the platform's devices: under 8 clients at once its answer of 2.7 MB, encoded and received in the test's own process, can still reach the bound.
-- #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads, with no new statement.
-- The timing of #1909 at this volume is not measured: the platform runs no test of this public repository outside GitHub Actions, so its cold, warm and 8-client figures before and after are open until a run of `test_fleet_timing.py` on CI.
-- The answer of #1909 grows by at most 32 bytes per device and 84 bytes for the sums, about 9.7 KB or under 0.4 % of the 2.7 MB answer at 302 devices, a figure computed from the encoding and not measured.
+- #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
+- Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
+- So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
+- Per listed device it adds two dictionary reads, the comparisons of `share` and one subtraction (`disk_free`), and `hardware_total` sums the disk in one pass with at most three dictionary reads and two additions per device.
+- The answer grows by at most 32 bytes per device and 84 bytes for the sums, about 9.7 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
+- V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).

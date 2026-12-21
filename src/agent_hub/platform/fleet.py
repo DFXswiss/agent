@@ -416,21 +416,22 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
         return [value for device in listed if (value := int(device["capacity"].get(key) or 0)) > 0]
 
     cpus, memory = reported("cpus"), reported("memory_total_mib")
-    # the disk of the devices with a free space (`disk_free`): their volume's size and its free space, each summed
-    disks = [
-        (int(device["latest"]["disk_limit_bytes"]), int(device["disk_free_bytes"]))
-        for device in listed
-        if device.get("disk_free_bytes") is not None
-    ]
+    # the disk of the devices with a free space (`disk_free`): one pass over the values the devices already carry
+    disk_total = disk_free_sum = disk_devices = 0
+    for device in listed:
+        if (free := device.get("disk_free_bytes")) is not None:
+            disk_total += int(device["latest"]["disk_limit_bytes"])
+            disk_free_sum += free
+            disk_devices += 1
     return {
         "devices": len(listed),
         "cpus": sum(cpus) if cpus else None,
         "cpus_devices": len(cpus),
         "memory_total_mib": sum(memory) if memory else None,
         "memory_devices": len(memory),
-        "disk_total_bytes": sum(total for total, _ in disks) if disks else None,
-        "disk_free_bytes": sum(free for _, free in disks) if disks else None,
-        "disk_devices": len(disks),
+        "disk_total_bytes": disk_total if disk_devices else None,
+        "disk_free_bytes": disk_free_sum if disk_devices else None,
+        "disk_devices": disk_devices,
     }
 
 
