@@ -23,7 +23,7 @@ from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
-from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
 from agent_hub.operations import placement
@@ -44,14 +44,24 @@ def _accepted(monkeypatch: pytest.MonkeyPatch, *, accepted: bool) -> None:
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
 
 
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+"""The capacity of a device with room for a child (`placement.room`)."""
+
+
 def _main(keys: Keys) -> tuple[str, str, Any]:
-    """A normal first-program task whose main session works on the scene's device; its task, session and operations."""
+    """A normal first-program task whose main session works on the scene's device; its task, session and operations.
+    Both devices run the second program and take remote children; the other one (`keys.issuer`) has room for a child:
+    a review child of the second program never stays with its parent (ADR-1882 amendment of 2026-12-21), so it goes
+    there."""
     desk = _desk(keys)
     _pooled(keys)
-    _obeying(keys, "agent.codex-app-server")
+    _obeying(keys, CAPACITY_MOVE, CODEX_RUNTIME)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
+    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE, CODEX_RUNTIME)
+    desk.online(keys.issuer, ROOM)
+    desk.set_capacity(keys.issuer, ROOM)
     return task, session, keys.bill.meter.ops
 
 
@@ -147,17 +157,23 @@ def test_an_accepted_program_runs_the_review_2_of_a_first_program_task_with_its_
     assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", session) == []
     # its access: the owner's own record of the family, of the pinned kind - never a Claude record
     assert _order(keys, child)[:2] == ("subscription", "own")
-    # the device state names the program and the model of the child, the first program for its parent
+    # never on its parent's device: the other device starts it from its device state, which names the program and
+    # the model of the child (the first program for its parent)
+    assert answer.get("child_elsewhere") is True
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
     state = keys.state(keys.device)
-    entries = {item["session_id"]: item for item in state["sessions"]}
+    entries = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}
     assert entries[child]["agent_program"] == CODEX
     assert entries[child]["program"]["model_id"] == ASTRA
     assert entries[child]["model_required"] is True
-    assert entries[session]["agent_program"] == "claude-code"
+    assert entries[child]["parent_elsewhere"] is True
+    parents = {item["session_id"]: item for item in state["sessions"]}
+    assert parents[session]["agent_program"] == "claude-code"
+    assert child not in parents
     # the runner reports the start on the model; the hub records it, and the review record is checked against it
     desk = _desk(keys)
-    desk.walk(child, "vm_assigning", "prompt_delivering")
-    desk.transition(child, "working", model_access="subscription", model_id=ASTRA)
+    desk.walk(child, "vm_assigning", "prompt_delivering", device=keys.issuer)
+    desk.transition(child, "working", device=keys.issuer, model_access="subscription", model_id=ASTRA)
     response = ops.fleet.client(ops.device).get(f"/v1/device/tasks/{task}")
     assert response.status_code == 200, response.text
     ran = {item["session_id"]: item["model_id"] for item in response.json()["sessions"] if item["depth"] > 0}
@@ -186,7 +202,9 @@ def test_while_the_program_is_pending_review_2_runs_the_base_model_and_the_prefe
     child = str(answer["child_session_id"])
     assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", child) == []
     state = keys.state(keys.device)
-    entries = {item["session_id"]: item for item in state["sessions"]}
+    [(placed,)] = keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child)
+    found = keys.state(keys.issuer if placed == keys.issuer.id else keys.device)  # an ordinary child, placed as any
+    entries = {item["session_id"]: item for item in found["sessions"]}
     assert entries[child].get("agent_program") == "claude-code"
     _gates(state, FABLE)
 
@@ -245,10 +263,40 @@ def test_a_review_child_goes_only_to_a_device_that_runs_the_program(
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    _obeying(keys)  # the device no longer announces the program's runtime, and no other device does
+    _obeying(keys, CAPACITY_MOVE)  # the device no longer announces the program's runtime, and no other device does
+    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)
     operation, _answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[0] == "denied"
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_review_child_never_stays_on_its_parents_device(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, moves: bool
+) -> None:
+    """ADR-1882 amendment of 2026-12-21: the parent's runner would start a child kept with it from the registration
+    answer, which names no program - the task's program on the reviewer's model, refused `model_not_served`. So while
+    only the parent's device runs the second program (with room, and also when it takes no remote child), the request
+    is denied and no child exists; another device that runs it takes the child."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)  # the other device runs no second program
+    if not moves:
+        _obeying(keys, CODEX_RUNTIME)  # the parent's runner takes no remote child: it would keep it
+    _desk(keys).set_capacity(keys.device, ROOM)
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("denied", "model_not_allowed")
+    assert keys.rows("SELECT count(*) FROM hub.session WHERE parent_session_id IS NOT NULL") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    # an ordinary child of the task is placed as before
+    operation, _answer = _review(ops, session, FABLE)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+
+
+def _kept_with_parent(keys: Keys, child: str) -> None:
+    """The review child as a hub before the amendment of 2026-12-21 placed it: on its parent's device."""
+    keys.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", keys.device.id, child)
 
 
 def _child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str, Any]:
@@ -275,11 +323,12 @@ def _attempts_of(keys: Keys, first: str) -> list[tuple[str, str | None]]:
 def _refused_review_child(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False
 ) -> tuple[str, str, str, Any]:
-    """A review child of the second program placed with its parent, whose device refuses it for lack of capacity
-    (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`); the other device (`issuer`) is
-    online with room for a child and runs the second program only with `runs`. Task, parent, refused child, the other
-    device."""
+    """A review child of the second program placed with its parent (by a hub before the amendment of 2026-12-21,
+    `_kept_with_parent`), whose device refuses it for lack of capacity (`capacity_exhausted`). Both devices follow
+    chains of attempts (`subagent.retry`); the other device (`issuer`) is online with room for a child and runs the
+    second program only with `runs`. Task, parent, refused child, the other device."""
     task, session, child, _ops = _child(keys, monkeypatch)
+    _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer
     _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
     _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, *([CODEX_RUNTIME] if runs else []))
@@ -346,6 +395,7 @@ def test_a_review_child_of_a_task_that_read_production_logs_gets_no_attempt(
     """ADR-775 section 3 is never relaxed: once the task read production logs, a refused review child of the second
     program gets no next attempt of that program; the refusal ends it with its reason."""
     task, session, child, _ops = _child(keys, monkeypatch)
+    _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer
     _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
     _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
@@ -372,6 +422,7 @@ def test_a_review_child_registers_only_its_review_scope(keys: Keys, monkeypatch:
     """The review child reads the pull request, reviews and gives its verdict - no production data, no mailbox, no
     write, no subagent; its parent keeps its own rights."""
     task, session, child, ops = _child(keys, monkeypatch)
+    _kept_with_parent(keys, child)  # the scene's operations register from the parent's device
     keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
     _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working")
     for op_type in ("dfx.debug", "mail.find", "subagent.request", "github.comment"):
@@ -402,7 +453,7 @@ def test_no_production_log_reaches_a_review_child(keys: Keys, monkeypatch: pytes
         new_id(), desk.org, desk.wg, task, _session, desk.scene.writer.id, desk.scene.device.id,
         now - timedelta(hours=1), now, now,
     )  # fmt: skip
-    entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
+    entries = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}
     assert entries[child]["logs_read"] is True
     with hub.pool.connection() as connection:
         facts = access_module.facts_of(connection, child, now, hub.config.platform_root_key)
