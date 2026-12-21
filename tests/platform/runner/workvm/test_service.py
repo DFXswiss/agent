@@ -489,7 +489,7 @@ def test_base_template_sets_the_disk_of_the_base() -> None:
 def test_the_smallest_disk_of_a_class_comes_from_the_catalogue() -> None:
     """Decision of 2026-12-15 (Review 1 of #1304): a base has the smallest disk of the device class's table."""
     assert service.smallest_disk_gib(vm_size.M6) == 15
-    assert service.smallest_disk_gib(vm_size.M5) == 25
+    assert service.smallest_disk_gib(vm_size.M5) == 15
 
 
 def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) -> tuple[Bases, FakeLimactl, Path]:
@@ -507,7 +507,7 @@ def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) ->
 
 @pytest.mark.parametrize(
     ("vm_class", "image_gib", "wanted"),
-    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 25), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
+    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 15), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
 )
 def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
     tmp_path: Path, vm_class: str, image_gib: int, wanted: int
@@ -523,7 +523,7 @@ def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
 
 def test_the_disk_of_a_base_without_its_image_or_in_self_mode(tmp_path: Path) -> None:
     bases = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", tmp_path, vm_class=vm_size.M5)
-    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 25  # no exported disk (yet): the class's smallest
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 15  # no exported disk (yet): the class's smallest
     assert bases.disks == {}  # nothing kept until the exported disk is there
     with (tmp_path / "agent-wimg-1.img").open("wb") as disk:
         disk.truncate(40 * 1024**3)
@@ -603,7 +603,6 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
-        "workvm_disk_quota_gib": 0,
         "vm_class": "M6",  # the device's class (`vm.device_class`)
         "workvm_queue_seconds": 900,
         "workvm_ssh_port_base": 47200,
@@ -1232,25 +1231,52 @@ async def insert_workvm(db: Any, vm: WorkVm) -> None:
     await records.insert(db, vm)
 
 
-def test_the_disk_room_counts_each_pool_entry_with_the_disk_given(
+def test_the_measured_figures_count_each_disk_once_on_its_volume(
     monkeypatch: pytest.MonkeyPatch, store_dsn: str
 ) -> None:
-    """ADR-1085 D3, review of #1304: the room of the device (`disk_room_of`) counts a pool entry with the disk a pool
-    clone holds (`WorkVms.pool_gib`, 70 GiB from a larger base), not the 60 GiB of the pool's cores; none on M5."""
-    monkeypatch.setattr(service, "disk_total_gib", lambda _home: 300)
+    """#1855 and its review of 2026-12-19: the device reports the raw free space of the container and of a legacy
+    work volume with a limit of its own (a quota shows as a size below the container's), and what each disk may still
+    take on the volume it lies on - a pool entry with the disk a pool clone holds (70 GiB from a larger base), counted
+    in full since APFS sharing is unknown; the session VMs' disk in flight lands in the container alone. Once the work
+    volume has no limit of its own, only the container is reported."""
+    gib = 1024**3
+    volumes = {"/home": (1000 * gib, 357 * gib), "/var/agent-workvm": (100 * gib, 85 * gib)}
 
-    async def run() -> list[int | None]:
+    def usage(path: str) -> Any:
+        total, free = volumes[path]
+        return SimpleNamespace(total=total, free=free)
+
+    async def run() -> list[Any]:
         db = await open_pool(store_dsn)
         try:
             await records.pool_add(db, records.Pooled("agent-pool", 0, "img", 8192, "ready", AT))
-            room = service.disk_room_of(vm_size.M6, db, lambda: "/home")
-            unbound = service.disk_room_of(vm_size.M5, db, lambda: "/home")
-            return [await room(70), await room(60), await unbound(70)]
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: "/var/agent-workvm/wp-wvm00/lima" if slot == 0 else None,
+                work_root="/var/agent-workvm",
+                usage=usage,
+                mounted=lambda path: path == "/var/agent-workvm",
+                allocated=lambda _home, _name: 6 * gib,
+                in_flight=lambda: 40,
+            )
+            capped = await measured(70)
+            volumes["/var/agent-workvm"] = (1000 * gib, 357 * gib)  # migrated: the container's size, no own limit
+            migrated = await measured(70)
+            return [capped, migrated]
         finally:
             await db.close()
 
-    reserve = capacity.HOST_DISK_RESERVE_GIB
-    assert asyncio.run(run()) == [300 - reserve - 70, 300 - reserve - 60, None]
+    capped, migrated = asyncio.run(run())
+    assert capped.heartbeat() == {
+        "disk_container_free_mib": 357 * 1024,
+        "disk_container_growth_mib": (70 + 40) * 1024,
+        "disk_work_free_mib": 85 * 1024,
+        "disk_work_growth_mib": 70 * 1024,
+    }
+    assert migrated.heartbeat() == {"disk_container_free_mib": 357 * 1024, "disk_container_growth_mib": 110 * 1024}
+    assert service.work_volume_limited(None, (1, 1)) is False
+    assert service.volume_bytes("/missing", lambda _path: (_ for _ in ()).throw(FileNotFoundError())) is None
 
 
 def test_free_memory_counts_held_workgroup_vms_and_work_vms(
@@ -1550,3 +1576,217 @@ def test_the_hub_link_posts_signed_and_reads_the_current_key(monkeypatch: pytest
     assert asyncio.run(link.post("/t", {"frame": 1})) == {"kbps": 1000}
     assert posted == [("POST", "/t", {"frame": 1})]
     assert asyncio.run(link.key("wg")) == (2, b"wg")
+
+
+def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot_base(store_dsn: str) -> None:
+    """Review 1 of #1855: each work VM - also a stopped one - and each pool entry counts its nominal disk less what it
+    provably wrote on its own beside its slot's clone base (allocated less the base's allocated), measured through the
+    slot's wrapper (`slot_allocated`, the runner may not read the 0700 home); a slot whose base is unknown counts its
+    disk in full."""
+    from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
+
+    gib = 1024**3
+    base = "agent-" + base_suffix("agent-wimg-1")
+    sizes = {
+        (0, "agent-wvm-0000000a"): 26 * gib,
+        (0, "agent-pool"): 5 * gib,
+        (0, base): 4 * gib,
+        (1, "agent-wvm-0000000b"): 14 * gib,
+    }
+    asked: list[tuple[int, tuple[str, ...]]] = []
+
+    def slot_allocated(slot: int, names: Sequence[str]) -> dict[str, int | None]:
+        asked.append((slot, tuple(names)))
+        return {name: sizes.get((slot, name)) for name in names}
+
+    async def run() -> Any:
+        db = await open_pool(store_dsn)
+        try:
+            await insert_workvm(db, workvm_row("wvm-0000000a", slot=0, state="running", memory_mib=8192))
+            await insert_workvm(db, workvm_row("wvm-0000000b", slot=1, state="stopped", memory_mib=8192))
+            await records.pool_add(db, records.Pooled("agent-pool", 0, "agent-wimg-1", 8192, "ready", AT))
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: f"/var/agent-workvm/agent-wvm0{slot}/lima",
+                work_root="/var/agent-workvm",
+                usage=lambda _path: SimpleNamespace(total=1000 * gib, free=300 * gib),
+                mounted=lambda _path: False,
+                slot_allocated=slot_allocated,
+                base_of=service.base_names("agent-", self_mode=False),
+            )
+            return await measured(15)
+        finally:
+            await db.close()
+
+    found = asyncio.run(run())
+    # 50 - (26 - 4) + 15 - (5 - 4) + 50 (slot 1: its base unknown)
+    assert found.heartbeat() == {"disk_container_free_mib": 300 * 1024, "disk_container_growth_mib": 92 * 1024}
+    assert asked == [(0, ("agent-wvm-0000000a", "agent-pool", base)), (1, ("agent-wvm-0000000b", base))]
+
+
+def test_a_pool_entry_is_measured_with_the_disk_its_clone_really_got(store_dsn: str) -> None:
+    """Review 1 of #1855 at the merge of develop (dfa7a4b): a pool entry cloned from an older, larger base keeps that
+    disk (#1858, `Pooled.disk_gib`), and the measured growth counts it - never the pool's size, which would let the
+    hub promise bytes the entry may still write; an entry without a recorded disk counts the pool's size."""
+    gib = 1024**3
+
+    async def run() -> Any:
+        db = await open_pool(store_dsn)
+        try:
+            await records.pool_add(db, records.Pooled("agent-pool-a", 0, "agent-wimg-1", 8192, "ready", AT, 100))
+            await records.pool_add(db, records.Pooled("agent-pool-b", 1, "agent-wimg-1", 8192, "ready", AT))
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: f"/var/agent-workvm/agent-wvm0{slot}/lima",
+                work_root="/var/agent-workvm",
+                usage=lambda _path: SimpleNamespace(total=1000 * gib, free=300 * gib),
+                mounted=lambda _path: False,
+                slot_allocated=lambda _slot, names: dict.fromkeys(names),
+            )
+            return await measured(15)
+        finally:
+            await db.close()
+
+    found = asyncio.run(run())
+    assert found.heartbeat()["disk_container_growth_mib"] == (100 + 15) * 1024
+
+
+def test_a_read_of_the_slot_answers_never_starts_a_process_and_the_refresh_does() -> None:
+    """Review 1 of #1855: the figures read the slot answers also under the device's admission lock, so a read only
+    answers what is known (None: counts in full) and notes the name; `refresh`, run by the daemon task `workvm_disk`
+    outside every lock, asks each slot's wrapper once per `ttl` for what is wanted and forgets a name nobody asked for
+    in ten times that."""
+    calls: list[tuple[int, tuple[str, ...]]] = []
+    held: list[bool] = []
+
+    class Command:
+        def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+            held.append(cache.lock.locked())
+            calls.append((slot, tuple(names)))
+            return dict.fromkeys(names, 7)
+
+    now = [0.0]
+    cache = service.SlotAllocations(Command(), ttl=30.0, clock=lambda: now[0])  # type: ignore[arg-type]
+    assert cache(0, ["a", "b"]) == {"a": None, "b": None}
+    assert cache(1, ["c"]) == {"c": None}
+    assert calls == []  # a read starts nothing
+    assert cache.refresh() == 2
+    assert calls == [(0, ("a", "b")), (1, ("c",))]
+    assert held == [False, False]  # no lock held while a wrapper runs
+    assert cache(0, ["a", "b"]) == {"a": 7, "b": 7}
+    assert cache.refresh() == 0  # fresh: nothing asked
+    now[0] = 31.0
+    cache(0, ["a"])
+    assert cache.refresh() == 2
+    now[0] = 400.0
+    cache(0, ["a"])
+    assert cache.refresh() == 1
+    assert (0, "b") not in cache.seen
+    assert (1, "c") not in cache.wanted
+
+
+def test_the_figures_read_the_slot_answers_and_never_measure_under_the_lock(store_dsn: str) -> None:
+    """Review 1 of #1855: `disk_measured_of` with `SlotAllocations` starts no process: a work VM not answered yet counts
+    in full, and once `refresh` measured it, only what it wrote on its own beside its slot's base."""
+    from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
+
+    gib = 1024**3
+    base = "agent-" + base_suffix("agent-wimg-1")
+
+    class Command:
+        calls = 0
+
+        def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+            Command.calls += 1
+            return {name: {base: 4 * gib, "agent-wvm-0000000a": 10 * gib}.get(name) for name in names}
+
+    cache = service.SlotAllocations(Command())  # type: ignore[arg-type]
+
+    async def run() -> list[int]:
+        db = await open_pool(store_dsn)
+        try:
+            await insert_workvm(db, workvm_row("wvm-0000000a", slot=0, state="running", memory_mib=8192))
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: f"/var/agent-workvm/agent-wvm0{slot}/lima",
+                work_root="/var/agent-workvm",
+                usage=lambda _path: SimpleNamespace(total=1000 * gib, free=300 * gib),
+                mounted=lambda _path: False,
+                slot_allocated=cache,
+                base_of=service.base_names("agent-", self_mode=False),
+            )
+            before = await measured(15)
+            assert Command.calls == 0
+            cache.refresh()
+            after = await measured(15)
+            assert before is not None
+            assert after is not None
+            return [before.container_growth_mib, after.container_growth_mib]
+        finally:
+            await db.close()
+
+    assert asyncio.run(run()) == [50 * 1024, (50 - 6) * 1024]
+
+
+def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:
+    from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
+
+    assert service.base_names("agent-", self_mode=False)("img") == "agent-" + base_suffix("img")
+    assert service.base_names("agent-", self_mode=True)("img") == "img"
+    homes = service.slot_lima_homes([(0, "agent-wvm00", 2200)], lambda: "/own", self_mode=False)
+    assert (homes(0), homes(5)) == (f"{accounts.HOME_ROOT}/agent-wvm00/lima", None)
+    assert service.slot_lima_homes([], lambda: "/own", self_mode=True)(3) == "/own"
+    (tmp_path / "vm" / "diffdisk").parent.mkdir()
+    (tmp_path / "vm" / "diffdisk").write_bytes(b"x" * 8192)
+    assert (service.allocated_bytes_of(tmp_path / "vm") or 0) >= 8192
+    assert service.allocated_bytes_of(tmp_path / "missing") is None
+
+
+def test_the_disk_task_s_refresh_asks_the_slot_wrappers_and_nothing_in_self_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review 1 of #1855: the `refresh_disk` that `workvms_for` hands to the daemon task `workvm_disk` asks the slots'
+    wrappers for what the figures wanted (with slot accounts), and answers 0 without a process in self mode; the
+    default of `Deps` does nothing."""
+    from agent_runner.workvm import manager  # noqa: PLC0415 - only this test
+
+    fake_service(monkeypatch)
+    made: list[Any] = []
+
+    @dataclass
+    class Recorded(service.SlotAllocations):
+        def __post_init__(self) -> None:
+            made.append(self)
+
+    asked: list[tuple[int, tuple[str, ...]]] = []
+
+    def allocated(_command: Any, slot: int, names: Sequence[str], timeout: float = 10.0) -> dict[str, int | None]:
+        del timeout
+        asked.append((slot, tuple(names)))
+        return dict.fromkeys(names, 4096)
+
+    monkeypatch.setattr(service, "SlotAllocations", Recorded)
+    monkeypatch.setattr(SlotCommand, "allocated", allocated)
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    [cache] = made
+    assert cache(0, ["agent-vm"]) == {"agent-vm": None}
+    assert asyncio.run(_awaited(workvms.deps.refresh_disk)) == 1
+    assert asked == [(0, ("agent-vm",))]
+    assert cache(0, ["agent-vm"]) == {"agent-vm": 4096}
+
+    template = tmp_path / "workvm.yaml"
+    own = service.workvms_for(
+        context(tmp_path / "own", workvm_slots_self=True, test_mode=True, workvm_template=template)
+    )
+    assert own is not None
+    assert asyncio.run(_awaited(own.deps.refresh_disk)) == 0
+    assert len(made) == 1  # self mode keeps no slot answers
+    assert asyncio.run(_awaited(manager._no_refresh_disk)) == 0
+
+
+async def _awaited(call: Any) -> Any:
+    return await call()

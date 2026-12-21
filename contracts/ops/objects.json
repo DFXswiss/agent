@@ -1283,7 +1283,7 @@
     },
     "params_workvm_request": {
       "type": "object",
-      "description": "cpus is optional: without it and without a resource declaration of command the VM gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check",
+      "description": "cpus is optional: without it and without a resource declaration of command the VM gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check; while the hub caps ordinary work VMs (work_max_cpus of the device state, ADR-1836) a larger cpus or declaration is vm_size_invalid as well, and a larger VM of the scope from before the cap is limit_exceeded",
       "properties": {
         "cpus": {
           "$ref": "#/$defs/vm_cpus"
@@ -1295,7 +1295,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536,
-          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390)"
+          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390); while the hub caps ordinary work VMs (ADR-1836) a declaration above the cap is refused"
         },
         "cwd": {
           "type": "string",
@@ -1805,7 +1805,8 @@
             "credit_exhausted",
             "restart",
             "failed",
-            "vm_lost"
+            "vm_lost",
+            "resized"
           ]
         },
         {

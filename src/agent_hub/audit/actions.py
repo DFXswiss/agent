@@ -9,6 +9,12 @@ from __future__ import annotations
 AUDIT_ACTIONS = frozenset(
     {
         "agent.claim",
+        "deploy.target",
+        "deploy.entry",
+        "deploy.auth_refused",
+        "read.workgroup.deploy_targets",
+        "read.deploy_target",
+        "read.deploy_target.entries",
         "agent_profile.set",
         "agent_profile.delete",
         "task.agent_profile",
@@ -137,6 +143,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.release_approval",  # ADR-1821
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -497,6 +504,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
+        "read.workgroup.release_approvals",  # ADR-1821
         "read.org.merge_freeze",  # ADR-1660
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
         "read.org.pr_intents",  # ADR-1661: the read-only view of the orchestration's intents

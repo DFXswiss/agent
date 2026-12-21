@@ -62,7 +62,7 @@ import hashlib
 import importlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -704,6 +704,9 @@ _DUE = (
 _DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
 """`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
 `coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
+_IN_REPOS = " AND p.repo_id = ANY(%(repos)s::uuid[]) ORDER BY"
+"""Only the pull requests of the given repositories (`due(repos=...)`): the reader's repositories in its organization's
+scope (ADR-1778), so a due pull request outside it takes no place of the pass and is neither built nor kept."""
 
 
 @dataclass(frozen=True)
@@ -722,11 +725,23 @@ class Due:
     conflicted: bool = False
 
 
-def due(connection: Connection, now: datetime, limit: int = PER_PASS, *, prepared: bool = False) -> list[Due]:
+def due(
+    connection: Connection,
+    now: datetime,
+    limit: int = PER_PASS,
+    *,
+    prepared: bool = False,
+    repos: Collection[UUID] | None = None,
+) -> list[Due]:
     """The pull requests whose facts are due, the least recently built first (module docstring, "Due"); `prepared`
-    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is."""
+    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is; `repos` limits them
+    to those repositories in the statement itself (`_IN_REPOS`), so the limit counts only them."""
     statement = _DUE_CONFLICTED if prepared else _DUE
-    rows = connection.execute(statement, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
+    params: dict[str, Any] = {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}
+    if repos is not None:
+        statement = statement.replace(" ORDER BY", _IN_REPOS, 1)
+        params["repos"] = sorted(repos, key=str)
+    rows = connection.execute(statement, params).fetchall()
     return [
         Due(
             cast(UUID, row[0]),
@@ -797,18 +812,25 @@ def keep(
 async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -> int:
     """Build the facts of the due pull requests (`due`, at most `PER_PASS`), each kept in its own transaction; a
     failure of the budget (`rules.read.HOLDING`) ends the builds of the pass and is raised to the reader, any other
-    failure of a pull request is kept as its `failure`. The number of builds kept."""
+    failure of a pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due
+    (the reader's repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes
+    no place of the pass. The number of builds kept."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
+    if not org_of:
+        return 0
     with transaction(context.pool) as connection:
-        found = due(connection, now, prepared=basemerge.enabled(context.config.features))
+        found = due(connection, now, prepared=basemerge.enabled(context.config.features), repos=org_of.keys())
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     read = AppRead(app)
     assessed = merge_inputs.enabled(context.config.features)
     kept = 0
     for pull in found:
+        org_id = org_of.get(pull.repo_id)
+        if org_id is None:  # cannot happen with `repos` above; never a KeyError that ends the reader's pass
+            continue
         built: Built | None = None
         failure: str | None = None
         try:
@@ -828,7 +850,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
         except Moved:
             failure = "moved"
         with transaction(context.pool) as connection:
-            keep(connection, org_of[pull.repo_id], pull, now, built=built, failure=failure)
+            keep(connection, org_id, pull, now, built=built, failure=failure)
         kept += 1
     return kept
 
@@ -852,16 +874,21 @@ class Kept:
     """The core repository's full name, read with the facts (`kept_many`); empty where a caller builds `Kept` itself."""
     base: str = ""
     """The pull request's base branch, read with the facts (`kept_many`), likewise."""
+    in_scope: bool = False
+    """Whether the repository is in its organization's scope for the hub's merges: kept by the hub for the organization,
+    listed and coordinated (the same scope `merging.requests` admits; the reader of ADR-1137 keeps the set), read with
+    the facts (`kept_many`); False where a caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base"
+    " k.base, k.in_scope"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope,"
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
@@ -923,6 +950,7 @@ def kept_many(
             checks,
             str(row[17]),
             str(row[18]),
+            bool(row[19]),
         )
     return found
 

@@ -115,6 +115,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once per open cycle (changed by section 8), after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
+- On DFXswiss/agent the ten-minute automatic budget leaves retries to a person (ADR-1467 section 2).
+  A failed run gets `fix_checks` directly and a missing run after the dispatch wait gets `ask` directly.
+  The GitHub writer refuses earlier queued `ci_rerun` and `ci_recover` writes for this repository.
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.

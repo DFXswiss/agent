@@ -25,7 +25,8 @@
         "api",
         "auto_merge",
         "merge_order",
-        "coordinator"
+        "coordinator",
+        "release"
       ]
     },
     "state": {
