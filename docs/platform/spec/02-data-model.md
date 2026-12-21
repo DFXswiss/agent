@@ -831,6 +831,8 @@ switch says (ADR-906 §12, invariants 6 and 10):
   A parent the same statement
   inserts later (the restore of a backup) is checked by the foreign key at the end of the statement.
 - `task_subtask_topic` (AFTER UPDATE OF `topic_id`) gives the sub-tasks of a moved task its topic.
+  Since migration `20261221202327_task_followers_set_based` it does so per statement: it moves them, ends their keys, writes the rows their history triggers wrote and numbers them in the new topic, each in one statement, as its owner (SECURITY DEFINER).
+  While it runs, `task_tree`, `task_key_assign`, `task_subtask_topic`, the history triggers of `task` and `task_key_history` skip the rows it writes (the setting `hub.task_follow`, honoured only for a statement that runs as another role than the session's); the rows stored stay those of the per-row triggers (inventory V39).
 - `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`, acting when a task enters or leaves a topic) takes the
   organization's advisory lock of its keys (`agent_hub.workitems.store.KEY_LOCK`, which every start of keys takes
   first), ends the task's open key of another topic and, when the new topic has a counter, gives the next number; a

@@ -1077,7 +1077,7 @@
   "hub/workgroups/test_lists.py": 16.0,
   "hub/workitems/test_concurrency.py": 14.3,
   "hub/workitems/test_edges.py": 6.8,
-  "hub/workitems/test_followers.py": 8.6,
+  "hub/workitems/test_followers.py": 12.5,
   "hub/workitems/test_hierarchy.py": 19.1,
   "hub/workitems/test_keys.py": 15.7,
   "hub/workitems/test_lock_order.py": 9.3,

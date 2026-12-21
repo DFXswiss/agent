@@ -103,7 +103,8 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
    a task, `scope_head` rows; then the rows of tasks (`taskstate.ROW_LOCK`, the task first, the sub-tasks the trigger
-   `task_subtask_topic` moves after it);
+   `task_subtask_topic` moves after it, newest first as the index `task_parent` holds them, in one statement since
+   migration `20261221202327_task_followers_set_based`);
 4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
 
 A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
@@ -112,6 +113,8 @@ the task's row), the create of a task with a topic (`lock_create`, before `appen
 (`lock_keys`, before its reads and its audit row) and a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
 of this release they hold already (advisory locks are re-entrant), so the trigger takes nothing new after 3 or 4. The
+sub-tasks that follow their parent to another topic skip both triggers; `task_subtask_topic`, which moves them, takes
+2 itself, which the parent's `task_key_assign` holds already, and 1 is held by the parent's `task_tree`. The
 trigger `task_rank_assign` takes no lock. A write that names none of these fields, and an insert without a topic (a
 captured task of a person request, a task created without one), takes none of the three locks. The writes of types,
 topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the rows of their own objects and the audit

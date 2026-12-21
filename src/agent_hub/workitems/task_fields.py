@@ -227,8 +227,10 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     The work does not grow in statements with the sub-tasks (ADR-1191, rule E-87; inventory V39): one read of the
     sub-tasks with the values they hold now (`_FOLLOWERS`), one append of all their audit rows - the task's own row
     the request keeps (`agent_hub.audit.chain.held`) first, then theirs in the order of their creation, as one append
-    per sub-task wrote them - and one read of their frames. The triggers of their rows ran in the request's update of
-    the task, per row, as before; the request takes no lock here beyond the audit lock its first audit row takes."""
+    per sub-task wrote them - and one read of their frames. The database moved them in the request's update of the
+    task, also per statement: the trigger `task_subtask_topic` moves, keeps and numbers all of them at once (migration
+    `20261221202327_task_followers_set_based`); the request takes no lock here beyond the audit lock its first audit
+    row takes."""
     del previous
     before = _BEFORE.get({})
     _BEFORE.set({})
