@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import subscriptions
+from agent_runner.crypto.log.state import USER
 from agent_runner.model import hosted, orders
-from agent_runner.orgs import book as books
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.relay import book as relay_books
 from agent_runner.relay import families, resolver
@@ -34,7 +34,7 @@ ON: dict[str, Any] = {"subscriptions": {"api": 8, "admin_private": True}}
 
 def log_of(*, private: bool, users: dict[str, str]) -> Any:
     """A verified log's state: `users` maps an active user to its role (`admin`, `member`)."""
-    principals = {user: SimpleNamespace(id=user, kind=books.USER, active=True, role=role) for user, role in users.items()}
+    principals = {user: SimpleNamespace(id=user, kind=USER, active=True, role=role) for user, role in users.items()}
     return SimpleNamespace(
         state=SimpleNamespace(
             private=private,
@@ -127,11 +127,16 @@ def record(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(resolver, "store_session", nothing)
 
 
+def _named(_owner: str, use: object, org: str) -> bool:
+    """The sealed use names the organization (the pool plays no part here)."""
+    return isinstance(use, dict) and org in use.get("orgs", [])
+
+
 def _secret(served: Any) -> Any:
     found = resolver.ExecutorResolver(
         SimpleNamespace(pool=None, config=SimpleNamespace()),
         platform_key=lambda: None,
-        sealed=lambda _owner, use, org: org in use["orgs"],
+        sealed=_named,
         served=served,
     )
     return asyncio.run(found.secret(_listed(PRIVATE), families.FAMILIES["claude"].kinds["subscription"]))
@@ -149,7 +154,7 @@ def test_the_relay_admits_the_admins_private_organization_by_the_same_rule(recor
             resolver.ExecutorResolver(
                 SimpleNamespace(pool=None, config=SimpleNamespace()),
                 platform_key=lambda: None,
-                sealed=lambda _owner, use, org: org in use["orgs"],
+                sealed=_named,
             ).secret(_listed(PRIVATE), families.FAMILIES["claude"].kinds["subscription"])
         )
         == orders.SEALED_USE

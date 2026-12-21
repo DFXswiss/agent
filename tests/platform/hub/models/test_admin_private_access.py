@@ -31,6 +31,7 @@ from tests.platform.hub.models.test_access import (
     _session,
     _task,
 )
+
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 """The test hub's switches with `admin_private_accesses` off."""
 
@@ -90,7 +91,10 @@ def test_the_same_limits_hold(keys: Keys, bound: None) -> None:
     _limit(keys, record, "exhausted", other, until=LATER)
     order = _decide(keys, session, T0)
     # it waits for the release on that record, as a session of the organization would (the wait spread per session)
-    assert order is not None and order.key == record and order.wait_until is not None and order.wait_until >= LATER
+    assert order is not None
+    assert order.key == record
+    assert order.wait_until is not None
+    assert order.wait_until >= LATER
     assert _candidates(keys, session)[record]["reason"] == access.USED_UP
 
 
@@ -105,7 +109,9 @@ def test_the_admin_role_is_read_at_every_decision(keys: Keys, bound: None) -> No
     assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
     # removed from the organization: nothing either
     keys.execute(
-        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s", keys.org, writer
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        keys.org,
+        writer,
     )
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=3)), record)
 
@@ -120,7 +126,8 @@ def test_nobody_else_gains_anything(keys: Keys, bound: None) -> None:
     keys.execute("UPDATE hub.org SET private = true WHERE id = %s", private)
     # a private organization with a second active user member is nobody's private organization
     keys.execute(
-        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'member', 0)",
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'user', 'member', 0)",
         private,
         reader,
     )
@@ -171,7 +178,9 @@ def test_the_model_picker_offers_what_the_decision_places(keys: Keys, bound: Non
                 catalog=hub.config.model_catalog,
                 admin_on=on,
             )
-        return any(entry["kind"] == "operator" and entry["available"] for model in found["models"] for entry in model["access"])
+        return any(
+            entry["kind"] == "operator" and entry["available"] for model in found["models"] for entry in model["access"]
+        )
 
     assert pooled(True)
     assert not pooled(False)

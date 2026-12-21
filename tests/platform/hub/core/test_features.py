@@ -205,7 +205,13 @@ def test_the_features_the_hub_knows() -> None:
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
+
+
+def test_the_admin_private_accesses_feature_names_no_sealed_event_kind() -> None:
+    """ADR-1907: an admin's private organization uses the accesses of the organizations its owner is an admin of
+    behind a switch of its own; it names no sealed event kind and no route."""
     assert features.ADMIN_PRIVATE_ACCESSES == "admin_private_accesses"
+    assert features.ADMIN_PRIVATE_ACCESSES in features.FEATURES
     assert features.ADMIN_PRIVATE_ACCESSES not in features.KIND_FEATURES.values()
 
 
@@ -266,8 +272,9 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
-            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, coordinator_base_merge,"
+            " coordinator_check_triage, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
+            " cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"

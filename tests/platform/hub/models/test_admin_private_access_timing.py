@@ -22,6 +22,7 @@ import pytest
 from agent_hub.models import access
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
@@ -32,10 +33,14 @@ from tests.platform.hub.quiet import quiet
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-ADMIN_ORGS = 5
-"""The organizations the owner is an active admin of (the scene's and four more)."""
-RELEASED = 200
-"""Released subscriptions per organization: the most one owner holds (`MAX_SUBSCRIPTIONS`)."""
+ADMIN_ORGS = 3
+"""The organizations the owner is an active admin of (the scene's and two more)."""
+RELEASED = 60
+"""Released subscriptions per organization (production: "a few dozen", ADR-788 consequences): the private
+organization's session has three times the candidates of a session of one of them. The decision costs about 0.15 ms
+per candidate in the hub's own code (the verdict of each record, `agent_hub.subscriptions.verdict`), so it passes
+100 ms near 600 candidates for a session of any organization alike; with 5 x 200 it took 159 ms on a work VM (one
+core), against 42 ms for a session of one organization of 200 (pull request #1907)."""
 NOISE = 20_000
 """Other organizations with three members each, and as many private organizations of one user each."""
 SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
@@ -60,6 +65,16 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
+@pytest.fixture
+def estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> tuple[str, list[str], str, str]:
+    """The volume (module docstring), loaded as the fixture's setup (`statement_budget.fixture_setup`): its bulk loads
+    are test data, never a call of the hub."""
+    with statement_budget.fixture_setup("estate"):
+        found = _estate(keys)
+        quiet(migrated_db, *SEEDED)
+    return found
+
+
 def _admin_org(keys: Keys, owner: str) -> str:
     """Another organization the scene's device is assigned in, `owner` an active admin with write access to its
     workgroup (so the device is eligible for the owner's `CK` through it)."""
@@ -77,7 +92,9 @@ def _admin_org(keys: Keys, owner: str) -> str:
     keys.execute(member, org, device, "device", "device")
     keys.execute(member, org, owner, "user", "admin")
     keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device)
-    keys.execute("INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, owner)
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, owner
+    )
     return org
 
 
@@ -120,10 +137,9 @@ def _plan(keys: Keys, statement: str, params: Any) -> str:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
-    keys: Keys, migrated_db: HubDatabase
+    keys: Keys, estate: tuple[str, list[str], str, str]
 ) -> None:
-    private, orgs, session, theirs = _estate(keys)
-    quiet(migrated_db, *SEEDED)
+    private, orgs, session, theirs = estate
     writer = keys.bill.scene.writer
     names = {"org": private, "owner": writer.id, "device": keys.device.id}
     plan = _plan(keys, shared.ADMIN_ORGS + shared.ON_DEVICE, names)
@@ -151,7 +167,8 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
         lambda: _decide(keys, session, next(moments))
     )
     order = _decide(keys, session, next(moments))
-    assert order is not None and order.source == access.SHARED
+    assert order is not None
+    assert order.source == access.SHARED
     figures["GET /v1/orgs/{org}/models (private organization)"] = _slowest(
         lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models"))
     )

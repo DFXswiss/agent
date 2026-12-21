@@ -8,18 +8,28 @@ organization of the private one), any other member nothing but the record's tota
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
 
+from agent_hub.config import HubConfig, load_config
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.subscriptions import shared
+from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _push, _record, _use
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 MEMBER = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+
+
+@pytest.fixture
+def hub_config(migrated_db: HubDatabase, budget_value: str, switches: Switches | None) -> HubConfig:
+    """The usage suites' hub (`conftest.hub_config`) with the switches of `switches` (here: one switch off)."""
+    config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
+    return config if switches is None else dataclasses.replace(config, features=switches)
 
 
 def _private(meter: Meter, owner: Actor) -> str:
@@ -73,7 +83,9 @@ def test_the_rule_and_its_readings(meter: Meter) -> None:
     # a second active user member: nobody's private organization any more; gone again: it is
     meter.execute(MEMBER, private, reader.id, "user", "member")
     assert admin_orgs(private, admin) == []
-    meter.execute("UPDATE hub.org_member SET removed_seq = 1 WHERE org_id = %s AND principal_id = %s", private, reader.id)
+    meter.execute(
+        "UPDATE hub.org_member SET removed_seq = 1 WHERE org_id = %s AND principal_id = %s", private, reader.id
+    )
     assert admin_orgs(private, admin) == [org]
     # read at every call: a lost admin role ends it at once, a removal as well
     _role(meter, org, admin.id, "member")
@@ -89,7 +101,11 @@ def _session_in(meter: Meter, private: str, owner: Actor) -> tuple[str, str]:
     task, session = meter.session("subscription")
     wg = "(SELECT default_wg FROM hub.org WHERE id = %s)"
     meter.execute(
-        f"UPDATE hub.session SET org_id = %s, wg_id = {wg}, owner_id = %s WHERE id = %s", private, private, owner.id, session
+        f"UPDATE hub.session SET org_id = %s, wg_id = {wg}, owner_id = %s WHERE id = %s",
+        private,
+        private,
+        owner.id,
+        session,
     )
     meter.execute(f"UPDATE hub.task SET org_id = %s, wg_id = {wg} WHERE id = %s", private, private, task)
     return task, session

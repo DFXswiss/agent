@@ -14,7 +14,9 @@ Status: Proposed (2026-12-21); amends [ADR-788](788-one-rule-for-the-subscriptio
 
 The owner ordered on 2026-12-21, verbatim:
 
-> "Es darf keinen Unterschied geben zwischen Abos, die mir im DFX-Workspace zur Verfügung stehen, und Abos, die mir privat zur Verfügung stehen. (Gilt nur für mich als Admin, nicht für andere Teammitglieder, die nicht Admin sind.) Mein privater Workspace muss genau so Zugriff auf alle Abos im DFX-Workspace haben."
+> "Es darf keinen Unterschied geben zwischen Abos, die mir im DFX-Workspace zur Verfügung stehen, und Abos, die mir privat zur Verfügung stehen.
+> (Gilt nur für mich als Admin, nicht für andere Teammitglieder, die nicht Admin sind.)
+> Mein privater Workspace muss genau so Zugriff auf alle Abos im DFX-Workspace haben."
 
 The coordinating session recorded the decisions of the same order on 2026-12-21: every access counts (the organization's own subscriptions, the operator's pool granted to it and the subscriptions members own personally and released to it), and the runner and the relay admit it through their own verified logs.
 
@@ -53,7 +55,8 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 ### 4. The runner and the central relay
 
 - The hub names the switch in the device state: `subscriptions.admin_private` (`contracts/changes/ADR-1907.md`).
-- While it is true, the runner's check of an order (`model.ordered.entry`, the renewal of `model.gateways`) and the central relay (`relay.resolver.ExecutorResolver`) take, besides the session's own organization, every organization `agent_runner.model.hosted.admin_orgs` names: from this device's verified logs only, the session's organization is private with the owner as its only active user member, and the owner is an active admin of the other organization, which this device acts in.
+- While it is true, the runner's check of an order (`model.ordered.entry`, the renewal of `model.gateways`) and the central relay (`relay.resolver.ExecutorResolver`) take, besides the session's own organization, every organization `agent_runner.model.hosted.admin_orgs` names.
+- That function reads this device's verified logs only: the session's organization is private with the owner as its only active user member, and the owner is an active admin of the other organization, which this device acts in.
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
 - False or absent: the runner and the relay check exactly as before.
@@ -81,7 +84,9 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - One statement per decision reads the rule (`ADMIN_ORGS`, by the primary key of `hub.org_member` and its index `org_member_principal`); none while the switch is off.
 - The usage handler adds that statement only for an item that names a record.
 - No index and no migration: the plans use the existing keys.
+- The statement of the one rule of ADR-788 (`shared.RELEASED`) walks the asked organizations instead of the elements of each record's use: over a thousand released records its estimate passed the JIT thresholds, and JIT compiling took about 80 of 82 ms; now 3 ms with the same answer.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
+- The decision costs about 0.15 ms per candidate in the hub's own code (the verdict of each record), for a session of any organization alike: a private organization served for organizations with more than about 600 released subscriptions together passes 100 ms, as one organization with that many would.
 
 ## Consequences
 
