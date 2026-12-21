@@ -2633,7 +2633,7 @@ of work management").
   only its guard against a second submit and its handling of a lost answer also hold with the switch off (above).
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
-  check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.4
+  check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.5
   KiB with this package, budget 225 KiB).
 - *Design acceptance.* [design-acceptance/WM-18](../design-acceptance/WM-18/README.md).
 - *Reused and added:* section 13, "Reused and added by WM-18".
