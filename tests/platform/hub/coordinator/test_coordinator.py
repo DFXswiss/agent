@@ -384,6 +384,60 @@ def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
     assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
 
 
+def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops) -> None:
+    """A review comment of the job's run posted after the job counts as its delivery: no `undelivered` row, the next
+    job follows with its own row."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    _review(ops, repo, 1, "no_defect", comment=701, at=now + timedelta(minutes=5))
+    assert _sweep(ops, now + machine.DELIVERY_WAIT + timedelta(seconds=1)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.kind, state.order.overdue) == ("review_2", False)
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert [row.get("reason") for row in hub] == [None, None]
+    assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
+
+
+def test_the_wake_leaves_a_held_or_closed_task(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wake only tries the task's prompt lock and row: while another writer holds one, nothing starts and the
+    next pass tries again; a task that closed meanwhile is never started."""
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - only this test opens its own transaction
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415 - as above
+    from agent_hub.sessions.taskstate import lock_task  # noqa: PLC0415 - as above
+
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    _session(ops, session, "stopped")
+    held = monkeypatch.context()
+    with held as patch:
+        patch.setattr(openpulls, "prompt_lock", lambda _connection, _task: False)
+        _sweep(ops, now + timedelta(minutes=1))
+    assert len(_main_sessions(ops, task)) == 1  # held: no start
+    state = _state(ops, task)
+    assert state.order is not None
+    assert state.order.woken is None
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
+    with transaction(ops.hub.pool) as connection:
+        row = lock_task(connection, task)
+        assert row is not None
+        config = ops.hub.app.state.hub.config
+        kept = store.wake(connection, row, state, now, online_seconds=config.device_online_seconds, effects=Effects())
+    assert kept == state  # a closed task: nothing starts
+    assert len(_main_sessions(ops, task)) == 1
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert all(row.get("reason") != "session_ended" for row in hub)
+
+
 def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     """Gap 2 of the second live test: a new head that goes from `review_1` to `review_1` in one decision is audited
     with the new job's head, although the step stays the same."""

@@ -336,9 +336,10 @@ def step(
     if after == before:
         return None
     old, order = before.order, after.order
-    if old is not None and before.waiting and not old.overdue and now - old.at > machine.DELIVERY_WAIT:
-        # the job stayed unconfirmed: one row of its own, before the row of what follows it
-        detail = {"mode": MODE, "step": before.step, **_job(old), "reason": UNDELIVERED}
+    # the job became overdue: it stays undelivered after the decision (a result that counted as its delivery is none)
+    overdue = old is not None and order is not None and order.id == old.id and order.overdue and not old.overdue
+    if overdue:
+        detail = {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED}
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     new_reason = (after.start_reason, after.start_code) != (before.start_reason, before.start_code)
     new_job = _new(old, order)
@@ -353,8 +354,7 @@ def step(
         detail = {"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED}
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
-    again = order is not None and order.overdue and after.waiting and not (old is not None and old.overdue)
-    told = new_job or again
+    told = new_job or overdue
     return Stepped(after.step, read[1] if read is not None and told else None)
 
 

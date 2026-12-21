@@ -525,13 +525,13 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
 def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     """A job the device has not confirmed as delivered (module docstring, "An unconfirmed job"): within
     `DELIVERY_WAIT` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
-    time, so its step's wait and the freshness of an invalid record count from there), else the job is `overdue`
-    once."""
+    time, so its step's wait and the freshness of an invalid record count from there; the job is not overdue), else
+    the job is `overdue` once."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     if now - order.at <= DELIVERY_WAIT:
         return state
     if _answered(facts, order):
-        return replace(state, order=replace(order, delivered_at=order.at, overdue=True))
+        return replace(state, order=replace(order, delivered_at=order.at))
     return state if order.overdue else replace(state, order=replace(order, overdue=True))
 
 

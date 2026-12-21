@@ -89,6 +89,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   chosen_by, operation_id}`, `task.mode_driver {mode, step}` (a new driver step), `read.modes`.
   The hub's driver of `coordinator` writes `task.mode_driver` with `reason` and `read_code` once per new reason while
   it stays in `start` (ADR-1417 section 2).
+  It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
+  `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
+  when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
   `agent-platform task show` show them; the web shows chips with "Ausschalten" and a notice line in the task header.
 
