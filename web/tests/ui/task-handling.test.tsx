@@ -670,6 +670,50 @@ describe('"Capture task"', () => {
     expect(third!.task_id).not.toBe(first!.task_id);
   });
 
+  it('shows the handling of the kept request again with "Try again with the old input": none chosen', async () => {
+    const t = await capture({ read: () => new Promise(() => undefined) });
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 503);
+    });
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.error');
+    // the person chooses a session after the lost answer: asked first; the old input takes the choice back
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.orchestrator'));
+    expect(screen.getByTestId('tickets.capture.handling.orchestrator')).toBeChecked();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
+    await waitFor(() => expect(posted(t)).toHaveLength(2));
+    for (const option of ['todo', 'session', 'orchestrator']) {
+      expect(screen.getByTestId(`tickets.capture.handling.${option}`)).not.toBeChecked();
+    }
+    expect(posted(t)[1]).toEqual(posted(t)[0]);
+    expect(posted(t)[0]).not.toHaveProperty('handling');
+  });
+
+  it('keeps nothing in doubt when the device step of a start fails before the request goes out', async () => {
+    const t = await capture({ default: 'session' });
+    await waitFor(() =>
+      expect(screen.getByTestId('tickets.capture.handling')).toHaveAttribute('data-value', 'session'),
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'false');
+    expect(posted(t)).toHaveLength(0);
+    // a changed input goes without a question: nothing was sent
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.todo'));
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.done');
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    expect(posted(t)).toHaveLength(1);
+  });
+
   it('captures "To-do only" with the handling todo, preselected by the organization', async () => {
     const t = await capture();
     await waitFor(() => expect(screen.getByTestId('tickets.capture.handling')).toHaveAttribute('data-value', 'todo'));

@@ -31,8 +31,7 @@ import {
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { type Handling, prepareStarted } from '../../../core/tasks/handling';
-import { HubError } from '../../../core/net/signedFetch';
-import { type PreparedTask, SendError, sendErrorCode, sendTask } from '../../../core/tasks/send';
+import { answerInDoubt, type PreparedTask, SendError, sendErrorCode, sendTask } from '../../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, putFields, sendCapture } from '../../../core/tasks/tickets';
 import type { OwnType } from '../../../core/store/slices/work';
 import { type CapturePreset, captureFields, NO_PRESET, offeredLevel } from '../../../core/work/capture';
@@ -227,14 +226,17 @@ export function CaptureForm({
     if (old !== null) {
       setChosen(old[0]);
       setValues(old[1]);
-      if (kept!.handling !== null) choose(kept!.handling);
+      // the handling the kept request was sealed with; none chosen then is none chosen now (the preselection shows)
+      choose(kept!.handling);
     }
     setBusy(true);
     setCode(null);
     setLater(null);
     setWorkLater(null);
-    // whether the request went to the hub: only then can its answer be lost
-    let went = false;
+    // whether this submit kept a request (`kept`), and whether that request went to the hub: only then can its answer be
+    // lost (`answerInDoubt`)
+    let keptNow = false;
+    let posted = false;
     // whether this submit captured the task: the question is answered then (once the form is no longer busy, so its
     // focus can move to the form's own button)
     let landed = false;
@@ -278,10 +280,16 @@ export function CaptureForm({
             : // "One session" or "Orchestrator session": started with its first prompt
               await prepareStarted(app.tasks, { ...ticket, handling: sent });
         setKept({ input, handling: same ? kept!.handling : sent, prepared });
-        went = true;
+        keptNow = true;
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
-        row =
-          'prompt' in prepared ? (await sendTask(app.tasks, prepared)).task : await sendCapture(app.tasks, prepared);
+        const posting = () => {
+          posted = true;
+        };
+        if ('prompt' in prepared) row = (await sendTask(app.tasks, prepared, { onPosting: posting })).task;
+        else {
+          posting();
+          row = await sendCapture(app.tasks, prepared);
+        }
         setKept(null);
         setLost(false);
         landed = true;
@@ -320,12 +328,13 @@ export function CaptureForm({
       onClosed?.(row.task_id);
     } catch (failure) {
       setCode(sendErrorCode(failure));
-      if (went) {
-        // a refusal of the hub (a 4xx) captured nothing; any other failure may have (its answer was lost). A request
-        // whose answer was lost before stays in doubt.
-        setLost(lost || !(failure instanceof HubError && failure.status < 500));
-        // a question stays (only a request in doubt asks one): "Try again" sends that request once more
-        setAsking((now) => (now === null ? null : 'cancel'));
+      if (keptNow) {
+        // only a verified refusal of the hub captured nothing (`answerInDoubt`); the same request whose answer was lost
+        // before stays in doubt, a new one ("Capture as a new task") is judged by its own answer
+        const doubt = answerInDoubt(failure, posted) || (same && lost);
+        setLost(doubt);
+        // a question stays while its request is in doubt: "Try again" sends it once more; else it is answered
+        setAsking((now) => (now === null || !doubt ? null : 'cancel'));
       }
     } finally {
       sending.current = false;
@@ -548,12 +557,18 @@ export function CaptureForm({
             <p className="text-sm" role="alert" data-testid="tickets.capture.lost.text">
               {t(asking === 'cancel' ? 'worknav.capture.lost' : 'worknav.capture.changed')}
             </p>
+            {/* a send waits for what the form needs first: never a button that silently does nothing */}
+            {(workUnchecked || parentMissing) && (
+              <p className="text-sm" role="status" data-testid="tickets.capture.lost.blocked">
+                {t(parentMissing ? 'worknav.capture.blocked-parent' : 'worknav.capture.blocked-types')}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <button
                 ref={again}
                 type="button"
                 className="min-h-11 rounded bg-blue-700 px-4 text-white aria-disabled:opacity-50"
-                aria-disabled={busy}
+                aria-disabled={busy || workUnchecked || parentMissing}
                 onClick={() => void submit('old')}
                 data-testid="tickets.capture.lost.retry"
               >
@@ -562,7 +577,7 @@ export function CaptureForm({
               <button
                 type="button"
                 className="min-h-11 rounded border border-gray-300 px-4 aria-disabled:opacity-50"
-                aria-disabled={busy}
+                aria-disabled={busy || (asking === 'changed' && (workUnchecked || parentMissing))}
                 onClick={() => {
                   if (busy) return;
                   if (asking === 'cancel') close();

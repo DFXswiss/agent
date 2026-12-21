@@ -90,6 +90,23 @@ export function sendErrorCode(error: unknown): string {
   return 'unavailable';
 }
 
+/**
+ * Whether a `POST /v1/tasks` that failed may have created its task - its answer was lost, so the request is kept and
+ * sent again with the same task ID (WM-18). `posted` is false when the failure came before the request went out (its
+ * preparation, the device step of a start): nothing was created. Only a verified refusal of the hub (`400`-`499`)
+ * created nothing - `429` too, the request is kept and its retry names the same ID - except `409 id_conflict`: the hub
+ * holds a task under that ID (`agent_hub.tasks.service`, a repeated request with other content). Everything else is
+ * in doubt: no answer (status 0), a `2xx` whose signature does not verify or whose body does not fit, a `5xx`, and a
+ * failure that is no `HubError`.
+ */
+export function answerInDoubt(failure: unknown, posted: boolean): boolean {
+  if (!posted) return false;
+  if (!(failure instanceof HubError)) return true;
+  if (failure.code === 'signature_invalid' || failure.code === 'time_skew') return true;
+  if (failure.status >= 400 && failure.status < 500) return failure.code === 'id_conflict';
+  return true;
+}
+
 interface Writer {
   readonly userId: string;
   readonly identity: Identity;
@@ -513,10 +530,12 @@ async function postTask(context: TasksContext, prepared: PreparedTask): Promise<
 export async function sendTask(
   context: TasksContext,
   prepared: PreparedTask,
-  options: { readonly onAssigning?: () => void } = {},
+  options: { readonly onAssigning?: () => void; readonly onPosting?: () => void } = {},
 ): Promise<SentTask> {
   const generation = context.store.generation;
   const assignedMs = await ensureDevice(context, prepared.org, prepared.wg, options.onAssigning);
+  // the device step is done: the request goes out now (`answerInDoubt`)
+  options.onPosting?.();
   const answer = await postTask(context, prepared);
   const task = answer.task as TaskRow;
   const session = answer.session as Record<string, unknown>;

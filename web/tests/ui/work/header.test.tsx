@@ -839,6 +839,148 @@ describe('"Create"', () => {
     expect(t.client.of('POST /v1/tasks')).toHaveLength(2);
   });
 
+  it.each([
+    ['a broken connection (status 0)', 'throw'],
+    ['a 200 whose body does not fit', 'malformed'],
+    ['a 2xx whose signature does not verify', 'signature'],
+  ] as const)(
+    'keeps %s in doubt: Cancel asks, Create opened again finishes it as the same task',
+    async (_name, how) => {
+      const { t } = await world();
+      let lose = true;
+      t.client.on('POST /v1/tasks', (body) => {
+        const id = (body as { task_id: string }).task_id;
+        if (lose && how === 'throw') throw new HubError('unavailable', 0);
+        if (lose && how === 'signature') throw new HubError('signature_invalid', 201);
+        if (lose) return { task: null, session: null, events: [] };
+        return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+      });
+      mount(t, `/o/${t.org}/x`);
+      await open();
+      fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'In doubt' } });
+      await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+      fireEvent.submit(screen.getByTestId('tickets.capture'));
+      expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+      expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent('the task may already be captured');
+      fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+      expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'cancel');
+      fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+      expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+      lose = false;
+      await open();
+      expect(screen.getByTestId('work.create.resume')).toBeInTheDocument();
+      expect(screen.getByTestId('tickets.capture.title')).toHaveValue('In doubt');
+      await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+      fireEvent.submit(screen.getByTestId('tickets.capture'));
+      expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+      const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).toBe(ids[0]);
+    },
+  );
+
+  it('asks before a changed title follows a broken connection in the overview form', async () => {
+    const { t } = await world();
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 0);
+    });
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Before' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'After' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
+  it('judges a new task by its own answer: a refusal after "Capture as a new task" is no lost answer', async () => {
+    const { t } = await world();
+    let answer: HubError = new HubError('unavailable', 503);
+    t.client.on('POST /v1/tasks', () => {
+      throw answer;
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'First' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Second' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    // the new task is refused: nothing in doubt, the question answered, the focus on the form's button
+    answer = new HubError('forbidden', 403);
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'forbidden'));
+    expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'false');
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toHaveFocus());
+    // "Cancel" closes at once, and nothing is offered again
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+    await open();
+    expect(screen.queryByTestId('work.create.resume')).toBeNull();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it('says why the question cannot send yet: a sub-task without a parent, the types of a topic not read', async () => {
+    const { t } = await world();
+    let lose = true;
+    const types = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => types.promise);
+    t.client.on('POST /v1/tasks', (body) => {
+      if (lose) throw new HubError('unavailable', 503);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Blocked' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    const retry = screen.getByTestId('tickets.capture.lost.retry');
+    expect(screen.queryByTestId('tickets.capture.lost.blocked')).toBeNull();
+    // a sub-task without a parent: said, and the button marked
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });
+    expect(screen.getByTestId('tickets.capture.lost.blocked')).toHaveTextContent('A sub-task needs a parent');
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    // the types of the chosen topic on their way: said
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'task ' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    expect(await screen.findByTestId('tickets.capture.lost.blocked')).toHaveTextContent(
+      'The types of the topic are not read yet',
+    );
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    // Enter in the form sends nothing either while the line says why
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'cancel');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    await act(async () => types.resolve({ topic: { listed: false, types: [] } }));
+    await waitFor(() => expect(screen.queryByTestId('tickets.capture.lost.blocked')).toBeNull());
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true');
+    // the changed input (another topic) asks; "Capture as a new task" waits for a parent as well
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(screen.getByTestId('tickets.capture.lost.close')).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });
+    expect(screen.getByTestId('tickets.capture.lost.close')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'task ' } });
+    lose = false;
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
   it('says a refusal of the hub as before and takes a changed input as a new task without a question', async () => {
     const { t } = await world();
     let refuse = true;

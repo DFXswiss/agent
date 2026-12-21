@@ -46,6 +46,8 @@
   "capture.changed": "The answer of your last capture was lost, so that task may already be captured, and you changed the input since. \"Try again with the old input\" finishes that capture without a second task; \"Capture as a new task\" captures the changed input as another task.",
   "capture.changed-old": "Try again with the old input",
   "capture.changed-new": "Capture as a new task",
+  "capture.blocked-parent": "A sub-task needs a parent: choose it above, then the capture can be sent.",
+  "capture.blocked-types": "The types of the topic are not read yet: the capture can be sent once they are (\"Try again\" at the type field after a failed read).",
   "capture.type": "Type",
   "capture.types-loading": "Loading the types of the topic …",
   "capture.types-failed": "The types of the topic could not be loaded: {reason}",
