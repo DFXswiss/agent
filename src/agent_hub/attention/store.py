@@ -418,7 +418,7 @@ def _read(
         main_held=held,
         assigned_to=assigned_to,
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
-        # HOT-52 stage 3b), and the operation goes on by itself at that time anyway
+        # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         retry_until=retry_until,  # the query keeps only a time that has not passed
         pulls_open=bool(pulls_open),
