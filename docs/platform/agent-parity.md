@@ -1276,7 +1276,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task mention --task --user --text|--event`
   - State: done
 - Action: notification-preferences
-  - Screen: settings/sections/work-notifications (the section "Notifications of tasks" on `/settings/preferences`: one switch per preference key of the hub's notification kinds, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
+  - Screen: settings/work-notifications (the section "Notifications of tasks" on the page "Preferences": one switch per preference key of the hub's notification kinds, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `notifications settings --set`
   - State: done
 - Action: task-time
