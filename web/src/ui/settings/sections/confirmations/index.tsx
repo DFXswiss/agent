@@ -16,9 +16,12 @@ import {
   declineStep,
   loadConfirmations,
 } from '../../../../core/account/stepConfirmations';
+import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
+import { NameWithId } from '../../../calm/NameWithId';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -43,6 +46,13 @@ export function ConfirmationsSection() {
   }, [request, error]);
   useEffect(load, [load]);
   useFreshReload(app.store, load, REFRESH_MS);
+  // the agent by its name, as the section "Connected agents" names it (its list is read once when nobody read it yet)
+  const agents = useStore((state) => state.agents, app.store);
+  useEffect(() => {
+    if (app.store.getState().agents.status === 'idle') void loadAgents(app.tasks);
+  }, [app]);
+  const agentName = (row: StepConfirmation) =>
+    agents.entries?.find((entry) => entry.agentId === row.agentId)?.label?.name ?? t('confirmations.agent-unknown');
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const words = (row: StepConfirmation) => {
     const key = STEP_WORDS[`${row.method} ${row.route}`];
@@ -85,8 +95,11 @@ export function ConfirmationsSection() {
           data-confirmation={row.id}
         >
           <p className="text-sm font-medium text-gray-900">{words(row)}</p>
-          <p className="break-all text-xs text-gray-700">
-            {t('confirmations.agent', { agent: row.agentId })} · {row.target}
+          <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-700">
+            <NameWithId name={agentName(row)} id={row.agentId} testId="confirmations.agent">
+              {t('confirmations.agent', { agent: agentName(row) })}
+            </NameWithId>
+            <span className="break-all">· {row.target}</span>
           </p>
           {row.fields.length > 0 && (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">

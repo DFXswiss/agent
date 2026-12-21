@@ -78,6 +78,8 @@ DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {
     ("PUT", "/v1/vault/items/{id}/vm"): {"minutes": 480, "confirm": False},
     # `agent_hub.agents.routes.AgentConfirm`: no generation, so the agent is confirmed without an identity of its own
     ("POST", "/v1/me/agents"): {"gen": None},
+    # `agent_hub.orgs.routes`: no size of the session VM of a workgroup the batch creates
+    ("POST", "/v1/orgs/{org}/log"): {"session_vm_cpus": None},
 }
 """The decisive fields a gated route's handler fills in when the body leaves them out: the person sees what the
 request decides, also what the agent did not send. `tests/platform/hub/stepconfirm` holds it equal to every optional

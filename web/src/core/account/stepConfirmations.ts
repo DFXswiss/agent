@@ -28,8 +28,21 @@ export interface StepConfirmation {
   readonly expiresAt: number;
 }
 
-/** The fields with a name in words (`confirmations.field.<name>`); another field shows its own name. */
-export const FIELD_WORDS: ReadonlySet<string> = new Set(['allow', 'confirm', 'business', 'minutes', 'task_id']);
+/** Every decisive field a step of the person can show, each with a name in words (`confirmations.field.<name>`);
+ *  `tests/platform/hub/stepconfirm` holds it equal to the fields of the steps' request contracts and to the catalog. */
+export const FIELD_WORDS: ReadonlySet<string> = new Set([
+  'allow',
+  'business',
+  'ceremony_id',
+  'confirm',
+  'epoch',
+  'expected_seq',
+  'gen',
+  'minutes',
+  'pairing_id',
+  'session_vm_cpus',
+  'task_id',
+]);
 
 const fieldsOf = (value: unknown): (readonly [string, StepField])[] => {
   if (!isRecord(value)) return [];

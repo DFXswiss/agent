@@ -12,6 +12,7 @@ of another agent of the user (`DELETE /v1/me/agents/{agent_id}`, a route of `age
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from datetime import timedelta
 from pathlib import Path
@@ -183,31 +184,57 @@ def test_the_decisive_fields_are_the_safe_scalars_of_a_json_object_body() -> Non
     assert gate.Step.of("PUT", "/v1/x", b"/v1/x", b"", b'{"confirm": false}').fields == {"confirm": False}
 
 
-def _optional_scalars(schema: dict[str, Any]) -> set[str]:
-    """The optional top-level boolean and integer properties of a request contract: a handler fills them in."""
-    required = set(schema.get("required", []))
-    return {
-        name
-        for name, spec in schema.get("properties", {}).items()
-        if name not in required and isinstance(spec, dict) and spec.get("type") in ("boolean", "integer")
-    }
+REPO = Path(__file__).resolve().parents[4]
+CONTRACTS = REPO / "contracts"
+DECISIVE_TYPES = frozenset({"boolean", "integer", "null", "uuid"})
+
+
+def _kinds(spec: object, base: Path) -> set[str]:
+    """The kinds a contract property can take, its `$ref`s resolved: a JSON type, or `uuid` for the UUID text."""
+    if not isinstance(spec, dict):
+        return set()
+    found: set[str] = set()
+    ref = spec.get("$ref")
+    if isinstance(ref, str):
+        file, _, pointer = ref.partition("#")
+        target = (base / file).resolve() if file else base
+        name = pointer.rsplit("/", 1)[-1]
+        if name == "uuid":
+            found.add("uuid")
+        else:
+            document = json.loads(target.read_text(encoding="utf-8")) if target.is_file() else {}
+            found |= _kinds(document.get("$defs", {}).get(name), target.parent)
+    if isinstance(spec.get("type"), str):
+        found.add(spec["type"])
+    for key in ("anyOf", "oneOf"):
+        for item in spec.get(key, []):
+            found |= _kinds(item, base)
+    return found
+
+
+def _step_properties() -> dict[tuple[str, str], tuple[dict[str, set[str]], set[str]]]:
+    """Each step of the person (and the trust entry) with a request contract: its properties' kinds, its required."""
+    index = json.loads((CONTRACTS / "api" / "INDEX.json").read_text(encoding="utf-8"))
+    requests = {(item["method"], item["path"]): item["request"] for item in index["endpoints"]}
+    found = {}
+    for step in [*scope.ORCHESTRATOR_EXCEPTIONS, ("POST", org_routes.LOG_ROUTE)]:
+        request = requests.get(step)
+        if request is None:
+            continue
+        path = CONTRACTS / request
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        kinds = {name: _kinds(spec, path.parent) for name, spec in schema.get("properties", {}).items()}
+        found[step] = (kinds, set(schema.get("required", [])))
+    return found
 
 
 def test_every_default_a_step_fills_in_is_shown_to_the_person() -> None:
     """For each step of the person (and the trust entry), every optional boolean or integer field of its request
-    contract has its default in `gate.DEFAULTS`, so a field the agent leaves out still reaches the person's list; a new
-    step or a new optional field is red here until it is named."""
-    contracts = Path(__file__).resolve().parents[4] / "contracts"
-    index = json.loads((contracts / "api" / "INDEX.json").read_text(encoding="utf-8"))
-    requests = {(item["method"], item["path"]): item["request"] for item in index["endpoints"]}
-    steps = [*scope.ORCHESTRATOR_EXCEPTIONS, ("POST", org_routes.LOG_ROUTE)]
+    contract (also one declared through `$ref`) has its default in `gate.DEFAULTS`, so a field the agent leaves out
+    still reaches the person's list; a new step or a new optional field is red here until it is named."""
     found: dict[tuple[str, str], set[str]] = {}
-    for step in steps:
-        request = requests.get(step)
-        if request is None:
-            continue
-        schema = json.loads((contracts / request).read_text(encoding="utf-8"))
-        optional = _optional_scalars(schema)
+    for step, (kinds, required) in _step_properties().items():
+        optional = {name for name, kind in kinds.items() if name not in required and kind & {"boolean", "integer"}}
         if optional:
             found[step] = optional
     assert found == {step: set(values) for step, values in gate.DEFAULTS.items()}
@@ -216,6 +243,27 @@ def test_every_default_a_step_fills_in_is_shown_to_the_person() -> None:
         "confirm": VmBody.model_fields["confirm"].default,
     }
     assert dict(gate.DEFAULTS[("POST", "/v1/me/agents")]) == {"gen": AgentConfirm.model_fields["gen"].default}
+    assert dict(gate.DEFAULTS[("POST", org_routes.LOG_ROUTE)]) == {"session_vm_cpus": None}
+
+
+def test_every_field_a_step_can_show_has_words_in_the_web_client() -> None:
+    """Every decisive field a step of the person can show (a top-level property of its request contract that can be a
+    boolean, an integer, null or a UUID) is named in the web client's `FIELD_WORDS` and has words in both catalogs, so
+    the person never reads an internal name; a new field is red here until it has words."""
+    decisive = {
+        name
+        for kinds, _required in _step_properties().values()
+        for name, kind in kinds.items()
+        if kind and kind <= DECISIVE_TYPES
+    }
+    source = (REPO / "web" / "src" / "core" / "account" / "stepConfirmations.ts").read_text(encoding="utf-8")
+    listed = source.split("FIELD_WORDS", 1)[1].split("]);", 1)[0]
+    words = set(re.findall(r"'([a-z_]+)'", listed))
+    assert words == decisive
+    for language in ("en", "de"):
+        catalog = REPO / "web" / "src" / "core" / "i18n" / "catalog" / f"confirmations.{language}.json"
+        keys = json.loads(catalog.read_text(encoding="utf-8"))
+        assert {key.removeprefix("field.") for key in keys if key.startswith("field.")} == decisive, language
 
 
 def test_a_field_the_agent_leaves_out_is_named_with_the_default_the_handler_takes() -> None:

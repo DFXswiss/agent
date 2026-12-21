@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import hub, relay, security
+from agent_platform import hub, relay, revoke, security
 from agent_platform.errors import PlatformError
 
 IDENT = "0193d5c4-8f00-7000-8000-000000000001"
@@ -144,6 +144,91 @@ def test_confirmations_decline_declines_one_confirmation() -> None:
     args = type("Args", (), {"id": IDENT})()
     assert security._confirmations_decline(account, args, None) == {"declined": IDENT, "outcome": "declined"}  # type: ignore[arg-type]
     assert account.calls == [("POST", path, {})] * 2
+
+
+class Home:
+    def __init__(self) -> None:
+        self.revoked: list[object] = []
+
+    def check_journal(self) -> None:
+        return None
+
+    def revoked_state(self, state: object, reason: str) -> None:
+        self.revoked.append((state, reason))
+
+
+class Revoker(Account):
+    """An agent's account for `agents revoke`: the hub's switch and the user's passkeys, the gated `DELETE` answered or
+    refused like the hub after the person's decision."""
+
+    def __init__(self, *, switch: bool, passkeys: int, delete: dict[str, Any] | PlatformError) -> None:
+        super().__init__({"GET /v1/config": {"features": {"step_confirmation": switch}}})
+        self.agent_id, self.mode, self.state, self.home = IDENT, "own", object(), Home()
+        self.passkeys, self.delete = passkeys, delete
+
+    def me(self) -> dict[str, Any]:
+        return {"passkeys": [{}] * self.passkeys}
+
+    def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
+        if method == "DELETE":
+            self.calls.append((method, path, body))
+            if isinstance(self.delete, PlatformError):
+                raise self.delete
+            return self.delete
+        return super().call(method, path, body)
+
+
+def no_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records every log write of the revocation (`cleanup`, `_leave`, the credential rotation)."""
+    written: list[str] = []
+    monkeypatch.setattr(revoke, "cleanup", lambda *_args: written.append("cleanup") or [])
+    monkeypatch.setattr(revoke, "_leave", lambda *_args: written.append("leave") or [])
+    monkeypatch.setattr(revoke, "_logs", lambda *_args: written.append("logs") or [])
+    return written
+
+
+@pytest.mark.parametrize("every", [True, False])
+def test_a_revocation_the_person_confirms_writes_nothing_before_the_decision(
+    monkeypatch: pytest.MonkeyPatch, every: bool
+) -> None:
+    """With the switch on and a passkey, the gated `DELETE` goes first: a decline ends the command before any log
+    write, and a confirmed one revokes without this agent writing (its other clients clean up)."""
+    written = no_writes(monkeypatch)
+    declined = Revoker(
+        switch=True, passkeys=1, delete=hub.refused("forbidden", 403, None, {"reason": "confirmation_declined"})
+    )
+    with pytest.raises(PlatformError):
+        revoke.agents_revoke(declined, None if every else IDENT, every)  # type: ignore[arg-type]
+    assert written == []
+    assert declined.home.revoked == []
+    confirmed = Revoker(switch=True, passkeys=1, delete={"revoked": 3})
+    result = revoke.agents_revoke(confirmed, None if every else IDENT, every)  # type: ignore[arg-type]
+    assert written == []
+    assert result["this_agent_revoked"] is True
+    assert result["cleanup"] == "other_clients"
+    path = "/v1/me/agents" if every else f"/v1/me/agents/{IDENT}"
+    assert [call for call in confirmed.calls if call[0] == "DELETE"] == [("DELETE", path, None)]
+    assert len(confirmed.home.revoked) == 1
+
+
+def test_without_the_confirmation_a_session_is_refused_the_revocation_of_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the switch off, an agent in a session is refused before anything is written (the hub refuses its
+    `DELETE`); outside a session the revocation keeps its order (log writes, then the `DELETE`)."""
+    written = no_writes(monkeypatch)
+    monkeypatch.setattr(relay, "relay_path", lambda: "/run/relay.sock")
+    for switch, passkeys in ((False, 1), (True, 0)):
+        account = Revoker(switch=switch, passkeys=passkeys, delete={"revoked": 1})
+        with pytest.raises(PlatformError) as caught:
+            revoke.agents_revoke(account, None, True)  # type: ignore[arg-type]
+        assert caught.value.code == "not_in_session"
+        assert written == []
+        assert not [call for call in account.calls if call[0] == "DELETE"]
+    monkeypatch.setattr(relay, "relay_path", lambda: None)
+    local = Revoker(switch=False, passkeys=1, delete={"revoked": 1})
+    assert revoke.agents_revoke(local, None, True)["this_agent_revoked"] is True  # type: ignore[arg-type]
+    assert written == ["logs", "cleanup", "leave"]
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ import { CeremonyCancelled } from '../../src/core/account/ceremony';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore } from '../../src/core/store';
+import { type AgentEntry, setAgents } from '../../src/core/store/slices/agents';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -29,8 +30,27 @@ const UNKNOWN = { ...KNOWN, confirmation_id: '0193d5c4-8f00-7000-8000-0000000000
 
 type Answer = unknown | Error;
 
+/** The user's agent of `KNOWN` with its opened label. */
+const agentEntry = (name: string): AgentEntry => ({
+  agentId: KNOWN.agent_id,
+  state: 'active',
+  label: { name, host: 'laptop' } as AgentEntry['label'],
+  createdAt: KNOWN.created_at,
+  confirmedAt: KNOWN.created_at,
+  claimedAt: null,
+  lastUsedAt: null,
+  revokedAt: null,
+  replaces: null,
+  remote: false,
+  ownIdentity: true,
+  heldIdentity: false,
+  gen: 1,
+  revokedReason: null,
+  sessionId: null,
+});
+
 /** The section under a stand-in of the app whose signed client answers `answers` by `METHOD path`. */
-function mountSection(answers: Record<string, Answer | (() => Answer)>) {
+function mountSection(answers: Record<string, Answer | (() => Answer)>, named: string | null = null) {
   const calls: [string, string, unknown][] = [];
   const request = vi.fn(async (method: string, target: string, options?: { body: unknown }) => {
     calls.push([method, target, options?.body]);
@@ -39,7 +59,10 @@ function mountSection(answers: Record<string, Answer | (() => Answer)>) {
     if (answer instanceof Error) throw answer;
     return answer ?? {};
   });
-  const parts = { client: { request } as never, store: createStore() };
+  const store = createStore();
+  if (named !== null) setAgents(store, [agentEntry(named)]);
+  const client = { request } as never;
+  const parts = { client, store, tasks: { client, store } as never };
   const app = appStandIn(parts);
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
@@ -75,9 +98,19 @@ describe('the confirmations section', () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent(EN.t('confirmations.step.passkey-remove'));
     expect(items[0]).toHaveTextContent(KNOWN.target);
-    expect(items[0]).toHaveTextContent(EN.t('confirmations.agent', { agent: KNOWN.agent_id }));
+    const unknown = EN.t('confirmations.agent-unknown');
+    expect(items[0]).toHaveTextContent(EN.t('confirmations.agent', { agent: unknown }));
+    expect(items[0]).not.toHaveTextContent(KNOWN.agent_id);
     expect(items[1]).toHaveTextContent('DELETE /v1/me/other');
     expect(screen.queryByTestId('confirmations.fields')).toBeNull();
+  });
+
+  it('names the asking agent by its name, its ID only behind the copy control', async () => {
+    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [KNOWN], cut: false } }, 'Build laptop');
+    const item = await screen.findByTestId('confirmations.item');
+    expect(item).toHaveTextContent(EN.t('confirmations.agent', { agent: 'Build laptop' }));
+    expect(item).not.toHaveTextContent(KNOWN.agent_id);
+    expect(within(item).getByTestId('calm.copy-id')).toBeInTheDocument();
   });
 
   it('shows the decisive fields of the body, so allowing and refusing a held message read differently', async () => {
