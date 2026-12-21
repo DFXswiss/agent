@@ -85,7 +85,7 @@ Missing, stale or malformed optional metadata omits the feature, so older or
 unattested devices stay unavailable.
 ADR-021: the record must also name the program in `atk_passed`, which the build
 copies from `atk-gate.json` only for a program whose attack-suite acceptance run passed for exactly its pins
-(`docs/platform/atk/PROGRAMS.md`; today neither has).
+(`docs/platform/atk/PROGRAMS.md`; today only `codex_app_server` has, ADR-1911).
 
 Clones: `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <clone>`; the runner then removes the
 parameter from the instance configuration on the host (05-runner.md section 3.2).

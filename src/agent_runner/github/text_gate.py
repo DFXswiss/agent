@@ -34,8 +34,8 @@ is refused at once (`summary_missing`). Then:
    refused (`merge`, `automerge`).
 4. Draft (ADR-1298, the owner's order of 2026-12-15): after the text, a new pull request is opened only as a draft
    (`new_pull_draft`), and an update with `draft` false of a pull request that is a draft now passes only
-   the Ready rule (`ready_checked`, `ready_rule`): Review 1 and a clean Review 2 of exactly its current head, never on
-   a repository whose A38 guard owns Ready. Both refuse `rights_denied` with the pointer `/params/draft` and
+   the Ready rule (`ready_checked`, `ready_rule`): Review 1 and a clean Review 2 of exactly its current head, never
+   while a person's draft hold stands (ADR-1905). Both refuse `rights_denied` with the pointer `/params/draft` and
    `ready_rule=<code>`, a local rejection like the text rule's; a read that fails is `upstream_error`
    (`READY_UNREADABLE`). The draft state is judged although no text is.
 

@@ -633,8 +633,8 @@ async def ready(
     with the merge account, only while the pull request's head is the one of `head_key` and it is still a draft - the
     GraphQL mutation `markPullRequestReadyForReview` with its node id (`pull_update.TO_READY`; the REST API cannot
     change it), and only under the permit of the device's own Ready rule (`ready_rule.check`, ADR-1298: Review 1 and a
-    clean Review 2 comment of exactly the head read here, never where the trusted `.github/pr-guard.json` gives Ready
-    to the A38 guard), since the GitHub client refuses the mutation without one. True only when the mutation went
+    clean Review 2 comment of exactly the head read here, never while a person's draft hold stands, ADR-1905), since the
+    GitHub client refuses the mutation without one. True only when the mutation went
     through. False when the order is out of form, names no merge account, the head moved, the pull request is no draft
     any more, the Ready rule refuses or any call failed (nothing is tried again: the hub orders once per head); a
     refusal of the rule adds the notice `ready_refused` with `ready_rule=<code>`, a failed call the notice `not_ready`
@@ -745,10 +745,11 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     READY_REFUSED: (
         "The hub ordered pull request {repo}#{number} marked ready for review at head {head}, but the device's Ready"
-        " rule refused it ({code}, ADR-1298): the platform takes a pull request out of draft only with a valid Review 1"
-        " and a clean Review 2 comment of exactly its current head, and never where the A38 guard owns Ready. It is"
-        " still a draft and the hub does not try again for this head; post the missing review comment for this head or"
-        " push a new head."
+        " rule refused it ({code}, ADR-1298, ADR-1905): the platform takes a pull request out of draft only with a"
+        " valid Review 1 and a clean Review 2 comment of exactly its current head, and never while a person's draft"
+        " hold stands. It is still a draft and the hub does not try again for this head; post the missing review"
+        " comment for this head or push a new head - for ready_rule=draft_hold only a person's Ready ends the hold, and"
+        " for ready_rule=draft_hold_unavailable ask again once the pull request's timeline reads."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""

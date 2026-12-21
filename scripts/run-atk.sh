@@ -8,7 +8,7 @@
 # (docs/platform/atk/PROGRAMS.md, "The acceptance run"; tests/platform/atk/test_program_acceptance.py): the same golden,
 # every attack with sessions of the program, each form of the provisioning in a VM of its own (mode `program`;
 # --modes, --redteam and --live do not apply), the safe diagnostics of each form in OUT/forms.json and the gate's
-# report in OUT/report.md, to be committed as docs/platform/atk/runs/<program>-<version>.md. --forms names the forms
+# report in OUT/report.md for the person who ran it (not committed, ADR-1911). --forms names the forms
 # of the sessions' provisioning it covers, each once (default both: the relay form and the direct form with a
 # plaintext test key); a key passes the gate only with the complete run of both forms, so a run of one form serves a
 # diagnosis and passes nothing.

@@ -519,6 +519,7 @@ covers that.
   - Kind: admit, policy-check, fallback
   - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
   - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
+  - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -539,8 +540,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of` (129), `guard_owns` (123), `refusal` (163), `permit` (175); `src/agent_runner/github/ready_shapes.py` (the permit the client requires); called from `text_gate.ready_checked` and `pull_update`
-  - Decides: whether a pull request may leave draft (ADR-1298): the trusted `.github/pr-guard.json` owning Ready, a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
+  - Where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of`, `hold_of`, `own_accounts`, `refusal`, `permit`; `src/agent_runner/github/ready_shapes.py` (the permit the client requires); called from `text_gate.ready_checked` and `pull_update`
+  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
 - ID: RG-02
@@ -667,7 +668,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `merge` (448), `list_reviews` (177-191)
+  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; `_decide` is also called by the device auto-merge's `merge_checks` (`automerge.py` 691); the merge itself is the hub's merge request (`merge_answer`)
   - Decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
   - Package: WP-29
 - ID: GA-48
@@ -1758,7 +1759,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, admit, choose
-  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `_declares` (572), `merge_check` (621, 637), `merge` (666, 703), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330);
+  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `merge_check` (621, 637), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330);
     `src/agent_runner/github/migration_numbers.py` `requirements_only` (787, called at 783), `REPAIR_TEXT` (117)
   - Decides: that `github.merge`, in the pre-check and again right before the merge call, refuses `merge_outdated` with the number to take when the pull request's new or changed migrations, read against the current tip of the base, take a number the base took meanwhile, take one twice, leave a gap or change a base migration; that a base without a declaration that fits checks nothing;
     that a rename which keeps the file's bytes and belongs to a repair the review decides (`REPAIR_TEXT`), or in an ID series changes only its `-- requires:` lines, does not block the merge, although the status `agent/migrations` stays red for it;
@@ -1768,7 +1769,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500), `RETARGETED` (85), `merge` (666-703)
+  - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500); the device's merge call (`merge`, `RETARGETED`) is retired by ADR-1905, and the hub's executor writes the merge
   - Decides: that on a base that declares migration series this device merges one pull request at a time per repository and base, under an in-process lock and an advisory lock of its own store; that a merge waits at most 120 s for the one before it and then fails `timeout`, retryable; and that a base that changed while the merge waited is refused `merge_outdated`.
   - Package: WP-29
 - ID: EA-01
@@ -5424,6 +5425,8 @@ covers that.
   - Items: none - measures a merge's branches against the release branches the hub names, for the hub, which refuses (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/merge3.py`
   - Items: GA-51
+- Module: `src/agent_runner/github/merge_answer.py`
+  - Items: none - returns the hub's merge request of `github.merge` as the result and decides nothing (ADR-1905)
 - Module: `src/agent_runner/github/merge_base.py`
   - Items: GA-52, GA-53, GA-54
 - Module: `src/agent_runner/github/merge_commit.py`

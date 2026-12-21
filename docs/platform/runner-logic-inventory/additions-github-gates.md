@@ -22,11 +22,11 @@ RG-04 is removed since WP-29a (its section below names what went).
 ## Items
 
 ### RG-01  When a pull request may leave draft
-- where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of` (129), `guard_owns` (123), `refusal` (163), `permit` (175); `src/agent_runner/github/ready_shapes.py` (the permit the client requires for every write that leaves draft); called from `text_gate.ready_checked`, `pull_update` and `automerge.py` (1077)
-- names: `agent_runner.github.ready_rule:check`, `agent_runner.github.ready_rule:need_of`, `agent_runner.github.ready_rule:guard_owns`
+- where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of`, `hold_of`, `own_accounts`, `refusal`, `permit`; `src/agent_runner/github/ready_shapes.py` (the permit the client requires for every write that leaves draft); called from `text_gate.ready_checked`, `pull_update` and `automerge.py` (1077)
+- names: `agent_runner.github.ready_rule:check`, `agent_runner.github.ready_rule:need_of`, `agent_runner.github.ready_rule:hold_of`
 - kind: policy-check, admit
-- decides: whether `github.update_pull_request` with `draft` false and a `ready` of an auto-merge order may take a pull request out of draft: the trusted `.github/pr-guard.json` owning Ready, a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and both reviews without a model where no rule serves the base.
-- inputs: GitHub reads with the session's identity (the pull request, the trusted guard file, the review comments of the head), the approval policy shipped with the runner release, `review2_models` of the device state.
+- decides: whether `github.update_pull_request` with `draft` false and a `ready` of an auto-merge order may take a pull request out of draft (ADR-1298, ADR-1905): a person's draft hold (`hold_of`), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and both reviews without a model where no rule serves the base.
+- inputs: GitHub reads with the session's identity (the pull request, its issue timeline for a person's draft hold, the review comments of the head), the accounts the client acts as (`own_accounts`), the approval policy shipped with the runner release, `review2_models` of the device state.
 - hub knows today: nothing of the outcome but a failed operation or the notice `ready_refused`; it decides the Review 2 model itself (`agent_hub.automerge.rules.policy.decide`) and has its own copy of the review facts (`agent_hub.automerge.rules.review`).
 - two devices differ: runners of two releases take the same pull request out of draft or refuse it by their own copy of the rule; a change of the rule (ADR-1882; the open pull request #1905) needs a runner release, and a hub that relies on it needs a higher minimum runner version.
 - verdict: moves

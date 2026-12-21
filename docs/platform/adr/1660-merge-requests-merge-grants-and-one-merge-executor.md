@@ -10,6 +10,8 @@ Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call
 Status note of 2026-12-21 (WP-29a, item RG-04 of the runner logic inventory, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device path of ADR-695 section 10 has ended.
 The hub orders no device to merge; an attempt goes only to this executor, and a link it cannot hand over waits `executor_unavailable`, `out_of_scope` or `constraints_unjudged` and is decided again at its next report.
 Where this decision says a link "keeps the device's way" or "the device gets the order", read since then: it waits with one of these reasons.
+Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
+The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
