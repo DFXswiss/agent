@@ -18,11 +18,12 @@ as
 
 0. First the read-only revalidation of step 1 (the reader's row, the hub's facts, the writer for the organization)
    without a lock: an intent it defers or refuses costs no read of GitHub (Review 1 of #1939). Only for an intent the
-   hub would claim now, outside every transaction, the writer resolves what the write needs before anything is claimed
-   (`AppWriter.ready_node`, Review 2 of #1939): the organization's scope, a token of the write and the pull request's
-   node ID. While one of them is missing for now (`scope_unknown`, a token not given, a read that failed) nothing is
-   claimed or recorded and the next pass asks again; one that will never come (outside a known scope, a pull request
-   GitHub does not know) is recorded `refused:<code>` under the lock below.
+   hub would claim now, the pull request's node ID comes from the central reader's row (`hub.core_pull.node_id`, E-93:
+   no read of GitHub here; an intent whose row names none yet waits for the reader), and outside every transaction
+   the writer resolves the organization's scope and a token of the write before anything is claimed
+   (`AppWriter.ready_scope`). While one of them is missing for now (`scope_unknown`, a token not given) nothing is
+   claimed or recorded and the next pass asks again; one that will never come (outside a known scope) is recorded
+   `refused:<code>` under the lock below.
 1. In a first transaction, under the advisory lock of the key taken without waiting, the intent is revalidated against
    the reader's newest row (`store.read_pull`): another organization than the intent's is `refused:foreign_org`; a pull
    request that is no longer open at exactly the intent's head, or no draft any more, is `stale`; the hub's facts of
@@ -79,6 +80,9 @@ _PENDING = (
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
 """The next page of pending intents after a position (`recorded_at`, `id`) of the pass (as `live._PENDING`)."""
+NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+"""GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
+the primary key of the reader's row)."""
 
 
 def _own(row: Sequence[Any]) -> int | None:
@@ -137,7 +141,8 @@ def _allowed_now(pull: store.Pull | None, row: Sequence[Any]) -> bool:
 
 def _prepared(pool: Any, row: Sequence[Any], writer: Any) -> str | policy.Written | None:
     """Step 0, before any claim (Review 2 of #1939): the scope, the token and the node ID of the pull request
-    (`AppWriter.ready_node`), asked outside every transaction. The node ID; a `Written` refusal that will not change;
+    (`AppWriter.ready_scope`, no read of GitHub), asked outside every transaction, and the node ID the central reader
+    keeps (`NODE`). The node ID; a `Written` refusal that will not change;
     `DEFERRED` while one of them is missing for now (nothing is claimed or recorded: the next pass asks again); None
     when the reader's row or the hub's facts no longer allow the write (the claim records why). The writer is asked
     only for an intent the hub would claim now (Review 1 of #1939): the read-only revalidation of step 1 - the
@@ -148,16 +153,20 @@ def _prepared(pool: Any, row: Sequence[Any], writer: Any) -> str | policy.Writte
         if pull is None or not _allowed_now(pull, row):
             return None
         found = _refusal_of(connection, pull, _own(row))
+        named = connection.execute(NODE, (row[1], int(row[2]))).fetchone()
     if found == live.DEFERRED:
         return live.DEFERRED
     if found is not None:
         return None
+    node = None if named is None else named[0]
+    if not isinstance(node, str):
+        return live.DEFERRED  # the central reader has not read the pull request's node ID yet: it reads it again
     try:
-        found = writer.ready_node(_pinned(pull, row))
+        refused = writer.ready_scope(_pinned(pull, row))
     except WriterError as error:
         LOG.info("prflow.ready key=%s deferred=%s", row[5], error.code)
         return live.DEFERRED
-    return cast(str | policy.Written, found)
+    return node if refused is None else cast(policy.Written, refused)
 
 
 def _claim(
@@ -234,7 +243,7 @@ def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. Nothing while the writer is not available or cannot
     write Ready."""
     if (
-        not all(callable(getattr(writer, name, None)) for name in ("ready_node", "mark_ready"))
+        not all(callable(getattr(writer, name, None)) for name in ("ready_scope", "mark_ready"))
         or not writer.available()
     ):
         return {}

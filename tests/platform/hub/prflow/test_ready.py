@@ -23,7 +23,8 @@ from agent_hub.merging.github_writer import WriterError
 from agent_hub.prflow import live, ready, store
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import FixedClock
-from tests.platform.hub.prflow.test_live import HEAD, NEXT, OTHER_ORG, REPO, _claims, _intent, _runs, _seed
+from tests.platform.hub.prflow.test_live import HEAD, NEXT, OTHER_ORG, REPO, _claims, _intent, _runs
+from tests.platform.hub.prflow.test_live import _seed as _live_seed
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 CLEAN = Assessment(
@@ -38,11 +39,22 @@ class Fixed:
         return None if self.found is None else dataclasses.replace(self.found, head_sha=pull.view.head_sha)
 
 
-class Writer:
-    """A fake of `AppWriter`'s Ready: `node` is what `ready_node` answers (a node ID, a `Written` refusal or a
-    `WriterError` raised), `outcome`/`code` what `mark_ready` answers."""
+NODE = "PR_node"
+"""The node ID the central reader keeps for the seeded pull request (`hub.core_pull.node_id`)."""
 
-    def __init__(self, outcome: str = "ready", code: str | None = None, node: Any = "PR_node") -> None:
+
+def _seed(owner: psycopg.Connection[Any], **kwargs: Any) -> UUID:
+    """`test_live._seed` with the node ID the central reader keeps (E-93: the job reads no node ID of GitHub)."""
+    repo = _live_seed(owner, **kwargs)
+    owner.execute("UPDATE hub.core_pull SET node_id = %s WHERE repo_id = %s", (NODE, repo))
+    return repo
+
+
+class Writer:
+    """A fake of `AppWriter`'s Ready: `node` is what `ready_scope` answers (None: scope and token hold, a `Written`
+    refusal, or a `WriterError` raised), `outcome`/`code` what `mark_ready` answers."""
+
+    def __init__(self, outcome: str = "ready", code: str | None = None, node: Any = None) -> None:
         self.written: list[policy.Pinned] = []
         self.prepared: list[policy.Pinned] = []
         self.outcome = outcome
@@ -52,14 +64,14 @@ class Writer:
     def available(self) -> bool:
         return True
 
-    def ready_node(self, request: policy.Pinned) -> str | policy.Written:
+    def ready_scope(self, request: policy.Pinned) -> policy.Written | None:
         self.prepared.append(request)
         if isinstance(self.node, BaseException):
             raise self.node
-        return cast(str | policy.Written, self.node)
+        return cast(policy.Written | None, self.node)
 
     def mark_ready(self, request: policy.Pinned, node: str) -> policy.Written:
-        assert node == self.node
+        assert node == NODE
         self.written.append(request)
         return policy.Written(self.outcome, code=self.code)
 
@@ -270,10 +282,10 @@ def test_the_claim_of_an_intent_that_ran_or_has_no_pull_request(
         assert ready._claim(connection, row, clock(), None) == (live.DEFERRED, None)
     gone = (row[0], UUID(int=1), *row[2:])
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, gone, clock(), "PR_node") == ("stale", None)
+        assert ready._claim(connection, gone, clock(), NODE) == ("stale", None)
     assert _runs(owner) == {key: "stale"}
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, row, clock(), "PR_node") == (None, None)
+        assert ready._claim(connection, row, clock(), NODE) == (None, None)
 
 
 def test_an_intent_for_a_pull_request_of_another_organization_is_foreign(
@@ -291,10 +303,10 @@ class Raising(Writer):
         super().__init__()
         self.error, self.at = error, at
 
-    def ready_node(self, request: policy.Pinned) -> str | policy.Written:
-        if self.at == "ready_node":
+    def ready_scope(self, request: policy.Pinned) -> policy.Written | None:
+        if self.at == "ready_scope":
             raise self.error
-        return super().ready_node(request)
+        return super().ready_scope(request)
 
     def mark_ready(self, request: policy.Pinned, node: str) -> policy.Written:
         raise self.error
@@ -318,7 +330,7 @@ def test_an_error_of_one_intent_never_stops_the_pass(
     """An error the writer does not name before the claim is counted `error`; nothing is claimed or recorded."""
     repo = _seed(owner)
     _intent(owner, repo, "ready", clock(), mode="hub")
-    assert ready.run_pass(hub_pool, clock(), Raising(RuntimeError("broken"), at="ready_node")) == {"error": 1}
+    assert ready.run_pass(hub_pool, clock(), Raising(RuntimeError("broken"), at="ready_scope")) == {"error": 1}
     assert (_runs(owner), _claims(owner)) == ({}, set())
 
 
@@ -339,3 +351,16 @@ def test_the_job_passes_with_the_merge_executors_writer(hub_pool: Pool, clock: F
     """`sweep`: one pass with `policy.writer()`; unwired, it reads nothing."""
     assert ready.sweep(SimpleNamespace(pool=hub_pool, clock=clock)) == {}
     assert len(ready.JOBS) == 1
+
+
+def test_an_intent_whose_node_id_the_reader_has_not_read_waits(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """E-93 (Review 1 of #1939): the node ID is the central reader's; while its row names none the intent waits, and
+    the writer is not asked."""
+    repo = _seed(owner)
+    owner.execute("UPDATE hub.core_pull SET node_id = NULL WHERE repo_id = %s", (repo,))
+    _intent(owner, repo, "ready", clock(), mode="hub")
+    writer = Writer()
+    assert ready.run_pass(hub_pool, clock(), writer) == {live.DEFERRED: 1}
+    assert (writer.prepared, _runs(owner)) == ([], {})

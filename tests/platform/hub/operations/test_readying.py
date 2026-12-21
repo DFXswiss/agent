@@ -143,44 +143,39 @@ def test_the_hub_writes_only_for_an_organization_its_writer_can_write_for() -> N
         policy.set_hand_over(False)
 
 
-READY_PULL = {"data": {"repository": {"pullRequest": {"id": "PR_7", "mergeQueueEntry": None}}}}
-
-
 def test_the_writer_marks_ready_with_the_write_of_exactly_the_repository() -> None:
+    """`ready_scope` reads nothing of GitHub (the node ID is the central reader's, E-93) and `mark_ready` sends the
+    one mutation with the write of exactly the repository."""
     github, tokens = GitHub(), Tokens()
     done = {"data": {"markPullRequestReadyForReview": {"clientMutationId": None}}}
-    github.on("POST", "/graphql", httpx.Response(200, json=READY_PULL), httpx.Response(200, json=done))
+    github.on("POST", "/graphql", httpx.Response(200, json=done))
     writer = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
-    assert writer.ready(REQUEST).outcome == "ready"
+    assert writer.ready_scope(REQUEST) is None
+    assert github.seen == []
+    assert writer.mark_ready(REQUEST, "PR_7").outcome == "ready"
     sent = [json.loads(request.content) for request in github.seen]
-    assert "markPullRequestReadyForReview" in sent[1]["query"]
-    assert sent[1]["variables"] == {"id": "PR_7"}
+    assert len(sent) == 1
+    assert "markPullRequestReadyForReview" in sent[0]["query"]
+    assert sent[0]["variables"] == {"id": "PR_7"}
     assert tokens.asked[-1] == ("dfxswiss/agent", dict(WRITE))
+    assert not hasattr(writer, "ready")  # Review 1 of #1939: no Ready that reads the node ID itself
 
 
-@pytest.mark.parametrize(
-    ("answers", "outcome", "code"),
-    [
-        ([{"data": {"repository": {"pullRequest": None}}}], "refused", "ready_pull_unknown"),
-        ([READY_PULL, {"errors": [{"type": "UNPROCESSABLE", "message": "x"}]}], "refused", "graphql_error"),
-    ],
-)
-def test_the_writer_refuses_what_github_refuses(answers: list[Any], outcome: str, code: str) -> None:
+def test_the_writer_refuses_what_github_refuses_and_a_lost_answer_is_unclear() -> None:
     github = GitHub()
-    github.on("POST", "/graphql", *(httpx.Response(200, json=answer) for answer in answers))
+    github.on("POST", "/graphql", httpx.Response(200, json={"errors": [{"type": "UNPROCESSABLE", "message": "x"}]}))
     writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
-    found = writer.ready(REQUEST)
-    assert (found.outcome, found.code) == (outcome, code)
-
-
-def test_a_lost_answer_of_the_mutation_is_unclear_and_outside_the_scope_nothing_is_sent() -> None:
-    github = GitHub()
-    github.on("POST", "/graphql", httpx.Response(200, json=READY_PULL), httpx.Response(502))
-    writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
-    assert writer.ready(REQUEST).outcome == "unclear"
+    found = writer.mark_ready(REQUEST, "PR_7")
+    assert (found.outcome, found.code) == ("refused", "graphql_error")
+    lost = GitHub()
+    lost.on("POST", "/graphql", httpx.Response(502))
+    writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(lost))
+    assert writer.mark_ready(REQUEST, "PR_7").outcome == "unclear"
     outside = GitHub()
-    found = AppWriter(Tokens(), access=lambda _org, _repo: False, transport=httpx.MockTransport(outside)).ready(REQUEST)
-    assert (found.outcome, found.code) == ("refused", "not_found")
+    found_outside = AppWriter(Tokens(), access=lambda _org, _repo: False, transport=httpx.MockTransport(outside))
+    refused = found_outside.ready_scope(REQUEST)
+    assert refused is not None
+    assert (refused.outcome, refused.code) == ("refused", "not_found")
     assert outside.seen == []
 
 
@@ -299,13 +294,15 @@ def test_the_hold_reads_no_person_event_without_its_names_and_no_timeline_that_f
 
 
 def test_the_writer_asks_again_while_its_scope_is_not_known() -> None:
-    """`AppWriter.ready_node` outside the access while the scope is not known yet raises `scope_unknown` (the job
+    """`AppWriter.ready_scope` outside the access while the scope is not known yet raises `scope_unknown` (the job
     asks again on its next pass); once known it is a refusal that will not change."""
     from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError  # noqa: PLC0415
 
     unknown = AppWriter(Tokens(), access=lambda _org, _repo: False, known=lambda: False)
     with pytest.raises(WriterError) as raised:
-        unknown.ready_node(REQUEST)
+        unknown.ready_scope(REQUEST)
     assert raised.value.code == SCOPE_UNKNOWN
     known = AppWriter(Tokens(), access=lambda _org, _repo: False, known=lambda: True)
-    assert known.ready_node(REQUEST).outcome == "refused"
+    refused = known.ready_scope(REQUEST)
+    assert refused is not None
+    assert refused.outcome == "refused"

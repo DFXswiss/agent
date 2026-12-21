@@ -258,9 +258,16 @@ every pull request a person set `off`.
     not handed over for the organization (`merge_executor`, `hand_over_orgs`)
   - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator wires the merge executor
     for the organization, after which the hub writes the Ready of a head still a draft by itself
-- Told: the draft is still a draft (`not_ready`), or the start of the light checks failed (`dispatch_failed`), each with GitHub's code
-  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Pull requests: write` or `Actions: write`; the hub does not order the Ready step or the start again for the same head
+- Told: the start of the light checks failed (`dispatch_failed`) with GitHub's code, or - only on a runner before WP-29b
+  (versions 6 and 7), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
+  GitHub's code)
+  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Actions: write` (or, on such an older runner, `Pull requests: write`); the hub does not order the start again for the same head
   - Remedy: an admin of the organization grants the merge account the missing right; then a new head, a person who marks the draft ready, or a start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) goes on
+- Told: the hub's own Ready of the head did not happen (`not_ready` with `merge_outdated` or `upstream_error`), only
+  through a runner of WP-29b
+  - Meaning: the hub's job `prflow.ready` ended without the write; the hub asks for it again, at most three times per
+    head
+  - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")

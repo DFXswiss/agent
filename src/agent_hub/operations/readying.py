@@ -14,9 +14,10 @@ other
 
 The check is gated on that feature, so the hub and the runners may be released in any order (ADR-1932: a hub release
 never needs a runner release; `compat.FACTS` `GATED`): the registration of a runner that did not announce it and names
-no `ready_target` - versions 6 and 7 (before this change), which still decide Ready with their own rule on the device, the state before this
-change - is decided as before, never refused for it. For a runner that announced it, the hub decides from its own facts
-(`decide`, in this order; ADR-1191: indexed statements of one pull request, no GitHub call in the request path):
+no `ready_target` - versions 6 and 7 (before this change), which still decide Ready with their own rule on the
+device, the state before this change - is decided as before, never refused for it. For a runner that announced it,
+the hub decides from its own facts (`decide`, in this order; ADR-1191: indexed statements of one pull request, no
+GitHub call in the request path):
 
 - registered without `ready_target`: `MISSING` (`params_invalid`, the check's own code, as for `review_once`), fail
   closed - such a runner writes no Ready, and none could be decided;
@@ -65,6 +66,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.device.features import READY_HUB
 from agent_hub.merging import policy
+from agent_hub.merging.executor import LEASE_SECONDS
 from agent_hub.prflow import plan
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
@@ -145,9 +147,11 @@ EXPIRED, UNSETTLED, ORPHANED = "expired", "unsettled", "orphaned"
 """The outcomes of `failed` besides a run's own: never run within `store.LIVE_WINDOW`; claimed without an outcome for
 longer than `CLAIM_WINDOW` while the reader's row still shows the draft at that head; no hub Ready of the head at all
 although auto-merge marks it readied, while the hub can write it now."""
-CLAIM_WINDOW = timedelta(minutes=10)
-"""How long a claimed Ready may go without its outcome (the writer's one call ends long before): after it, a claim whose
-pull request the reader still shows as a draft at that head counts as failed (`UNSETTLED`), Review 2 of #1939."""
+CLAIM_WINDOW = timedelta(seconds=LEASE_SECONDS)
+"""How long a claimed Ready may go without its outcome: the merge executor's lease of a claimed write
+(`merging.executor.LEASE_SECONDS`, reused - the writer's one call ends long before, `github_writer.TIMEOUT_SECONDS`).
+After it, a claim whose pull request the reader still shows as a draft at that head counts as failed (`UNSETTLED`),
+Review 2 of #1939."""
 MAX_ATTEMPTS = 3
 """The most hub Ready intents auto-merge records for one head (as `automerge.store.MAX_REFUSALS` bounds merges): after
 that many ended without the write, it wants no further one for the head and tells the task once

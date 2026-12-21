@@ -543,7 +543,7 @@ covers that.
     Moved by WP-29b (#1939, 2026-12-21): the hub decides Ready from its own facts at the registration of
     `github.update_pull_request` (check H3e, `agent_hub.operations.readying`) and for auto-merge's Ready
     (`agent_hub.automerge.store._readied`), and its own writer marks the draft ready (`agent_hub.prflow.ready`,
-    `AppWriter.ready`); `check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` are gone, the device only
+    `AppWriter.mark_ready`); `check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` are gone, the device only
     names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no
     runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of
     mutations).

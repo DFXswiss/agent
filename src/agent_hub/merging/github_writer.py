@@ -23,8 +23,10 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
   waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
   enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
-- **Ready** (WP-29b of ADR-1932): `ready` takes a draft out of draft with `WRITE` (GraphQL
-  `markPullRequestReadyForReview`), for the hub's own Ready decision (`agent_hub.operations.readying`, carried out by
+- **Ready** (WP-29b of ADR-1932): `ready_scope` resolves the organization's scope and a token of the write before
+  anything is claimed, and `mark_ready` takes a draft out of draft with `WRITE` (GraphQL
+  `markPullRequestReadyForReview`) by the node ID the central reader keeps (`hub.core_pull.node_id`, E-93: the writer
+  reads no pull request of its own), for the hub's own Ready decision (`agent_hub.operations.readying`, carried out by
   `agent_hub.prflow.ready`); no runner writes Ready any more.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
@@ -74,7 +76,7 @@ _ENQUEUE = (
 )
 _DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }"
 _READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
-"""The one Ready write of the hub (`AppWriter.ready`, WP-29b of ADR-1932): no runner writes it any more."""
+"""The one Ready write of the hub (`AppWriter.mark_ready`, WP-29b of ADR-1932): no runner writes it any more."""
 SCOPE_REFUSED = "not_found"
 """The code of a request outside the organization's known scope (`AppWriter.access`, ADR-1778): ended for good."""
 SCOPE_UNKNOWN = "scope_unknown"
@@ -280,19 +282,18 @@ class AppWriter:
 
     # --- the write -------------------------------------------------------------------------------------------------
 
-    def ready_node(self, request: Pinned) -> str | Written:
-        """What a Ready needs before anything is claimed or sent (WP-29b, Review 2 of #1939): the organization's scope,
-        a token of the write for exactly the repository and the pull request's node ID. The node ID when all hold;
-        `Written("refused")` when they never will (`not_found` outside a known scope, `ready_pull_unknown` for a pull
-        request GitHub does not know); `WriterError` while one is missing for now (`scope_unknown`, a token not given,
-        a read that failed): the caller leaves the intent for its next pass and sends nothing."""
+    def ready_scope(self, request: Pinned) -> Written | None:
+        """What a Ready needs from the writer before anything is claimed or sent (WP-29b, Reviews of #1939): the
+        organization's scope and a token of the write for exactly the repository - no read of GitHub; the node ID is
+        the central reader's (`hub.core_pull.node_id`, E-93). None when both hold; `Written("refused")` when they
+        never will (`not_found` outside a known scope); `WriterError` while one is missing for now (`scope_unknown`, a
+        token not given): the caller leaves the intent for its next pass and sends nothing."""
         if not self._permitted(request):
             if not self._known():
                 raise WriterError(SCOPE_UNKNOWN)
             return Written("refused", code=SCOPE_REFUSED)
         self._token(request, WRITE)  # a token not given raises before anything is claimed (module docstring)
-        pull = self._pull(request)
-        return Written("refused", code="ready_pull_unknown") if pull is None else pull[0]
+        return None
 
     def mark_ready(self, request: Pinned, node: str) -> Written:
         """Take the pull request of `node` out of draft (WP-29b of ADR-1932, `agent_hub.prflow.ready`): GraphQL
@@ -307,11 +308,6 @@ class AppWriter:
         if done.get("errors"):
             return Written("refused", code="graphql_error")
         return Written("ready")
-
-    def ready(self, request: Pinned) -> Written:
-        """`ready_node` and `mark_ready` in one call (the tests' and a caller's without a claim between)."""
-        found = self.ready_node(request)
-        return found if isinstance(found, Written) else self.mark_ready(request, found)
 
     def merge(self, request: Pinned, method: str) -> Written:
         if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)

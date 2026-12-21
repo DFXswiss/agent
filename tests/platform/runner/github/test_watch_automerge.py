@@ -772,7 +772,7 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     monkeypatch.setattr(automerge, "dispatch", dispatch)
     monkeypatch.setattr(watch, "_hand", hand)
 
-    async def body(r: R10) -> None:  # noqa: PLR0915 - one answer, its orders in turn
+    async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
         assert await watch.run_once(deliverer) == 1
@@ -829,13 +829,10 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert "had the draft marked ready for review" in handed[-1][2]
         count = len(handed)
         await watch.answered(deliverer.env, [link], items, answer(ready=marked, tell=readied), deliverer)
-        # instead the task is told once that the draft stays a draft until the hub is updated (Review 1 and 2 of #1939)
-        assert len(handed) == count + 1
-        assert "ready_rule=hub_outdated" in handed[-1][2]
-        assert f"{REPO}#1 is finished at head {HEAD}" in handed[-1][2]
-        prompt = handed[-1][1]
+        # the device writes no notice of its own for an older hub's order (E-88, Review 1 of #1939): the updated hub
+        # finds the head without a hub Ready and writes it itself (`readying.failed`, `orphaned`)
         await watch.answered(deliverer.env, [link], items, answer(ready=marked), deliverer)
-        assert {entry[1] for entry in handed[count:]} == {prompt}  # one notice per head and reason (its prompt ID)
+        assert len(handed) == count
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

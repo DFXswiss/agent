@@ -199,6 +199,13 @@ def test_the_target_and_the_hubs_answer() -> None:
     assert ready_target.facts_of(params, pull, client)["actor"] == actor
     assert "actor" not in ready_target.facts_of(params, pull)
     assert ready_target.facts_of({**params, "draft": True}, pull, client) == {"wanted": False}
+    # the repository as GitHub names it, not as the session typed it (Review 1 of #1939: the hub compares exactly)
+    typed = {**params, "repo": REPO.upper()}
+    named = {**pull, "base": {"repo": {"full_name": REPO}}}
+    assert ready_target.facts_of(typed, named)["repo"] == REPO
+    assert ready_target.facts_of(typed, pull)["repo"] == REPO.upper()  # GitHub's answer names none: as typed
+    # a head out of GitHub's form names no target
+    assert ready_target.facts_of(params, {**pull, "head": {"sha": "not-a-sha"}}) == {"wanted": False}
     assert ready_target.hub_takes({"limits": {"api": 9}})
     assert not ready_target.hub_takes({"limits": {"api": 8}})
     assert not ready_target.hub_takes(None)

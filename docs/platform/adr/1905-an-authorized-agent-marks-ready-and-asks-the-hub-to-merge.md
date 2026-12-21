@@ -29,7 +29,8 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 - The Ready rule (the hub's since ADR-1939, `agent_hub.operations.readying`; before it `agent_runner.github.ready_rule`) asks only for the reviews of exactly the head (ADR-1298 point 2): a valid Review 1 and a Review 2 without defects, of the base's model where the policy names one.
 - `guard_owns_ready` and `guard_unreadable` are withdrawn; `lifecycle.auto_ready` stays a valid setting that lets a repository's own guard mark ready as well, and refuses nobody.
 - An authorized session marks a finished draft ready with `github.update_pull_request` and `draft` false; a new pull request is still always a draft, and a draft without both reviews of its head stays one.
-- A person's draft hold holds before anything is sent: the Ready rule reads the issue timeline first (since ADR-1939 the hub's kept fact `ready_hold`, the runner naming the account the operation acts as) and refuses `draft_hold` while a person's `convert_to_draft` is newer than the newest Ready of a person (`draft_hold_unavailable` when the timeline does not read).
+- A person's draft hold holds before anything is sent: the Ready rule reads the issue timeline first (since ADR-1939 the hub's kept fact `ready_hold`, the runner naming the account the operation acts as)
+  and refuses `draft_hold` while a person's `convert_to_draft` is newer than the newest Ready of a person (`draft_hold_unavailable` when the timeline does not read; since ADR-1939 the hub answers `facts_unavailable` for it).
   The platform's own draft events hold nothing: those of a bot or app and those of the user account the operation acts as, so a session that set its own pull request back to draft can take it out again.
   Only a person's Ready ends such a hold for the platform; the merge assessment refuses a held head as before.
 

@@ -75,9 +75,15 @@ def facts_of(params: Mapping[str, Any], pull: Mapping[str, Any] | None, client: 
     head = ops.obj(pull.get("head")).get("sha")
     if not isinstance(head, str) or not ops.SHA_RE.fullmatch(head):
         return {"wanted": False}
+    # the repository as GitHub names it (`base.repo.full_name`), not as the session typed it: the hub compares the
+    # name exactly (`readying.OWN`), and GitHub's API takes any case (Review 1 of #1939)
+    base = pull.get("base")
+    base_repo = base.get("repo") if isinstance(base, Mapping) else None
+    named = base_repo.get("full_name") if isinstance(base_repo, Mapping) else None
+    repo = named if isinstance(named, str) and ops.REPO_RE.fullmatch(named) else str(params["repo"])
     found = {
         "wanted": True,
-        "repo": str(params["repo"]),
+        "repo": repo,
         "number": int(str(params["number"])),
         "head_sha": head.lower(),
     }

@@ -1743,6 +1743,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claimed", BOOL),
         # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
         ("changed_at", TS),
+        # GitHub's node ID, which the hub's Ready write needs (WP-29b, migration 20261221230000_core_pull_node_id)
+        ("node_id", T),
     ],
     "core_check": [
         ("id", U),
@@ -3493,6 +3495,8 @@ PLAINTEXT_ALLOWED = {
     ("core_repo", "one_review_authors"),
     ("core_branch", "repo_id"),
     ("core_pull", "repo_id"),
+    # GitHub's node ID of a pull request, an opaque public identifier (WP-29b, 20261221230000_core_pull_node_id)
+    ("core_pull", "node_id"),
     ("core_pull", "title"),
     ("core_pull", "comment_id"),
     ("core_pull", "comment_author"),

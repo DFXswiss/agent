@@ -64,10 +64,12 @@ The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each
 cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory
 lock of the key it revalidates the pull request (open, at the intent's head, still a draft) and asks the hub's facts
 again by the same rule (a hold that did not read yet waits), claims it, writes outside every transaction with the
-merge executor's writer (`AppWriter.ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the
+merge executor's writer (`AppWriter.mark_ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the
 repository), and records `done`, `refused:<code>` or `failed`.
-Before anything is claimed the writer resolves what the write needs (`AppWriter.ready_node`): the organization's scope, a token of the write and the node ID; while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
-The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no read of GitHub on the App's quota the merge executor shares.
+Before anything is claimed the writer resolves the organization's scope and a token of the write
+(`AppWriter.ready_scope`, no read of GitHub); the pull request's node ID is the central reader's (`hub.core_pull.node_id`,
+migration `20261221230000_core_pull_node_id`, read with every read of the pull request), so the hub reads no GitHub outside its central synchronizer (E-93); while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
+The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no token of the App the merge executor shares.
 The writer is the one the merge executor wires (`merge_executor` on, the shared provider); without it the registration refuses `hub_writer_unavailable` before an intent is recorded.
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
 `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -
@@ -101,7 +103,7 @@ A runner that announced `ready.hub` writes no Ready: there the head stays marked
 head (`not_ready` with the reason `ready_writer_unavailable`, audited) that a person marks it ready; once the hub can
 write for the organization, the head is wanted again (below, section 5).
 Otherwise, when the hub records nothing, it forgets the Ready and wants it again on the next report.
-A runner of this change ignores an older hub's `ready` order and hands its `readied` notice only when no such order came with it; instead it tells the task once per head that the draft stays a draft until the hub is updated (`not_ready` with `ready_rule=hub_outdated`, `automerge.hub_outdated_tell`).
+A runner of this change ignores an older hub's `ready` order and hands its `readied` notice only when no such order came with it; it writes no notice of its own for it (E-88): the updated hub finds the head without a hub Ready and writes the Ready itself (`readying.failed`, `orphaned`, section 5).
 
 ### 4. Nothing of the rule stays on the device
 

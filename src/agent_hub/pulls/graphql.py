@@ -77,7 +77,7 @@ PULL_QUERY = (
     pullRequest(number: $number) {"""
     + _LIST_FIELDS
     + """
-      baseRefOid merged mergedAt closedAt
+      id baseRefOid merged mergedAt closedAt
       mergedBy { __typename login }
       allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
         pageInfo { hasNextPage endCursor }
@@ -534,6 +534,19 @@ class Pull:
     comments_cursor: str | None
     checks: tuple[Check, ...]
     checks_cursor: str | None
+    node_id: str | None = None
+    """GitHub's node ID of the pull request (`id`), kept in `hub.core_pull.node_id` for the hub's own Ready write
+    (`agent_hub.prflow.ready`, WP-29b): the writer reads no node ID of its own (E-93). None when GitHub's answer names
+    none in GitHub's form (an older answer, a test's)."""
+
+
+NODE_ID_RE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
+"""The form of a node ID as GitHub answers it (the CHECK of `hub.core_pull.node_id`)."""
+
+
+def _node_id(node: Any) -> str | None:
+    found = node.get("id") if isinstance(node, Mapping) else None
+    return found if isinstance(found, str) and NODE_ID_RE.fullmatch(found) else None
 
 
 def _state(node: Any) -> str:
@@ -616,6 +629,7 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
         comments_cursor=comments_cursor,
         checks=checks,
         checks_cursor=checks_cursor,
+        node_id=_node_id(node),
     )
 
 
