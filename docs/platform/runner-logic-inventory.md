@@ -109,9 +109,9 @@ are their own tasks already and only referenced here.
 
 - Package: [WP-00](runner-logic-inventory/work-packages.md)
   - Title: Foundation: the `decisions` of the desired state, and the device settings that become its fields
-  - Items: 9
+  - Items: 8
   - Depends on: none
-  - State: in review (#1966); MI-14 waits for WP-02
+  - State: in review (#1966)
 - Package: [WP-01](runner-logic-inventory/work-packages.md)
   - Title: The hub names the VM of a session and orders the life cycle of session VMs
   - Items: 19
@@ -119,7 +119,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-02](runner-logic-inventory/work-packages.md)
   - Title: The hub names the image version, orders golden switches and updates of the device
-  - Items: 11
+  - Items: 12
   - Depends on: WP-00, WP-01
   - State: planned
 - Package: [WP-03](runner-logic-inventory/work-packages.md)

@@ -286,7 +286,7 @@
 - verdict: moves
 - why: The hub should name the image version (digest of the source) each device must run; the device builds it from its installed, signature-checked sources and reports.
   See MI-36.
-- since WP-00 (2026-12-21, #1966): not moved yet: `GOLDEN_TEMPLATE` and `WORKVM_TEMPLATE` are paths the installer (`install/runnerctl.py`) and the release update (`scripts/release/runner_update.py`) write into every device's environment, so refusing them would stop every daemon; the version decision moves with WP-02, which names the image version (the contract declares `decisions.image` for it).
+- WP-02 (moved from WP-00 by Review 1 of #1966): `GOLDEN_TEMPLATE` and `WORKVM_TEMPLATE` are paths the installer (`install/runnerctl.py`) and the release update (`scripts/release/runner_update.py`) write into every device's environment, so refusing them would stop every daemon; the version decision moves with WP-02, which names the image version (the contract declares `decisions.image` for it).
 - adr538: none
 - risk: medium
 

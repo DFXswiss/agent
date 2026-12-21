@@ -1,11 +1,9 @@
 {
-  "ceiling": 5,
+  "ceiling": 3,
   "names": {},
   "settings": {
     "APPROVAL_GATE": "EB-02",
-    "GOLDEN_TEMPLATE": "MI-14",
     "MAC_OPERATORS": "MI-12",
-    "MODEL_CATALOG": "MI-09",
-    "WORKVM_TEMPLATE": "MI-14"
+    "MODEL_CATALOG": "MI-09"
   }
 }
