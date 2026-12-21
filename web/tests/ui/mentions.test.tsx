@@ -267,7 +267,9 @@ describe('the mentions of a sent prompt', () => {
     // prompt 3 names people: the newest failure - prompt 2's - is the one kept
     await send('third');
     await waitFor(() =>
-      expect(within(screen.getByTestId('chat.mention.notice')).getByTestId('chat.mention.answered')).toBeInTheDocument(),
+      expect(
+        within(screen.getByTestId('chat.mention.notice')).getByTestId('chat.mention.answered'),
+      ).toBeInTheDocument(),
     );
     expect(screen.getByTestId('chat.mention.notice.earlier')).toHaveAttribute('data-event', events()[1]);
     expect(screen.getAllByTestId('chat.mention.retry')).toHaveLength(1);
@@ -280,7 +282,9 @@ describe('the mentions of a sent prompt', () => {
         within(screen.getByTestId('chat.mention.notice.earlier')).getByTestId('chat.mention.answered'),
       ).toBeInTheDocument(),
     );
-    const bodies = t.client.of(`POST /v1/tasks/${TASK}/mentions`).map((call) => (call.body as { event_id: string }).event_id);
+    const bodies = t.client
+      .of(`POST /v1/tasks/${TASK}/mentions`)
+      .map((call) => (call.body as { event_id: string }).event_id);
     expect(bodies).toEqual([events()[0], events()[1], events()[2], events()[1]]);
     // the button went: the prompt takes the focus, never the body
     await waitFor(() => expect(prompt()).toHaveFocus());
