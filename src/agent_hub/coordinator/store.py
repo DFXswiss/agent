@@ -33,7 +33,6 @@ and the machine no longer runs.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -238,8 +237,6 @@ _WHY = (
     " ORDER BY 1 DESC, ct.number DESC LIMIT 1"
 )
 """What the hub keeps of the task's pull request when `_PULL` finds none (`start_reason_of`): a listed one first."""
-_CODE = re.compile(r"[a-z_]{1,32}")
-"""A code the audit detail `read_code` takes (contracts/audit/task.mode_driver.json); another one stays unaudited."""
 
 
 def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
@@ -274,7 +271,7 @@ def step(connection: Connection, task_id: UUID, now: datetime, switches: Switche
     new_reason = (after.start_reason, after.start_code) != (before.start_reason, before.start_code)
     audited = after.step != before.step or (after.start_reason is not None and new_reason)
     reason = {"reason": after.start_reason} if after.start_reason is not None else {}
-    if after.start_code is not None and _CODE.fullmatch(after.start_code):  # the audit contract's `read_code`
+    if after.start_code is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
         reason["read_code"] = after.start_code
     modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=audited, why=reason)
     told = after.order is not None and after.order != before.order
