@@ -4234,10 +4234,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Auf die Frage, wie der Hub die vollständigen Meldungen speichern soll, die auch Texte und Code-Ausschnitte aus privaten Repositories enthalten: „Vollständig im Klartext.“
   (Entscheid des Auftraggebers vom 2026-12-21; Schreibweise angeglichen.)
 - **Bezug:** Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7: Der Hub speichert die ganze Meldung im Klartext, für jedes Repository, nicht mehr nur versiegelte Felder ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
-  Ändert [E-67](#e-67) für diese Meldungen: Gespeichert wird auch, was GitHub hält, samt den Code-Ausschnitten, die eine Meldung trägt; für alles andere bleibt E-67.
+  Ändert [E-67](#e-67) für diese Meldungen: Gespeichert wird auch, was GitHub hält, samt den Code-Ausschnitten, die eine Meldung trägt, und auch doppelt (dieselbe Änderung über zwei Webhooks, die neue Tabelle neben `hub.github_delivery`); für alles andere bleibt E-67.
   Ändert [E-83](#e-83) in einem Satz: Texte (Beschreibung, Kommentare) liegen mit der Meldung auch im Hub, nicht mehr nur bei GitHub.
+  Ändert [A25](#a-25) und [§5 Punkt 2](#k-5-b2) über E-83 hinaus für jedes Repository: Die Hub-Anwendung sieht jede gespeicherte Meldung im Klartext (Vermerk in A25).
   Ergänzt [E-93](#e-93): Eine Meldung ist keine Lesung bei GitHub; die gespeicherten Meldungen sind der Eingang, aus dem die Agent-Datenbank nachgeführt wird, und die Hintergrundsynchronisierung holt nur nach, was als Meldung fehlt.
-  Erweitert die Liste der Ereignisse von [ADR-798](adr/798-github-limit-never-holds-up-work.md) Abschnitt 6 und A1.1 von elf Ereignissen auf alle.
+  Erweitert die Ereignisse von [ADR-798](adr/798-github-limit-never-holds-up-work.md) Abschnitt 6 (acht) und A1.1 (elf) auf alle und ändert A1.1 (1 MiB, Prüfung des Besitzers für einen App-Hook), A1.2 (ein Hook gehört einem Besitzer) und A1.7 (einzeln gewählte Ereignisse; der Organisations-Webhook wird nicht mehr gelöscht).
   [E-66](#e-66) und [E-87](#e-87) bleiben unverändert.
 - **Umsetzung:** offen – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
 
@@ -4409,7 +4410,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
   die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
-  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  **Geändert durch [E-94](#e-94)** (2026-12-21): Für jedes Repository sieht die Hub-Anwendung jede gespeicherte Webhook-Meldung von GitHub im Klartext, mit allen Texten und Code-Ausschnitten, die sie trägt ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
@@ -4579,7 +4581,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
-    Von einer angenommenen Meldung speichert er Ereignis, Aktion und Zeit und vier Felder versiegelt; den Inhalt verwirft er.
+    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
+    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
     Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
     Was GitHub nicht zustellen konnte, holt nichts nach.
   - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
