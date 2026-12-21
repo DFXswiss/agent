@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-14, a rule of the owner).
 Amended by [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) §6 (2026-12-19): while `open_pull_guard` is on, a main session of a task working on an open pull request that waits for no person is never held (release cause `open_pull`).
+Amended on 2026-12-21 (section "Amendment of 2026-12-21" below): the figure counts only the further subscriptions whose owner's records a device of the sessions it may hold opens
 Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §4 point 3 (a main session may wait while an access is usable), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6 (one more reason and trigger of a wait), [ADR-076](076-situation-view-and-attention-categories.md) §2 (one more attention reason) and [ADR-640](640-business-agent.md) §2.4.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-73](../KONZEPT.md#e-73), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
@@ -284,3 +285,14 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
   - 06-web.md §2.4 (`/subscriptions`), §4.0 (the reason, the tiles and "My subscriptions") and §5.1c (the line of the task page);
   - 08-monitoring.md §3 (the metrics) and 11-agent-access.md (the tool's output).
 - The texts that say a session waits only while no access is usable change with this decision: ADR-081 §4 point 3, ADR-818 §6, the docstring of `agent_hub.attention.derive` (rule 2a) and 05-runner.md §10.
+
+## Amendment of 2026-12-21: only the subscriptions the held sessions may run on
+
+Section 1 point 1 counted every further subscription the one rule releases for the organization, also one whose owner's records no device of its sessions opens.
+On 2026-12-21 three such subscriptions read 100 % free and raised the figure, although no task of the organization ran on them.
+Such a subscription is excluded `not_eligible` in every decision of a session's access (ADR-818, `agent_hub.models.access._shared` with `credentials.eligibility.eligible_owners`), so it is no quota of the sessions the rule holds.
+
+- The figure counts a further subscription only when its owner's records one of the devices opens on which a session the rule may hold runs (section 2) or an open hold of a live session rests (`urgency.rule.DEVICES`, `summary.org_rows` with `devices`).
+- The token files of a granted organization count as before (section 1 point 5).
+- Section 1 point 5 stays for the token files; for the further subscriptions the figure now depends on the devices of those sessions.
+- The rows of `hub.urgency_figure` stored before this change are replaced by the next pass of the job `urgency.sweep` (every 60 s), and a row older than `urgency.rule.STALE` is no figure anyway: no migration is needed.

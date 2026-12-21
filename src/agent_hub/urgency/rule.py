@@ -90,13 +90,30 @@ KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE 
 """The kept figures of an organization computed within `STALE` (the primary key of `hub.urgency_figure`)."""
 
 
+DEVICES = (
+    "SELECT DISTINCT s.device_id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE s.org_id = %(org)s AND s.state <> ALL(%(ended)s) AND s.depth = 0 AND s.device_id IS NOT NULL"
+    " AND a.source = ANY(%(pooled)s)"
+    " UNION SELECT y.device_id FROM hub.urgency_hold h JOIN hub.session y ON y.id = h.session_id"
+    " WHERE h.org_id = %(org)s AND h.released_at IS NULL AND y.state <> ALL(%(ended)s) AND y.device_id IS NOT NULL"
+)
+"""The devices of the organization's sessions the rule may hold (section 2: live main sessions whose order is on the
+organization's subscriptions) and of its open holds of live sessions - the sessions `store.LIVE_ORGS` computes the
+figure for."""
+
+
 def org_figures(
     connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
 ) -> tuple[OrgFigure | None, OrgFigure | None]:
     """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
     `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
-    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`)."""
-    rows = summary.org_rows(connection, org, now, platform)
+    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). Only the subscriptions the sessions it may
+    hold can run on count (`DEVICES`, `summary.org_rows` with `devices`): a further subscription whose owner's records
+    none of their devices opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could
+    use raised the figure to 100 %)."""
+    params = {"org": org, "ended": ["stopped", "failed"], "pooled": sorted(POOLED)}
+    devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, params).fetchall()]
+    rows = summary.org_rows(connection, org, now, platform, devices)
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
     return general, fable
