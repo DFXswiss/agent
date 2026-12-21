@@ -96,22 +96,9 @@ export const selectWorkNames =
     return scope === undefined ? NO_NAMES : namesOf(scope);
   };
 
-/**
- * Whether the signed-in person can open the sealed events of `org` (invariant 16): a member whose verified log gives
- * them the organization scope. A support person of a released workgroup, a person whose log is not verified yet and a
- * signed-out browser cannot.
- */
-export const orgSealed =
-  (org: string) =>
-  (state: StoreState): boolean => {
-    const user = state.me.userId;
-    const log = orgEntry(state.orgs, org).log;
-    return user !== null && log !== null && log.state.canRead(user, ORG, org);
-  };
-
 /** Whether the signed-in person can open the sealed events of `org` (invariant 16), told apart from not knowing yet:
  *  `unknown` while the person or the verified log is not read, `readable` with the organization scope, `none` without
- *  it (a support person of a released workgroup). */
+ *  it (a support person of a released workgroup). The one check of it; `orgSealed` is its yes-or-no form. */
 export const orgScope =
   (org: string) =>
   (state: StoreState): 'unknown' | 'readable' | 'none' => {
@@ -120,6 +107,16 @@ export const orgScope =
     if (user === null || log === null) return 'unknown';
     return log.state.canRead(user, ORG, org) ? 'readable' : 'none';
   };
+
+/**
+ * Whether the signed-in person can open the sealed events of `org` (invariant 16): a member whose verified log gives
+ * them the organization scope. A support person of a released workgroup, a person whose log is not verified yet and a
+ * signed-out browser cannot (`orgScope` `readable`).
+ */
+export const orgSealed =
+  (org: string) =>
+  (state: StoreState): boolean =>
+    orgScope(org)(state) === 'readable';
 
 /**
  * Pulls the key prefixes, the names of the own types and the names of the workflows' statuses of `org` once per

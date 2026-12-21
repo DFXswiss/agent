@@ -2571,7 +2571,7 @@ of work management").
      ten, the full list all).
      A topic is a sealed object: the client orders the topics by name, and the landing page's "Show all {n}" (C3, more
      than ten topics) and the full list count and search what the reader opened (D-906-11, cases 2 and 5,
-     recommendation (a)).
+     recommendation (a)); the full list orders them by name (the default) or by key prefix (C4: a search and an order).
   3. The summary of a topic is the shell's index and the view this package registers itself: the topic's name, its
      key prefix and the link to the task overview with the topic's filter, the one place of its tasks (E-61) - no
      second list of tasks.
@@ -2600,8 +2600,9 @@ of work management").
      set's 60 topics).
      The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
      A visit to another topic is a visit of its own and reads them again.
-     A read of a visit that fails while topics of an earlier read are shown says so above them, with "Try again", and
-     the topics stay - never presented as the current state; the page is not marked read until a read is back.
+     A failed read is said by the calm read state (`ReadState`): its reason and "Reload", which reads anew; a read of a
+     visit that fails while topics of an earlier read are shown says so above them (`StaleFailure`), and the topics stay
+     - never presented as the current state; the page is not marked read until a read is back.
   8. A reader whose verified log gives no right on the organization's scope - a support person of a released
      workgroup - reads no topic (invariant 16): the list and its full list show the empty state, the shell says that
      the organization has no such topic, never "loading", and the navigation entry and the sidebar section are hidden
@@ -3023,19 +3024,28 @@ three; a package that adds another names it in its pull request.
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
 - Reused: the key resolution `useKeyLookup` (`web/src/ui/screens/task/work/useKeyLookup.ts:32`), `typedKey` and `typedNumber` (`web/src/core/work/parents.ts:89`, `:81`)
   - For: a key and a number in the header search
-- Reused: the hub's count grouped by a hub field, `GET /v1/orgs/{org}/tasks/counts` with `group` (`src/agent_hub/tasks/routes.py:567`, the field `workgroup` of `src/agent_hub/tasks/query_fields.py:79`), and the task list with `query`, `queryPage` (`web/src/core/work/children.ts:35`)
+- Reused: the hub's count grouped by a hub field, `GET /v1/orgs/{org}/tasks/counts` with `group`; its route `task_counts` (`src/agent_hub/tasks/routes.py:574`), the field `workgroup` (`src/agent_hub/tasks/query_fields.py:79`) it groups by, and the task list with `query`, `queryPage` (`web/src/core/work/children.ts:35`)
   - For: the number search in two requests at most
 - Reused: the types a topic offers, `loadOffer` and `defaultOffer` (`web/src/core/work/offer.ts:61`, `:26`), `typeLabel` (`web/src/core/work/naming.ts:92`), the write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:273`)
   - For: the type of the capture form and the write of type and parent after the capture
-- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:484`, `:492`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` and `orgSealed` (`web/src/core/work/names.ts:92`, `:104`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
-  - For: the list of topics, their key prefixes, invariant 16 and the switch
-- Reused: the discovery of routes, navigation entries and header items (`web/src/ui/router.tsx:36` `servedRoutes`, `web/src/ui/nav.ts:46`, `web/src/ui/registries/header-items.ts:15`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:51`, `:33`)
+- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:484`, `:492`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` (`web/src/core/work/names.ts:92`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
+  - For: the list of topics, their key prefixes and the switch
+- Changed: the check of invariant 16 `orgSealed` (`web/src/core/work/names.ts:116`) is now the yes-or-no form of the added `orgScope` (`web/src/core/work/names.ts:102`): one check, one source
+  - For: `orgScope` tells `unknown` (the person or the verified log not read yet: the topics are loading) apart from `none` (no right on the organization's scope: no topic, never "loading"); every caller of `orgSealed` gets the same answer as before
+- Reused: the discovery of routes, navigation entries and header items `servedRoutes`, `navEntries` and `headerItems` (`web/src/ui/router.tsx:36`, `web/src/ui/nav.ts:46`, `web/src/ui/registries/header-items.ts:15`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:51`, `:33`)
   - For: the routes, the entry "Topics" and the header item `work`, each behind the switch; the registry of a topic's views follows the same discovery
-- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:146`)
-  - For: every new page and the full list of topics
-- Reused: the shared link text "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`), as `PullsScreen` and `ReposScreen` use them
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` with its search and its orders `SortDef` (`web/src/ui/calm/FullListPage.tsx:146`, `:37`), as the `sorts` of the children's full list order it (`web/src/ui/screens/task/work/ChildrenScreen.tsx:116`)
+  - For: every new page and the full list of topics, ordered by name (the default) or by key prefix (`byPrefix`, `web/src/ui/screens/topics/TopicsScreen.tsx:54`)
+- Reused: the calm overview `Overview` (`web/src/ui/calm/Overview.tsx:58`) with `total` and `allTo`, which renders the shared "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`)
   - For: the landing page of the topics with more than ten (C3)
-- Reused: the plural form of the language, `Intl.PluralRules` (in `optionsForm` of `web/src/core/work/search.ts`) beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
+- Reused: the calm read state `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:34`, `:80`): loading, a failed read with its reason and "Reload", a failed re-read above the rows that stay
+  - For: the failed reads of the list of topics, its full list and the shell of a topic, through `readView` (`web/src/ui/screens/topics/hooks.ts:71`)
+- Changed: the failure of the calm read state is its own part `Failed` (`web/src/ui/calm/ReadState.tsx:47`), which moves the focus to the page's heading when it goes while the focus is in it, for every page that uses it, its markup unchanged
+  - For: the base left the focus of a "Reload" that read again to fall to the body
+- Changed: `focusHeadingAfter` (`web/src/ui/a11y/focusHeading.ts:13`), added by this package, moved beside the other focus helpers for `ReadState`
+  - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
+  - Its different job: after "Reload" replaced the words of a failed read by the page, it focuses that page's heading once it rendered
+- Reused: the plural form of the language, `Intl.PluralRules` (in `optionsForm`, `web/src/core/work/search.ts:49`) beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
   - For: the status of the header search ("1 result", "2 results"; no options have words of their own, without a count)
 - Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
   - For: the dialogs, the lazy parts and the announcements
@@ -3043,14 +3053,19 @@ three; a package that adds another names it in its pull request.
   - For: the look of the sidebar's topics and of the topic's page bar
 - Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:130`, `web/src/core/org/workgroups.ts:56`)
   - For: the search's option, the chosen parent and the workgroups of the dialog
-- Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx` and the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`, `ReadFailed.tsx`, `focusHeading.ts`)
-- Added: `answerInDoubt` (`web/src/core/tasks/send.ts:104`) beside `sendErrorCode`, the `onPosting` step of `sendTask`, and a `choose` of `useHandling` that takes the choice back (`null`)
+- Added: the registry of a topic's views `topicViews` and `topicPath` (`web/src/ui/work/topicViews.tsx:51`, `:81`)
+- Added: the topic pages `TopicsScreen` and `TopicsAllScreen` (`web/src/ui/screens/topics/TopicsScreen.tsx:106`, `:140`), `TopicShell`, `TopicViewsBar` and `useServedViews` (`web/src/ui/screens/topics/TopicShell.tsx:76`, `:40`, `:33`), `TopicSummary` (`web/src/ui/screens/topics/TopicSummary.tsx:13`)
+- Added: the reads of the topic pages `useTopicList`, `readView` and `usePrefixes` (`web/src/ui/screens/topics/hooks.ts:35`, `:71`, `:80`), `useTopicView` (`web/src/ui/screens/topics/context.ts:19`)
+- Added: the discovery files of the topic pages `routes` (`web/src/ui/screens/topics/routes.tsx:14`), `nav` and `topicsHidden` (`web/src/ui/screens/topics/nav.ts:16`, `:11`), the summary as a view `topicViews` (`web/src/ui/screens/topics/topic-views.ts:7`)
+- Added: `answerInDoubt` (`web/src/core/tasks/send.ts:104`) beside `sendErrorCode`
   - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
-- New beside an existing element: `focusHeadingAfter` (`web/src/ui/screens/topics/focusHeading.ts`)
-  - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
-  - Its different job: after "Try again" replaced the words of a failed read by the page, it focuses that page's heading once it rendered
-- Added: `web/src/ui/work/SidebarTopics.tsx`, `web/src/ui/shell/header/work.tsx`, `web/src/ui/work/HeaderWork.tsx`, `web/src/ui/work/CreateDialog.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`
-- Added: `web/src/core/work/search.ts`, `web/src/core/work/capture.ts`, `readTopics` and `readTopicKeys` (the reads of every visit), the lazy text area `worknav`
+- Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
+  - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
+- Changed: the one capture form keeps a request whose answer was lost with its owner: `CaptureDraft` (`web/src/ui/screens/tasks/CaptureForm.tsx:67`), handed over the moment the request goes, its outcome reaching the owner also after the form went (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:76`, its `onKeep`)
+  - For: the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:290`) offers it again when its dialog opens, in the organization it was made in
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:342`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:29`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
+- Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
