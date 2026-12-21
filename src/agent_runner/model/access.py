@@ -304,8 +304,6 @@ class Opened:
     secret: str
     version: int
     account: str | None = None
-    record_id: str | None = None
-    """The ID of the record it opened from (its header's), so the caller can check the one an order names."""
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -326,7 +324,12 @@ async def org_opened(env: Any, org: str, credential_kind: str, record_id: str) -
     if env.context is None:
         return MISSING
     found = await _opened(env, org, credential_kind)
-    if isinstance(found, Opened) and found.record_id != record_id:
+    if isinstance(found, str):
+        return found
+    async with store_session(env.context.pool) as conn:
+        row = await cache.cached(conn, org, credential_kind)
+    header = row[1].get("header") if row is not None else None
+    if not isinstance(header, dict) or header.get("id") != record_id:
         return MISSING  # the organization holds another record than the ordered one: no access of it
     return found
 
@@ -336,8 +339,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     try:
         async with store_session(context.pool) as conn:
             before = await cache.cached(conn, owner, credential_kind)
-        async with cache.opened_header(context, owner, credential_kind) as (header, body):
-            record_id = str(header.get("id"))
+        async with cache.opened(context, owner, credential_kind) as body:
             further = provision.further(credential_kind, body)
             secret = provision.owner_secret(credential_kind, body)
             account = provision.owner_account(credential_kind, body)
@@ -359,8 +361,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
     if found is None or (before is not None and before[0] != found[0]):
-        return Opened(secret, UNKNOWN_VERSION, account, record_id)
-    return Opened(secret, found[0], account, record_id)
+        return Opened(secret, UNKNOWN_VERSION, account)
+    return Opened(secret, found[0], account)
 
 
 def _select(env: Any, request: selection.Request) -> Choice | None:

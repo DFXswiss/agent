@@ -325,10 +325,11 @@ def test_the_program_runs_on_the_organizations_subscription(provide: Any, monkey
 
     async def org_opened(_env: Any, org: str, kind: str, record_id: str) -> access.Opened:
         asked.append((org, kind, record_id))
-        return access.Opened(TOKEN, 3, ACCOUNT, record_id)
+        return access.Opened(TOKEN, 3, ACCOUNT)
 
     monkeypatch.setattr(access, "org_opened", org_opened)
     env = Env(access.Opened(KEY, 1))
+    env.context = SimpleNamespace()  # a daemon: `provide` takes an order `shared` only with one
     given = orders.Order(seq=1, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
     found = provide(env, desired(), given)
     assert asked == [(desired().org_id, "openai_subscription", ORG_RECORD)]
@@ -346,12 +347,26 @@ def test_the_organizations_record_opens_only_as_the_ordered_one(monkeypatch: pyt
     """`access.org_opened`: the organization's cached record of the kind serves only when its ID is the ordered one;
     another record (replaced meanwhile) is no access of the order (`MISSING`)."""
 
+    from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    from agent_runner.credentials import cache  # noqa: PLC0415
+
     async def opened(_env: Any, owner: str, _kind: str) -> access.Opened:
         assert owner == desired().org_id
-        return access.Opened(TOKEN, 2, ACCOUNT, ORG_RECORD)
+        return access.Opened(TOKEN, 2, ACCOUNT)
+
+    @asynccontextmanager
+    async def session(_pool: Any) -> Any:
+        yield None
+
+    async def row(_conn: Any, owner: str, _kind: str) -> tuple[int, dict[str, Any]]:
+        assert owner == desired().org_id
+        return 2, {"header": {"id": ORG_RECORD}}
 
     monkeypatch.setattr(access, "_opened", opened)
-    env = SimpleNamespace(context=SimpleNamespace())
+    monkeypatch.setattr(access, "store_session", session)
+    monkeypatch.setattr(cache, "cached", row)
+    env = SimpleNamespace(context=SimpleNamespace(pool=None))
     org = desired().org_id
     found = asyncio.run(access.org_opened(env, org, "openai_subscription", ORG_RECORD))
     assert isinstance(found, access.Opened)
@@ -476,7 +491,7 @@ def test_a_running_session_on_the_organizations_subscription_is_renewed_from_its
 
     async def org_opened(_env: Any, org: str, kind: str, record_id: str) -> access.Opened:
         assert (org, kind, record_id) == (desired().org_id, "openai_subscription", ORG_RECORD)
-        return access.Opened(TOKEN, cached["rows"][kind][0], ACCOUNT, record_id)
+        return access.Opened(TOKEN, cached["rows"][kind][0], ACCOUNT)
 
     async def family(_env: Any, _session: Any) -> str:
         return provision.OPENAI
