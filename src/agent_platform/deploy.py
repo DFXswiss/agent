@@ -961,8 +961,10 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
 
 
 def _recheck(account: Account, place: Place, request_id: str, fingerprint: str, now: datetime) -> approval.RequestState:
-    """The request read again from the mailbox at `now` and checked as before signing: still open, not cut, and not
-    signed by this key meanwhile; `deploy_refused` otherwise."""
+    """The target and the request read again at `now` and checked as before signing: the target not retired, the
+    request still open, not cut, and not signed by this key meanwhile; `deploy_refused` otherwise."""
+    if _target(account, place.org, place.wg, str(place.target.shown["id"])).shown["retired_at"] is not None:
+        raise PlatformError("deploy_refused", reason="target_retired")
     box, was_cut = _mailbox(account, place)
     if was_cut:
         raise PlatformError("deploy_refused", reason="mailbox_cut")

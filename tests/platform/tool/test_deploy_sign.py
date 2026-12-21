@@ -7,6 +7,7 @@ the gate runs it, and the private key never leaves the computer."""
 
 from __future__ import annotations
 
+import io
 import secrets
 import shutil
 import subprocess
@@ -130,8 +131,14 @@ def fingerprint_of(key: Path) -> str:
 
 @pytest.fixture
 def terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A person answers on a terminal (the suite's stdin is a string)."""
-    monkeypatch.setattr(deploy, "terminal", lambda context: True)
+    """A person answers on a terminal: the suite's stdin is a string that says it is a terminal, so the command's own
+    `terminal()` check runs and allows it."""
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr(io, "StringIO", Terminal)
 
 
 def sign(tool: Tool, request_id: str, key: Path, answer: str = "yes\n") -> tuple[int, Json]:
@@ -382,6 +389,45 @@ def test_a_cut_mailbox_lists_nothing_and_is_never_signed(
     for request in (rid, newer):
         code, refused = sign(tool, request, key)
         assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "mailbox_cut")
+    assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_target_retired_while_confirming_or_signing_is_not_signed(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retired during the confirmation: `ssh-keygen` never runs. Retired during signing: nothing is stored."""
+    key = make_key(tmp_path)
+    confirm, signer = deploy._confirm, deploy.sign_text
+    signed: list[str] = []
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+
+    def retiring(*args: Any) -> bool:
+        state_of(hub).targets[device.id]["retired_at"] = now_ms_text()
+        return confirm(*args)
+
+    def recording(*args: Any) -> str:
+        signed.append("signed")
+        return signer(*args)
+
+    monkeypatch.setattr(deploy, "_confirm", retiring)
+    monkeypatch.setattr(deploy, "sign_text", recording)
+    code, refused = sign(tool, rid, key)
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "target_retired")
+    assert signed == []
+    monkeypatch.setattr(deploy, "_confirm", confirm)
+    other = Device(tool, hub, account, label="Other")
+    rid = other.propose(request_text())
+
+    def retired_while_signing(*args: Any) -> str:
+        state_of(hub).targets[other.id]["retired_at"] = now_ms_text()
+        return recording(*args)
+
+    monkeypatch.setattr(deploy, "sign_text", retired_while_signing)
+    code, refused = sign(tool, rid, key)
+    assert (code, refused["reason"]) == (1, "target_retired")
+    assert signed == ["signed"]
     assert stored_signatures(hub) == []
 
 
