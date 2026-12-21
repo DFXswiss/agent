@@ -54,10 +54,11 @@
    noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
    failure: until `QUOTA_HOLD_S` after the request, checked again once the wait the client noted has passed - the
    quota's reset, or below a floor of the hub the end of the hub's view that named it (`quota.Budget.recheck`) - with
-   no request to GitHub before, then it goes on by itself or is held again. Nobody is asked to do anything, so there is no `waiting` event and no
-   `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with `upstream_error` after a request
-   found GitHub unreachable or failing (`quota.Note.transient`; after a reset every waiting step asks at once) is held
-   the same way with the reason `github_unavailable` and checked again after `UNAVAILABLE_RECHECK_S`.
+   no request to GitHub before, then it goes on by itself or is held again. Nobody is asked to do anything, so there is
+   no `waiting` event and no `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with
+   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`; after a reset every
+   waiting step asks at once) is held the same way with the reason `github_unavailable` and checked again after
+   `UNAVAILABLE_RECHECK_S`.
    **Telling it** (HOT-52, `GITHUB_WAITS`): while an operation waits for GitHub (held, or an executor waiting for the
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
