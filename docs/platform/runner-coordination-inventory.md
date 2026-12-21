@@ -124,6 +124,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `state` | `reconcile/reconcile.py` | execution:support |
 | `logs` | `reconcile/reconcile.py` | execution:support |
 | `wraps` | `reconcile/reconcile.py` | execution:support |
+| `decisions` | `decisions/reconcile.py` (takes the hub's decisions of the device state, ADR-820 WP-00; decides nothing) | execution:support |
 | `outbox` | `sync/reconcile.py` | execution:support |
 | `platform_key` | `platformkey/reconcile.py` | execution:support |
 | `platformjoin` | `platformjoin/reconcile.py` | execution:support |

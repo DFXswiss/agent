@@ -58,6 +58,7 @@
     "central_minted": "credential",
     "central_operations": "credential",
     "credentials": "credential",
+    "decisions": "execution:support",
     "dfx_keys": "credential",
     "github_revoke": "credential",
     "github_selection": "credential",
