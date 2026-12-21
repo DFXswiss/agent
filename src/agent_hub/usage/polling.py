@@ -10,9 +10,9 @@ The devices that may poll for the owner are the
 workgroup in which the owner has access while the owner is an active member - exactly the devices that can decrypt the
 owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS` of a
 connection that has not ended). An organization that owns subscriptions (ADR-1892) is an owner as well: its devices are
-those that hold its credential key (`eligibility.holds`: its active devices assigned to one of its workgroups, and its
-platform devices once its key is sealed for the platform key), so the central executor measures and renews them like a
-user's. Of these,
+those that hold its credential key now (`eligibility.ORG_KEY_HOLDER`: its active devices assigned to one of its
+workgroups with a wrap of the key's current epoch); its key is never sealed for the platform key, so a central executor
+measures it only while it is one of these devices. Of these,
 the device with the smallest ID polls. The answer is computed on every read, so the duty moves to the next device as
 soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
 online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.
@@ -40,6 +40,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.credentials.eligibility import ORG_KEY_HOLDER
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -80,27 +81,22 @@ _USER_ELIGIBLE = (
     " WHERE d.unassigned_seq IS NULL"
 )
 _ORG_ELIGIBLE = (
-    # the devices that hold an organization's credential key (ADR-1892, `eligibility.holds`): its active devices
-    # assigned to one of its workgroups, and its platform devices once the key is sealed for the platform key
-    "SELECT w.org_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
+    # the devices that hold an organization's credential key now (ADR-1892, `eligibility.ORG_KEY_HOLDER`): its active
+    # devices assigned to one of its workgroups with a wrap of its current epoch; no organization's key is sealed for
+    # the platform key, so a central executor measures an organization only while it is one of these devices
+    "SELECT DISTINCT w.org_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
     " d.device_id = ANY(%(central)s::uuid[]) AS central,"
     + _ONLINE.format(device="d.device_id")
-    + " FROM hub.wg_device d"
-    " JOIN hub.wg w ON w.id = d.wg_id"
-    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
-    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
-    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " JOIN hub.credential c ON c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[])"
-    " WHERE d.unassigned_seq IS NULL"
-    " UNION SELECT m.org_id, m.principal_id, true, m.principal_id = ANY(%(central)s::uuid[]),"
-    + _ONLINE.format(device="m.principal_id")
-    + " FROM hub.org_member m"
-    " JOIN hub.device dv ON dv.id = m.principal_id AND dv.kind = 'platform' AND dv.state = 'active'"
-    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " JOIN hub.credential c ON c.owner_id = m.org_id AND c.kind = ANY(%(kinds)s::text[])"
-    " WHERE m.removed_seq IS NULL AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap k WHERE k.user_id = m.org_id)"
+    + ORG_KEY_HOLDER
+    + " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[]))"
 )
-_ELIGIBLE_OWNERS = "SELECT * FROM (" + _USER_ELIGIBLE + " UNION " + _ORG_ELIGIBLE + ") x WHERE {owner}"
+_ELIGIBLE_OWNERS = (
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.online FROM ("
+    + _USER_ELIGIBLE
+    + " UNION "
+    + _ORG_ELIGIBLE
+    + ") x WHERE {owner}"
+)
 """The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
 `20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume
 of `tests/platform/hub/models/test_program_quota_timing.py`) on every quota push (ADR-1191). `{owner}` is the owner's
@@ -118,10 +114,6 @@ _CANDIDATES = (
     " UNION SELECT w.org_id FROM hub.wg_device od JOIN hub.wg w ON w.id = od.wg_id"
     " JOIN hub.credential oc ON oc.owner_id = w.org_id AND oc.kind = ANY(%(kinds)s::text[])"
     " WHERE od.device_id = %(device)s::uuid AND od.unassigned_seq IS NULL"
-    " UNION SELECT m.org_id FROM hub.org_member m"
-    " JOIN hub.credential oc ON oc.owner_id = m.org_id AND oc.kind = ANY(%(kinds)s::text[])"
-    " WHERE m.principal_id = %(device)s::uuid AND m.removed_seq IS NULL"
-    " AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap k WHERE k.user_id = m.org_id)"
     " ORDER BY 1"
 )
 """The owners a device can poll for, read first (`poll_owners`): only an owner the device is eligible for can elect it

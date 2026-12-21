@@ -435,6 +435,26 @@ def test_a_defect_never_halts_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     assert log.getvalue() == "runner.platform_key skipped error=RuntimeError\n"
 
 
+def test_an_organizations_key_handed_through_the_platform_key_is_not_taken(rig: Rig) -> None:
+    """ADR-1892 (amended): a seal of an organization's key the hub stored while #1892 and #1913 took them is never
+    taken, even if a hub hands it; a user's key of the same page is."""
+
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("a/org", OTHER), cred_wrap("alice", OTHER)]
+            run = await once(env)
+            assert run.halted is None, env.log()
+            found = await held(env)
+            assert ("cred", pid("alice"), 1, "platform") in found
+            assert not any(scope == "cred" and owner == pid("a/org") for scope, owner, _epoch, _src in found)
+            assert "code=organization" in env.log()
+
+    asyncio.run(body())
+
+
 def test_an_org_device_or_an_uncertified_device_does_nothing() -> None:
     class Book:
         org_device = True
@@ -512,44 +532,5 @@ def test_a_record_of_a_certified_platform_device_verifies(rig: Rig) -> None:
             (org,) = book.logs
             with pytest.raises(cache.RecordRefused):
                 cache.author_key(env.context, book, org, pid(OTHER))
-
-    asyncio.run(body())
-
-
-def test_an_organizations_key_is_sealed_for_the_platform_key(rig: Rig) -> None:
-    """ADR-1892: the credential key of an organization whose verified log the device keeps is sealed for the platform
-    key like a user's, so the central executor renews the organization's subscriptions (the hub takes it only from a
-    platform device that is a member of the organization and hands it only to such devices)."""
-
-    async def body() -> None:
-        async with rig.env(world_with_other()) as env:
-            hub = KeyHub(env)
-            hub.keys = [certificate(1, head(env))]
-            hub.wraps = [key_wrap(1)]
-            org = pid("a/org")
-            async with session(env.pool) as conn:
-                await store_scope_key(conn, env.sync.storage_key, ("cred", org, 3), ck("org", 3), source="wrap")
-            run = await once(env)
-            assert run.halted is None, env.log()
-            sealed = [(w["user_id"], w["cred_epoch"]) for post in hub.posts for w in post["cred_wraps"]]
-            assert (org, 3) in sealed
-
-    asyncio.run(body())
-
-
-def test_a_record_of_an_organizations_platform_device_verifies(rig: Rig) -> None:
-    """ADR-1892: a certified platform device that is a member of the organization writes its records (it holds the
-    organization's key through the platform key); a certified one outside the organization does not."""
-
-    async def body() -> None:
-        world = world_with_other()
-        (spec,) = list(world.orgs.values())
-        seq = len(world.platform.entries) - 1  # the certification of OTHER, the newest platform entry
-        spec.log.add("device_assign", spec.founder, device=pid(OTHER), wg=spec.default_wg, platform_seq=seq)
-        async with rig.env(world) as env:
-            await once(env)
-            book = book_for(env.context)
-            (org,) = book.logs
-            assert cache.author_key(env.context, book, org, pid(OTHER)) == b64u_decode(v.sig_pk(OTHER), 32)
 
     asyncio.run(body())
