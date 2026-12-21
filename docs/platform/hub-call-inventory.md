@@ -1660,7 +1660,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The `COMMIT` follows the request's replay nonce, stored with an asynchronous commit (`agent_hub.http.nonces`) a few milliseconds before; [V38](#v38) shows on a slow flush that such a durable `COMMIT` can wait for two flushes of the write-ahead log.
 - Not evidence for this call: a `COMMIT` of 104.6 ms in the test fixture's sign-in (`tests/platform/hub/conftest.py:620`, `KeyRing.session`, called by `HubHarness.browser`, owner `(unattributed)`) on head 4c818de of #1891, in `test_overview.py::test_the_admin_sees_devices_vms_and_sessions`; no hub route ran it.
 - Isolated measurement by #1900 (2026-12-21): a work VM with 1 core and 2 GiB, PostgreSQL 16 in Docker on the VM's own disk, `fdatasync` 34 µs by `pg_test_fsync`.
-- Its server ran the settings of `scripts/ci_postgres_observe.sql` and logged every statement from 5 ms; no durability setting changed.
+- Its server ran the settings of `scripts/ci_postgres_observe.sql` with `log_min_duration_statement` lowered from its 50 ms to 5 ms, so it logged every statement from 5 ms; no durability setting changed.
 - It drove the hub's own code through its pool and timing: the replay nonce's asynchronous commit (`insert_nonce`), then `ReadLog.admit` of a new key.
 - 300 requests per cell, one in each of the two cold cells after a restart, 296 with 8 threads.
 - Cells, the largest single request / the largest `COMMIT` by the hub's timing / the largest pool wait in ms: cold after a restart of the server 10.5 / 0.4 / 0.03; one after another 4.7 / 0.4 / 0.1.
