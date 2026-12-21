@@ -327,7 +327,8 @@ def test_apfs_container_refuses(code: int, out: str) -> None:
 
 
 def test_apfs_volume_commands() -> None:
-    assert accounts.apfs_volume_commands("disk3", 200) == [
+    # no quota (#1855): the volume shares the container's whole free space
+    assert accounts.apfs_volume_commands("disk3") == [
         ["/bin/mkdir", "-p", "/var/agent-workvm"],
         [
             "/usr/sbin/diskutil",
@@ -336,8 +337,6 @@ def test_apfs_volume_commands() -> None:
             "disk3",
             "APFS",
             "AgentWorkVM",
-            "-quota",
-            str(200 * 2**30),
             "-mountpoint",
             "/var/agent-workvm",
         ],
@@ -347,16 +346,41 @@ def test_apfs_volume_commands() -> None:
 
 
 @pytest.mark.parametrize(
-    ("container", "quota", "name", "mount", "field"),
+    ("container", "name", "mount", "field"),
     [
-        ("disk3s1", 1, "AgentWorkVM", "/var/agent-workvm", "container"),
-        ("disk3", 0, "AgentWorkVM", "/var/agent-workvm", "quota_gib"),
-        ("disk3", 1_000_001, "AgentWorkVM", "/var/agent-workvm", "quota_gib"),
-        ("disk3", 1, "Agent Work", "/var/agent-workvm", "volume_name"),
-        ("disk3", 1, "AgentWorkVM", "relative", "mountpoint"),
+        ("disk3s1", "AgentWorkVM", "/var/agent-workvm", "container"),
+        ("disk3", "Agent Work", "/var/agent-workvm", "volume_name"),
+        ("disk3", "AgentWorkVM", "relative", "mountpoint"),
     ],
 )
-def test_apfs_volume_commands_refuses(container: str, quota: int, name: str, mount: str, field: str) -> None:
+def test_apfs_volume_commands_refuses(container: str, name: str, mount: str, field: str) -> None:
     with pytest.raises(RunnerError) as caught:
-        accounts.apfs_volume_commands(container, quota, name, mount)
+        accounts.apfs_volume_commands(container, name, mount)
     assert (caught.value.code, caught.value.name) == invalid(field)
+
+
+def test_wrapper_reports_the_allocated_kib_of_named_instance_directories_only(tmp_path: Path) -> None:
+    """#1855: the wrapper reports, as the slot account, `du -skx` of each named instance directory of its own Lima
+    home - never of a name outside Lima's rule, a missing directory, a file or a symbolic link - and exits 0; anything
+    else still goes to `limactl`."""
+    me = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
+    if not accounts._ACCOUNT_RE.fullmatch(me):
+        pytest.fail("the test account name is not a valid slot account name")
+    lima = tmp_path / me / "lima"
+    (lima / "vm-a").mkdir(parents=True)
+    (lima / "vm-a" / "diffdisk").write_bytes(b"x" * 262144)
+    (lima / "plain").write_text("not a directory")
+    (lima / "link").symlink_to(lima / "vm-a")
+    fake = tmp_path / "bin" / "limactl"
+    fake.parent.mkdir()
+    fake.write_text('#!/bin/sh\necho "limactl $*"\n')
+    fake.chmod(0o755)
+    script = accounts.wrapper_script(["other", me], str(tmp_path), str(fake))
+    names = ("vm-a", "missing", "plain", "link", "Bad", "x..y", "-n")
+    result = run_wrapper(tmp_path, script, accounts.ALLOCATED_VERB, *names)
+    assert result.returncode == 0, result.stderr
+    [line] = result.stdout.splitlines()
+    name, kib = line.split()
+    assert name == "vm-a"
+    assert int(kib) >= 256
+    assert run_wrapper(tmp_path, script, "list").stdout.strip() == "limactl list"

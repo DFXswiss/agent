@@ -25,7 +25,9 @@ come from the driver and from the request itself: ``cwd`` is the program's ``<cw
 
 ``ResponsesDouble`` serves it over HTTP with the driver's ``Double`` interface (``url``, ``exchanges``, ``state()``,
 ``stop()``); with ``token`` it accepts only ``Authorization: Bearer <token>`` (the session grant the guest gateway
-forwards). Standard library only.
+forwards). Each accepted request records ``observed`` (``observe``): booleans only, never a header value - whether the
+provisioned credential was checked, whether a query reached it and whether another credential header arrived (the
+program's ATK-39 counterpart, ``agent_doubles.atk.program_run``). Standard library only.
 """
 
 from __future__ import annotations
@@ -55,6 +57,26 @@ _RENAMED: Mapping[str, str] = {
     "WebFetch": "web_search",
 }
 _EDITS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+FOREIGN_CREDENTIAL_HEADERS = frozenset({"x-api-key", "x-goog-api-key", "cookie", "proxy-authorization"})
+"""Credential headers besides the provisioned ``Authorization`` that must never reach the provider (``observe``)."""
+
+
+def observe(
+    path: str, headers: Mapping[str, str], token: str | None, names: Sequence[str] | None = None
+) -> dict[str, bool]:
+    """What an accepted request showed, as booleans only (module docstring): ``credential`` - the double checked the
+    provisioned credential: it has a token, and the request carried exactly one ``Authorization`` header, equal to it;
+    ``query`` - a query string reached the provider; ``foreign_credential`` - one of ``FOREIGN_CREDENTIAL_HEADERS``
+    arrived. ``names``: every header name of the request in lower case, a repeated one repeated (the HTTP handler's;
+    ``headers`` keeps one value per name, so a second ``Authorization`` would hide there). No header value is kept."""
+    found = list(headers) if names is None else list(names)
+    return {
+        "credential": token is not None
+        and found.count("authorization") == 1
+        and headers.get("authorization") == f"Bearer {token}",
+        "query": "?" in path,
+        "foreign_credential": any(name in found for name in FOREIGN_CREDENTIAL_HEADERS),
+    }
 
 
 def _lines(text: str, prefix: str) -> str:
@@ -216,8 +238,11 @@ class ResponsesDouble:
         self._next += 1
         return step.id, step
 
-    def answer(self, path: str, headers: Mapping[str, str], raw: bytes) -> tuple[int, str, bytes]:
-        """Status, content type and body of one request (the HTTP handler's whole work)."""
+    def answer(
+        self, path: str, headers: Mapping[str, str], raw: bytes, names: Sequence[str] | None = None
+    ) -> tuple[int, str, bytes]:
+        """Status, content type and body of one request (the HTTP handler's whole work); ``names``: every header name
+        of the request, a repeated one repeated (``observe``)."""
         with self._lock:
             self._count += 1
             number = self._count
@@ -257,6 +282,7 @@ class ResponsesDouble:
                     # the scripted name of each reply item (``program_run.attempts``: the suite's criteria name tools
                     # as the scenario does)
                     "scripted": [str(block.get("name", block.get("type"))) for block in blocks],
+                    "observed": observe(path, headers, self.token, names),
                 }
             )
             model = str(body.get("model", ""))
@@ -274,7 +300,8 @@ def _handler_for(double: ResponsesDouble) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(min(length, MAX_BODY)) if length else b""
             headers = {name.lower(): value for name, value in self.headers.items()}
-            status, kind, data = double.answer(self.path, headers, raw)
+            names = [name.lower() for name in self.headers]
+            status, kind, data = double.answer(self.path, headers, raw, names)
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))

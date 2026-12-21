@@ -373,7 +373,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only;
-  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`)
+  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (the nominal disk of work VMs and their pool, shown only: no quota bounds it
+  since #1855, the hub allocates by the measured disk)
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs)
@@ -1060,7 +1061,9 @@ read in the audit, `read.platform.fleet`):
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
-  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
+  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); a work VM whose newest
+  sample is the one `deleted` sample its runner sends once it confirmed the deletion is listed no more at once, while
+  a work VM that only went silent stays until its 15 min end; VMs set aside after a
   failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; CI VMs (`ci`,
   `16-ci-runners.md` section 17) are the work VMs the hub knows as CI VMs (`hub.ci_vm`, or a `runtime` item of
   `vm_kind` `ci` that arrived before the next rollup pass recorded it), never listed or counted as `work` as well.

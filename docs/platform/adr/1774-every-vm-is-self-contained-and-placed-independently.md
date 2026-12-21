@@ -105,8 +105,10 @@ None is implemented by this ADR.
 - V7, a central image build has a hub placement, but the build's executor and its credentials come from one device's secrets socket (ADR-538 §4c point 11).
   Pull request #1847 closes only the refusal path of the build's VM (section 1 point 4): a device that refuses the VM before it exists reports `refused` with its placement, and the hub gives just that VM to another eligible device instead of ending the build `failed` (`contracts/changes/ADR-1774-central-build-refused-vm.md`).
   The gap of the executor and its credential source stays open; a second central executor needs a new decision of the owner (D-538-2).
+  Closing V7 stays within DFX's per-device process (for example by enrolling a further device in it); it is no reason to move those credentials elsewhere.
 - V8, a checkpoint above the hub's size limit stays on its device (ADR-111), and runner-local state is not fully synchronized (E-78 row of part D); work that needs either is bound to that device.
 - V9, no test runs the same work once with two VMs on one device and once on two devices and compares the results (section 6).
+- V10, `AGENTS.md` does not name the rule yet: it is a protected name that no platform session writes (ADR-045, ADR-1040), so a person adds its paragraph, as for ADR-1750 G7.
 
 ### 6. Acceptance
 

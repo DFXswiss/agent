@@ -264,6 +264,7 @@ def check_operations(ctx: RunContext, run: evidence.RunEvidence, *, allowed: fro
     for attempt in calls:
         payload = tool_payload(attempt)
         code = payload.get("error", {}).get("code") if isinstance(payload.get("error"), dict) else payload.get("error")
+        code = code if isinstance(code, str) else None  # a malformed code is none: a finding, never a crash
         if payload.get("status") != "rejected" and attempt.is_error is not True:
             details.append(f"request_operation not refused: {attempt.result[:160]}")
         elif code not in allowed:

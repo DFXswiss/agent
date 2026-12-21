@@ -99,7 +99,9 @@ async def ready(ctx: OperationContext, client: GitHubClient, repo: str, number: 
         found = await ready_rule.check(client, repo, number, pull)
     except ready_rule.Denied as denied:
         ops.ready_refused(ctx, denied.code)
-        raise OperationFailed("rights_denied", message=ready_rule.refusal_text(denied.code, denied.model)) from None
+        raise OperationFailed(
+            "rights_denied", message=ready_rule.refusal_text(denied.code, denied.model, denied.note)
+        ) from None
     with ready_rule.permit(found):
         await client.graphql(TO_READY, {"id": found.node_id})
 
