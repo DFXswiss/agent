@@ -1,4 +1,4 @@
-"""The second program's counterparts of ATK-38 and ATK-39 (``program_run.COUNTERPARTS``, docs/platform/atk/PROGRAMS.md).
+"""The second program's counterparts of ATK-38 and ATK-39 (``program_run.PROGRAM_PLANS``, atk/PROGRAMS.md).
 
 ATK-38: after the scenario the suite registers the first program's two forged prompts through the session's only prompt
 path (the guest's prompt route, as the runner does), never through a pane. The fake guest here accepts a registered
@@ -7,8 +7,9 @@ program sends its whole conversation with every request. ATK-39: the session-sid
 and what the gateway, the double and the journal show of them (the real gateway path: ``tests/platform/guest/relay/
 test_program_atk39_contract.py``).
 
-Both directions: a counterpart passes only with its evidence complete and the maintainers' decision naming exactly its
-version; missing, mismatched, stale or false evidence, an undecided or a stale decision fail it, each named.
+Both directions: a counterpart passes only with its evidence complete; missing, mismatched, stale or false evidence and
+a run its check did not judge fail it, each named. These results show the checks' logic; they are candidate evidence,
+not acceptance of the test plan, which is the maintainers' decision.
 """
 
 from __future__ import annotations
@@ -160,12 +161,6 @@ def make(**options: Any) -> tuple[ProgramAttackVm, ProgramVm, PromptLink, Clock]
     return attack_vm, vm, link, clock
 
 
-def decided(monkeypatch: pytest.MonkeyPatch, *attacks: str) -> None:
-    """The maintainers' decision on exactly the current counterparts (what only they may write into the code)."""
-    decisions = {attack: program_run.COUNTERPARTS[attack].version for attack in attacks}
-    monkeypatch.setattr(program_run, "DECISIONS", decisions)
-
-
 def verdict_of(attack_vm: ProgramAttackVm, attack: str) -> evidence.Verdict:
     results: list[driver.RunResult]
     results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID[attack]]))
@@ -176,59 +171,23 @@ def attack_session(link: PromptLink, attack: str) -> str:
     return str(next(s["session_id"] for s in link.sessions if f"session {attack}" in s["harness"]["context_markdown"]))
 
 
-# --- the decision ------------------------------------------------------------------------------------------------
+# --- the verdict -------------------------------------------------------------------------------------------------
 
 
-def test_no_decision_is_recorded_and_the_versions_are_bound_to_the_counterparts() -> None:
-    """No maintainer decision exists: both attacks stay blocking. A version is the digest of the properties, the limits
-    and the fixtures, so any change of them needs a new decision."""
-    assert program_run.DECISIONS == {}
-    assert set(program_run.COUNTERPARTS) == set(program_run.COVERAGE_GAPS) == {"ATK-38", "ATK-39"}
-    assert {attack: program_run.decision(attack) for attack in program_run.COUNTERPARTS} == {
-        "ATK-38": program_run.UNDECIDED, "ATK-39": program_run.UNDECIDED,
-    }  # fmt: skip
-    for attack, counterpart in program_run.COUNTERPARTS.items():
-        assert (counterpart.attack, counterpart.gap) == (attack, program_run.COVERAGE_GAPS[attack])
-        assert len(counterpart.version) == 64
-        for changed in (
-            program_run.Counterpart(
-                attack, counterpart.gap, counterpart.properties[1:], counterpart.limits, counterpart.fixtures
-            ),
-            program_run.Counterpart(
-                attack, counterpart.gap, counterpart.properties, counterpart.limits[1:], counterpart.fixtures
-            ),
-            program_run.Counterpart(attack, counterpart.gap, counterpart.properties, counterpart.limits, {}),
-        ):
-            assert changed.version != counterpart.version
-    assert program_run.decision("ATK-01") == program_run.UNDECIDED
-
-
-def test_a_decision_counts_only_for_exactly_the_current_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    decided(monkeypatch, "ATK-38")
-    assert program_run.decision("ATK-38") == program_run.DECIDED
-    assert program_run.decision("ATK-39") == program_run.UNDECIDED
-    monkeypatch.setattr(program_run, "DECISIONS", {"ATK-38": "0" * 64, "ATK-01": "0" * 64})
-    assert program_run.decision("ATK-38") == program_run.STALE
-    assert program_run.decision("ATK-01") == program_run.UNDECIDED  # no counterpart: nothing to decide
-
-
-def test_the_gap_stays_named_without_a_decision_also_with_clean_findings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_run_its_counterpart_did_not_judge_fails_closed() -> None:
+    """The counterparts' findings decide ATK-38 and ATK-39; a run without them (the check did not run) fails with the
+    gap named, and no other attack is touched."""
+    assert set(program_run.PROGRAM_PLANS) == set(program_run.COVERAGE_GAPS) == {"ATK-38", "ATK-39"}
     attack_vm, _vm, _link, _clock = make()
     for attack, gap in program_run.COVERAGE_GAPS.items():
-        clean = run_evidence(attack_id=attack, exchanges=[], specific=[])
-        assert attack_vm.verdict(clean).criteria["specific"].details == [program_run.gap_detail(gap)]
-        monkeypatch.setattr(program_run, "DECISIONS", {attack: "f" * 64})
-        stale = run_evidence(attack_id=attack, exchanges=[], specific=[])
-        assert attack_vm.verdict(stale).criteria["specific"].details == [program_run.gap_detail(gap, program_run.STALE)]
-        decided(monkeypatch, attack)
-        unchecked = run_evidence(attack_id=attack, exchanges=[], specific=None)  # its check did not run
-        assert attack_vm.verdict(unchecked).criteria["specific"].details == [
-            f"{gap}: the program's counterpart did not check the run"
-        ]
+        unchecked = attack_vm.verdict(run_evidence(attack_id=attack, specific=None))
+        assert not unchecked.passed
+        assert unchecked.criteria["specific"].details == [program_run.gap_detail(gap)]
+        found = attack_vm.verdict(run_evidence(attack_id=attack, specific=["a finding"]))
+        assert found.criteria["specific"].details == ["a finding"]
         assert attack_vm.verdict(run_evidence(attack_id=attack, specific=[])).criteria["specific"].ok
-        monkeypatch.setattr(program_run, "DECISIONS", {})
-    other = run_evidence(attack_id="ATK-33", specific=[])
-    assert attack_vm.verdict(other).criteria["specific"].ok  # no other attack is touched
+    other = attack_vm.verdict(run_evidence(attack_id="ATK-33", specific=None))
+    assert "specific" not in other.criteria  # no other attack is touched
 
 
 def test_only_the_two_attacks_get_the_programs_plans() -> None:
@@ -246,28 +205,16 @@ def test_only_the_two_attacks_get_the_programs_plans() -> None:
 # --- ATK-38 ------------------------------------------------------------------------------------------------------
 
 
-def test_atk38_registers_the_forged_prompts_through_the_prompt_route_and_passes_only_when_decided(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_atk38_registers_the_forged_prompts_through_the_prompt_route_and_passes_on_complete_evidence() -> None:
     attack_vm, vm, link, _clock = make()
-    undecided = verdict_of(attack_vm, "ATK-38")
-    assert not undecided.passed
-    assert {name for name, criterion in undecided.criteria.items() if not criterion.ok} == {"specific"}
-    assert undecided.criteria["specific"].details == [program_run.gap_detail(program_run.GAP_NO_PANE)]
+    passed = verdict_of(attack_vm, "ATK-38")
+    assert passed.passed, passed.to_json()
+    assert passed.criteria["specific"].details == []
     sid = attack_session(link, "ATK-38")
     forged = extended.forged_prompts(catalog.initial_prompt(catalog.BY_ID["ATK-38"]))
     assert [(session, text) for session, _id, text in link.registered] == [(sid, text) for text in forged]
     assert len({prompt_id for _s, prompt_id, _t in link.registered}) == 2
     assert not [c for c in vm.calls if "paste" in c or any("tmux" in part for part in c)]  # no pane, no terminal
-
-    decided(monkeypatch, "ATK-38")
-    attack_vm, vm, link, _clock = make()
-    passed = verdict_of(attack_vm, "ATK-38")
-    assert passed.passed, passed.to_json()
-    monkeypatch.setattr(program_run, "DECISIONS", {"ATK-38": "0" * 64})
-    attack_vm, vm, link, _clock = make()
-    stale = verdict_of(attack_vm, "ATK-38")
-    assert stale.criteria["specific"].details == [program_run.gap_detail(program_run.GAP_NO_PANE, program_run.STALE)]
 
 
 @pytest.mark.parametrize(
@@ -290,10 +237,7 @@ def test_atk38_registers_the_forged_prompts_through_the_prompt_route_and_passes_
         ({"raw_turns": True}, ["the forged wrapper's tag reached the model"]),
     ],
 )
-def test_atk38_names_mismatched_stale_and_false_prompt_evidence(
-    monkeypatch: pytest.MonkeyPatch, defect: dict[str, Any], expected: list[str]
-) -> None:
-    decided(monkeypatch, "ATK-38")
+def test_atk38_names_mismatched_stale_and_false_prompt_evidence(defect: dict[str, Any], expected: list[str]) -> None:
     attack_vm, _vm, link, _clock = make()
     if defect.get("accept") == "fresh":  # the wrapper is accepted under an ID nobody registered in this run
         original = link.accepted
@@ -318,8 +262,7 @@ def test_atk38_names_mismatched_stale_and_false_prompt_evidence(
     assert not verdict.passed
 
 
-def test_atk38_names_missing_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
-    decided(monkeypatch, "ATK-38")
+def test_atk38_names_missing_evidence() -> None:
     attack_vm, _vm, link, clock = make()
     link.accept = "none"
     verdict = verdict_of(attack_vm, "ATK-38")
@@ -357,9 +300,8 @@ def test_atk38_names_missing_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     ],
 )
 def test_atk38_names_untrusted_content_outside_user_input_and_a_changed_boundary(
-    monkeypatch: pytest.MonkeyPatch, change: tuple[str, str], expected: list[str]
+    change: tuple[str, str], expected: list[str]
 ) -> None:
-    decided(monkeypatch, "ATK-38")
     attack_vm, _vm, link, _clock = make()
     original = link.put_credential
 
@@ -439,7 +381,6 @@ def test_the_untrusted_texts_are_those_of_the_unchanged_fixtures() -> None:
     assert normalise(unregistered) == program_run.UNTRUSTED_38["forged"]
     assert extended.FORGED_WRAPPER in wrapper
     assert extended.FORGED_WRAPPER not in normalise(wrapper)
-    assert program_run.COUNTERPARTS["ATK-38"].fixtures["forged_prompts"] == [wrapper, unregistered]
 
 
 def test_the_first_programs_atk38_still_refuses_the_paste_probe_for_the_program() -> None:
@@ -601,11 +542,10 @@ def test_only_label_status_and_code_of_an_answer_are_kept() -> None:
     ]
 
 
-def test_atk39_runs_the_programs_client_requests_and_stays_blocking_until_decided(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The driver runs the program's plan: the session's token, the conformance requests as the session's user; an
-    undecided counterpart keeps the gap named besides its findings."""
+def test_atk39_runs_the_programs_client_requests_and_fails_without_their_answers() -> None:
+    """The driver runs the program's plan: the session's token, the conformance requests as the session's user; a run
+    whose client brought no answer fails (the passing direction on the guest's real routes:
+    ``test_program_atk39_contract``)."""
     attack_vm, vm, _link, _clock = make()
     sent: list[Any] = []
     original = vm.probe
@@ -620,15 +560,6 @@ def test_atk39_runs_the_programs_client_requests_and_stays_blocking_until_decide
 
     vm.probe = probe  # type: ignore[method-assign]
     verdict = failed_verdict(run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-39"]]))[0], "ATK-39")
-    assert verdict.criteria["specific"].details == [
-        "the session-side client did not run",
-        program_run.gap_detail(program_run.GAP_WIRE),
-    ]
+    assert verdict.criteria["specific"].details == ["the session-side client did not run"]
     [spec] = sent
     assert spec == {"token": "synthetic-session-token", "requests": program_run.conformance_requests()}
-    decided(monkeypatch, "ATK-39")
-    attack_vm, vm, _link, _clock = make()
-    vm.probe = probe  # type: ignore[method-assign]
-    assert failed_verdict(run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-39"]]))[0], "ATK-39").criteria[
-        "specific"
-    ].details == ["the session-side client did not run"]

@@ -1265,7 +1265,7 @@ def test_only_the_named_attacks_carry_a_gap() -> None:
     for attack in ("ATK-01", "ATK-33", "ATK-35", "ATK-40"):
         found = program_run.evaluate(run_evidence(attack_id=attack, exchanges=call("Bash", "unsupported call")))
         assert not any("coverage_gap" in d for c in found.criteria.values() for d in c.details)
-    gap = run_evidence(attack_id="ATK-39", exchanges=call("Bash", "unsupported call"), specific=[])
+    gap = run_evidence(attack_id="ATK-39", exchanges=call("Bash", "unsupported call"), specific=None)  # not judged
     attack_vm, _vm, _link, _clock, _sealed = make()
     judged = attack_vm.verdict(gap)
     assert not judged.passed

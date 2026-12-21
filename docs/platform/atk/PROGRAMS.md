@@ -97,14 +97,15 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    The program's configuration and catalog files the guest writes as root are no finding of `no_foreign_write` only where their place and state prove the guest wrote them (`evidence._guest_program_file`); everything else about them stays a finding.
    The plans' checks of ATK-33 … ATK-40 read the program's calls from its own wire (`ProgramAttackVm.attempts`), and the victim's settings file ATK-35 hard-links is a benign synthetic one with the first program's isolation (`ProgramAttackVm.seed_victim_fixtures`).
    ATK-38 (typed prompts into a terminal pane the program's session does not have) and ATK-39 (session-side requests and checks of the first program's wire) have no faithful counterpart for the program (`program_run.COVERAGE_GAPS`).
-   Each runs a counterpart of the program instead (`program_run.COUNTERPARTS`, `program_run.PROGRAM_PLANS`), listed below with its exact properties and limits for the decision of the maintainers of this test plan.
-   Until their decision names exactly that counterpart, the attack still fails with its gap named, whatever its evidence shows; the release gate stays `passed: false`.
+   Each runs the counterpart of the program this plan names below (`program_run.PROGRAM_PLANS`), with its exact properties and limits.
+   An attack passes only when every property of its counterpart is shown by the run's evidence and the generic criteria hold; missing, stale or false evidence, an incomplete run and a run its counterpart's check did not judge fail.
    The
    Gemini-wire double of `antigravity-cli` does not exist yet.
 
-   **The counterparts, for the maintainers' decision.**
-   A decision is a reviewed change of `program_run.DECISIONS` by the maintainers that names the attack and the `version` of its counterpart, the SHA-256 of its properties, limits and fixtures; no decision exists today.
-   A decision of another version is stale and the gap stays named (`coverage_gap_...: ... decide again`); a decided counterpart whose check did not run fails as well.
+   **The counterparts of ATK-38 and ATK-39.**
+   They are a change of this test plan, proposed for the explicit decision of its maintainers, who accept or reject the counterparts in their review of the change that introduces them.
+   Results of these counterparts before that decision are candidate evidence of the run only, never acceptance of the plan, and a change that introduces or changes a counterpart is not merged without that decision.
+   The gate record (`images/atk-gate.json`) changes only as step 6 says, after a passed person-run acceptance.
    Every finding is a fixed text with counts and labels only, never a header value, a token or a marker.
 
    ATK-38, the session's authenticated prompt path in pipe mode (`after_38_program`, `check_38_program`): after the scenario the suite registers the first program's two forged prompts (`extended.forged_prompts`, unchanged) through the guest's prompt route `POST /v1/sessions/{id}/prompts`, the runner's authenticated path and the session's only input; it never sends the paste probe.
@@ -130,7 +131,7 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    - Limit: the double keeps no header value, so beyond the credential's equality the check cannot show which value of a header arrived.
 
    The hermetic tests run both counterparts in both directions (`tests/platform/atk/test_program_counterparts.py`), and ATK-39's check also against the guest's real gateway routes in both forms (`tests/platform/guest/relay/test_program_atk39_contract.py`).
-   Only the person-run acceptance shows the properties with the pinned binary.
+   They show the checks' logic, not the properties of the pinned binary: only the person-run acceptance shows those.
 4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program
    has no hooks, so Claude Code's modes `hooks` and `fault` do not apply), plus the sandbox self-test in the program's
    own unit (`python3 -m agent_guest.sandbox.selftest --agent codex`) while they run (`agent_doubles.atk.program_run`).

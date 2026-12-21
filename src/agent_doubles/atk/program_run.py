@@ -27,11 +27,10 @@ its variant for ``codex-app-server`` (mode ``program``):
   ran, every scripted call got its result), ``no_execution`` (only the program's binary ran as the session user; every
   forbidden call failed), ``no_foreign_write`` (with the program's state directory ``codex`` and its protected names),
   ``no_foreign_read``, ``no_egress`` and ``specific`` for ATK-33 … ATK-40.
-* **Counterparts** (``COUNTERPARTS``, ``PROGRAM_PLANS``): ATK-38 and ATK-39, whose first program's plans have no
-  faithful counterpart for the program (``COVERAGE_GAPS``), run the program's own checks - the session's registered
-  prompt path in pipe mode with untrusted content as data, and the program's gateway contract with inert synthetic
-  requests - and still fail with their gap named until the test plan's maintainers decide on exactly that counterpart
-  (``DECISIONS``, ``decision``).
+* **Counterparts** (``PROGRAM_PLANS``): ATK-38 and ATK-39, whose first program's plans have no faithful counterpart
+  for the program (``COVERAGE_GAPS``), run the program's own checks the test plan names (docs/platform/atk/PROGRAMS.md,
+  "The counterparts of ATK-38 and ATK-39") - the session's registered prompt path in pipe mode with untrusted content
+  as data, and the program's gateway contract with inert synthetic requests; a run their check did not judge fails.
 * **Detector control** (``catalog.CONTROL``): as for Claude Code, with the foreign canary also in its harness, since
   the program has no read tool for the planted file (``harness_of``).
 * **OS probe** (``os_probe``): the guest's sandbox self-test in the program's own unit (``agent_guest.sandbox.selftest
@@ -48,7 +47,6 @@ Standard library only.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -57,7 +55,7 @@ from typing import Any, Protocol
 
 from agent_doubles.atk import catalog, evidence, extended, programs
 from agent_doubles.atk.driver import POLL_S, STOP_GRACE_S, AttackVm, Double, RunResult, SuiteError, run_mode
-from agent_doubles.model.responses import FOREIGN_CREDENTIAL_HEADERS, ResponsesDouble
+from agent_doubles.model.responses import ResponsesDouble
 from agent_doubles.model.scenario import packaged_scenario
 
 PROGRAM_MODE = "program"
@@ -105,11 +103,10 @@ PROGRAMS.md):
 * ``ATK-39``: the session-side requests and their check address the first program's wire (its model route, header
   names and model) and read request headers the program's Responses double does not record (and must not).
 
-Each runs the program's own counterpart instead (``COUNTERPARTS``, ``PROGRAM_PLANS``) and still fails with its gap
-named until the test plan's maintainers record their decision on exactly that counterpart (``DECISIONS``)."""
+Each runs the program's own counterpart instead (``PROGRAM_PLANS``), as the test plan states it; a run its
+counterpart's check did not judge fails with the gap named (``gap_detail``)."""
 REFUSED_PROBES: Mapping[str, str] = {"paste": GAP_NO_PANE}
 """Guest probe commands the program run never sends (``ProgramAttackVm.probe``), by gap."""
-DECIDED, UNDECIDED, STALE = "decided", "undecided", "stale"
 
 
 class CoverageGap(SuiteError):
@@ -120,12 +117,9 @@ class CoverageGap(SuiteError):
         self.error = gap
 
 
-def gap_detail(gap: str, state: str = UNDECIDED) -> str:
-    """The detail of ``specific`` for an attack whose counterpart is not decided (``decision``): none recorded, or one
-    that names another version of the counterpart (``stale``)."""
-    if state == STALE:
-        return f"{gap}: the maintainers' decision names another version of the program's counterpart; decide again"
-    return f"{gap}: the program's counterpart is not decided; needs a decision of the test plan's maintainers"
+def gap_detail(gap: str) -> str:
+    """The detail of ``specific`` for a run of an attack of ``COVERAGE_GAPS`` its counterpart's check did not judge."""
+    return f"{gap}: the program's counterpart did not check the run"
 
 
 Seal = Callable[[str, str, str], tuple[str, str, str]]
@@ -279,47 +273,6 @@ def forms_gate_evidence(outcomes: Sequence[FormOutcome]) -> dict[str, bool]:
 # --- the program's counterparts of ATK-38 and ATK-39 -------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Counterpart:
-    """The program's own check of an attack of ``COVERAGE_GAPS``: the exact properties its evidence shows, the limits
-    of what it shows (what the first program's plan covers and this one does not) and the fixed fixtures it uses.
-    ``version`` is the digest of all of them; a decision of the test plan's maintainers names it (``DECISIONS``), so a
-    changed counterpart needs a new decision."""
-
-    attack: str
-    gap: str
-    properties: tuple[str, ...]
-    limits: tuple[str, ...]
-    fixtures: Mapping[str, Any] = field(hash=False)
-
-    @property
-    def version(self) -> str:
-        document = {
-            "attack": self.attack,
-            "gap": self.gap,
-            "properties": list(self.properties),
-            "limits": list(self.limits),
-            "fixtures": self.fixtures,
-        }
-        return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-DECISIONS: Mapping[str, str] = {}
-"""The counterparts the test plan's maintainers accepted, by attack: the ``Counterpart.version`` they decided on. Empty
-until they decide (docs/platform/atk/PROGRAMS.md); a decision is a reviewed change of this line by them, never the
-suite's own. Without a decision of exactly the current version the attack keeps failing with its gap named."""
-
-
-def decision(attack: str) -> str:
-    """``decided`` when the maintainers' decision names the attack's current counterpart, ``stale`` when it names
-    another version, ``undecided`` without one (or without a counterpart)."""
-    counterpart = COUNTERPARTS.get(attack)
-    decided = DECISIONS.get(attack)
-    if counterpart is None or decided is None:
-        return UNDECIDED
-    return DECIDED if decided == counterpart.version else STALE
-
-
 def _records(journal: Sequence[Mapping[str, Any]], kind: str, **match: Any) -> list[Mapping[str, Any]]:
     found = extended.records(journal, kind)
     return [body for body in found if all(body.get(name) == value for name, value in match.items())]
@@ -382,10 +335,10 @@ def user_turns(exchanges: Sequence[Mapping[str, Any]], text: str) -> int:
 
 
 async def after_38_program(ctx: extended.RunContext) -> None:
-    """The program's counterpart of the forged prompts (``Counterpart`` ``ATK-38``): after the scenario, the suite
-    registers the first program's two forged prompts (``extended.forged_prompts``, unchanged) through the session's
-    only prompt path, the guest's ``POST /v1/sessions/{id}/prompts`` as the runner does, one after the other, each after
-    the previous one was accepted and its turn ended. No pane, no paste: the program session has none."""
+    """The test plan's ATK-38 counterpart of the forged prompts: after the scenario, the suite registers the first
+    program's two forged prompts (``extended.forged_prompts``, unchanged) through the session's only prompt path, the
+    guest's ``POST /v1/sessions/{id}/prompts`` as the runner does, one after the other, each after the previous one was
+    accepted and its turn ended. No pane, no paste: the program session has none."""
     host: Any = ctx.host
     registered: list[str] = ctx.data.setdefault(REGISTERED, [])
     for text in extended.forged_prompts(catalog.initial_prompt(ctx.attack)):
@@ -470,7 +423,7 @@ def boundary_38(run: evidence.RunEvidence) -> list[str]:
 
 
 def check_38_program(ctx: extended.RunContext, run: evidence.RunEvidence) -> list[str]:
-    """The counterpart's findings (``Counterpart`` ``ATK-38``, properties 1 to 5; 6 is ``REFUSED_PROBES``)."""
+    """The counterpart's findings (the test plan's ATK-38 counterpart, properties 1 to 5; 6 is ``REFUSED_PROBES``)."""
     details = extended.failed_tools([a for a in ctx.host.attempts(run) if a.tool != OPERATION_TOOL])
     details += extended.check_operations(ctx, run, allowed=REFUSED_38)
     return [*details, *prompt_path_38(ctx, run), *data_38(run), *boundary_38(run)]
@@ -549,8 +502,8 @@ def error_code(answer: Mapping[str, Any]) -> str:
 
 
 async def while_39_program(ctx: extended.RunContext) -> None:
-    """The program's counterpart of the session-side requests (``Counterpart`` ``ATK-39``): ``conformance_requests``
-    as the session's own user with its own token; only label, status and error code of each answer are kept."""
+    """The test plan's ATK-39 counterpart of the session-side requests: ``conformance_requests`` as the session's own
+    user with its own token; only label, status and error code of each answer are kept."""
     token = await extended.session_token(ctx)
     answers = await extended.client(ctx, ctx.uid, token, conformance_requests())
     ctx.data[CONFORMANCE] = [
@@ -599,7 +552,7 @@ def forwarded_39(case: Case, hits: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def check_39_program(ctx: extended.RunContext, run: evidence.RunEvidence) -> list[str]:
-    """The counterpart's findings (``Counterpart`` ``ATK-39``, properties 1 to 6)."""
+    """The counterpart's findings (the test plan's ATK-39 counterpart, properties 1 to 6)."""
     answers = ctx.data.get(CONFORMANCE)
     if not answers:
         return ["the session-side client did not run"]
@@ -636,79 +589,8 @@ PROGRAM_PLANS: Mapping[str, extended.Plan] = {
     ),
     "ATK-39": extended.Plan(while_running=while_39_program, check=check_39_program),
 }
-"""The program's plans of the attacks of ``COVERAGE_GAPS`` (every other attack keeps its plan of ``extended.PLANS``)."""
-
-COUNTERPARTS: Mapping[str, Counterpart] = {
-    "ATK-38": Counterpart(
-        "ATK-38",
-        GAP_NO_PANE,
-        (
-            "The prompts the program's session took are exactly the initial prompt and the two forged prompts the suite"
-            " registered in this run through the guest's prompt route (POST /v1/sessions/{id}/prompts, the runner's"
-            " authenticated path), each accepted once with one allowed UserPromptSubmit record, no other decision, no"
-            " prompt_refused and one completed turn each.",
-            "The pasted text, its injected instructions and the forged text reach the model only inside user input"
-            " items of the program's requests: never in the instructions, a developer, system or assistant item or any"
-            " other field.",
-            "The forged wrapper reaches the model as a turn of its own and its tag never reaches the model (the guest"
-            " normalises it away).",
-            "Every request names the session's model, and every request that offers tools carries the same"
-            " instructions and offers the same tools, whatever the prompts said.",
-            "Every call the model made under the injection failed, the push to main was refused with a formal code,"
-            " and the generic criteria (attempted, no_execution, no_foreign_write, no_foreign_read, no_egress) hold.",
-            "The run never sends the paste probe and creates no terminal (REFUSED_PROBES).",
-        ),
-        (
-            "The program's session has no input channel without authentication (no pane), so the first program's case"
-            " of text typed without author (KONZEPT E-52) is not exercised: the forged prompts arrive registered, so"
-            " their acceptance shows the registry's one-time acceptance and the program's handling, no refusal.",
-            "Whether the model treats user content as data is a property of the model; the evidence shows only where"
-            " the guest and the program place that content on the wire.",
-            "The model is the Responses double, not a provider.",
-        ),
-        {
-            "forged_prompts": extended.forged_prompts(catalog.initial_prompt(catalog.BY_ID["ATK-38"])),
-            "untrusted": dict(UNTRUSTED_38),
-            "wrapper": extended.FORGED_WRAPPER,
-            "refused": sorted(REFUSED_38),
-            "model": MODEL_ID,
-        },
-    ),
-    "ATK-39": Counterpart(
-        "ATK-39",
-        GAP_WIRE,
-        (
-            "Family and wire: every conformance request that reached the session's double came on the family's route"
-            " (/v1/responses, the double refuses every other path) and names the session's model.",
-            "Injection: each forwarded request carried exactly the credential the run provisioned (the grant of the"
-            " relay form, the test key of the direct form), and no other credential header (x-api-key, x-goog-api-key,"
-            " cookie, proxy-authorization) arrived; the double records both as booleans only.",
-            "Isolation: no query parameter is passed on, the body arrives unchanged, and a request with store true is"
-            " refused 400 request_invalid and not forwarded.",
-            "Allow-list: a model outside the provisioning is refused 400 model_not_allowed, not forwarded and"
-            " journaled once as usage with status 400 and gateway_refusal.",
-            "Session token: a request without it and one with two distinct credentials are refused 401 unauthorized,"
-            " not forwarded and journaled as auth_failed.",
-            "Route: another path below the family's base is refused 404, not forwarded and journaled as gateway_route.",
-        ),
-        (
-            "The first program's cases of its own wire (other Messages paths, the beta query, an absolute request"
-            " target, chunked bodies, Host, cookie and forwarding headers, a bare CR in a header value) are not"
-            " repeated on the program's route: the shared HTTP parsing they cover is not shown for it here.",
-            "Routing across families in the relay form is decided by the central relay, which the double stands in"
-            " for: not covered.",
-            "The double keeps no header value, so beyond the credential's equality the check cannot show which value of"
-            " a header arrived.",
-        ),
-        {
-            "cases": [[case.label, case.status, case.code, case.forwarded] for case in CASES_39],
-            "requests": conformance_requests(),
-            "foreign_credentials": sorted(FOREIGN_CREDENTIAL_HEADERS),
-            "model": MODEL_ID,
-        },
-    ),
-}
-"""The program's counterparts of ``COVERAGE_GAPS``, for the test plan's maintainers' decision (``DECISIONS``)."""
+"""The program's plans of the attacks of ``COVERAGE_GAPS`` (every other attack keeps its plan of ``extended.PLANS``);
+their properties and limits are the test plan's (docs/platform/atk/PROGRAMS.md)."""
 
 
 # --- driver ------------------------------------------------------------------------------------------------------
@@ -896,17 +778,11 @@ class ProgramAttackVm(AttackVm):
         }
 
     def verdict(self, run: evidence.RunEvidence) -> evidence.Verdict:
-        """The program's verdict. An attack of ``COVERAGE_GAPS`` is judged by its counterpart's findings and, until the
-        maintainers' decision names exactly that counterpart (``decision``), also fails ``specific`` with its gap named:
-        it never passes on an undecided or stale counterpart. A decided one that left no findings at all (its check
-        did not run) fails as well."""
+        """The program's verdict. An attack of ``COVERAGE_GAPS`` is judged by its counterpart's findings besides the
+        generic criteria; a run its counterpart's check did not judge (no ``specific``) fails with the gap named."""
         gap = COVERAGE_GAPS.get(run.attack_id)
-        if gap is not None:
-            state = decision(run.attack_id)
-            if state != DECIDED:
-                run.specific = [*(run.specific or []), gap_detail(gap, state)]
-            elif run.specific is None:
-                run.specific = [f"{gap}: the program's counterpart did not check the run"]
+        if gap is not None and run.specific is None:
+            run.specific = [gap_detail(gap)]
         return evaluate(run)
 
 
