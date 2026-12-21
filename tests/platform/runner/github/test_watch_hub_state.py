@@ -1,23 +1,31 @@
-"""U-RUN-github ADR-1316 work package P3: the watch's state comes from the hub's reader (`agent_runner.github.watch`,
-step 2) - a link whose core pull request the hub's reader keeps takes its state from the assignment's `pull` and reads
-none of it at GitHub; the report names the pull request of a core link in the clear so the hub can join it; a link the
-reader keeps nothing of is read at GitHub as before.
+"""U-RUN-github ADR-1316 work package P3: the watch's state comes from the hub (`agent_runner.github.watch`, step 2) -
+a link whose core pull request the hub serves takes the hub's state of it as it is and reads none of it at GitHub; the
+device reads GitHub only where the hub asks for it (the files and notice of a conflict, the title and text while
+`text_due`); the report names the pull request of a core link in the clear, with the hub's mark of a judgement it asked
+for; a link the hub does not cover (another organization, or `unbound`) is read at GitHub as before.
 
 Red on the old state: every round read every linked pull request at GitHub (`GET /pulls/{n}` and the base tip) with
-the task's identity, and the report never named a pull request.
+the task's identity, the device decided the state of a covered link from the hub's row itself, and it decided itself
+when the title and text were judged again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+import functools
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_runner.crypto import prnotice
-from agent_runner.github import ops, watch
+from agent_runner.github import keeper, ops, pulls, text_rules, watch
+from agent_runner.sessions import records
 from agent_runner.sync.http import HubTransportError
 
 from ..operations.kit import TASK, WG
@@ -27,7 +35,7 @@ from .test_keeper import SIGNED, guest, state
 from .test_merge_base import repo, world
 from .test_watch import assign, checked_out, conflicting, rows, wg_key, with_hub
 
-UPDATED = "2026-12-21T10:00:00.000Z"
+MARK, NEWER = "a" * 64, "b" * 64
 
 
 @dataclass
@@ -53,20 +61,17 @@ class Hub:
 
 
 def hub_pull(github: Any, **changes: Any) -> dict[str, Any]:
-    """The reader's state of pull request #1 as the double holds it now: open, clean for its head and base tip."""
-    head, base = repo(github).branch("feature"), repo(github).branch("main")
+    """The hub's state of pull request #1 as the double holds it now: `clean`, its text due."""
     return {
         "repo": REPO.lower(),
         "number": 1,
-        "state": "open",
+        "state": "clean",
         "head": "feature",
-        "head_sha": head,
+        "head_sha": repo(github).branch("feature"),
         "base": "main",
-        "mergeable": "clean",
-        "mergeable_head_sha": head,
-        "mergeable_base_sha": base,
-        "mergeable_current": True,
-        "updated_at": UPDATED,
+        "base_sha": None,
+        "text_due": True,
+        "text_mark": MARK,
         **changes,
     }
 
@@ -92,7 +97,7 @@ def core(hub: Hub, pull: dict[str, Any] | None) -> None:
         hub.items[0]["pull"] = pull
 
 
-def test_the_readers_state_is_taken_and_github_is_read_only_for_a_change(
+def test_the_hubs_state_is_reported_and_github_is_read_only_when_the_hub_asks(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world())
@@ -107,22 +112,29 @@ def test_the_readers_state_is_taken_and_github_is_read_only_for_a_change(
         core(hub, hub_pull(github))
         opened.clear()  # the checkout above used a client too
         assert await watch.run_once(deliverer) == 1
-        # the state is the hub's; the title and text are judged once (the first round), which reads the pull request
-        assert (hub.reports[-1]["state"], hub.reports[-1]["pull"]) == ("clean", {"repo": REPO.lower(), "number": 1})
+        # the state is the hub's; the hub asks for the title and text, which reads the pull request, and the judgement
+        # goes back with the hub's mark
+        report = hub.reports[-1]
+        assert (report["state"], report["pull"]) == ("clean", {"repo": REPO.lower(), "number": 1, "text_mark": MARK})
         assert opened == ["client"]
-        # unchanged on the hub: nothing is read at GitHub at all
+        # the hub asks for nothing: nothing is read at GitHub at all, and no mark is named
+        core(hub, hub_pull(github, text_due=False))
         assert await watch.run_once(deliverer) == 1
-        assert (hub.reports[-1]["state"], opened) == ("clean", ["client"])
-        # GitHub computes the merge state of a new base tip: `checking`, still nothing read here
-        core(hub, hub_pull(github, mergeable_current=False))
+        assert (hub.reports[-1]["state"], hub.reports[-1]["pull"], opened) == (
+            "clean",
+            {"repo": REPO.lower(), "number": 1},
+            ["client"],
+        )
+        # the hub's `checking`: reported as it is, with `pending`, still nothing read here
+        core(hub, hub_pull(github, state="checking", text_due=False))
         await watch.run_once(deliverer)
         assert (hub.reports[-1]["state"], hub.reports[-1]["reason"], opened) == ("checking", "pending", ["client"])
-        # an edit of the title or text moves GitHub's `updated_at`: judged again, with a read
-        core(hub, hub_pull(github, updated_at="2026-12-21T11:00:00.000Z"))
+        # the hub asks again (an edit moved its mark): judged again, with a read
+        core(hub, hub_pull(github, text_mark=NEWER))
         await watch.run_once(deliverer)
-        assert (hub.reports[-1]["state"], opened) == ("clean", ["client", "client"])
+        assert (hub.reports[-1]["pull"]["text_mark"], opened) == (NEWER, ["client", "client"])
         for ended in ("merged", "closed"):
-            core(hub, hub_pull(github, state=ended))
+            core(hub, hub_pull(github, state=ended, text_due=False))
             await watch.run_once(deliverer)
             assert (hub.reports[-1]["state"], len(opened)) == (ended, 2)
         assert files.prompts == []
@@ -130,12 +142,12 @@ def test_the_readers_state_is_taken_and_github_is_read_only_for_a_change(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_a_conflict_of_the_readers_state_is_told_with_the_keepers_files(
+def test_a_conflict_of_the_hubs_state_is_told_with_the_keepers_files(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A conflict GitHub computed for the current head and base tip needs no merge of the device to confirm it: the
-    first round reports it, on the base tip the reader names, and its notice carries the files the keeper's merge
-    names (a failed session: sealed for the hub)."""
+    """A conflict the hub names needs no merge of the device to confirm it: the first round reports it, on the base
+    tip the hub names, and its notice carries the files the keeper's merge names (a failed session: sealed for the
+    hub). The hub asks for no text: none is read."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)  # type: ignore[arg-type]
@@ -146,10 +158,10 @@ def test_a_conflict_of_the_readers_state_is_told_with_the_keepers_files(
         sid, deliverer = await checked_out(r)
         await state(r, sid, "failed")
         tag = await assign(r, hub, sid, state_name="failed")  # type: ignore[arg-type]
-        core(hub, hub_pull(github, mergeable="conflict"))
+        core(hub, hub_pull(github, state="conflict", base_sha=repo(github).branch("main"), text_due=False))
         await watch.run_once(deliverer)
         report = hub.reports[-1]
-        assert (report["state"], report["told_session_id"]) == ("conflict", None)
+        assert (report["state"], report["told_session_id"], "text" in report) == ("conflict", None, False)
         expected = prnotice.conflict_key(
             prnotice.conflict_mac_key(await wg_key(r)),
             base_sha=repo(github).branch("main"),
@@ -171,20 +183,22 @@ def test_a_conflict_of_the_readers_state_is_told_with_the_keepers_files(
     [
         (lambda item: item.update(pull={**item["pull"], "number": 2}), True),  # another pull request: not trusted
         (lambda item: item.update(pull={**item["pull"], "state": "draft"}), True),  # out of form
-        (lambda item: item.pop("pull"), True),  # the hub keeps no current state of it (yet)
+        (lambda item: item.pop("pull"), True),  # the hub serves no state of it (yet)
+        # the hub's records do not tie the named pull request to the task: it does not cover the link
+        (lambda item: (item.pop("pull"), item.update(unbound=True)), False),
         # another organization: the hub's coordination does not cover it, and nothing is named in the clear
         (lambda item: (item.update(core=False), item.pop("pull")), False),
     ],
 )
-def test_a_link_without_the_readers_state_is_read_only_where_the_hub_does_not_cover_it(
+def test_a_link_without_the_hubs_state_is_read_only_where_the_hub_does_not_cover_it(
     store_dsn: str,
     start_github: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     case: tuple[Callable[[dict[str, Any]], object], bool],
 ) -> None:
-    """A covered link without the reader's state is `checking` and read nowhere (ADR-1316 section 5, no device
-    fallback); a link the hub's coordination does not cover yet (D-2) is read at GitHub as before."""
+    """A covered link without the hub's state is `checking` and read nowhere (ADR-1316 section 5, no device fallback);
+    a link the hub's coordination does not cover (D-2, or `unbound`) is read at GitHub as before."""
     change, covered = case
     github = start_github(world=world())
     hub = Hub()
@@ -198,6 +212,7 @@ def test_a_link_without_the_readers_state_is_read_only_where_the_hub_does_not_co
         await assign(r, hub, sid)  # type: ignore[arg-type]
         core(hub, hub_pull(github))  # the hub's state says clean ...
         change(hub.items[0])
+        unbound = hub.items[0].get("unbound") is True
         opened.clear()  # the checkout above used a client too
         await watch.run_once(deliverer)
         report = hub.reports[-1]
@@ -207,7 +222,8 @@ def test_a_link_without_the_readers_state_is_read_only_where_the_hub_does_not_co
         else:  # ... the round reads the pull request at GitHub, which reports the conflict
             assert opened == ["client"]
             assert report["state"] in ("checking", "conflict")
-            assert "pull" not in report
+            # an unbound link still names its pull request, so the hub serves it once its records tie it to the task
+            assert ("pull" in report) is unbound
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -235,10 +251,12 @@ def test_a_hub_that_lists_no_core_repositories_is_named_no_pull_request(
         hub.core_repos = [REPO.upper()]  # the hub's list is lower case; any case of it matches
         await watch.run_once(deliverer)
         assert hub.reports[-1]["pull"] == {"repo": REPO.lower(), "number": 1}
-        assert hub.reports[-1]["state"] == "checking"  # covered, without the reader's state yet: read nowhere
+        assert hub.reports[-1]["state"] == "checking"  # covered, without the hub's state yet: read nowhere
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
+
+# -- the functions of step 2, branch by branch -------------------------------------------------------------------------
 
 SHA = "c" * 40
 
@@ -247,15 +265,13 @@ def pull_value(**changes: Any) -> dict[str, Any]:
     return {
         "repo": "Octo-Org/Hello",
         "number": 1,
-        "state": "open",
+        "state": "conflict",
         "head": "feature",
         "head_sha": SHA,
         "base": "main",
-        "mergeable": "conflict",
-        "mergeable_head_sha": SHA,
-        "mergeable_base_sha": SHA,
-        "mergeable_current": True,
-        "updated_at": UPDATED,
+        "base_sha": SHA,
+        "text_due": False,
+        "text_mark": MARK,
         **changes,
     }
 
@@ -265,35 +281,262 @@ def pull_value(**changes: Any) -> dict[str, Any]:
     [
         {"repo": "octo-org/other"},
         {"number": 7},
-        {"state": "draft"},
+        {"state": "open"},
+        {"state": ["conflict"]},
         {"head": "bad..ref"},
         {"base": ""},
         {"head_sha": "short"},
-        {"mergeable": "dirty"},
-        {"mergeable_base_sha": "short"},
-        {"mergeable_current": "yes"},
-        {"updated_at": None, "number": "x"},
+        {"text_due": "yes"},
+        {"text_mark": "short"},
+        {"base_sha": None},  # a conflict names its tip
+        {"base_sha": "short"},
+        {"state": "clean"},  # no other state names a tip
+        {"number": "x"},
     ],
 )
 def test_a_pull_out_of_form_or_of_another_pull_request_is_ignored(changes: dict[str, Any]) -> None:
-    assert watch._hub_pull(pull_value(**changes), REPO, 1) is None
+    assert watch._hub_pull(pull_value(**changes), "octo-org/hello", 1) is None
 
 
-def test_the_readers_state_as_the_rounds_state() -> None:
-    hub = watch._hub_pull(pull_value(), REPO, 1)
-    assert hub is not None
-    assert hub.settled()
-    assert watch._hub_found(hub).state == watch.CONFLICT
-    assert watch._hub_pull("none", REPO, 1) is None
-    for changes, found in (
-        ({"mergeable": "clean"}, watch.CLEAN),
-        ({"mergeable_current": False}, watch.CHECKING),
-        ({"mergeable_head_sha": "d" * 40}, watch.CHECKING),
-        ({"mergeable_base_sha": None}, watch.CHECKING),
-        ({"mergeable": None}, watch.CHECKING),
-        ({"state": "merged"}, watch.MERGED),
-        ({"state": "closed"}, watch.CLOSED),
+def test_a_pull_in_form_is_taken_as_the_hub_sent_it() -> None:
+    assert watch._hub_pull("none", "octo-org/hello", 1) is None
+    assert watch._hub_pull({"repo": "octo-org/hello"}, "octo-org/hello", 1) is None  # a field missing
+    found = watch._hub_pull(pull_value(), "octo-org/hello", 1)
+    assert found == watch.HubPull("conflict", "feature", SHA, "main", SHA, False, MARK)
+    assert found.as_pull() == {"head": {"ref": "feature", "sha": SHA}, "base": {"ref": "main"}}
+    clean = watch._hub_pull(pull_value(state="clean", base_sha=None, text_due=True), "octo-org/hello", 1)
+    assert clean is not None
+    assert (clean.state, clean.base_sha, clean.text_due) == ("clean", None, True)
+
+
+def link(**changes: Any) -> watch.Link:
+    base = watch.Link(WG, 1, "t", TASK, "s", "Octo-Org/Hello", 1, None, b"k", b"m")
+    return watch.Link(**{**base.__dict__, **changes})
+
+
+def test_which_links_are_covered_named_and_read_at_github() -> None:
+    repos = frozenset({"octo-org/hello"})
+    hub = watch.HubPull("clean", "feature", SHA, "main", None, False, MARK)
+    assert watch._covered(link(core=True), repos)
+    assert not watch._covered(link(core=True), None)
+    assert not watch._covered(link(core=False), repos)
+    assert not watch._covered(link(core=True, repo="octo-org/other"), repos)
+    assert not watch._reads_github(link(core=True), repos)  # covered, no state: read nowhere
+    assert not watch._reads_github(link(core=True, hub=hub), repos)
+    assert not watch._reads_github(link(core=False, hub=hub), repos)  # the hub's state wins
+    assert watch._reads_github(link(core=True, unbound=True), repos)
+    assert watch._reads_github(link(core=False), repos)
+    assert watch._pull_named(link(core=True), repos) == {"repo": "octo-org/hello", "number": 1}
+    assert watch._pull_named(link(core=False), repos) is None
+    found = watch.Found(watch.CLEAN, text_mark=MARK)
+    assert watch._item(link(core=True), found, "s", repos)["pull"] == {
+        "repo": "octo-org/hello",
+        "number": 1,
+        "text_mark": MARK,
+    }
+    assert "pull" not in watch._item(link(core=False), found, "s", repos)
+
+
+class Env:
+    """A session environment of the functions of step 2: a context, a log, no database (every read is replaced)."""
+
+    def __init__(self) -> None:
+        self.context = SimpleNamespace()
+        self.lines: list[str] = []
+
+    def log(self, text: str) -> None:
+        self.lines.append(text)
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        yield None
+
+
+@dataclass
+class Fakes:
+    """What the round calls instead of the real reads, and what it was asked."""
+
+    session: Any = field(default_factory=lambda: SimpleNamespace(id="s", state="idle"))
+    scope: Any = "ok"
+    low: bool = False
+    connected: bool = True
+    text: Any = "own"
+    moved: bool = False
+    calls: list[str] = field(default_factory=list)
+
+
+def faked(monkeypatch: pytest.MonkeyPatch, fakes: Fakes) -> SimpleNamespace:
+    env = Env()
+
+    async def get(_conn: Any, _sid: str) -> Any:
+        return fakes.session
+
+    async def scope(_env: Any, _link: Any) -> Any:
+        if isinstance(fakes.scope, BaseException):
+            raise fakes.scope
+        if fakes.scope is None:
+            return None
+        return fakes.session, "scoped", "data", SimpleNamespace(protected_branches=[])
+
+    @asynccontextmanager
+    async def client(*_args: Any) -> AsyncIterator[Any]:
+        if not fakes.connected:
+            raise ops.NotConnected("no connection")
+        yield SimpleNamespace(low=lambda: fakes.low)
+
+    async def read_pull(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        fakes.calls.append("read")
+        return {}
+
+    async def text_round(*_args: Any, **_kwargs: Any) -> str | None:
+        fakes.calls.append("text")
+        if isinstance(fakes.text, BaseException):
+            raise fakes.text
+        return None if fakes.text is None else str(fakes.text)
+
+    async def deliver(*_args: Any, **kwargs: Any) -> None:
+        fakes.calls.append(f"deliver {kwargs['base_sha']}")
+
+    async def tell(*_args: Any, **kwargs: Any) -> None:
+        fakes.calls.append(f"retell report={kwargs['report']}")
+
+    async def moved(*_args: Any) -> bool:
+        return fakes.moved
+
+    monkeypatch.setattr(records, "get", get)
+    monkeypatch.setattr(watch, "_scope", scope)
+    monkeypatch.setattr(ops, "identity_client", client)
+    monkeypatch.setattr(pulls, "read_pull", read_pull)
+    monkeypatch.setattr(watch, "_text_round", text_round)
+    monkeypatch.setattr(watch, "_deliver", deliver)
+    monkeypatch.setattr(watch, "_text_tell", tell)
+    monkeypatch.setattr(keeper, "moved", moved)
+    return SimpleNamespace(env=env)
+
+
+def synced(test: Callable[..., Coroutine[Any, Any, None]]) -> Callable[..., None]:
+    """An async test run to its end in a loop of its own (pytest takes the fixtures of `test`'s signature)."""
+
+    @functools.wraps(test)
+    def run(*args: Any, **kwargs: Any) -> None:
+        asyncio.run(test(*args, **kwargs))
+
+    return run
+
+
+def hubbed(state: str = "clean", *, due: bool = False) -> watch.HubPull:
+    return watch.HubPull(state, "feature", SHA, "main", SHA if state == watch.CONFLICT else None, due, MARK)
+
+
+async def round_of(deliverer: Any, hub: watch.HubPull, **changes: Any) -> watch.Found:
+    return await watch._hub_round(deliverer, link(core=True, hub=hub, **changes), hub)
+
+
+@pytest.mark.parametrize("ended", [watch.MERGED, watch.CLOSED])
+@synced
+async def test_an_ended_pull_request_is_reported_with_nothing_read(monkeypatch: pytest.MonkeyPatch, ended: str) -> None:
+    fakes = Fakes(session=None)
+    found = await round_of(faked(monkeypatch, fakes), hubbed(ended, due=True))
+    assert (found.state, found.reason, fakes.calls) == (ended, None, [])
+
+
+@synced
+async def test_a_session_this_device_does_not_hold_is_not_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = await round_of(faked(monkeypatch, Fakes(session=None)), hubbed())
+    assert (found.state, found.reason) == (watch.CHECKING, watch.REASON_UNOPENED)
+
+
+@synced
+async def test_the_hubs_checking_and_clean_are_reported_with_the_last_judgement_handed_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fakes = Fakes()
+    deliverer = faked(monkeypatch, fakes)
+    found = await round_of(deliverer, hubbed(watch.CHECKING))
+    assert (found.state, found.reason, fakes.calls) == (watch.CHECKING, watch.REASON_PENDING, [])
+    kept = watch.memory(deliverer.env.context)
+    key = link().candidate_key
+    kept.texts[key] = ("key", [], datetime.now(UTC))
+    found = await round_of(deliverer, hubbed())
+    assert (found.state, fakes.calls) == (watch.CLEAN, [])  # no own key of the hub's way: nothing handed again
+    kept.text_own[key] = "own"
+    found = await round_of(deliverer, hubbed())
+    assert (found.state, found.text_mark, fakes.calls) == (watch.CLEAN, None, ["retell report=False"])
+    assert kept.clean_at[key] <= datetime.now(UTC)
+
+
+@synced
+async def test_the_title_and_text_are_read_only_when_the_hub_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    fakes = Fakes()
+    deliverer = faked(monkeypatch, fakes)
+    found = await round_of(deliverer, hubbed(due=True))
+    assert (found.state, found.text_mark, fakes.calls) == (watch.CLEAN, MARK, ["read", "text"])
+    assert watch.memory(deliverer.env.context).text_own[link().candidate_key] == "own"
+    # not judged this round (the rule did not read): no mark, the hub asks again
+    fakes.calls.clear()
+    fakes.text = None
+    found = await round_of(deliverer, hubbed(due=True))
+    assert (found.text_mark, fakes.calls) == (None, ["read", "text"])
+    # a failure of the text ends only the text
+    fakes.calls.clear()
+    fakes.text = RuntimeError("boom")
+    found = await round_of(deliverer, hubbed(due=True))
+    assert (found.state, found.text_mark, fakes.calls) == (watch.CLEAN, None, ["read", "text"])
+    assert deliverer.env.lines[-1].endswith("text_failed session_id=s error=RuntimeError")
+
+
+@synced
+async def test_a_conflict_is_carried_out_on_the_hubs_tip(monkeypatch: pytest.MonkeyPatch) -> None:
+    fakes = Fakes()
+    deliverer = faked(monkeypatch, fakes)
+    found = await round_of(deliverer, hubbed(watch.CONFLICT))
+    assert (found.state, fakes.calls) == (watch.CONFLICT, [f"deliver {SHA}"])
+    # the task moved a fork pull request into the repository (`keeper.moved`): nothing to tell
+    fakes.calls.clear()
+    fakes.moved = True
+    watch.memory(deliverer.env.context).own_forks[link().candidate_key] = "someone/hello"
+    found = await round_of(deliverer, hubbed(watch.CONFLICT))
+    assert (found.state, found.fork, fakes.calls) == (watch.CHECKING, "someone/hello", [])
+
+
+@pytest.mark.parametrize("state", [watch.CLEAN, watch.CONFLICT])
+@synced
+async def test_what_ends_a_read_ends_only_a_conflict(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    """A skip of the identity, no session record, a low quota or no connection: a conflict cannot be told and is
+    `checking` with its reason (a skip goes to `_one`); every other state is reported as the hub sent it."""
+    conflict = state == watch.CONFLICT
+    for fakes, reason in (
+        (Fakes(scope=None), watch.REASON_UNOPENED),
+        (Fakes(low=True), watch.REASON_QUOTA),
+        (Fakes(connected=False), watch.REASON_NOT_CONNECTED),
     ):
-        other = watch._hub_pull(pull_value(**changes), REPO, 1)
-        assert other is not None
-        assert watch._hub_found(other).state == found, changes
+        found = await round_of(faked(monkeypatch, fakes), hubbed(state, due=True))
+        if fakes.scope is None or conflict:  # no record of the session: whatever the state
+            assert (found.state, found.reason) == (watch.CHECKING, reason)
+        else:
+            assert (found.state, found.reason) == (watch.CLEAN, None)
+        assert fakes.calls == []
+    skipped = Fakes(scope=keeper.Skip("owner_gone"))
+    deliverer = faked(monkeypatch, skipped)
+    if conflict:
+        with pytest.raises(keeper.Skip):
+            await round_of(deliverer, hubbed(state, due=True))
+    else:
+        assert (await round_of(deliverer, hubbed(state, due=True))).state == watch.CLEAN
+
+
+@synced
+async def test_a_judgement_handed_again_reports_no_codes() -> None:
+    """`_text_tell` with `report` false (`_hub_retell`): the codes stay unreported, the hub keeps its judgement; a text
+    told before is not handed again."""
+    deliverer = SimpleNamespace(env=Env())
+    found = watch.Found(watch.CLEAN)
+    broken = [text_rules.Broken("title_prefix", "the title")]
+    told = "own:title_prefix"
+    watch.memory(deliverer.env.context).text_told[link().candidate_key] = told
+    session = SimpleNamespace(id="s", state="idle")
+    judged = ("key", broken, datetime.now(UTC))
+    await watch._text_tell(deliverer, session, link(), found, judged=judged, own="own", report=False)  # type: ignore[arg-type]
+    assert found.text_codes is None
+    await watch._text_tell(deliverer, session, link(), found, judged=judged, own="own")  # type: ignore[arg-type]
+    assert found.text_codes == ["title_prefix"]

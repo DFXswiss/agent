@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch.response.json",
   "title": "GET /v1/device/pr-watch response",
-  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; the least recently reported first, never reported before all), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (those of links read with their last report first, then oldest first). contracts/changes/ADR-695.md: an item of a candidate link for auto-merge, and of a link whose auto-merge outcome is pending, carries auto_merge (absent otherwise). contracts/changes/PR-AUTO-FIX.md: while the feature auto_fix_conflicts is on every item carries auto_fix {open, fixing}. ADR-1316 P3 (contracts/changes/ADR-608.md, \"The state from the hub's reader\"): every item carries core (its workgroup belongs to the core organization), an item whose core pull request the hub's reader keeps current carries pull with the reader's state, and core_repos lists the core repositories whose pull request a report names in the clear (empty for a device outside the core organization).",
+  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; the least recently reported first, never reported before all), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (those of links read with their last report first, then oldest first). contracts/changes/ADR-695.md: an item of a candidate link for auto-merge, and of a link whose auto-merge outcome is pending, carries auto_merge (absent otherwise). contracts/changes/PR-AUTO-FIX.md: while the feature auto_fix_conflicts is on every item carries auto_fix {open, fixing}. ADR-1316 P3 (contracts/changes/ADR-608.md, \"The state from the hub's reader\"): every item carries core (its workgroup belongs to the core organization), an item whose core pull request the hub's records tie to its task and whose reader keeps it current carries pull with the hub's state of it and whether its text is due, an item whose named pull request they do not tie carries unbound, and core_repos lists the core repositories whose pull request a report names in the clear (empty for a device outside the core organization).",
   "type": "object",
   "properties": {
     "items": {
@@ -89,7 +89,7 @@
             "type": "boolean"
           },
           "pull": {
-            "description": "ADR-1316 P3: the state of the link's pull request as the hub's reader of ADR-1137 keeps it (hub.core_pull), present only after a report named the pull request and while the reader keeps the repository current (reader ok, no read error or failure); the device takes the link's state from it and reads none of it at GitHub",
+            "description": "ADR-1316 P3: the hub's state of the link's pull request, derived by the hub from its reader's row of ADR-1137 (hub.core_pull), present only for a pull request a report named, that the hub's own records tie to the link's watching task (hub.core_pull_task), while the reader keeps the repository current (reader ok, no read error or failure); the device reports state as it is and reads GitHub only for the files and the notice of a conflict and, while text_due, for the title and text",
             "type": "object",
             "properties": {
               "repo": {
@@ -102,9 +102,12 @@
                 "maximum": 2147483647
               },
               "state": {
+                "description": "the hub's state of the link: merged or closed when the pull request ended, checking while GitHub's merge state is not computed for the current head and base, else conflict or clean for exactly that head and base tip",
                 "type": "string",
                 "enum": [
-                  "open",
+                  "clean",
+                  "conflict",
+                  "checking",
                   "merged",
                   "closed"
                 ]
@@ -123,21 +126,8 @@
                 "minLength": 1,
                 "maxLength": 255
               },
-              "mergeable": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "clean",
-                      "conflict"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "mergeable_head_sha": {
+              "base_sha": {
+                "description": "the base tip GitHub computed the conflict for; null unless state is conflict",
                 "anyOf": [
                   {
                     "type": "string",
@@ -148,22 +138,14 @@
                   }
                 ]
               },
-              "mergeable_base_sha": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "mergeable_current": {
+              "text_due": {
+                "description": "the hub asks for the title and text to be judged again: the reader's head, base, base tip or GitHub's updated_at moved since the mark of the last judgement (false for an ended pull request)",
                 "type": "boolean"
               },
-              "updated_at": {
-                "$ref": "../common.json#/$defs/time"
+              "text_mark": {
+                "description": "the mark of the reader's state the hub compares; a report of a judgement made now names it",
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
               }
             },
             "required": [
@@ -173,13 +155,15 @@
               "head",
               "head_sha",
               "base",
-              "mergeable",
-              "mergeable_head_sha",
-              "mergeable_base_sha",
-              "mergeable_current",
-              "updated_at"
+              "base_sha",
+              "text_due",
+              "text_mark"
             ],
             "additionalProperties": false
+          },
+          "unbound": {
+            "description": "ADR-1316 P3: present (true) while the pull request a report named for the link is none the hub's records tie to the link's watching task (hub.core_pull_task): the hub's reader does not cover the link, which the device reads at GitHub as a link of a repository the reader does not read",
+            "const": true
           }
         },
         "required": [

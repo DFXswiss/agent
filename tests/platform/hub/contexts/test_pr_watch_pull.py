@@ -1,7 +1,8 @@
 """U-HUB-contexts (ADR-1316 work package P3): the watch's state comes from the hub's reader - a report names the link's
 core pull request in the clear, the hub keeps it with the link's watch only for a listed coordinated core repository of
-the core organization, and the assignment then serves the reader's state of it (`agent_hub.contexts.watch`, "The state
-from the hub's reader").
+the core organization, and the assignment then serves the hub's own state of it, derived from its reader's row, and
+decides when the title and text are judged again - only for a pull request the hub's records tie to the link's
+watching task (`agent_hub.contexts.watch`, "The state from the hub's reader").
 
 Red on the old state: the assignment carried no state of the hub's reader, and a report could not name the pull
 request (`pull` was refused as an unknown field), so every watching device read every linked pull request at GitHub.
@@ -11,14 +12,17 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.contexts import watch as hub_watch
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.contexts.test_pr_watch import item, report, scene, watched
+from tests.platform.hub.contexts.test_pr_links import OTHER, sealed
+from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.contexts.test_pr_watch import NOTICE, item, report, scene, state, watched
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
 
@@ -34,14 +38,14 @@ HEAD, BASE = "a" * 40, "b" * 40
 @pytest.fixture
 def core_org(outbox: Outbox) -> Iterator[CoreOrg]:
     """Run the hub with another `AGENT_HUB_CORE_REPOS_ORG` (`HubConfig.core_repos_org`)."""
-    state = outbox.hub.app.state
-    original = state.hub
+    state_ = outbox.hub.app.state
+    original = state_.hub
 
     def change(org: str | None) -> None:
-        state.hub = replace(original, config=replace(original.config, core_repos_org=org))
+        state_.hub = replace(original, config=replace(original.config, core_repos_org=org))
 
     yield change
-    state.hub = original
+    state_.hub = original
 
 
 def core_repo(checkpoints: Checkpoints, full_name: str = REPO, *, org: str | None = None, **columns: Any) -> str:
@@ -63,9 +67,10 @@ def core_repo(checkpoints: Checkpoints, full_name: str = REPO, *, org: str | Non
     return repo_id
 
 
-def core_pull(checkpoints: Checkpoints, repo_id: str, *, mergeable: str | None = "conflict") -> None:
-    """The reader's row of the scene's pull request: open, its merge state computed for its head and base tip."""
-    now = checkpoints.outbox.hub.clock()
+def core_pull(checkpoints: Checkpoints, repo_id: str, *, mergeable: str | None = "conflict") -> datetime:
+    """The reader's row of the scene's pull request: open, its merge state computed for its head and base tip; the
+    time it was written (GitHub's `updated_at` of the row)."""
+    now: datetime = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current, created_at, updated_at, class, counted,"
@@ -83,48 +88,149 @@ def core_pull(checkpoints: Checkpoints, repo_id: str, *, mergeable: str | None =
         now,
         now,
     )
+    return now
+
+
+def tied(checkpoints: Checkpoints, repo_id: str, task: str) -> None:
+    """The hub's own record that ties the pull request to `task` (`hub.core_pull_task`, here by the title prefix)."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'title', %s)",
+        new_id(),
+        checkpoints.scene.org,
+        repo_id,
+        NUMBER,
+        task,
+        checkpoints.outbox.hub.clock(),
+    )
 
 
 def kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in checkpoints.outbox.desk.rows("SELECT repo_id::text, number FROM hub.pr_link_watch")]
 
 
-def named(number: int = NUMBER, repo: str = "Example-Org/Example-Repo") -> dict[str, Any]:
-    return {"repo": repo, "number": number}
+def named(number: int = NUMBER, repo: str = "Example-Org/Example-Repo", **extra: Any) -> dict[str, Any]:
+    return {"repo": repo, "number": number, **extra}
 
 
-def test_a_named_core_pull_request_is_kept_and_its_readers_state_assigned(
+def bound(checkpoints: Checkpoints, core_org: CoreOrg, *, mergeable: str | None = "conflict") -> tuple[str, datetime]:
+    """The scene with its pull request kept by the reader, tied to the scene's task and named by a first report; the
+    repository's ID and the reader row's `updated_at`."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = core_repo(checkpoints)
+    updated = core_pull(checkpoints, repo_id, mergeable=mergeable)
+    task, _session = scene(checkpoints)
+    tied(checkpoints, repo_id, task)
+    assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
+    return repo_id, updated
+
+
+def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
     checkpoints: Checkpoints, core_org: CoreOrg
 ) -> None:
     core_org(str(checkpoints.scene.org))
     repo_id = core_repo(checkpoints)
-    updated = format_time(checkpoints.outbox.hub.clock())
-    core_pull(checkpoints, repo_id)
-    scene(checkpoints)
+    updated = core_pull(checkpoints, repo_id)
+    task, _session = scene(checkpoints)
+    tied(checkpoints, repo_id, task)
     found = watched(checkpoints)
     assert found["core_repos"] == [REPO]
-    assert [(entry["core"], "pull" in entry) for entry in found["items"]] == [(True, False)]
+    assert [(entry["core"], "pull" in entry, "unbound" in entry) for entry in found["items"]] == [(True, False, False)]
     # the report names the pull request (any case): the hub keeps it with the watch, by the report's own write
     assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     (entry,) = watched(checkpoints)["items"]
+    mark = hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    # the hub's own state: GitHub's conflict for exactly the current head and base tip, the tip named for it, and the
+    # title and text due (never judged)
     assert entry["pull"] == {
         "repo": REPO,
         "number": NUMBER,
-        "state": "open",
+        "state": "conflict",
         "head": "feature",
         "head_sha": HEAD,
         "base": "develop",
-        "mergeable": "conflict",
-        "mergeable_head_sha": HEAD,
-        "mergeable_base_sha": BASE,
-        "mergeable_current": True,
-        "updated_at": updated,
+        "base_sha": BASE,
+        "text_due": True,
+        "text_mark": mark,
     }
     # a later report without the name (a runner before P3 that took over the task) keeps it
     assert report(checkpoints, item("clean", key=None))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     assert "pull" in watched(checkpoints)["items"][0]
+
+
+def test_a_name_the_hubs_records_do_not_tie_to_the_task_is_not_served(
+    checkpoints: Checkpoints, core_org: CoreOrg
+) -> None:
+    """The binding is security relevant once the hub decides the state: a device's name alone serves nothing. A
+    foreign pull request - kept by the reader, but tied to another task or to none - is `unbound` (the device reads the
+    link at GitHub as an uncovered one), and served only once the hub's own records tie it to the watching task."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = core_repo(checkpoints)
+    core_pull(checkpoints, repo_id)
+    task, _session = scene(checkpoints)
+    other_task, _other = checkpoints.outbox.session()
+    tied(checkpoints, repo_id, other_task)  # the pull request is another task's
+    assert report(checkpoints, item("checking", key=None, pull=named()))[0] == 200
+    assert kept(checkpoints) == [(repo_id, NUMBER)]
+    (entry,) = watched(checkpoints)["items"]
+    assert ("pull" in entry, entry.get("unbound")) == (False, True)
+    tied(checkpoints, repo_id, task)
+    (entry,) = watched(checkpoints)["items"]
+    assert ("pull" in entry, "unbound" in entry) == (True, False)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("mergeable = NULL, mergeable_head_sha = NULL, mergeable_base_sha = NULL", "checking"),
+        ("mergeable_current = false", "checking"),
+        (f"mergeable_head_sha = '{'d' * 40}'", "checking"),
+        ("mergeable = 'clean'", "clean"),
+        ("state = 'merged', merged_at = read_at", "merged"),
+        ("state = 'closed', closed_at = read_at", "closed"),
+    ],
+)
+def test_the_hub_derives_the_links_state_from_its_readers_row(
+    checkpoints: Checkpoints, core_org: CoreOrg, change: str, expected: str
+) -> None:
+    repo_id, _updated = bound(checkpoints, core_org)
+    checkpoints.outbox.desk.execute(f"UPDATE hub.core_pull SET {change} WHERE repo_id = %s", repo_id)
+    (entry,) = watched(checkpoints)["items"]
+    assert (entry["pull"]["state"], entry["pull"]["base_sha"]) == (expected, None)
+    # an ended pull request asks for no judgement of its text
+    assert entry["pull"]["text_due"] is (expected not in ("merged", "closed"))
+
+
+def test_the_hub_decides_when_the_title_and_text_are_judged_again(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    repo_id, updated = bound(checkpoints, core_org)
+    mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
+    assert mark == hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    # the device judged them under the hub's mark: not due again while the reader's state stays
+    assert report(checkpoints, item(text=["title_prefix"], pull=named(text_mark=mark)))[0] == 200
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is False
+    rows = checkpoints.outbox.desk.rows("SELECT text_codes, text_mark FROM hub.pr_link_watch")
+    assert [tuple(row) for row in rows] == [(["title_prefix"], mark)]
+    # a report without a judgement keeps mark and codes
+    assert report(checkpoints, item(pull=named()))[0] == 200
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is False
+    # a repository that states no rule: the mark alone, the codes stay
+    assert report(checkpoints, item(pull=named(text_mark=mark)))[0] == 200
+    assert [tuple(row) for row in checkpoints.outbox.desk.rows("SELECT text_codes FROM hub.pr_link_watch")] == [
+        (["title_prefix"],)
+    ]
+    # an edit on GitHub moves `updated_at`: due again
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET updated_at = updated_at + interval '1 minute' WHERE repo_id = %s", repo_id
+    )
+    (entry,) = watched(checkpoints)["items"]
+    assert (entry["pull"]["text_due"], entry["pull"]["text_mark"] != mark) == (True, True)
+    # judged under the new mark: not due; a later judgement without the hub's mark (read at GitHub) clears it
+    assert report(checkpoints, item(text=[], pull=named(text_mark=entry["pull"]["text_mark"])))[0] == 200
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is False
+    assert report(checkpoints, item(text=[]))[0] == 200
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True
 
 
 @pytest.mark.parametrize(
@@ -138,18 +244,15 @@ def test_a_named_core_pull_request_is_kept_and_its_readers_state_assigned(
 def test_a_state_the_reader_does_not_keep_current_is_not_assigned(
     checkpoints: Checkpoints, core_org: CoreOrg, columns: dict[str, Any]
 ) -> None:
-    core_org(str(checkpoints.scene.org))
-    repo_id = core_repo(checkpoints)
-    core_pull(checkpoints, repo_id)
-    scene(checkpoints)
-    assert report(checkpoints, item("checking", key=None, pull=named()))[0] == 200
+    repo_id, _updated = bound(checkpoints, core_org)
     assert "pull" in watched(checkpoints)["items"][0]
     now = checkpoints.outbox.hub.clock()
     names = ", ".join(f"{column} = %s" for column in columns)
     values = [now if value == "now" else value for value in columns.values()]
     checkpoints.outbox.desk.execute(f"UPDATE hub.core_repo SET {names} WHERE id = %s", *values, repo_id)
     # the device reports the link `checking` then and reads it nowhere (ADR-1316 section 5)
-    assert "pull" not in watched(checkpoints)["items"][0]
+    (entry,) = watched(checkpoints)["items"]
+    assert ("pull" in entry, "unbound" in entry) == (False, False)
 
 
 def test_only_a_listed_core_repository_of_the_core_organization_is_kept(
@@ -180,7 +283,48 @@ def test_only_a_listed_core_repository_of_the_core_organization_is_kept(
     assert kept(checkpoints) == [(repo_id, NUMBER)]
 
 
+def test_a_link_named_twice_keeps_its_pull_request_item_by_item(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """D1 of Review 1: a link a report names twice goes item by item (`watch._one`); its pull request is kept there by
+    the same write as in the batch (`_UPSERT`, `_POLLED`), the `checking` of a stored state as well."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = core_repo(checkpoints)
+    scene(checkpoints)
+    twice = item("clean", key=None, pull=named())
+    assert report(checkpoints, twice, twice)[0] == 200
+    assert kept(checkpoints) == [(repo_id, NUMBER)]
+    checkpoints.outbox.desk.execute("UPDATE hub.pr_link_watch SET repo_id = NULL, number = NULL")
+    checking = item("checking", key=None, reason="pending", pull=named())
+    assert report(checkpoints, checking, checking)[0] == 200
+    assert kept(checkpoints) == [(repo_id, NUMBER)]
+    # item by item a name of no listed repository keeps what is kept, as in the batch
+    other = item("checking", key=None, pull=named(repo="Example-Org/Other"))
+    assert report(checkpoints, other, other)[0] == 200
+    assert kept(checkpoints) == [(repo_id, NUMBER)]
+
+
+def test_an_item_of_a_task_the_report_may_start_a_session_for_keeps_its_pull_request(
+    checkpoints: Checkpoints, core_org: CoreOrg
+) -> None:
+    """D1 of Review 1: an item of a task in `locked` (a notice for a task whose newest main session ended) goes item by
+    item (`watch._one`) and keeps its pull request; so does a second link of that task in the same report."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = core_repo(checkpoints)
+    task, session = scene(checkpoints)
+    assert device_link(checkpoints, session, sealed=sealed(task, f"device:{session}", tag=OTHER), tag=OTHER)[0] == 200
+    state(checkpoints, session, "failed")
+    status, _body = report(
+        checkpoints, item(notice=NOTICE, pull=named()), item("clean", tag=OTHER, key=None, pull=named())
+    )
+    assert status == 200
+    assert sorted(kept(checkpoints)) == [(repo_id, NUMBER), (repo_id, NUMBER)]
+
+
 def test_a_malformed_name_is_refused(checkpoints: Checkpoints) -> None:
     scene(checkpoints)
-    for pull in ({"repo": "no-slash", "number": 1}, {"repo": REPO, "number": 0}, {"repo": REPO}):
+    for pull in (
+        {"repo": "no-slash", "number": 1},
+        {"repo": REPO, "number": 0},
+        {"repo": REPO},
+        {"repo": REPO, "number": 1, "text_mark": "short"},
+    ):
         assert report(checkpoints, item("checking", key=None, pull=pull), extensions=NOT_CONTRACT)[0] == 400

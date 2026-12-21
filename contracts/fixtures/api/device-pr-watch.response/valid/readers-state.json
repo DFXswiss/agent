@@ -17,15 +17,13 @@
       "pull": {
         "repo": "example-org/example-repo",
         "number": 17,
-        "state": "open",
+        "state": "conflict",
         "head": "feature",
         "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "base": "develop",
-        "mergeable": "conflict",
-        "mergeable_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "mergeable_base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "mergeable_current": true,
-        "updated_at": "2026-12-21T10:00:00.000Z"
+        "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "text_due": true,
+        "text_mark": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       }
     },
     {
@@ -40,7 +38,8 @@
       "state": null,
       "told_key": null,
       "checked_at": null,
-      "core": false
+      "core": true,
+      "unbound": true
     }
   ],
   "notices": [],

@@ -871,6 +871,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # hub migration 20261221211158_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state
         ("repo_id", U),
         ("number", INT),
+        ("text_mark", T),  # the same migration: the reader's state the last judgement of the text was asked under
     ],
     "pr_link_notice": [
         ("wg_id", U),

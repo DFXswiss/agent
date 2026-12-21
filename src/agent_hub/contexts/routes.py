@@ -123,6 +123,7 @@ class WatchPull(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
     number: int = Field(ge=1, le=MAX_EPOCH)
+    text_mark: Annotated[str, StringConstraints(pattern="^[0-9a-f]{64}$")] | None = None
 
 
 class WatchItem(BaseModel):
@@ -407,6 +408,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             item.reason,
             None if item.text is None else tuple(item.text),
             None if item.pull is None else (item.pull.repo, item.pull.number),
+            None if item.pull is None else item.pull.text_mark,
         )
         for item in body.items
     ]

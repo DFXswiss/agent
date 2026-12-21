@@ -46,18 +46,26 @@ FROM (SELECT wg_id, epoch, tag, row_number() OVER (ORDER BY tag) AS n FROM hub.p
 JOIN (SELECT repo_id, number, row_number() OVER (ORDER BY repo_id, number) AS n FROM hub.core_pull
   WHERE org_id = %(org)s) p ON p.n = l.n
 ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET repo_id = EXCLUDED.repo_id, number = EXCLUDED.number;
-ANALYZE hub.pr_link_watch, hub.core_repo
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT gen_random_uuid(), %(org)s, w.repo_id, w.number, l.task_id, 'title', now() FROM hub.pr_link_watch w
+JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag
+WHERE w.wg_id = %(wg)s AND w.repo_id IS NOT NULL;
+ANALYZE hub.pr_link_watch, hub.core_repo, hub.core_pull_task
 """
-"""Every link of the workgroup joined to a pull request of the seed, every repository read by a reader that is `ok`."""
+"""Every link of the workgroup joined to a pull request of the seed that the hub's records tie to the link's task
+(`hub.core_pull_task`), every repository read by a reader that is `ok`."""
 ROUTES = (
     "GET /v1/device/pr-watch",
     "POST /v1/device/pr-watch (one item that names its pull request)",
     f"POST /v1/device/pr-watch ({CANDIDATES} items that name their pull requests)",
+    "POST /v1/device/pr-watch (one link named twice, item by item, with a judgement under the hub's mark)",
 )
+MARK = "c" * 64
 
 
-def pulled(number: int, **item: Any) -> dict[str, Any]:
-    return {**merge_item(None), **item, "pull": {"repo": REPO, "number": number}}
+def pulled(number: int, mark: str | None = None, **item: Any) -> dict[str, Any]:
+    named = {"repo": REPO, "number": number, **({} if mark is None else {"text_mark": mark})}
+    return {**merge_item(None), **item, "pull": named}
 
 
 @pytest.mark.timing
@@ -87,6 +95,7 @@ def test_the_watch_with_the_readers_state_stays_below_100_ms(
     )
     one = {"items": [pulled(NUMBER)]}
     many = {"items": [pulled(NUMBER)] + [pulled(NUMBER - index, tag=tag_of(index)) for index in range(1, CANDIDATES)]}
+    twice = {"items": [pulled(NUMBER), pulled(NUMBER, MARK, text=[])]}
 
     def report(body: dict[str, Any]) -> Any:
         def call() -> Any:
@@ -100,6 +109,7 @@ def test_the_watch_with_the_readers_state_stays_below_100_ms(
         ROUTES[0]: lambda: ok(device.get(TARGET, extensions=NOT_CONTRACT)),
         ROUTES[1]: report(one),
         ROUTES[2]: report(many),
+        ROUTES[3]: report(twice),
     }
     quiet(migrated_db, *SEEDED, "hub.core_repo")
     durations = measure(timer, calls[route])

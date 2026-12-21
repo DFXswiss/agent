@@ -142,22 +142,29 @@ itself. It decides centrally **who** watches what and keeps the result:
   of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) names it in the clear (`pull {repo, number}`) when the
   repository is one the assignment lists (`core_repos`, the coordinated core repositories as `GET /v1/device/core-repos`
   lists them, ADR-1137 section 6); the hub keeps it on the link's watch row (`repo_id`, `number`, by the
-  report's two set-based writes, no statement of its own) only for a listed coordinated core repository of the core
-  organization, and ignores every other name. From then on the link's assignment item carries `pull`, the reader's row
-  (state, head, base, the merge state with the head and base tip GitHub computed it for, whether that is current, and
-  GitHub's `updated_at`), while the reader keeps the repository current (`reader` `ok`, no read error or failure); the
-  device takes the link's state from it and reads GitHub only for what that state does not hold (the conflicting files
-  and the notice of a conflict, the title and text when the state shows a change). Every item carries `core`; a link
-  of a listed repository whose item carries no `pull` (before its first report named it, or while the reader does not
-  keep the repository current) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback;
-  the reader's state shows why). A link of another organization or of a repository the reader does not read, which this
-  coordination does not cover yet (D-2 of ADR-1316), is read by the device as before. The report's `state` stays the
-  device's word, so a runner before P3 works unchanged: it ignores `core`, `pull` and `core_repos` and names no pull
-  request.
+  report's set-based writes, also item by item, no statement of its own) only for a listed coordinated core repository
+  of the core organization, and ignores every other name. The device's name is never taken as the binding: the
+  assignment joins a kept pull request to the reader's row only while the hub's own records tie it to the link's
+  watching task (`hub.core_pull_task`: the task's involvement of ADR-1137 section 6 or its title prefix); a kept one
+  they do not tie is `unbound` and not covered. While the reader keeps the repository current (`reader` `ok`, no read
+  error or failure), the item carries `pull` with the **hub's** state of the link (`_derived`: `merged` or `closed`,
+  `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`),
+  the branches, the head, the base tip of a conflict and whether the title and text are due to be judged again
+  (`text_due`: the reader's head, base, base tip or GitHub's `updated_at` moved since the mark the last judgement was
+  made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub
+  only for what the hub asks it to - the conflicting files and the notice of a conflict (the keeper's merge, P9) and
+  the title and text while `text_due` (P7), whose judgement it reports with the mark (`Item.text_mark`). Every item
+  carries `core`; a link of a listed repository whose item carries neither `pull` nor `unbound` (before its first
+  report named it, or while the reader does not keep the repository current) is reported `checking` and read by no
+  device (ADR-1316 section 5: no device fallback; the reader's state shows why). A link of another organization, of a
+  repository the reader does not read, which this coordination does not cover yet (D-2 of ADR-1316), or `unbound`, is
+  read by the device as before. A runner before P3 works unchanged: it ignores `core`, `pull`, `unbound` and
+  `core_repos` and names no pull request.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -334,18 +341,25 @@ neither created nor adopted it - the link `involvement.register` made, which no 
 `POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`). Kept in
 `agent_hub.tasks.obligations`, whose fix check leaves such a link out (its time is always the hub's)."""
 _PULL_STATE = (
-    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
+    " LEFT JOIN LATERAL (SELECT true AS tied FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id"
+    f" AND x.number = w.number AND x.task_id = {_TASK} LIMIT 1) x ON true"
+    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND x.tied AND cr.unlisted_at IS NULL AND cr.coordinated"
     " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
     " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
 )
-"""The reader's row of a link's core pull request (`hub.pr_link_watch.pull_*`, module docstring "The state from the
-hub's reader"): only of a listed coordinated repository whose newest read did not fail while the reader runs (`ok`), so
-a state the reader does not keep current is never served - the device then reads the pull request itself as before."""
+"""The reader's row of a link's core pull request (`hub.pr_link_watch.repo_id` and `number`, module docstring "The
+state from the hub's reader"): only of a pull request the hub's own records tie to the link's watching task
+(`hub.core_pull_task`, `x`: a device names a pull request in the clear, the hub never takes its word for the binding),
+of a listed coordinated repository whose newest read did not fail while the reader runs (`ok`). A state the reader does
+not keep current is never served, and there is no device fallback: the device reports the link `checking` and reads it
+nowhere (ADR-1316 section 5)."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at"
+    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark, w.repo_id IS NOT NULL AND x.tied IS NULL"
 )
-"""The columns of `_PULL_STATE` an assignment item's `pull` carries (`_pull_state`), in this order."""
+"""The columns of `_PULL_STATE` an assignment item's `pull` and `unbound` are made of (`_pull_state`), in this order:
+the reader's row, the mark of the last judgement of the title and text (`text_mark`) and whether the kept pull request
+is one the hub's records do not tie to the watching task."""
 _ASSIGNED = (
     f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
     " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
@@ -412,27 +426,55 @@ class Item:
     """The link's pull request in the clear (`owner/name`, number), named by the device only for a link of a workgroup
     of the core organization and a core repository (module docstring, "The state from the hub's reader"); None when it
     named none."""
+    text_mark: str | None = None
+    """The `text_mark` of the assignment's `pull` the device judged the title and text under this round (module
+    docstring, "The state from the hub's reader"), None when it judged none so."""
+
+
+def _derived(
+    state: str, mergeable: str | None, *, head_sha: str, merge_head: str | None, merge_base: str | None, current: bool
+) -> str:
+    """The watch's state of a pull request as the hub's reader keeps it (module docstring, "The state from the hub's
+    reader"): `merged` or `closed` when it ended, `checking` while GitHub's merge state is not computed for the current
+    head and base, else `conflict` or `clean` - GitHub's answer for exactly that head and base tip."""
+    if state in ENDED_STATES:
+        return state
+    if mergeable is None or not current or merge_head != head_sha or merge_base is None:
+        return "checking"
+    return mergeable
+
+
+def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
+    """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
+    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it) and the base tip (a rule
+    changed on the base), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
+    seen = "\n".join((head_sha, base, format_time(updated), base_sha or ""))
+    return hashlib.sha256(seen.encode()).hexdigest()
 
 
 def _pull_state(row: Sequence[Any]) -> dict[str, Any] | None:
-    """`pull` of an assignment item: the reader's state of the link's core pull request (`PULL_COLUMNS`, the last
-    eleven columns of `row`), None while the hub keeps none for the link (module docstring, "The state from the hub's
-    reader")."""
-    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated = row[-11:]
+    """`pull` of an assignment item (`PULL_COLUMNS`, the last thirteen columns of `row`), None while the hub keeps no
+    current state of a pull request its records tie to the link (module docstring, "The state from the hub's reader"):
+    the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
+    title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
+    judgement, `text_mark`)."""
+    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = row[-13:-1]
     if repo is None or number is None:
         return None
+    derived = _derived(
+        state, mergeable, head_sha=head_sha, merge_head=merge_head, merge_base=merge_base, current=bool(current)
+    )
+    mark = text_mark(head_sha, base, updated, merge_base)
     return {
         "repo": repo,
         "number": number,
-        "state": state,
+        "state": derived,
         "head": head,
         "head_sha": head_sha,
         "base": base,
-        "mergeable": mergeable,
-        "mergeable_head_sha": merge_head,
-        "mergeable_base_sha": merge_base,
-        "mergeable_current": bool(current),
-        "updated_at": format_time(updated),
+        "base_sha": merge_base if derived == "conflict" else None,
+        "text_due": derived not in ENDED_STATES and kept != mark,
+        "text_mark": mark,
     }
 
 
@@ -466,7 +508,8 @@ def assigned(
     candidate for auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2);
     every item carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on
     (`switches`, module docstring "Auto-fix"). Every item carries `core` (its workgroup belongs to the core organization
-    `core_org`) and, while the hub's reader keeps the link's pull request, `pull` with its state (`_pull_state`);
+    `core_org`) and, while the hub's reader keeps the link's pull request, `pull` with the hub's state of it
+    (`_pull_state`), or `unbound` while the kept pull request is none the hub's records tie to the watching task;
     `core_repos` lists the core repositories a device names a pull request of (module docstring, "The state from the
     hub's reader")."""
     pairs = view.assigned()
@@ -496,6 +539,8 @@ def assigned(
         pull = _pull_state(row)
         if pull is not None:
             item["pull"] = pull
+        if row[-1]:  # a kept pull request the hub's records do not tie to the watching task: not covered
+            item["unbound"] = True
     for item in items:
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
@@ -526,7 +571,7 @@ def assigned(
     return {"items": items, "notices": notices, "core_repos": core_repos}
 
 
-def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> str | None:
+def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime, named: Named) -> str | None:
     """Store the state of the item; the conflict key a session of the watching task `task_id` was told of (None: none,
     also a key a session of another task took, `_TOLD`). `checking` is pending data (GitHub has not computed the
     state, the device's merge has not confirmed it, or the device could not read the link this round): it only renews
@@ -537,7 +582,9 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
     the first report of a newer key once a session of the watching task was told of the key it replaces; a newer key of
     a conflict nobody was told of keeps it (the key binds the base tip, which `develop` moves within minutes, so a reset
     per key would defer `tell` and `untold` without end). `conflict_since` spans every key; a kept `conflict_at` is read
-    as `_CONFLICT_AT`. Only a state that settles it (`clean`, `merged`, `closed`) drops the waiting notice."""
+    as `_CONFLICT_AT`. Only a state that settles it (`clean`, `merged`, `closed`) drops the waiting notice. The pull
+    request the item names (`named`, `_named`) is kept by the same write as in a report's batch (`_UPSERT`, `_POLLED`:
+    the statements of `_watch_all` for one link), no statement of its own."""
     previous = connection.execute(
         "SELECT w.state, w.conflict_key, w.conflict_since, CASE WHEN s.task_id = %s THEN w.told_key END,"
         f" {_CONFLICT_AT} FROM hub.pr_link_watch w"
@@ -547,9 +594,9 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
     ).fetchone()
     written = _written(item, previous, now)
     if written.polled:
-        _polled(connection, item, now)
+        _polled(connection, item, now, named)
     else:
-        connection.execute(_UPSERT, written.row)
+        _upsert(connection, _UPSERT, [item], [written.row], named)
     if written.drops:
         _drop_notice(connection, item)
     return written.told_key
@@ -642,6 +689,31 @@ def _pull_arrays(items: list[Item], named: Named) -> tuple[list[str | None], lis
     )
 
 
+def _poll(connection: Connection, statement: str, items: list[Item], now: datetime, named: Named) -> None:
+    """`statement` (`_POLLED_MANY`, or `_POLLED` for one link) for `items`: `polled_at` and the reason renewed, and the
+    pull request an item names kept (`_CORE_PULL`)."""
+    connection.execute(
+        statement,
+        (
+            now,
+            [item.wg_id for item in items],
+            [item.epoch for item in items],
+            [item.tag for item in items],
+            [item.reason for item in items],
+            *_pull_arrays(items, named),
+        ),
+    )
+
+
+def _upsert(
+    connection: Connection, statement: str, items: list[Item], rows: list[tuple[Any, ...]], named: Named
+) -> None:
+    """`statement` (`_UPSERT_MANY`, or `_UPSERT` for one link) for `items` and their `_Written.row`s: the states
+    stored, and the pull request an item names kept (`_CORE_PULL`)."""
+    columns = [list(column) for column in zip(*rows, strict=True)]
+    connection.execute(statement, (*columns, *_pull_arrays(items, named)))
+
+
 def _watch_all(
     connection: Connection, open_items: list[tuple[Item, UUID]], now: datetime, named: Named | None = None
 ) -> dict[tuple[str, int, str], Stored]:
@@ -683,20 +755,9 @@ def _watch_all(
         if written.drops:
             drops.append(item)
     if polled:
-        connection.execute(
-            _POLLED_MANY,
-            (
-                now,
-                [item.wg_id for item in polled],
-                [item.epoch for item in polled],
-                [item.tag for item in polled],
-                [item.reason for item in polled],
-                *_pull_arrays(polled, named),
-            ),
-        )
+        _poll(connection, _POLLED_MANY, polled, now, named)
     if upserts:
-        columns = [list(column) for column in zip(*upserts, strict=True)]
-        connection.execute(_UPSERT_MANY, (*columns, *_pull_arrays(upserted, named)))
+        _upsert(connection, _UPSERT_MANY, upserted, upserts, named)
     if drops:
         connection.execute(
             _DROP_MANY, ([item.wg_id for item in drops], [item.epoch for item in drops], [item.tag for item in drops])
@@ -710,14 +771,11 @@ def _watch_all(
     return stored
 
 
-_UPSERT = (
-    "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
-    " conflict_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag)"
-    " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
-    " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
-    " reason = EXCLUDED.reason"
-)
-"""The state a report stores of a link (`_watch`, `_Written.row`)."""
+_UPSERT = _UPSERT_MANY
+"""The state a report stores of a link item by item (`_watch`, `_Written.row`): the batch's statement for one link, so
+the item-by-item way keeps a named pull request by the same rule (`_CORE_PULL`)."""
+_POLLED = _POLLED_MANY
+"""`_polled` of a link item by item: the batch's statement for one link."""
 
 
 @dataclass(frozen=True)
@@ -767,26 +825,39 @@ def _written(item: Item, previous: tuple[Any, ...] | None, now: datetime) -> _Wr
 def _text(connection: Connection, item: Item, now: datetime) -> bool:
     """Keep the device's judgement of the pull request's title and text (`Item.text`, module docstring "Pull request
     text") on the link's watch row, which `_watch` wrote; True when the codes changed (the live frame shows them). A
-    report that did not judge them (None) keeps the stored judgement and its time."""
-    if item.text is None:
+    report that did not judge them (None) keeps the stored judgement and its time. The mark the device judged them
+    under (`Item.text_mark`, module docstring "The state from the hub's reader") is kept in the same statement, also
+    for a repository that states no rule (no codes then); a judgement without one clears it, so the next assignment
+    asks for the text again."""
+    if item.text is None and item.text_mark is None:
         return False
-    codes = sorted(set(item.text), key=TEXT_CODES.index)
+    codes = None if item.text is None else sorted(set(item.text), key=TEXT_CODES.index)
     found = connection.execute(
         "WITH old AS (SELECT text_codes FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s)"
-        " UPDATE hub.pr_link_watch SET text_codes = %s, text_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s"
-        " RETURNING (SELECT text_codes FROM old)",
-        (item.wg_id, item.epoch, item.tag, codes, now, item.wg_id, item.epoch, item.tag),
+        " UPDATE hub.pr_link_watch SET text_codes = COALESCE(%s::text[], text_codes),"
+        " text_at = CASE WHEN %s THEN %s::timestamptz ELSE text_at END, text_mark = %s::text"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s RETURNING (SELECT text_codes FROM old)",
+        (
+            item.wg_id,
+            item.epoch,
+            item.tag,
+            codes,
+            codes is not None,
+            now,
+            item.text_mark,
+            item.wg_id,
+            item.epoch,
+            item.tag,
+        ),
     ).fetchone()
-    return found is not None and found[0] != codes
+    return codes is not None and found is not None and found[0] != codes
 
 
-def _polled(connection: Connection, item: Item, now: datetime) -> None:
-    """Renew only `polled_at` (the assignment order) and the device's `reason` of the link's stored state; nothing else
-    of it changes, and a link without one stays without."""
-    connection.execute(
-        "UPDATE hub.pr_link_watch SET polled_at = %s, reason = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-        (now, item.reason, item.wg_id, item.epoch, item.tag),
-    )
+def _polled(connection: Connection, item: Item, now: datetime, named: Named) -> None:
+    """Renew only `polled_at` (the assignment order) and the device's `reason` of the link's stored state, and keep the
+    pull request the item names (`named`, `_CORE_PULL`); nothing else of it changes, and a link without one stays
+    without."""
+    _poll(connection, _POLLED, [item], now, named)
 
 
 def _drop_notice(connection: Connection, item: Item) -> None:
@@ -1046,6 +1117,7 @@ def _one(
     effects: Effects,
     locked: frozenset[UUID],
     prefetched: automerge.Prefetched,
+    core_org: str | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
     """The answer of one item, the `pr.conflict` events it audited, the auto-merge events it audited (counted after
     the commit) and what decides its live frame after the report's last item (`Framed`, None for an item that sends
@@ -1053,10 +1125,14 @@ def _one(
     ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
     `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept; the item of
     a closed task (found only while its auto-merge outcome is pending) is only decided and renews `polled_at`: no merge
-    state, no notice, no session, no audit (module docstring, "Closed tasks")."""
+    state, no notice, no session, no audit (module docstring, "Closed tasks"). The pull request the item names is kept
+    as in the report's batch (`_named` with the core organization `core_org`)."""
     scope = _watched(connection, view, device, item)
     if scope is None:
         return _not_found(item), [], [], None
+    named: Named = {}
+    if (pull := _named(item, scope.org_id, core_org)) is not None:
+        named[(item.wg_id, item.epoch, item.tag)] = pull
     stored = Stored(None, None, False)
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
@@ -1064,10 +1140,10 @@ def _one(
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (item.wg_id, item.epoch, item.tag),
         ).fetchone()
-        told_key = _watch(connection, item, scope.task_id, now)
+        told_key = _watch(connection, item, scope.task_id, now, named)
         stored = Stored(previous, told_key, _text(connection, item, now))
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
-        _polled(connection, item, now)
+        _polled(connection, item, now, named)
     return _rest(
         connection,
         device,
@@ -1189,17 +1265,7 @@ def _batch(
             closed.append(item)
     stored = _watch_all(connection, open_items, now, named)
     if closed:
-        connection.execute(
-            _POLLED_MANY,
-            (
-                now,
-                [item.wg_id for item in closed],
-                [item.epoch for item in closed],
-                [item.tag for item in closed],
-                [item.reason for item in closed],
-                *_pull_arrays(closed, named),
-            ),
-        )
+        _poll(connection, _POLLED_MANY, closed, now, named)
     for key, scope in scopes.items():
         found[key] = (scope, stored.get(key, Stored(None, None, False)))
     return found
@@ -1427,6 +1493,7 @@ def report(
                     effects=effects,
                     locked=locked,
                     prefetched=prefetched,
+                    core_org=core_org,
                 )
             elif (entry := batch[key]) is None:
                 answer, events, merged, frame = _not_found(item), [], [], None
