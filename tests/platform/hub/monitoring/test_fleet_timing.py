@@ -209,7 +209,8 @@ def _get(browser: Any) -> dict[str, Any]:
 
 
 def _clients(browser: Any) -> float:
-    """`PARALLEL` clients at once, `ROUNDS` requests each; the wall time of all of them."""
+    """`PARALLEL` clients at once, `ROUNDS` requests each, each checking every request and answer against the contract
+    inside its call, as every other client of the hub's tests does; the wall time of all of them."""
     failures: list[BaseException] = []
 
     def client() -> None:
