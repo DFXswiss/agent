@@ -129,6 +129,7 @@ def test_a_sub_task_takes_its_new_parent_s_sprint(desk: Desk) -> None:
     assert sprint_id(desk, child) == sprint
     assert [row[3] for row in audited(desk, "task.fields") if row[2] == child][-1] == {
         "parent_id": story,
+        "from_parent_id": other,
         "sprint_id": sprint,
     }
     # a sub-task created under a parent in a sprint follows it at once

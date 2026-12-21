@@ -147,7 +147,7 @@ async def get_rule(context: Context, principal: CurrentPrincipal, org: str, rule
     return await asyncio.to_thread(_read, context, store.get_rule, _user(principal), path_id(org), path_id(rule))
 
 
-@router.put("/v1/orgs/{org}/rules/{rule}", auth="browser", right="org:member", feature=WORK_MANAGEMENT)
+@router.put("/v1/orgs/{org}/rules/{rule}", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
 async def put_rule(
     context: Context, principal: CurrentPrincipal, org: str, rule: str, body: RuleRequest
 ) -> dict[str, Any]:
@@ -172,7 +172,7 @@ async def put_rule(
     )
 
 
-@router.post("/v1/orgs/{org}/rules/{rule}/archive", auth="browser", right="org:member", feature=WORK_MANAGEMENT)
+@router.post("/v1/orgs/{org}/rules/{rule}/archive", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
 async def archive_rule(
     context: Context, principal: CurrentPrincipal, org: str, rule: str, _body: Empty
 ) -> dict[str, Any]:
