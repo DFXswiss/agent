@@ -56,9 +56,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
   `mac.request` or `mac.release`, which the pipeline keeps with the checks (`MAC_BOOKING`) for the executor.
 - `dispatch_pull` (ADR-1259 section 3, rule E-76): for a `github.workflow_dispatch` that passed the local checks, the
-  workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (the
-  branch's own change of the file since its merge base with the default branch, ADR-1259 amendment of 2026-12-21:
-  `same`, `changed`, `new`) and, for a light check of the CI gate, the fact
+  workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (whether
+  the file on the head is one the default branch held as its own state, ADR-1259 amendment of 2026-12-21: `same`,
+  `changed`, `new`) and, for a light check of the CI gate, the fact
   `light` (ADR-1478) that its pre-check read
   (`github.dispatch_facts.registration`), only towards a hub with `limits.api` 4 or more (`dispatch_facts`,
   `dispatch_facts.hub_takes_facts`). The hub decides from its own links of the task whether the branch belongs to one

@@ -10,8 +10,8 @@ under the workgroup's current epoch, the tag a device registers a link with (`co
 nothing by this rule; a branch without such a pull request is named with no tag, and the hub refuses.
 
 Whether the workflow may run as the branch holds it is the hub's decision as well: the pre-check names the fact
-`workflow` - the branch's own change of the file since its merge base with the repository's default branch, as GitHub's
-comparison lists it: none (`SAME`), a change (`CHANGED`), or the branch added it (`NEW`) - and the hub
+`workflow` - the file on the head is one the repository's default branch held as its own state (`SAME`), one the
+branch changed or a state the default branch never held (`CHANGED`), or one the branch added (`NEW`) - and the hub
 refuses `CHANGED`, `NEW` and a missing or unknown value. A refusal of H4c answers its reason (`dispatch_pull:
 {refused}`, `parse_refused`), so the session reads the sentence of that reason (`sentence`): `NOT_OWN`,
 `WORKFLOW_CHANGED`, `WORKFLOW_NEW` or `LIGHT_REFUSED`.

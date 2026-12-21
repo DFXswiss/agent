@@ -158,8 +158,8 @@ To add an entry:
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says (`$defs/workflow` of the contract, an assertion of its own that no entry lifts); rename such a workflow instead of adding it.
 So is a dispatch on `develop`, `staging`, `main`, `master` (any case), a name that starts with `refs/`, `heads/`, `tags/` or `remotes/` (any case) or a SHA (`$defs/ref`).
 The device sends the branch to GitHub as `refs/heads/<branch>`, so a tag of the same name is never run.
-A dispatch is also refused while the branch itself changed or added the workflow file: GitHub's comparison of the repository's default branch with the pull request's head lists it among the changes since their merge base (ADR-1259 amendment of 2026-12-21).
-A branch that changes 300 files or more, or shares no history with the default branch, is refused as well, because the comparison cannot tell.
+A dispatch is also refused while the workflow file on the pull request's head is no file the repository's default branch held as its own state: the branch changed or added it since their merge base, or it left the default branch at a commit of a branch merged into it (ADR-1259 amendment of 2026-12-21).
+A branch that changes 300 files or more, that shares no history with the default branch, or whose default branch changed the workflow and moved more than 100 commits since, is refused as well, because the comparisons cannot tell; merging the default branch into the branch helps in the last case.
 A session never runs a workflow YAML that was changed outside the default branch, also not through a pull request stacked on another branch, and a change of the default branch after the branch left it refuses nothing.
 The device reads that fact and names it in the registration (`dispatch_pull.workflow`); the hub refuses `changed` and `new` (check H4c) and answers the reason, so the device refuses nothing by it.
 The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the default branch's YAML exposes.

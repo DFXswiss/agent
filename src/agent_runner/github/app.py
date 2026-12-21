@@ -198,7 +198,7 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # auto-merge's Ready step (ADR-695, owner decision of 2026-12-14): the pull request (`GET /pulls/{n}`) and the
     # GraphQL mutation `markPullRequestReadyForReview`, which GitHub refuses without `contents: write` (`DRAFT`)
     "github.ci_ready": {**META, "pull_requests": "write", **dict.fromkeys(DRAFT, "write")},
-    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head (`GET /contents/...`), the comparison
+    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head (`GET /contents/...`), the comparisons
     # with the default branch (`GET /compare/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a
     # cancel
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},

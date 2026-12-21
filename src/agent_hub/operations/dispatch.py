@@ -2,14 +2,14 @@
 of `agent_hub.operations.register`).
 
 A session starts a workflow only on the head branch of an open pull request of its own task, and only as the
-repository's default branch held the workflow file at the branch's merge base with it (a workflow the branch itself
-changed or added is refused). The hub never sees the parameters of an operation (they travel in
-the encrypted `operation.params` event) and does not read GitHub, so it decides on the facts the registering device read
-at GitHub and names in the registration (`dispatch_pull`, `contracts/api/device-operations.request.json`): the
-workgroup epoch, the link tags (`crypto.pr_link_tag` of the repository and the number under that epoch's key, as a
-device registers a link, `POST /v1/device/pr-links`) of every open pull request whose head is the branch `ref` of the
-repository itself, and the fact `workflow` - the branch's own change of the file since its merge base with the default
-branch, as GitHub's comparison lists it: none (`same`), a change (`changed`), or the branch added it (`new`) - which
+repository's default branch held the workflow file as its own state (a workflow the branch itself changed or added is
+refused). The hub never sees the parameters of an operation (they travel in the encrypted `operation.params` event)
+and does not read GitHub, so it decides on the facts the registering device read at GitHub and names in the
+registration (`dispatch_pull`, `contracts/api/device-operations.request.json`): the workgroup epoch, the link tags
+(`crypto.pr_link_tag` of the repository and the number under that epoch's key, as a device registers a link,
+`POST /v1/device/pr-links`) of every open pull request whose head is the branch `ref` of the repository itself, and the
+fact `workflow` - whether the file on the head is one the default branch held as its own state (`same`), one the
+branch changed or a state the default branch never held (`changed`), or one the branch added (`new`) - which
 `agent_runner.github.dispatch` reads and refuses nothing by (ADR-1259 amendment of 2026-12-21). The hub matches the tags
 against its own links of the task (`hub.pr_link`), never against a record of a device, and decides (`decide`, in this
 order):

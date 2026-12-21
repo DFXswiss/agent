@@ -27,7 +27,7 @@ The decision text for this ADR, one sentence per line:
 - The hub's only GitHub write credential is its merge executor's writer on DFX Agent's one App, which writes only merges (ADR-1660; D-1 of ADR-1316 is open for any other write), and the only device orders with a write account are auto-merge's start of the gate and its Ready, which E-88 does not let grow.
 - The light workflows themselves start on `workflow_dispatch` with the input `head` and fail in their first step when it is not the branch's tip.
 - A session already starts workflows of its own pull request's branch through the operation `github.workflow_dispatch` (ADR-1259): only pairs of the allowlist in its contract, only the head branch of an open pull request of the task in the repository itself (never a fork's branch: check H4c of the hub), only for a workflow file the branch did not change, and held to the checked head.
-  That is the file the default branch held at the branch's merge base: a workflow the branch itself changed or added is refused, and one develop changed after the branch left it refuses no light check (ADR-1259 amendment of 2026-12-21).
+  That is a file the default branch held as its own state: a workflow the branch itself changed or added is refused, and one develop changed after the branch left it refuses no light check (ADR-1259 amendment of 2026-12-21).
 
 ## Decision
 

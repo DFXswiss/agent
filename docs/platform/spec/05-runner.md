@@ -4934,7 +4934,7 @@ Pipeline for every `request_operation`:
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
-   (the task's pull requests, the workflow file on the head, the comparison with the default branch, the dispatch;
+   (the task's pull requests, the workflow file on the head, the comparisons with the default branch, the dispatch;
    ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
@@ -5119,11 +5119,11 @@ Pipeline for every `request_operation`:
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·
-    pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
+    pre-check: `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`, the default branch from the first one's base repository; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
     `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
-    `GET /compare/refs/heads/<default branch of GET /repos/{r}>...<head sha>` (`per_page` 1; the fact `workflow`, the branch's own change since its merge base, ADR-1259 amendment of 2026-12-21:
-    the file listed as added or copied `new`, listed otherwise, also as the former name of a rename, `changed`, not listed or only as the source of a copy `same`; never the pull request's base; the device refuses nothing by the fact;
-    no common history → `not_found`, 300 files → `size_exceeded`, no merge base or no file list → `invalid_response`);
+    `GET /compare/refs/heads/<default branch>...<head sha>` (`per_page` 1; the fact `workflow`, ADR-1259 amendment of 2026-12-21: the file listed as added or copied `new`, listed otherwise, also as the former name of a rename, `changed`) →
+    for a file not listed or only as the source of a copy `GET /compare/<head sha>...refs/heads/<default branch>` (`per_page` 100): the file not among the default branch's files, or a first-parent chain of its commits from the tip to the merge base, `same`, else `changed`;
+    never the pull request's base; the device refuses nothing by the fact; no common history → `not_found`, 300 files of the branch or more than 100 commits to walk → `size_exceeded`, no or another merge base, no file or commit list, no unique tip → `invalid_response`);
     the head commit is a dedupe field · registration: their link tags and the fact `workflow` as `dispatch_pull` (towards a hub with `limits.api` 4);
     the hub decides (H4c, rule E-76): a `changed` or `new` workflow, or no link of the task among the tags, is `rights_denied` with its reason (`dispatch_pull:{refused}`, whose sentence the pipeline names), else it answers the tag it matched, which the pipeline keeps with the checks ·
     executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →

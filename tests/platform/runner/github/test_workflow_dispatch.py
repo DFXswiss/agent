@@ -343,14 +343,21 @@ def test_the_trigger_is_read_outside_comments() -> None:
 # -- the open pull requests of the branch: the facts the hub decides on ---------------------------------------------
 
 
-def open_heads(answer: Any) -> tuple[Any, list[dict[str, str]]]:
-    """`_open_heads` of branch `feature` of `REPO` against GitHub's answer `answer` to the list; the queries it sent."""
+def open_heads(answer: Any, status: int = 200) -> tuple[Any, list[dict[str, str]]]:
+    """The heads `_open_heads` finds for branch `feature` of `REPO` against GitHub's answer `answer` to the list; the
+    queries it sent."""
+    found, queries = open_pulls(answer, status)
+    return found[0], queries
+
+
+def open_pulls(answer: Any, status: int = 200) -> tuple[Any, list[dict[str, str]]]:
+    """`_open_heads` (the heads and the base repository) against GitHub's answer; the queries it sent."""
     queries: list[dict[str, str]] = []
 
     def handle(http: httpx.Request) -> httpx.Response:
         assert http.url.path == "/repos/octo-org/hello/pulls"
         queries.append(dict(http.url.params))
-        return httpx.Response(200, json=answer)
+        return httpx.Response(status, json=answer)
 
     async def main() -> Any:
         async with client(handle) as github:
@@ -361,12 +368,23 @@ def open_heads(answer: Any) -> tuple[Any, list[dict[str, str]]]:
 
 def pull(number: Any = 1, *, state: str = "open", **head: Any) -> dict[str, Any]:
     found = {"repo": {"full_name": "Octo-Org/Hello"}, "ref": "feature", "sha": "b" * 40, **head}
-    return {"number": number, "state": state, "head": found, "base": {"ref": "feature-a"}}
+    return {"number": number, "state": state, "head": found, "base": {"ref": "feature-a", "repo": BASE_REPO}}
 
 
 def test_the_open_pull_requests_of_the_branch_of_the_repository_itself() -> None:
     """The device reads facts and decides nothing about the task: every open pull request whose head is the branch of
-    the repository itself, whatever its base; whether one is the task's is the hub's (`dispatch_facts`)."""
+    the repository itself, whatever its base; whether one is the task's is the hub's (`dispatch_facts`). The first
+    one's base names the repository with its default branch, so `GET /repos/{r}` is not read (rule E-93)."""
+    (found, base), queries = open_pulls([pull(state="closed"), pull(1), pull(2, sha="b" * 40)])
+    assert (found, base) == ([(1, "b" * 40), (2, "b" * 40)], BASE_REPO)
+    assert dispatch._default_branch(base) == "main"
+    assert open_pulls([pull(state="closed")])[0] == ([], {})  # no pull request, no base
+    # GitHub refuses the list: an access refusal keeps its next step, any other error is passed on
+    with pytest.raises(CheckFailed) as caught:
+        open_pulls({"message": "Not Found"}, 404)
+    assert caught.value.code == "repo_not_accessible"
+    with pytest.raises(GitHubError):
+        open_pulls({"message": "boom"}, 500)
     found, queries = open_heads([pull(1), pull(2, sha="b" * 40)])
     assert found == [(1, "b" * 40), (2, "b" * 40)]
     assert queries == [{"head": "octo-org:feature", "state": "open", "per_page": "20"}]
@@ -815,8 +833,13 @@ def test_without_the_hub_s_decision_nothing_is_started(
 
 
 def listing(*pulls: dict[str, Any]) -> tuple[int, Any]:
-    """GitHub's answer to `GET /repos/octo-org/hello/pulls?head=octo-org:feature&state=open`."""
-    return 200, list(pulls)
+    """GitHub's answer to `GET /repos/octo-org/hello/pulls?head=octo-org:feature&state=open`; each base names the
+    repository with its default branch `main`, as GitHub's pull requests do."""
+    return 200, [{**item, "base": {**item.get("base", {}), "repo": BASE_REPO}} for item in pulls]
+
+
+BASE_REPO = {"full_name": REPO, "default_branch": "main"}
+"""The base repository of a pull request as GitHub names it in the list: with its default branch."""
 
 
 def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: Path, listed: None) -> None:
@@ -845,14 +868,13 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
         if http.method == "POST":
             posted.append(path)
             return httpx.Response(204)
-        if path == "/repos/octo-org/hello":
-            return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
         if path == "/repos/octo-org/hello/pulls":
             status, payload = listing({"number": 1, "state": "open", "head": head, "base": {"ref": "main"}})
             return httpx.Response(status, json=payload)
         fixed = {
             "/repos/octo-org/hello/git/ref/heads/feature": {"object": {"sha": sha, "type": "commit"}},
             f"/repos/octo-org/hello/compare/refs/heads/main...{sha}": compared(),
+            f"/repos/octo-org/hello/compare/{sha}...refs/heads/main": develop_since(),
         }
         if path in fixed:
             return httpx.Response(200, json=fixed[path])
@@ -888,8 +910,6 @@ def test_pull_requests_of_the_branch_on_two_heads_are_refused(store_dsn: str, tm
 
     def handle(http: httpx.Request) -> httpx.Response:
         reads.append(http.url.path)
-        if http.url.path == "/repos/octo-org/hello":
-            return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
         heads = [{"repo": {"full_name": REPO}, "ref": "feature", "sha": sha} for sha in ("b" * 40, "c" * 40)]
         status, payload = listing(*({"number": n, "state": "open", "head": h} for n, h in enumerate(heads, 1)))
         return httpx.Response(status, json=payload)
@@ -900,7 +920,7 @@ def test_pull_requests_of_the_branch_on_two_heads_are_refused(store_dsn: str, tm
         sid = await r.session()
         op = await r.run(sid, "github.workflow_dispatch", OWN)
         assert (refused(op), message(op)) == ("rights_denied", dispatch.MOVED)
-        assert reads == ["/repos/octo-org/hello", "/repos/octo-org/hello/pulls"]
+        assert reads == ["/repos/octo-org/hello/pulls"]
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 
@@ -922,8 +942,6 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
         if http.method == "POST":
             posted.append(path)
             return httpx.Response(204)
-        if path == "/repos/octo-org/hello":
-            return httpx.Response(200, json={"full_name": REPO, "default_branch": "main"})
         if path == "/repos/octo-org/hello/pulls":
             head = {"repo": {"full_name": REPO}, "ref": "feature", "sha": sha}
             status, payload = listing({"number": 1, "state": "open", "head": head, "base": {"ref": "feature-a"}})
@@ -941,9 +959,9 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
         op = await r.run(sid, "github.workflow_dispatch", OWN)
         assert (refused(op), message(op)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
         assert posted == []
-        # every name of a branch went to GitHub as its full ref (Review 1 of #1259); four reads, no more (rule E-93)
+        # every name of a branch went to GitHub as its full ref (Review 1 of #1259); three reads for a workflow the
+        # branch changed, the repository itself is not read (rule E-93)
         assert reads == [
-            "/repos/octo-org/hello?ref=None",
             "/repos/octo-org/hello/pulls?ref=None",
             f"/repos/octo-org/hello/contents/.github/workflows/{VISUAL}?ref={sha}",
             f"/repos/octo-org/hello/compare/refs/heads/main...{sha}?ref=None",
@@ -960,13 +978,31 @@ OTHER = {"filename": "src/app.py", "status": "modified"}
 
 def compared(*files: dict[str, Any], merge_base: str | None = MERGE_BASE) -> dict[str, Any]:
     """GitHub's comparison of `main` with the head: its merge base and the files the head changed since."""
-    return {"merge_base_commit": None if merge_base is None else {"sha": MERGE_BASE}, "files": list(files)}
+    return {"merge_base_commit": None if merge_base is None else {"sha": merge_base}, "files": list(files)}
+
+
+def develop_since(
+    *files: dict[str, Any], commits: tuple[dict[str, Any], ...] = (), total: int | None = None, **extra: Any
+) -> dict[str, Any]:
+    """GitHub's comparison of the head with `main`: the merge base, the files and the commits of `main` since then
+    (`total_commits` their number unless `total` names another)."""
+    return {
+        **compared(*files),
+        "commits": list(commits),
+        "total_commits": len(commits) if total is None else total,
+        **extra,
+    }
+
+
+def commit(sha: str, *parents: str) -> dict[str, Any]:
+    """A commit of a comparison with its parents, the first parent first."""
+    return {"sha": sha, "parents": [{"sha": parent} for parent in parents]}
 
 
 @pytest.mark.parametrize(
     "case",
     [
-        # develop changed the workflow after the branch left it; the branch did not: the live test of ADR-1478
+        # the branch did not change the workflow, and develop did not since the merge base
         ((200, compared(OTHER)), "same"),
         ((200, compared()), "same"),
         # the branch copied the workflow to another name: the workflow itself stays as it was
@@ -999,6 +1035,12 @@ def test_the_fact_is_the_branch_s_own_change_of_the_workflow(
         op = await r.run(sid, "github.workflow_dispatch", OWN)
         assert r.ok.hub.requests[-1][dispatch_facts.DATA][dispatch_facts.WORKFLOW] == fact
         assert [path for path in reads if "/contents/" in path] == [f"/contents/{HEAD}"]  # only the head's file
+        # rule E-93: no read of the repository; the comparison in the other direction only for a file the branch kept
+        assert [path for path in reads if "/contents/" not in path and "/git/ref/" not in path] == [
+            "/repos/octo-org/hello/pulls",
+            MINE,
+            *([THEIRS] if fact == "same" else []),
+        ]
         if fact == "same":
             assert ok(op, "github.workflow_dispatch")["head_sha"] == HEAD
             assert posted == ["/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"]
@@ -1014,17 +1056,25 @@ HEAD = "d" * 40
 """The head of the pull request in `precheck_world`."""
 
 
-def precheck_world(answer: tuple[int, Any], posted: list[str], reads: list[str]) -> Callable[..., httpx.Response]:
-    """GitHub for one pull request of `feature` at `HEAD` whose workflow file declares the trigger, and `answer` to the
-    comparison of `main` with the head (asked for one commit per page); posts are kept in `posted`, the `ref` of every
-    read of a file in `reads` (with the paths of the other reads)."""
+MINE = f"/repos/octo-org/hello/compare/refs/heads/main...{HEAD}"
+THEIRS = f"/repos/octo-org/hello/compare/{HEAD}...refs/heads/main"
+
+
+def precheck_world(
+    answer: tuple[int, Any], posted: list[str], reads: list[str], theirs: tuple[int, Any] | None = None
+) -> Callable[..., httpx.Response]:
+    """GitHub for one pull request of `feature` at `HEAD` whose workflow file declares the trigger, `answer` to the
+    comparison of `main` with the head (one commit per page) and `theirs` to the comparison in the other direction
+    (`dispatch.MAX_COMMITS` per page; default: `main` did not move); posts are kept in `posted`, the `ref` of every read
+    of a file in `reads` (with the paths of the other reads)."""
     pull = {"number": 1, "state": "open", "head": {"repo": {"full_name": REPO}, "ref": "feature", "sha": HEAD}}
     routes: dict[str, tuple[int, Any]] = {
-        "/repos/octo-org/hello": (200, {"full_name": REPO, "default_branch": "main"}),
         "/repos/octo-org/hello/pulls": listing(pull),
         "/repos/octo-org/hello/git/ref/heads/feature": (200, {"object": {"sha": HEAD, "type": "commit"}}),
-        f"/repos/octo-org/hello/compare/refs/heads/main...{HEAD}": answer,
+        MINE: answer,
+        THEIRS: (200, develop_since()) if theirs is None else theirs,
     }
+    pages = {MINE: "1", THEIRS: str(dispatch.MAX_COMMITS)}
     content = base64.b64encode(TRIGGERED.encode()).decode()
 
     def handle(http: httpx.Request) -> httpx.Response:
@@ -1032,8 +1082,8 @@ def precheck_world(answer: tuple[int, Any], posted: list[str], reads: list[str])
         if http.method == "POST":
             posted.append(path)
             return httpx.Response(204)
-        if "/compare/" in path:
-            assert http.url.params.get("per_page") == "1"
+        if path in pages:
+            assert http.url.params.get("per_page") == pages[path]
         if path in routes:
             reads.append(path)
             status, payload = routes[path]
@@ -1075,6 +1125,118 @@ def test_a_comparison_that_tells_nothing_fails_visibly(
             assert message(op) == sentence
         if code == "size_exceeded":
             assert message(op) == dispatch.CUT
+        assert posted == []
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+TIP, FIRST, SIDE, OLDER = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+"""Commits of `main` since the merge base in the comparisons below: its tip, its first parent, the side of a merge and
+a commit not listed."""
+DEVELOP_CHANGED = {"filename": WORKFLOW_PATH, "status": "modified"}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # develop changed the workflow after the branch left it at a state develop held: the live test of ADR-1478
+        (develop_since(DEVELOP_CHANGED, commits=(commit(FIRST, MERGE_BASE), commit(TIP, FIRST))), "same"),
+        # ... also behind a merge commit whose first parent leads back to the merge base
+        (
+            develop_since(
+                DEVELOP_CHANGED,
+                commits=(commit(SIDE, OLDER), commit(FIRST, MERGE_BASE), commit(TIP, FIRST, SIDE)),
+            ),
+            "same",
+        ),
+        # ... and with a list of develop's files GitHub may have cut: the walk decides
+        (
+            develop_since(*([OTHER] * dispatch.MAX_FILES), commits=(commit(TIP, MERGE_BASE),)),
+            "same",
+        ),
+        # ... and develop renamed the workflow away and back: the walk decides
+        (
+            develop_since(
+                {"filename": "x.yml", "status": "renamed", "previous_filename": WORKFLOW_PATH},
+                commits=(commit(TIP, MERGE_BASE),),
+            ),
+            "same",
+        ),
+        # Review 2 of #1949: the branch left develop at a commit of a branch merged into develop with a merge commit
+        # (a1 changed the workflow, a2 restored it): the merge base is no state develop held, so the file is changed
+        (
+            develop_since(DEVELOP_CHANGED, commits=(commit(SIDE, MERGE_BASE), commit(TIP, FIRST, SIDE))),
+            "changed",
+        ),
+    ],
+)
+def test_the_merge_base_is_a_state_the_default_branch_held(
+    store_dsn: str, tmp_path: Path, listed: None, case: tuple[dict[str, Any], str]
+) -> None:
+    """The branch did not change the workflow (`compared` lists other files); the comparison in the other direction
+    tells whether the merge base's file is a state the default branch held: its tip has the same file, or its
+    first-parent chain leads to the merge base (`same`); a merge base off that chain is `changed`."""
+    theirs, fact = case
+    posted: list[str] = []
+    handle = precheck_world((200, compared(OTHER)), posted, [], theirs=(200, theirs))
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))
+        hub_links(r, 1)
+        sid = await r.session()
+        op = await r.run(sid, "github.workflow_dispatch", OWN)
+        assert r.ok.hub.requests[-1][dispatch_facts.DATA][dispatch_facts.WORKFLOW] == fact
+        if fact == "same":
+            assert ok(op, "github.workflow_dispatch")["head_sha"] == HEAD
+            return
+        assert (refused(op), message(op)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
+        assert posted == []
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # more commits of develop than one page lists, or a count that does not match the list
+        (develop_since(DEVELOP_CHANGED, commits=(commit(TIP, MERGE_BASE),), total=2), "size_exceeded"),
+        (
+            develop_since(
+                DEVELOP_CHANGED,
+                commits=tuple(commit(f"{n:040x}", MERGE_BASE) for n in range(1, dispatch.MAX_COMMITS + 2)),
+            ),
+            "size_exceeded",
+        ),
+        # out of form: another merge base, no unique tip, no list of commits or files
+        ({**develop_since(DEVELOP_CHANGED), "merge_base_commit": {"sha": OLDER}}, "upstream_error"),
+        (
+            develop_since(DEVELOP_CHANGED, commits=(commit(TIP, MERGE_BASE), commit(FIRST, MERGE_BASE))),
+            "upstream_error",
+        ),
+        ({**develop_since(DEVELOP_CHANGED), "commits": None}, "upstream_error"),
+        ({"merge_base_commit": {"sha": MERGE_BASE}, "commits": []}, "upstream_error"),
+        # no common history in the other direction
+        (None, "not_found"),
+    ],
+)
+def test_a_walk_that_cannot_tell_fails_visibly(
+    store_dsn: str, tmp_path: Path, listed: None, case: tuple[dict[str, Any] | None, str]
+) -> None:
+    """Rule E-76: a comparison in the other direction that cannot tell whether the merge base is a state the default
+    branch held is no fact - the pre-check fails with its code and nothing is posted."""
+    theirs, code = case
+    posted: list[str] = []
+    answer = (404, {"message": "No common ancestor"}) if theirs is None else (200, theirs)
+    handle = precheck_world((200, compared(OTHER)), posted, [], theirs=answer)
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(handle))
+        hub_links(r, 1)
+        sid = await r.session()
+        op = await r.run(sid, "github.workflow_dispatch", OWN)
+        assert refused(op) == code
+        if code == "size_exceeded":
+            assert message(op) == dispatch.UNTOLD
         assert posted == []
 
     run10(store_dsn, MockDouble(), tmp_path, body)
@@ -1133,8 +1295,8 @@ def test_a_refused_dispatch_fails_with_its_sentence(store_dsn: str, tmp_path: Pa
             return httpx.Response(status, json=payload)
         if path == "/repos/octo-org/hello/git/ref/heads/feature":
             return httpx.Response(200, json={"object": {"sha": sha, "type": "commit"}})
-        if path == f"/repos/octo-org/hello/compare/refs/heads/main...{sha}":
-            return httpx.Response(200, json=compared())
+        if "/compare/" in path:
+            return httpx.Response(200, json=develop_since())  # the branch and develop kept the workflow
         content = base64.b64encode(TRIGGERED.encode()).decode()
         payload = {"type": "file", "encoding": "base64", "content": content, "sha": "e" * 40}
         return httpx.Response(200, json=payload)
