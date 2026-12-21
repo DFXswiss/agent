@@ -75,12 +75,13 @@ added what the first reading missed (the `additions-*` files):
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 142 | 10 | 4 | 156 |
-| medium | 195 | 23 | 13 | 231 |
-| low | 92 | 23 | 84 | 199 |
-| total | 429 | 56 | 101 | 586 |
+| high | 145 | 10 | 4 | 159 |
+| medium | 196 | 23 | 13 | 232 |
+| low | 92 | 23 | 86 | 201 |
+| total | 433 | 56 | 103 | 592 |
 
-586 items in 951 modules; 461 modules decide nothing (their line in the module table names why).
+592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -555,13 +556,6 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
-  - Package: WP-29
-- ID: RG-04
-  - Risk: medium
-  - Verdict: moves
-  - Kind: policy-check
-  - Where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802)
-  - Decides: that an auto-merge attempt the hub already ordered is refused on the device by the device's own copy of the text, review and light-check rules, so the outcome of a hub decision depends on the runner release.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -1479,6 +1473,13 @@ covers that.
   - Where: `src/agent_runner/sync/push.py` `Pusher._fail` (338), `_prepare` (302), `run` (625); `src/agent_runner/sync/outbox.py` `sync_fatal` (383), `clear_fatal` (388)
   - Decides: that the device stops sending anything to the hub (stored flag, survives restarts) until an operator clears it on the device, while its sessions keep running.
   - Package: -
+- ID: RG-04
+  - Risk: medium
+  - Verdict: moves
+  - Kind: policy-check
+  - Where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule it calls (`ready_rule.check`, 1077)
+  - Decides: that an auto-merge attempt the hub already ordered is refused on the device by the device's own copy of the text, review and light-check rules, so the outcome of a hub decision depends on the runner release.
+  - Package: WP-29
 - ID: AD-01
   - Risk: medium
   - Verdict: moves
@@ -4602,6 +4603,7 @@ covers that.
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
 | additions for the runner settings | [additions-settings.md](runner-logic-inventory/additions-settings.md) | 1 |
 | additions for the Telegram bridge | [additions-telegram.md](runner-logic-inventory/additions-telegram.md) | 14 |
+| additions for the GitHub gates (ADR-1932) | [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md) | 4 |
 
 ## Modules
 

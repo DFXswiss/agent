@@ -15,8 +15,8 @@ laufen“; rule E-78, ADR-538, ADR-820). A runner device runs, stops, sizes and 
 model Review 2 names, when a pull request may leave draft, which notices exist - is the hub's and never needs a runner
 release. So the hub raises `MINIMUM` only when a device that ignores a new order of VM operation would run a VM wrong
 (`work_max_cpus`, ADR-1836). `RAISES` records the reason of every runner version with its kind, and
-`tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a `MINIMUM` whose reason is not of the kind `VM`,
-and every new version of another kind that the minimum reaches. The incident that set the rule: ADR-1882 raised the
+`tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a `MINIMUM` whose reason is not of the kind `VM`
+(ADR-1932). The incident that set the rule: ADR-1882 raised the
 minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
 went back to 6: while the release's acceptance artifact accepts no preferred program, the hub's decision of every base
