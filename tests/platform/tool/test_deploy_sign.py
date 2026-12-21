@@ -1,0 +1,340 @@
+"""`agent-platform deploy pending` and `deploy sign` (ADR-849 section 7, `agent_platform.deploy`) as a person runs them,
+through the tool and its signed requests against the hub double (`fakes/deploy.py`): a device proposes into the mailbox
+as the hub's reference writes it, the tool lists the open requests with the signatures on the platform, refuses every
+request the approval page refuses, asks for confirmation on a terminal only, signs with the system's `ssh-keygen` and
+stores the signature sealed to the device and the reader; the stored signature verifies with `ssh-keygen -Y verify` as
+the gate runs it, and the private key never leaves the computer."""
+
+from __future__ import annotations
+
+import secrets
+import shutil
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+from agent_hub.deploy import mailbox, sshsig, vectors
+from agent_platform import deploy
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.keys import ed25519_public_raw, x25519_public_raw
+
+from .conftest import Tool
+from .fakes.deploy import state_of
+from .hubfake import HubFake, Json, User, now_ms_text
+from .seeding import default_wg
+
+SSH_KEYGEN = shutil.which("ssh-keygen")
+pytestmark = pytest.mark.skipif(SSH_KEYGEN is None, reason="ssh-keygen is not installed")
+
+
+def stamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def request_text(*, issued: datetime | None = None, hours: int = 24, **change: str) -> str:
+    start = issued or datetime.now(UTC) - timedelta(minutes=1)
+    values = {
+        "issued": stamp(start),
+        "not-after": stamp(start + timedelta(hours=hours)),
+        "nonce": secrets.token_hex(16),
+    }
+    values.update(change)
+    lines = []
+    for line in vectors.REQUEST_TEXT.rstrip("\n").split("\n"):
+        key = line.split(" ", 1)[0]
+        lines.append(f"{key} {values[key]}" if key in values else line)
+    return "\n".join(lines) + "\n"
+
+
+class Device:
+    """A deploy target of the user's default workgroup and its receiving device, which proposes into the mailbox."""
+
+    def __init__(self, tool: Tool, hub: HubFake, account: User, label: str = "Service") -> None:
+        self.hub, self.wg = hub, default_wg(hub, account)
+        self.sig, self.kem = Ed25519PrivateKey.generate(), X25519PrivateKey.generate()
+        code, added = tool.run(
+            "deploy",
+            "target-add",
+            f"--wg={self.wg}",
+            f"--label={label}",
+            "--repository=example-org/service",
+            "--target=host-a/api/service",
+            f"--device-sig={sshsig.ed25519_key_line(ed25519_public_raw(self.sig))}",
+            f"--device-kem={b64u_encode(x25519_public_raw(self.kem))}",
+        )
+        assert code == 0, added
+        self.id = added["target"]["id"]
+        self.reader = b64u_decode(added["target"]["reader_kem"], 32)
+
+    @property
+    def entries(self) -> list[Json]:
+        return state_of(self.hub).entries.setdefault(self.id, [])
+
+    def header(self, kind: str, meta: Json) -> Json:
+        return {
+            "enc_alg": "HPKE-X25519-A256GCM",
+            "id": uuid7(),
+            "kind": kind,
+            "meta": meta,
+            "target": self.id,
+            "ts": now_ms_text(),
+            "v": 1,
+        }
+
+    def propose(self, text: str, *, signer: Ed25519PrivateKey | None = None) -> str:
+        meta = {"not_after": text.split("not-after ")[1][:20], "request": mailbox.request_id(text)}
+        sig = sshsig.sign_ed25519(signer or self.sig, text.encode("ascii"), sshsig.NS_PROPOSAL)
+        body = {"sig": sig, "text": text, "v": 1}
+        self.entries.append(mailbox.seal_entry(self.header("proposal", meta), body, {"reader": self.reader}))
+        return mailbox.request_id(text)
+
+    def sign(self, text: str, key: Ed25519PrivateKey | None = None) -> None:
+        armored = sshsig.sign_ed25519(key or Ed25519PrivateKey.generate(), text.encode("ascii"), sshsig.NS_PRD)
+        meta = {"fingerprint": sshsig.key_fingerprint_of(armored), "request": mailbox.request_id(text)}
+        recipients = {"device": x25519_public_raw(self.kem), "reader": self.reader}
+        self.entries.append(mailbox.seal_entry(self.header("signature", meta), {"sig": armored, "v": 1}, recipients))
+
+    def deployed(self, request_id: str) -> None:
+        text = f"dfx-deploy-status-v1\ntarget host-a/api/service\ntime {stamp(datetime.now(UTC))}\ndeployed none\n"
+        text += f"request {request_id}\n"
+        sig = sshsig.sign_ed25519(self.sig, text.encode("ascii"), sshsig.NS_STATUS)
+        header = self.header("status", {"deployed": request_id})
+        self.entries.append(mailbox.seal_entry(header, {"sig": sig, "text": text, "v": 1}, {"reader": self.reader}))
+
+    def device_body(self, entry: Json) -> Json:
+        """The box of a signature entry addressed to the device, opened as the device opens it."""
+        return mailbox.open_entry(entry, "device", self.kem)[1]
+
+
+def make_key(tmp_path: Path, kind: str = "ed25519", name: str = "approver") -> Path:
+    assert SSH_KEYGEN is not None
+    key = tmp_path / name
+    subprocess.run([SSH_KEYGEN, "-q", "-t", kind, "-N", "", "-C", name, "-f", str(key)], check=True)
+    return key
+
+
+def fingerprint_of(key: Path) -> str:
+    assert SSH_KEYGEN is not None
+    listed = subprocess.run(
+        [SSH_KEYGEN, "-l", "-E", "sha256", "-f", str(key)], capture_output=True, text=True, check=True
+    )
+    return listed.stdout.split()[1]
+
+
+@pytest.fixture
+def terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A person answers on a terminal (the suite's stdin is a string)."""
+    monkeypatch.setattr(deploy, "terminal", lambda context: True)
+
+
+def sign(tool: Tool, request_id: str, key: Path, answer: str = "yes\n") -> tuple[int, Json]:
+    return tool.run("deploy", "sign", request_id, f"--key={key}", stdin=answer)
+
+
+def pending(tool: Tool) -> list[Json]:
+    code, answer = tool.run("deploy", "pending")
+    assert code == 0, answer
+    assert answer["cut"] == []
+    return list(answer["requests"])
+
+
+def test_pending_lists_the_open_requests_with_their_signatures(tool: Tool, hub: HubFake, account: User) -> None:
+    device = Device(tool, hub, account)
+    assert pending(tool) == []
+    old = request_text()
+    device.propose(old)
+    text = request_text()
+    rid = device.propose(text)
+    key = Ed25519PrivateKey.generate()
+    device.sign(text, key)
+    device.sign(text, key)
+    listed = pending(tool)
+    assert len(listed) == 1
+    shown = listed[0]
+    assert (shown["target"], shown["label"], shown["wg"]) == (device.id, "Service", device.wg)
+    assert (shown["repository"], shown["request_id"]) == ("example-org/service", rid)
+    assert shown["commit"] == "0123456789abcdef0123456789abcdef01234567"
+    assert shown["base"] == "fedcba9876543210fedcba9876543210fedcba98"
+    assert shown["not_after"] == text.split("not-after ")[1][:20]
+    assert (shown["signatures"], shown["required"]) == (1, 2)
+    assert shown["fingerprints"] == [sshsig.fingerprint(sshsig.ed25519_key_blob(ed25519_public_raw(key)))]
+    assert shown["compare"].startswith("https://github.com/example-org/service/compare/")
+    assert tool.run("deploy", "pending", f"--wg={device.wg}")[1]["requests"] == listed
+    device.deployed(rid)
+    assert pending(tool) == []
+    other = Device(tool, hub, account, label="Other")
+    other.propose(request_text())
+    assert [item["label"] for item in pending(tool)] == ["Other"]
+    tool.run("deploy", "target-retire", f"--wg={other.wg}", f"--id={other.id}")
+    assert pending(tool) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_sign_round_trip_with_ssh_keygen(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    device = Device(tool, hub, account)
+    text = request_text()
+    rid = device.propose(text)
+    key = make_key(tmp_path)
+    code, signed = sign(tool, rid, key)
+    assert code == 0, signed
+    assert (signed["stored"], signed["seq"], signed["request_id"], signed["target"]) == (True, 2, rid, device.id)
+    assert (signed["fingerprint"], signed["signatures"], signed["required"]) == (fingerprint_of(key), 1, 2)
+    stored = device.entries[-1]
+    assert stored["header"]["meta"] == {"fingerprint": fingerprint_of(key), "request": rid}
+    armored = str(device.device_body(stored)["sig"])
+    # the gate's check: `ssh-keygen -Y verify` against an allowed-signers line of the key, over exactly the text
+    public = key.with_suffix(".pub").read_text(encoding="ascii").split()
+    allowed = tmp_path / "allowed_signers"
+    allowed.write_text(f'approver namespaces="{sshsig.NS_PRD}" {public[0]} {public[1]}\n', encoding="ascii")
+    sig = tmp_path / "stored.sig"
+    sig.write_text(armored, encoding="ascii")
+    assert SSH_KEYGEN is not None
+    args = [SSH_KEYGEN, "-Y", "verify", "-f", str(allowed), "-I", "approver", "-n", sshsig.NS_PRD, "-s", str(sig)]
+    verified = subprocess.run(args, input=text.encode(), capture_output=True, check=False)
+    assert verified.returncode == 0, verified.stderr
+    assert fingerprint_of(key) in verified.stdout.decode()
+    assert subprocess.run(args, input=request_text().encode(), capture_output=True, check=False).returncode != 0
+    # only the sealed signature left the computer: no request body carries the private key or the request text
+    private = "".join(key.read_text(encoding="ascii").splitlines()[1:-1])
+    sent = b"".join(hub.bodies)
+    assert private[:40].encode() not in sent
+    assert text.encode() not in sent
+    assert pending(tool)[0]["signatures"] == 1
+    code, again = sign(tool, rid, key)
+    assert (code, again["error"], again["reason"]) == (1, "deploy_refused", "key_signed")
+    second = make_key(tmp_path, name="second")
+    code, signed = sign(tool, rid, second)
+    assert (code, signed["signatures"]) == (0, 2)
+    assert pending(tool)[0]["signatures"] == 2
+
+
+@pytest.mark.usefixtures("terminal")
+def test_sign_asks_and_shows_the_text(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    device = Device(tool, hub, account)
+    text = request_text()
+    rid = device.propose(text)
+    key = make_key(tmp_path)
+    for answer in ("no\n", "", "yess\n"):
+        code, refused = sign(tool, rid, key, answer)
+        assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "not_confirmed")
+    shown = capsys.readouterr().err
+    assert "PRODUCTION" in shown
+    for line in text.rstrip("\n").split("\n"):
+        assert line in shown
+    assert "compare https://github.com/example-org/service/compare/" in shown
+    assert f"sign with {fingerprint_of(key)}" in shown
+    assert "signatures on the platform: 0 of 2" in shown
+    assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []
+    assert sign(tool, rid, key, "Yes\n")[0] == 0
+
+
+def test_sign_needs_a_terminal(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    code, refused = sign(tool, rid, make_key(tmp_path))
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "no_terminal")
+    assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []
+
+
+def _bad_signer(device: Device) -> str:
+    return device.propose(request_text(), signer=Ed25519PrivateKey.generate())
+
+
+def _bad_text(device: Device) -> str:
+    return device.propose(request_text().replace("rollback no", "rollback maybe"))
+
+
+def _other_repository(device: Device) -> str:
+    return device.propose(request_text().replace("example-org/service", "example-org/other"))
+
+
+def _expired(device: Device) -> str:
+    return device.propose(request_text(issued=datetime.now(UTC) - timedelta(hours=26)))
+
+
+def _superseded(device: Device) -> str:
+    rid = device.propose(request_text())
+    device.propose(request_text())
+    return rid
+
+
+def _deployed(device: Device) -> str:
+    rid = device.propose(request_text())
+    device.deployed(rid)
+    return rid
+
+
+def _future(device: Device) -> str:
+    return device.propose(request_text(issued=datetime.now(UTC) + timedelta(hours=1), hours=2))
+
+
+@pytest.mark.usefixtures("terminal")
+@pytest.mark.parametrize(
+    "case",
+    [
+        (_bad_signer, "proposal_signature_invalid"),
+        (_bad_text, "request_invalid"),
+        (_other_repository, "target_mismatch"),
+        (_expired, "request_expired"),
+        (_superseded, "request_superseded"),
+        (_deployed, "request_deployed"),
+        (_future, "request_invalid"),
+    ],
+)
+def test_sign_refuses_what_the_page_refuses(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, case: tuple[Any, str]
+) -> None:
+    make, reason = case
+    device = Device(tool, hub, account)
+    rid = make(device)
+    code, refused = sign(tool, rid, make_key(tmp_path))
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", reason)
+    assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_sign_refuses_an_unknown_request_a_bad_id_and_another_key_type(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    key = make_key(tmp_path)
+    code, refused = sign(tool, "0" * 64, key)
+    assert (code, refused["error"], refused["reason"]) == (1, "not_found", "request")
+    code, refused = sign(tool, "x" * 64, key)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "request")
+    code, refused = sign(tool, rid, make_key(tmp_path, "ecdsa", "ecdsa"))
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "key_type_unsupported")
+    code, refused = sign(tool, rid, tmp_path / "missing")
+    assert (code, refused["error"], refused["reason"]) == (1, "signing_failed", "key_unreadable")
+    assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_sign_refuses_a_malformed_answer_of_the_hub(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    state_of(hub).answers["signatures"] = (201, {"seq": "1"})
+    code, refused = sign(tool, rid, make_key(tmp_path))
+    assert (code, refused["reason"]) == (1, "response_invalid")
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_signature_that_does_not_verify_is_not_stored(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    other = sshsig.sign_ed25519(Ed25519PrivateKey.generate(), b"other\n", sshsig.NS_PRD)
+    monkeypatch.setattr(deploy, "sign_text", lambda key, text: other)
+    code, refused = sign(tool, rid, make_key(tmp_path))
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "signature_invalid")
+    assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []

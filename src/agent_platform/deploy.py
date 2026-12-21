@@ -17,6 +17,16 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
   sent), then `POST /v1/deploy-targets/{id}/retire` (kept, never deleted, E-66).
 - `deploy target-ask --wg --id [--ask]... | --nobody`: the people to ask, at the version read
   (`PUT /v1/deploy-targets/{id}/ask`; `version_conflict` when somebody changed them meanwhile).
+- `deploy pending [--wg]`: the open requests of every target the user reads (ADR-849 section 7): each target's
+  entries opened with its reader key and checked by `agent_runner.crypto.deploy.approval`, the copy of the hub's
+  reference the approval page follows (the device's signature over the proposal, the gate's parser, expiry,
+  supersession by a newer proposal or a deployed status), with label, repository, commit, expiry, the compare link and
+  the signatures on the platform (distinct fingerprints that verify over the text).
+- `deploy sign <request ID> --key <file> [--wg]`: the same checks for that request and that the key has not signed it,
+  then the full text, the compare link and a confirmation read from stdin (the text on stderr); then
+  `ssh-keygen -Y sign -f <file> -n dfx-deploy-prd` on this computer, the signature verified again, sealed to the
+  device and the reader (section 3.4) and stored with `POST /v1/deploy-targets/{id}/signatures`. The key never leaves
+  this computer; the platform verifies Ed25519 keys itself, so only they are taken here (a passkey signs on the page).
 - `release request --wg --pull`: the workgroup's release target, its newest proposal for the pull request (read from
   `GET /v1/deploy-targets/{id}/entries`, opened with the reader key, the device's Ed25519 SSHSIG checked in
   `dfx-deploy-proposal`, the text parsed strictly as `dfx-agent-release-v1`), and the hub's state of its approval
@@ -28,8 +38,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import re
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -45,6 +60,9 @@ from agent_platform.hub import segment
 from agent_platform.orgs import seal_epoch
 from agent_platform.vault import Collection, _org_of, _writer_key
 from agent_runner.crypto import fields, hpke, signed
+from agent_runner.crypto.deploy import approval, gate
+from agent_runner.crypto.deploy import mailbox as deploy_mailbox
+from agent_runner.crypto.deploy import sshsig as deploy_sshsig
 from agent_runner.crypto.encoding import (
     P,
     b64u_decode,
@@ -803,7 +821,270 @@ def release_request(account: Account, wg: str, pull: int, now: datetime | None =
     return {"target": target.shown["id"], "proposal": proposal, "approval": approval}
 
 
+# --- open requests and signing them (ADR-849 section 7, `agent_runner.crypto.deploy.approval`) ---
+
+KEY_LIST_RE = re.compile(r"[0-9]+ (SHA256:[A-Za-z0-9+/]{43}) .*\(([A-Z0-9-]+)\)")
+SUPPORTED_KEY_TYPES = frozenset({"ED25519"})
+"""Key types whose signatures the platform verifies itself (`approval.verify_approval`); a passkey signs on the page."""
+SIGN_TIMEOUT = 300
+CONFIRM_WORDS = frozenset({"y", "yes", "j", "ja"})
+
+
+@dataclass(frozen=True)
+class Place:
+    """A target with its workgroup and organization."""
+
+    org: str
+    wg: str
+    target: Target
+    reader: X25519PrivateKey
+
+
+def _now() -> datetime:
+    """Naive UTC, the form of `approval` and the gate's parser."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _readable_wgs(account: Account, wg: str | None) -> list[tuple[str, str]]:
+    """`(org, wg)` of every workgroup the user reads, or of `wg` alone."""
+    if wg is not None:
+        return [(_org_of(account, wg), wg)]
+    found: list[tuple[str, str]] = []
+    for item in account.me().get("orgs", []):
+        org = item.get("org_id") if isinstance(item, dict) else None
+        if not is_uuid7(org):
+            raise unverified("response_invalid")
+        state = account.org_log(str(org)).state
+        found.extend((str(org), wg_id) for wg_id in sorted(state.workgroups) if state.wg_access(account.user_id, wg_id))
+    return found
+
+
+def _places(account: Account, wg: str | None) -> list[Place]:
+    """Every target that is not retired and whose record opened, of every workgroup the user reads (or of `wg`)."""
+    return [
+        Place(org, wg_id, item, item.reader)
+        for org, wg_id in _readable_wgs(account, wg)
+        for item in _targets(account, org, wg_id)
+        if item.reader is not None and item.shown["retired_at"] is None
+    ]
+
+
+def _reader_target(place: Place) -> approval.Target:
+    shown = place.target.shown
+    return approval.Target(
+        id=str(shown["id"]),
+        device_sig_raw=place.target.device_key,
+        reader=place.reader,
+        repository=str(shown["repository"]),
+        environment=str(shown["environment"]),
+        branch=str(shown["branch"]),
+        target=str(shown["target"]),
+        release=place.target.release,
+    )
+
+
+def _mailbox(account: Account, place: Place) -> tuple[approval.Mailbox, bool]:
+    entries, cut = _entries(account, str(place.target.shown["id"]))
+    items = [{"entry": entry, "seq": seq} for seq, entry in entries]
+    return approval.read(items, _reader_target(place)), cut
+
+
+def _request_view(place: Place, state: approval.RequestState) -> dict[str, Any]:
+    request = state.request
+    return {
+        "wg": place.wg,
+        "target": place.target.shown["id"],
+        "label": place.target.shown["label"],
+        "repository": request.repository,
+        "request_id": request.request_id,
+        "commit": request.head if request.release else request.commit,
+        "base": request.base,
+        "release": request.release,
+        "issued": gate.format_second(request.issued),
+        "not_after": gate.format_second(request.not_after),
+        "signatures": len(state.fingerprints),
+        "required": approval.REQUIRED,
+        "fingerprints": list(state.fingerprints),
+        "compare": approval.compare_url(request),
+    }
+
+
+def deploy_pending(account: Account, wg: str | None = None, now: datetime | None = None) -> dict[str, Any]:
+    """`deploy pending`: the open requests of the targets the user reads (the newest proposal the reader accepted that
+    is neither expired, superseded nor deployed), each with its signatures on the platform (distinct fingerprints that
+    verify over the text, the page's count); a target whose entries were cut is named in `cut`."""
+    moment = now or _now()
+    requests: list[dict[str, Any]] = []
+    cut: list[str] = []
+    for place in _places(account, wg):
+        box, was_cut = _mailbox(account, place)
+        if was_cut:
+            cut.append(str(place.target.shown["id"]))
+        requests.extend(_request_view(place, state) for state in approval.open_requests(box, moment))
+    requests.sort(key=lambda item: (item["not_after"], item["request_id"]))
+    return {"requests": requests, "cut": cut}
+
+
+def _refused(error: approval.Refused) -> PlatformError:
+    fields_: dict[str, object] = {"reason": error.code}
+    if error.detail:
+        # the gate's fixed refusal texts (`agent_runner.crypto.deploy.gate`), never text of the request
+        fields_["gate"] = error.detail
+    return PlatformError("deploy_refused", **fields_)
+
+
+def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> tuple[Place, approval.RequestState]:
+    """The target whose mailbox holds the proposal of `request_id`; the reason of its proposal entry when the reader
+    refused it, `not_found` when no target the user reads has it."""
+    refusal: approval.Refused | None = None
+    for place in _places(account, wg):
+        box, _cut = _mailbox(account, place)
+        try:
+            return place, approval.state_of(box, request_id, now)
+        except approval.Refused as error:
+            if error.code != "request_unknown":
+                refusal = error
+    if refusal is not None:
+        raise _refused(refusal)
+    raise PlatformError("not_found", reason="request")
+
+
+def _keygen() -> str:
+    found = shutil.which("ssh-keygen")
+    if found is None:
+        raise PlatformError("signing_failed", reason="ssh_keygen_missing")
+    return found
+
+
+def key_fingerprint(key: str) -> tuple[str, str]:
+    """`(fingerprint, type)` of the key file as `ssh-keygen -l` prints them; the private key is not read."""
+    try:
+        done = subprocess.run(
+            [_keygen(), "-l", "-E", "sha256", "-f", key], capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise PlatformError("signing_failed", reason="key_unreadable") from None
+    match = KEY_LIST_RE.fullmatch(done.stdout.strip()) if done.returncode == 0 else None
+    if match is None:
+        raise PlatformError("signing_failed", reason="key_unreadable")
+    return match.group(1), match.group(2)
+
+
+def sign_text(key: str, text: str) -> str:
+    """`ssh-keygen -Y sign -f <key> -n dfx-deploy-prd` over exactly `text`; the armored signature. The text is written
+    to a private temporary directory, so the terminal stays free for a passphrase; the key stays on this computer."""
+    with tempfile.TemporaryDirectory(prefix="agent-deploy-") as folder:
+        path = os.path.join(folder, "request.txt")
+        with open(path, "w", encoding="ascii", newline="") as handle:
+            handle.write(text)
+        try:
+            done = subprocess.run(
+                [_keygen(), "-Y", "sign", "-f", key, "-n", deploy_sshsig.NS_PRD, path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=SIGN_TIMEOUT,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise PlatformError("signing_failed", reason="ssh_keygen") from None
+        if done.returncode != 0 or not os.path.exists(path + ".sig"):
+            raise PlatformError("signing_failed", reason="ssh_keygen")
+        with open(path + ".sig", encoding="ascii") as handle:
+            return handle.read()
+
+
+def terminal(context: Context) -> bool:
+    """Whether a person answers: the confirmation is read only from a terminal, never from a pipe of a session or a
+    script (ADR-849: sessions and automation never sign)."""
+    isatty = getattr(context.stdin, "isatty", None)
+    return bool(isatty is not None and isatty())
+
+
+def _confirm(context: Context, place: Place, state: approval.RequestState, fingerprint: str) -> bool:
+    """Show the full request text, the compare link and the count on stderr and read the answer from stdin."""
+    request = state.request
+    shown = [
+        "agent-platform: PRODUCTION deploy request of the target "
+        f"{place.target.shown['label']} ({place.target.shown['id']})",
+        f"request {request.request_id}",
+        "",
+        *request.text.rstrip("\n").split("\n"),
+        "",
+        f"compare {approval.compare_url(request)}",
+        f"signatures on the platform: {len(state.fingerprints)} of {approval.REQUIRED}",
+        f"sign with {fingerprint} in the namespace {deploy_sshsig.NS_PRD}? Type yes to sign: ",
+    ]
+    if not terminal(context):
+        raise PlatformError("deploy_refused", reason="no_terminal")
+    print("\n".join(shown), end="", file=sys.stderr, flush=True)
+    answer = context.stdin.readline(64)
+    return answer.strip().lower() in CONFIRM_WORDS
+
+
+def deploy_sign(
+    account: Account, context: Context, request_id: str, key: str, *, wg: str | None = None, now: datetime | None = None
+) -> dict[str, Any]:
+    """`deploy sign`: the checks of the approval page, the text and the compare link, the person's confirmation, the
+    local `ssh-keygen` signature checked again, sealed to the device and the reader (ADR-849 section 3.4) and stored
+    with `POST /v1/deploy-targets/{id}/signatures`. Only the signature leaves this computer."""
+    if REQUEST_ID_RE.fullmatch(request_id) is None:
+        raise PlatformError("invalid_argument", reason="request")
+    fingerprint, key_type = key_fingerprint(key)
+    if key_type not in SUPPORTED_KEY_TYPES:
+        raise PlatformError("deploy_refused", reason="key_type_unsupported")
+    moment = now or _now()
+    place, state = _find(account, request_id, wg, moment)
+    try:
+        approval.check_signable(state, fingerprint)
+    except approval.Refused as error:
+        raise _refused(error) from None
+    if not _confirm(context, place, state, fingerprint):
+        raise PlatformError("deploy_refused", reason="not_confirmed")
+    armored = sign_text(key, state.request.text)
+    try:
+        if approval.verify_approval(armored, state.request.text) != fingerprint:
+            raise approval.Refused("signature_invalid")
+    except approval.Refused as error:
+        raise _refused(error) from None
+    shown = place.target.shown
+    header = {
+        "enc_alg": deploy_mailbox.ENC_ALG,
+        "id": uuid7(),
+        "kind": "signature",
+        "meta": {"fingerprint": fingerprint, "request": request_id},
+        "target": shown["id"],
+        "ts": format_time(datetime.now(UTC)),
+        "v": deploy_mailbox.VERSION,
+    }
+    recipients = {"device": b64u_decode(shown["device_kem"], 32), "reader": b64u_decode(shown["reader_kem"], 32)}
+    entry = deploy_mailbox.seal_entry(header, {"sig": armored, "v": deploy_mailbox.VERSION}, recipients)
+    answer = account.call("POST", f"/v1/deploy-targets/{segment(str(shown['id']))}/signatures", entry)
+    seq = answer.get("seq")
+    if set(answer) != {"seq"} or not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise unverified("response_invalid")
+    counted = len(state.fingerprints) + 1
+    return {
+        "stored": True,
+        "seq": seq,
+        "target": shown["id"],
+        "request_id": request_id,
+        "fingerprint": fingerprint,
+        "signatures": counted,
+        "required": approval.REQUIRED,
+        "compare": approval.compare_url(state.request),
+    }
+
+
 # --- commands ---
+
+
+def _deploy_pending(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return deploy_pending(account, None if args.wg is None else uuid_argument(args.wg))
+
+
+def _deploy_sign(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    wg = None if args.wg is None else uuid_argument(args.wg)
+    return deploy_sign(account, context, args.request_id, args.key, wg=wg)
 
 
 def _deploy_targets(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -891,6 +1172,31 @@ def register(tree: Tree) -> None:
     sub.add_argument("--id", required=True, help="the target")
     sub.add_argument("--ask", action="append", help="a person to ask (repeatable, at most 20)")
     sub.add_argument("--nobody", action="store_true", help="ask nobody")
+    sub = tree.command(
+        group,
+        "pending",
+        _deploy_pending,
+        "the open production deploy requests of the targets you read: target, repository, commit, expiry and the"
+        " signatures on the platform",
+        example="agent-platform deploy pending [--wg=<wg>]",
+        words="deploy freigabe offen antrag produktion signieren pending open requests approvals",
+        then="agent-platform deploy sign <request_id> --key=<private key file>",
+    )
+    sub.add_argument("--wg", help="only the targets of this workgroup")
+    sub = tree.command(
+        group,
+        "sign",
+        _deploy_sign,
+        "sign a production deploy request with your SSH key after the approval page's checks and your confirmation"
+        " (ssh-keygen -Y sign on this computer; only the sealed signature is stored)",
+        writes=True,
+        example="agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]",
+        words="deploy freigeben signieren unterschreiben ssh schlüssel produktion approve sign request",
+        then="agent-platform deploy pending",
+    )
+    sub.add_argument("request_id", help="the request ID (64 lower-case hex) from `deploy pending`")
+    sub.add_argument("--key", required=True, help="your Ed25519 private key file (or its .pub with an agent)")
+    sub.add_argument("--wg", help="look only in the targets of this workgroup")
     group = tree.group("release", "the one-step production release of DFXswiss/agent (ADR-1821)")
     sub = tree.command(
         group,

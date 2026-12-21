@@ -13,6 +13,7 @@
 | `src/agent_hub/vault/vectors.py` | `src/agent_runner/crypto/vaultitems/vectors.py` |
 | `src/agent_hub/central/{vectors,secretformat,buildrule}.py` | `src/agent_runner/crypto/centralsecrets/...` |
 | `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
+| `src/agent_hub/deploy/{approval,gate,mailbox,record,sshsig}.py` | `src/agent_runner/crypto/deploy/...` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
 
@@ -72,6 +73,14 @@ SOURCE_FILES = (
     ("src/agent_hub/central/vectors.py", "src/agent_runner/crypto/centralsecrets/vectors.py"),
     # ADR-1050: the vector section of the direct message (`direct-message.json`).
     ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
+    # ADR-849 step 7: the reader's side of the deploy mailbox, which `agent-platform deploy pending` and `deploy sign`
+    # run exactly as the approval page does (the gate's parser, the mailbox, the SSHSIG formats and the reader's checks)
+    ("src/agent_hub/deploy/__init__.py", "src/agent_runner/crypto/deploy/__init__.py"),
+    ("src/agent_hub/deploy/approval.py", "src/agent_runner/crypto/deploy/approval.py"),
+    ("src/agent_hub/deploy/gate.py", "src/agent_runner/crypto/deploy/gate.py"),
+    ("src/agent_hub/deploy/mailbox.py", "src/agent_runner/crypto/deploy/mailbox.py"),
+    ("src/agent_hub/deploy/record.py", "src/agent_runner/crypto/deploy/record.py"),
+    ("src/agent_hub/deploy/sshsig.py", "src/agent_runner/crypto/deploy/sshsig.py"),
 )
 TEST_DIRS = (
     ("tests/platform/hub/crypto", "tests/platform/runner/crypto"),
@@ -91,6 +100,7 @@ MODULE_NAMES = (
     ("agent_hub.contexts", "agent_runner.crypto.contexts"),
     ("agent_hub.agents.vectors", "agent_runner.crypto.agents.vectors"),
     ("agent_hub.agents", "agent_runner.crypto.agents"),
+    ("agent_hub.deploy", "agent_runner.crypto.deploy"),
     ("agent_hub.log", "agent_runner.crypto.log"),
     ("agent_hub.crypto", "agent_runner.crypto"),
 )
@@ -134,6 +144,25 @@ SOURCE_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
         (
             '            module = importlib.import_module(f"agent_hub.{area}.vectors")\n',
             '            module = importlib.import_module(f"agent_runner.crypto.{area}.vectors")\n',
+        ),
+    ],
+    # After renaming, agent_runner.crypto.deploy sorts before agent_runner.crypto.encoding and .errors (ruff isort).
+    "src/agent_hub/deploy/approval.py": [
+        (
+            "from agent_hub.crypto.errors import CryptoError\nfrom agent_hub.deploy import gate, mailbox, sshsig\n",
+            "from agent_hub.deploy import gate, mailbox, sshsig\nfrom agent_hub.crypto.errors import CryptoError\n",
+        ),
+    ],
+    "src/agent_hub/deploy/mailbox.py": [
+        (
+            "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, "
+            "require_keys\n"
+            "from agent_hub.crypto.errors import fail\n"
+            "from agent_hub.deploy import sshsig\n",
+            "from agent_hub.deploy import sshsig\n"
+            "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, "
+            "require_keys\n"
+            "from agent_hub.crypto.errors import fail\n",
         ),
     ],
 }

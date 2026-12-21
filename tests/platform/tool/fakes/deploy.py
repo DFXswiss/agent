@@ -11,9 +11,12 @@ installed by `HubFake.start`:
 - `PUT /v1/deploy-targets/{id}/ask` at the stored version (`409 version_conflict`) and
   `POST /v1/deploy-targets/{id}/retire`;
 - `GET /v1/deploy-targets/{id}/entries?after=&limit=`: the entries of `entries[target]` as `{entries, more, next}`;
+- `POST /v1/deploy-targets/{id}/signatures`: an entry the hub's own check takes (`agent_hub.deploy.mailbox.check_entry`,
+  `400 header_invalid` otherwise) appended to `entries[target]`, answering `201 {"seq"}`;
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]`.
 
-`answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `approvals`)
+`answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `signatures`,
+`approvals`)
 with `(status, body)`; every request body is kept in `bodies` and every query in `queries`.
 """
 
@@ -22,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.deploy.mailbox import check_entry
 from agent_platform import deploy
 from agent_runner.crypto import signed
 from agent_runner.crypto.errors import CryptoError
@@ -168,6 +172,23 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         shown = listed[:limit]
         return 200, {"entries": shown, "more": len(listed) > limit, "next": shown[-1]["seq"] if shown else after}
 
+    def signatures(request: Request, body: Json, target: str) -> tuple[int, Any]:
+        found.bodies.append(("signature", body))
+        if (answer := answered("signatures")) is not None:
+            return answer
+        row = target_of(request, target)
+        if isinstance(row, tuple):
+            return row
+        if row["retired_at"] is not None:
+            return 404, {"error": "not_found"}
+        try:
+            check_entry(body, kind="signature", target=target)
+        except CryptoError:
+            return 400, {"error": "header_invalid"}
+        listed = found.entries.setdefault(target, [])
+        listed.append(body)
+        return 201, {"seq": len(listed)}
+
     def approvals(request: Request, body: Any, wg: str) -> tuple[int, Any]:
         found.queries.append(("approvals", dict(request.query)))
         if (answer := answered("approvals")) is not None:
@@ -182,4 +203,5 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("PUT", rf"/v1/deploy-targets/(?P<target>{UUID})/ask", ask)
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/retire", retire)
     hub.add_route("GET", rf"/v1/deploy-targets/(?P<target>{UUID})/entries", entries)
+    hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/signatures", signatures)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-approvals", approvals)

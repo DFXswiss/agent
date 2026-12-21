@@ -105,6 +105,52 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/__init__.py",
+      "sha256": "e6242d0c338d68ff490df30d903f557509659326f78cb9523cd33998c1334e23",
+      "source": "src/agent_hub/deploy/__init__.py"
+    },
+    {
+      "adaptations": [
+        {
+          "copy": "from agent_hub.deploy import gate, mailbox, sshsig\nfrom agent_hub.crypto.errors import CryptoError\n",
+          "reference": "from agent_hub.crypto.errors import CryptoError\nfrom agent_hub.deploy import gate, mailbox, sshsig\n"
+        }
+      ],
+      "copy": "src/agent_runner/crypto/deploy/approval.py",
+      "sha256": "bd13e7d3ff6bf97de6c92d0f258609d7a65d5a6d64d1129f18e95e284fc65ec7",
+      "source": "src/agent_hub/deploy/approval.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/gate.py",
+      "sha256": "996ccaf63a7d89df26051603d8c381729424cdcb9d48beb0abb73fee9b6a07f3",
+      "source": "src/agent_hub/deploy/gate.py"
+    },
+    {
+      "adaptations": [
+        {
+          "copy": "from agent_hub.deploy import sshsig\nfrom agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, require_keys\nfrom agent_hub.crypto.errors import fail\n",
+          "reference": "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, require_keys\nfrom agent_hub.crypto.errors import fail\nfrom agent_hub.deploy import sshsig\n"
+        }
+      ],
+      "copy": "src/agent_runner/crypto/deploy/mailbox.py",
+      "sha256": "75c234e0c49ad2261b98fc8b2224a92503c1bdf942ed433958bee692237150d5",
+      "source": "src/agent_hub/deploy/mailbox.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/record.py",
+      "sha256": "26650b6d9e78f6debbeff96734d44edcb32f5294d725cf9a91fc89552cbdec80",
+      "source": "src/agent_hub/deploy/record.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/sshsig.py",
+      "sha256": "089ddb63fde43a45be2d32f9fcd235f01445bd5074896bbc9ab49f887e8da44a",
+      "source": "src/agent_hub/deploy/sshsig.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/directmessage.py",
       "sha256": "a77c9ff13ac050c14fc506a27d7c4af8a72f5de4cb9109c9ead7f36a74fae522",
       "source": "src/agent_hub/crypto/directmessage.py"

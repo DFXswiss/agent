@@ -218,6 +218,21 @@ NEXT: dict[str, str] = {
         "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
         "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
+    "deploy_refused": (
+        "The deploy request may not be signed (see `reason`), so nothing was signed or stored. "
+        "`request_expired`, `request_superseded`, `request_deployed`: it is no longer open, see "
+        "`agent-platform deploy pending`; `key_signed`: this key signed it already, a second signature needs another "
+        "key; `proposal_signature_invalid`, `request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
+        "not pass the checks of the approval page, do not sign it and tell the target's operators; "
+        "`key_type_unsupported`: sign with an Ed25519 key (or with an approval passkey in the web client); "
+        "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "
+        "person who holds the key runs the command there (a session or script never signs); `signature_invalid`: "
+        "the signature `ssh-keygen` made does not verify with the key of `--key`."
+    ),
+    "signing_failed": (
+        "`ssh-keygen` could not read the key or sign with it (see `reason`), so nothing was stored: check the key file "
+        "of `--key` (its passphrase, or the agent that holds it) and that the OpenSSH client is installed."
+    ),
 }
 CODES = frozenset(NEXT)
 # A different next step for one reason of a code (the texts are fixed here as well).
