@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/task.mode_driver.json",
   "title": "audit detail task.mode_driver",
-  "description": "detail of audit rows with action task.mode_driver: the driver of a working mode of a task reached a new step (target the task; actor the device that runs it; ADR-098 section 4). Metadata only: the mode and the step name; every value is flat.",
+  "description": "detail of audit rows with action task.mode_driver: the driver of a working mode of a task reached a new step (target the task; actor the device that runs it; ADR-098 section 4), or the hub's driver of the mode coordinator stays in start for a new reason or code (reason, and for read_failed and read_throttled the failed read as read_* with the names and types of pr.auto_merge). Metadata only: the mode, the step name, the reason and the failed read's codes, counts and times, never GitHub's message; every value is flat.",
   "type": "object",
   "properties": {
     "mode": {
@@ -11,6 +11,41 @@
     "step": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "reason": {
+      "description": "ADR-1417: only from the hub's driver of the mode coordinator while the hub keeps no pull request of the task - auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads)",
+      "type": "string",
+      "enum": [
+        "read_throttled",
+        "read_failed",
+        "not_tied",
+        "not_core",
+        "not_read_yet"
+      ]
+    },
+    "read_code": {
+      "description": "ADR-1316 P5: only with reason read_failed or read_throttled - the code of the failed read (not_configured, not_installed, forbidden, alias_unmapped, GitHub's code or the build's failure)",
+      "type": "string",
+      "pattern": "^[a-z_]{1,32}$"
+    },
+    "read_status": {
+      "description": "ADR-1316 P5: only with reason read_failed or read_throttled - the HTTP status of the failed read",
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599
+    },
+    "read_at": {
+      "description": "ADR-1316 P5: only with reason read_failed or read_throttled - the time of the failed read",
+      "$ref": "../common.json#/$defs/time"
+    },
+    "read_remaining": {
+      "description": "ADR-1316 P5: only with reason read_failed or read_throttled - the points of the reader's rate budget remaining at the failed read",
+      "type": "integer",
+      "minimum": 0
+    },
+    "read_reset_at": {
+      "description": "ADR-1316 P5: only with reason read_failed or read_throttled - the time the reader reads again (the reset of its budget, or the hold GitHub named)",
+      "$ref": "../common.json#/$defs/time"
     }
   },
   "required": [

@@ -93,10 +93,12 @@ CODES: Mapping[str, str] = {
 class Denied(Exception):
     """The Ready rule refuses: `code` of `CODES` and the model of Review 2 the base names (`review2_model`)."""
 
-    def __init__(self, code: str, model: str | None = None) -> None:
+    def __init__(self, code: str, model: str | None = None, note: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.model = model
+        self.note = note
+        """A sentence the refusal adds to its code's (`decision_missing review2_models`, ADR-1882); None for none."""
 
 
 _SEAL = object()
@@ -112,9 +114,10 @@ class Permit:
     seal: object = field(default=None, repr=False, compare=False)
 
 
-def refusal_text(found: str, model: str | None = None) -> str:
-    """`ready_rule=<code>: <sentence>` of a code of `CODES`."""
-    return f"{PREFIX}{found}: " + CODES[found].format(model=model or "-")
+def refusal_text(found: str, model: str | None = None, note: str | None = None) -> str:
+    """`ready_rule=<code>: <sentence>` of a code of `CODES`, with `note` in parentheses after it when given."""
+    text = f"{PREFIX}{found}: " + CODES[found].format(model=model or "-")
+    return text if note is None else f"{text} ({note})"
 
 
 def guard_owns(config: Mapping[str, Any]) -> bool:
@@ -134,7 +137,7 @@ async def need_of(client: GitHubClient, repo: str, base_ref: str) -> review_rule
 async def check(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> Permit:
     """The Ready rule for pull request `number` of `repo` as GitHub answered it (`GET /pulls/{n}`, `pull`): its
     `Permit`, or `Denied` with the first code that holds (module docstring). `GitHubError` for a transient failure."""
-    from agent_runner.github import approval_policy, automerge  # noqa: PLC0415 - auto-merge imports the merge
+    from agent_runner.github import approval_policy, automerge, review2_decision  # noqa: PLC0415 - see the merge
 
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE).lower()
     node = ops.text(pull.get("node_id"), NODE_ID_RE)
@@ -147,6 +150,8 @@ async def check(client: GitHubClient, repo: str, number: int, pull: Mapping[str,
         raise Denied("guard_owns_ready")
     try:
         need = await need_of(client, repo, base_ref)
+    except review2_decision.DecisionMissing:  # the hub's decision is not known yet: refused visibly (ADR-820 §4, §5)
+        raise Denied("review_unreadable", note=review2_decision.MISSING) from None
     except approval_policy.PolicyInvalid:
         raise Denied("review_unreadable") from None
     found = review_rule.code(await review_rule.facts(client, repo, number, head, need))
@@ -163,7 +168,7 @@ async def refusal(
     try:
         return await check(client, repo, number, pull)
     except Denied as denied:
-        raise failure("rights_denied", message=refusal_text(denied.code, denied.model)) from None
+        raise failure("rights_denied", message=refusal_text(denied.code, denied.model, denied.note)) from None
 
 
 @contextmanager

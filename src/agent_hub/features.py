@@ -223,6 +223,13 @@ addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as
 `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
 back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
 without the field (an older hub) counts as off. No route is behind it."""
+ORG_SUBSCRIPTIONS = "org_subscriptions"
+"""Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
+(the hub stores wraps of it for admins and their agents, `agent_hub.wraps.rules.store_wraps`), writes, logs in again,
+changes and removes the organization's subscriptions, sees their cases waiting for a login or check, and moves its own
+subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
+an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
+routes do not exist; records stored while it was on stay stored."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -261,6 +268,7 @@ FEATURES = (
     MERGE_CRITERIA_HUB,
     STEP_CONFIRMATION,
     WARM_VM_POOL,
+    ORG_SUBSCRIPTIONS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

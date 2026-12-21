@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/subscription.transfer_item.json",
+  "title": "audit detail subscription.transfer_item",
+  "description": "detail of audit rows with action subscription.transfer_item: one subscription of a transfer job was moved, or failed with the client's reason (ADR-1892). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "transfer_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "subscription_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "from_owner": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "to_owner": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "failed": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    }
+  },
+  "required": [
+    "transfer_id",
+    "subscription_id"
+  ],
+  "additionalProperties": false
+}

@@ -364,6 +364,29 @@ def device_keys(account: Account, device: str) -> Keys | None:
     return None
 
 
+def org_device_keys(account: Account, org: str, device: str) -> Keys | None:
+    """`(kem, sig)` of a device that reads the organization's credential key in its verified log (ADR-1892: the device
+    of a login or check of the organization's subscription)."""
+    log = account.org_log(org)
+    found = log.state.member(device)
+    if found is None or found.kind != DEVICE or device not in cred_readers([log.state], org, excluded(account, log)):
+        return None
+    return b64u_decode(found.kem, 32), b64u_decode(found.sig, 32)
+
+
+def org_serving_device(account: Account, org: str, device: str | None, purpose: str) -> tuple[str, Keys, list[str]]:
+    """As `serving_device`, among the devices of the organization `org` that read its credential key (ADR-1892);
+    `no_device` with `reason` otherwise."""
+    rows, preferred = for_purpose(account, purpose, org=org)
+    able = {str(row.get("device_id")): row["can"] for row in rows}
+    chosen = preferred if device is None else uuid_argument(device)
+    serves = chosen is not None and purpose in able.get(chosen, [])
+    keys = org_device_keys(account, org, chosen) if serves and chosen is not None else None
+    if chosen is None or keys is None:
+        raise PlatformError("no_device", reason=serving_reason(rows, purpose, device, chosen, serves=serves))
+    return chosen, keys, able[chosen]
+
+
 def home_wg(account: Account) -> str | None:
     """The default workgroup of the user's private org (else of the first org)."""
     orgs = [item for item in account.me().get("orgs", []) if isinstance(item, dict)]
@@ -589,13 +612,14 @@ def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[st
     return cast(dict[str, Any], body) if valid else None
 
 
-def resume(account: Account, request: str, kinds: tuple[str, ...]) -> dict[str, Any]:
-    """The prepared request of an earlier call, from the hub's view and the verified logs."""
+def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str | None = None) -> dict[str, Any]:
+    """The prepared request of an earlier call, from the hub's view and the verified logs; `org`: a request about an
+    organization's subscription (ADR-1892), whose device holds the organization's key."""
     view = account.call("GET", f"/v1/device-requests/{segment(uuid_argument(request))}")
     kind, device = view.get("kind"), view.get("device_id")
     if kind not in kinds or not isinstance(device, str):
         raise PlatformError("invalid_argument", reason="request_kind")
-    keys = device_keys(account, device)
+    keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
     return {"id": request, "kind": kind, "device": device, "keys": keys}

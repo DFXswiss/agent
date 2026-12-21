@@ -1146,19 +1146,22 @@ def test_unquota_plans_runs_and_rolls_back_as_root(
         return unquota.Plan("blocked", ("busy:agent-wvm00",), serving, 7, 9)
 
     monkeypatch.setattr(unquota, "plan", plan)
-    monkeypatch.setattr(unquota, "migrate", lambda host, names: (unquota.Plan("ready", (), serving, 7, 9), "NEW"))
+    moved = unquota.Plan("ready", (), serving, 7, 9, (".fseventsd", ".Spotlight-V100"))
+    monkeypatch.setattr(unquota, "migrate", lambda host, names: (moved, "NEW"))
     monkeypatch.setattr(unquota, "rollback", lambda host, names: "OLD")
     code, out, _ = cli("unquota")
     assert code == 1
     assert "action=blocked" in out
     assert "allocated_bytes=7" in out
     assert "reasons=busy:agent-wvm00" in out
+    assert "skipped=none" in out
     assert seen[1] == "fstab"
     code, out, _ = cli("unquota", "--run")
     assert code == 0
     assert "action=moved" in out
     assert "serving=NEW" in out
     assert "copied_bytes=7" in out
+    assert "skipped=.fseventsd,.Spotlight-V100" in out
     code, out, _ = cli("unquota", "--rollback")
     assert code == 0
     assert "action=rolled_back" in out

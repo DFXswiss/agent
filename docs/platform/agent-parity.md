@@ -924,7 +924,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
-  - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/pulls/people`, PR-STALE-BY-PERSON)
+  - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/w/:wg/pulls/people`, PR-STALE-BY-PERSON)
   - Command: `pr list --wg|--org --by-person` (no new route: the breakdown comes with the open list of the pull-request links)
   - State: done
 - Action: pr-involved
@@ -1304,8 +1304,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: open-pulls
-  - Screen: screens/open-pulls (the open pull request overview, a calm page: the hub's total and the repositories without a count, the first ten repositories of the organization's setting with GitHub's open pull requests and every one on its sub-page, a dash where the hub holds no count; live; ADR-1516 section 4)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
+  - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
@@ -1713,6 +1713,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/pulls/open-counts`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-list`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-history`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting

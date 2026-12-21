@@ -15,6 +15,10 @@
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
+  "src/agent_hub/subscriptions/orgowned.py": {
+   "MAX_ITEMS": "answer",
+   "MAX_JOBS": "page"
+  },
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -41,6 +45,9 @@
   },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/pulls/history.py": {
+   "ORGS_MAX": "page"
   },
   "src/agent_hub/supervision/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -2420,7 +2427,8 @@
    "MAX_OPEN": "open"
   },
   "src/agent_hub/pulls/overview.py": {
-   "MAX_REPOS": "setting"
+   "MAX_REPOS": "setting",
+   "OPEN_LIST_MAX": "answer"
   },
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
@@ -2676,6 +2684,40 @@
   }
  },
  "contracts": {
+  "contracts/api/org-credentials-rotate.request.json": {
+   "/properties/records/maxItems": "answer",
+   "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/org-subscription-transfer-create.request.json": {
+   "/properties/subscriptions/maxItems": "answer"
+  },
+  "contracts/api/org-subscription-transfer-create.response.json": {
+   "/$defs/transfer/properties/done/maximum": "integer",
+   "/$defs/transfer/properties/failed/maximum": "integer",
+   "/$defs/transfer/properties/items/maximum": "integer",
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/org-subscription-transfer-get.response.json": {
+   "/$defs/transfer/properties/done/maximum": "integer",
+   "/$defs/transfer/properties/failed/maximum": "integer",
+   "/$defs/transfer/properties/items/maximum": "integer",
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/api/org-subscription-transfers.response.json": {
+   "/$defs/transfer/properties/done/maximum": "integer",
+   "/$defs/transfer/properties/failed/maximum": "integer",
+   "/$defs/transfer/properties/items/maximum": "integer",
+   "/properties/transfers/maxItems": "page"
+  },
+  "contracts/api/org-subscriptions.response.json": {
+   "/properties/subscriptions/maxItems": "open"
+  },
+  "contracts/audit/subscription.transfer_item.json": {
+   "/properties/version/maximum": "integer"
+  },
+  "contracts/audit/subscription.transfer_start.json": {
+   "/properties/items/maximum": "integer"
+  },
   "contracts/api/device-fix-orders.response.json": {
    "/properties/orders/maxItems": "page"
   },
@@ -2864,6 +2906,7 @@
    "/oneOf/1/properties/central/properties/functions/maxItems": "answer",
    "/oneOf/1/properties/central/properties/operations/maxItems": "answer",
    "/oneOf/1/properties/central/properties/routed/maxItems": "answer",
+   "/oneOf/1/properties/review2_models/maxProperties": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/ci_retry/properties/attempts/maximum": "retry",
    "/oneOf/1/properties/ci_retry/properties/backoff_s/items/maximum": "time",
@@ -4481,6 +4524,9 @@
    "/properties/approvals/maximum": "external",
    "/properties/read_status/maximum": "external"
   },
+  "contracts/audit/task.mode_driver.json": {
+   "/properties/read_status/maximum": "external"
+  },
   "contracts/audit/pr.auto_merge_setting.json": {
    "/properties/quiet_minutes/maximum": "setting",
    "/properties/checks/maximum": "setting",
@@ -4854,6 +4900,12 @@
   },
   "contracts/api/pulls-open-counts.response.json": {
    "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/pulls-open-list.response.json": {
+   "/properties/pulls/maxItems": "answer"
+  },
+  "contracts/api/pulls-open-history.response.json": {
+   "/properties/points/maxItems": "page"
   },
   "contracts/audit/org.pull_overview.json": {
    "/properties/before_count/maximum": "setting",

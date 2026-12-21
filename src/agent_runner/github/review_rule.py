@@ -268,21 +268,47 @@ def central_model(repo: str, base_ref: str) -> str | None:
     """The model of Review 2 the central approval policy names for `base_ref` of `repo`, without a read of GitHub (the
     auto-merge facts; an override may not change it, `approval_policy.override`); None where it names none, the policy
     does not serve the repository or does not load (the guard's fact fails then, `automerge.guard_state`)."""
-    from agent_runner.github import approval_policy  # noqa: PLC0415
+    from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
+
+    try:
+        policy = approval_policy.load()
+        base = policy.rule.base(base_ref) if policy.serves(repo) else None
+        return None if base is None else review2_decision.model(base_ref, base)
+    except approval_policy.PolicyInvalid:  # also the hub's decision not known yet (`DecisionMissing`)
+        return None
+
+
+GOVERNED_UNKNOWN = "<unknown>"
+"""`governed_model` of a base the central policy names a Review 2 model for while the hub's decision of it is not known
+on this device yet (`review2_decision.DecisionMissing`); no model number has this form (`approval_policy.MODEL_RE`)."""
+
+
+def governed_model(repo: str, base_ref: str) -> str | None:
+    """The Review 2 model of the centrally governed scope (ADR-1882): for a base of a repository the central approval
+    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision - or
+    `GOVERNED_UNKNOWN` while that decision is not known; None where no central Review 2 model rule applies (a
+    repository the policy does not serve, a base it names no model for, or a policy that does not load), so a review
+    there goes on as before."""
+    from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
         policy = approval_policy.load()
     except approval_policy.PolicyInvalid:
         return None
     base = policy.rule.base(base_ref) if policy.serves(repo) else None
-    return None if base is None else base.review2_model
+    if base is None or base.reviews != "a38" or base.review2_model is None:
+        return None
+    try:
+        return review2_decision.model(base_ref, base)
+    except review2_decision.DecisionMissing:
+        return GOVERNED_UNKNOWN
 
 
 async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Requirement | None:
     """Whether the merge of a pull request into `base_ref` needs the A38 reviews, and the model of Review 2 (module
     docstring, "Where it applies"); None when it does not. `approval_policy.PolicyInvalid` for a policy or override
     that does not load (the caller refuses), `GitHubError` for an override that does not read."""
-    from agent_runner.github import approval_gate, approval_policy  # noqa: PLC0415 - the gate imports `merge`
+    from agent_runner.github import approval_gate, approval_policy, review2_decision  # noqa: PLC0415
 
     policy = approval_policy.load()
     if not policy.serves(repo):
@@ -292,7 +318,9 @@ async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Require
         base = policy.rule.base(base_ref)
     if base is None or base.reviews != "a38":
         return None
-    return Requirement(base.review2_model)
+    # the model of a base with a preferred one is the hub's decision (ADR-1882): `DecisionMissing` (a `PolicyInvalid`)
+    # while the device does not know it, which every caller refuses as a policy that does not load
+    return Requirement(review2_decision.model(base_ref, base))
 
 
 async def facts(client: GitHubClient, repo: str, number: int, head: str, need: Requirement) -> Reviews:
@@ -313,10 +341,14 @@ async def refusal(
     """The review check of a merge: raises `failure("rights_denied", message=...)` with `refusal_text` when the A38
     reviews of `head` do not let it merge (module docstring); nothing for a base without them. A policy that does not
     load refuses as `review_unreadable`."""
-    from agent_runner.github import approval_policy  # noqa: PLC0415
+    from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
         need = await requirement(client, repo, base_ref)
+    except review2_decision.DecisionMissing:  # the hub's decision is not known yet: refused visibly (ADR-820 §4, §5)
+        raise failure(
+            "rights_denied", message=f"{refusal_text('review_unreadable')} ({review2_decision.MISSING})"
+        ) from None
     except approval_policy.PolicyInvalid:
         raise failure("rights_denied", message=refusal_text("review_unreadable")) from None
     if need is None:

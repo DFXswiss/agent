@@ -100,6 +100,7 @@ agent_platform = ["guide.md"]
 agent_core = ["static/*"]
 agent_hub = ["static/**", "db/migrations/*.sql", "features.json", "pulls/core_repos.json", "vm_packages.json"]
 "agent_hub.dfx_app" = ["dfx_app.json"]
+"agent_hub.agents" = ["acceptance.json"]
 agent_guest = ["contract_changes/*.json"]
 
 [tool.pytest.ini_options]

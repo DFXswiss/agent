@@ -502,6 +502,42 @@ def test_keys_name_pull_request_head_kind_and_attempt() -> None:
     assert len(keys) == 5
 
 
+def test_the_held_runs_of_a_fork_are_approved_once_per_head_and_open_cycle() -> None:
+    """`ci_approve` (ADR-1661 step 5): once per head and cycle, after the head's other intents and before the status."""
+    fork = view(fork=True, draft=False)
+    allowed = assessment(light="missing", review2="missing", merge_allowed=False, fork_approval_allowed=True)
+    result = plan(fork, allowed, FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["ci_approve", "status"]
+    approve = result.intents[0]
+    assert approve.key == intent_key(REPO, 7, HEAD, "ci_approve")
+    assert (approve.head_sha, dict(approve.detail)) == (HEAD, {"cycle": "0"})
+    assert "ci_approve" in planner.WRITES
+    assert kinds(fork, allowed, done=Done(keys=frozenset({approve.key}))) == ["status"]
+    # reopened on the same head: a new open cycle approves the runs GitHub holds again
+    reopened = plan(replace(fork, cycle=1), allowed, FULL, Done(keys=frozenset({approve.key})), now=NOW, budget=10)
+    again = [intent for intent in reopened.intents if intent.kind == "ci_approve"]
+    assert [(intent.key, dict(intent.detail)) for intent in again] == [
+        (intent_key(REPO, 7, HEAD, "ci_approve", "cycle1"), {"cycle": "1"})
+    ]
+    # a fork's own branch named like a chain branch is the fork's, on the ordinary route
+    assert "ci_approve" in kinds(replace(fork, head_ref="develop"), allowed)
+    # a write beyond the budget is deferred, never dropped
+    deferred = plan(fork, allowed, FULL, Done(), now=NOW, budget=0)
+    assert [intent.kind for intent in deferred.deferred] == ["ci_approve", "status"]
+
+
+def test_the_held_runs_are_never_approved_without_the_assessment_s_word_or_off_a_fork() -> None:
+    fork = view(fork=True, draft=False)
+    allowed = assessment(light="missing", review2="missing", merge_allowed=False, fork_approval_allowed=True)
+    assert "ci_approve" not in kinds(view(draft=False), allowed)  # a head of the repository itself
+    assert "ci_approve" not in kinds(fork, replace(allowed, fork_approval_allowed=False))
+    assert "ci_approve" not in kinds(fork, None)
+    assert "ci_approve" not in kinds(fork, replace(allowed, head_sha=OLD))
+    assert "ci_approve" not in kinds(replace(fork, base="staging"), allowed)  # off the route
+    assert "ci_approve" not in kinds(replace(fork, state="closed"), allowed)
+    assert kinds(fork, replace(allowed, holds=("draft_hold:held",))) == ["draft_hold", "status"]
+
+
 @pytest.mark.parametrize(
     ("chain", "head_ref", "base", "fork", "kind"),
     [

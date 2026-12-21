@@ -651,6 +651,8 @@ agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.m
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
+# ADR-1892: the transfer of subscriptions between a user and an organization
+ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

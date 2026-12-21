@@ -87,6 +87,8 @@ AUDIT_ACTIONS = frozenset(
         "pull_ignore.add",
         "pull_ignore.remove",
         "read.org.pull_open_counts",  # ADR-1516
+        "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
+        "read.org.pull_open_list",  # ADR-1516 section 5
         "read.org.pull_overview",  # ADR-1516
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
@@ -275,6 +277,11 @@ AUDIT_ACTIONS = frozenset(
         "credential.delete",
         "credential.put",
         "credential.rotate",
+        "subscription.transfer_start",
+        "subscription.transfer_item",
+        "read.org.subscriptions",
+        "read.org.subscription_transfers",
+        "read.org.subscription_transfer",
         "vault.put",
         "vault.policy",
         "vault.revoke",

@@ -370,6 +370,8 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
+    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed
+    TableRule("session_combination", SESSION_ROWS),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
@@ -449,6 +451,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
+    TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
+    TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
@@ -502,17 +507,23 @@ RULES: tuple[TableRule, ...] = (
     TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
-    # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
-    TableRule("subscription_quota", "owner_id = ANY(%(users)s)"),
-    TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
-    TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
-    TableRule("subscription_need", "owner_id = ANY(%(users)s)"),  # SUB-NEED, 05-runner.md section 10.6a
-    # the course of the readings of the org's users' subscriptions (ADR-091 section 3c)
-    TableRule("subscription_sample", "owner_id = ANY(%(users)s)"),
-    # the tokens per person on each subscription of the org's users (ADR-103)
-    TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
+    # the newest reading of each non-primary subscription of the org's users and of the org itself (KOR-69, ADR-090,
+    # ADR-1892: a subscription the org owns carries its mirrors under the org)
+    TableRule("subscription_quota", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
+    TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
+    # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892)
+    TableRule("subscription_transfer", "org_id = %(org)s"),
+    TableRule(
+        "subscription_transfer_item", "transfer_id IN (SELECT id FROM hub.subscription_transfer WHERE org_id = %(org)s)"
+    ),
+    # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
+    TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
+    TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
-    TableRule("mailbox_write", "owner_id = ANY(%(users)s)"),  # ADR-904 stage S2a
+    TableRule("mailbox_write", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-904 S2a, ADR-1892
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
     # the agent vault (ADR-101, ADR-904 S1a): the items of the org's, its workgroups' and its users' collections
     TableRule("vault_item", SCOPE_ROWS),
