@@ -2235,8 +2235,10 @@ A parent holds at most 500 children (`413 quota_exceeded`, scope
 `task`).
 A task that moves to another topic takes its sub-tasks with it: each gets an audit row `task.fields` with
 `cause` `parent_moved`, the topic and every other value the move changed on it - `status`, `status_id` and
-`resolution_id` (the workflow of the new topic) and `key_number` (its key in the new topic, null for none); the moved
-task's own row names `key_number` likewise, and a status the workflow set without the request naming it.
+`resolution_id` (the workflow of the new topic) and `key_number` (its key in the new topic, null for none), and an own
+`status_id` the move kept, with its unchanged value; the moved task's own row names `key_number` likewise, a status
+the workflow set without the request naming it, and an own `status_id` the move kept, so the audit alone tells the
+status after the move.
 A task that
 leaves the level epic loses its colour in the same request (audited as `color: null`); `epic_id` is derived when a row
 is read and stored nowhere.
@@ -2716,8 +2718,9 @@ line and a goal of 1-1000 characters; the hub never reads it.
 Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
 (`404 not_found`).
 Every figure comes from the hub's projections of the audit rows (02-data-model.md §2.4.12), which the job
-`reports.project` keeps (`agent_hub.reports.projection`); no route reads the audit or the tasks, so a route's cost is a
-probe per day and workgroup, whatever the number of tasks of the topic and the length of the history.
+`reports.project` keeps (`agent_hub.reports.projection`); no route reads the tasks, and of the audit a route reads only
+the one oldest row after the job's cursor, by key, for `current` (`agent_hub.reports.view.projection_state`), so a
+route's cost is a probe per day and workgroup, whatever the number of tasks of the topic and the length of the history.
 Every figure counts only the tasks of the workgroups the caller reads (ADR-906 §12 invariant 2), as sprint health does.
 The days are calendar days of the zone `tz` names (UTC without it, ADR-906 §12 invariant 15): the value of a day is the
 state at its end, to the quarter hour; a day that has not begun is null.

@@ -458,9 +458,10 @@ the contract changes `contracts/changes/WM-03.md`).
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
   trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
   `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
-  `resolution_id` of the new topic's workflow, `key_number`) and sends its frame; the moved task's own row names its
-  `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change a request makes is in an audit
-  row that names it (invariant 5).
+  `resolution_id` of the new topic's workflow, `key_number`; and an own `status_id` the move kept, unchanged) and sends
+  its frame; the moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route) and the
+  own `status_id` the move kept, so every stored change a request makes is in an audit row that names it (invariant 5)
+  and the audit alone tells the status after a move (the reports' projection, section 7).
   The epic of a task is derived when its row is read and stored nowhere.
   Invariant 3
   needs no exception.
@@ -1844,8 +1845,9 @@ the contract changes `contracts/changes/WM-12.md`).
   delete the derived rows, and a last durable transaction clears the marker; while it is set the job does not step,
   whatever the tables hold, so no delete step removes a row the job projected, and it logs each pass that a reset has
   begun and not ended, while the answers say `current` false (a reset stopped before its end is ended by the next run
-  of the command); then the job projects the audit again in its steps beside the running hub (2,000,000 audit rows in
-  264 s of steps of at most 22 ms); `agent-hub rebuild-projections` leaves these tables alone, since computing them
+  of the command); then the job projects the audit again in its steps beside the running hub (over the dead rows the
+  reset left, until a vacuum clears them, a step and a read of `_write_series` can take over 100 ms - the figures of
+  the steps after a reset are in inventory entry V59); `agent-hub rebuild-projections` leaves these tables alone, since computing them
   inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
   job's tables with one computed anew, byte for byte).
   KONZEPT part D names the reset's deletion of these derived rows as an open deviation from E-66 that waits for the

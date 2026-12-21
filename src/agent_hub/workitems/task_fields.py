@@ -219,7 +219,8 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     """The sub-tasks the request changed with the task: those that followed it to another topic (the trigger
     `task_subtask_topic`) get an audit row `task.fields` with the topic, `cause` `parent_moved` and every other value
     the triggers changed on them with the move - the status code, `status_id` and `resolution_id` (the workflow of the
-    new topic, `task_workflow_status`) and `key_number` (`task_key_assign`) -, under the actor of the request; every
+    new topic, `task_workflow_status`) and `key_number` (`task_key_assign`) -, and an own `status_id` the move kept,
+    unchanged (`_followed` with `keep_status`), under the actor of the request; every
     sub-task whose
     epic changed - its parent's topic or parent changed; the epic is derived when a row is read, stored nowhere - gets
     its frame, so no client holds a row with a stale topic or epic. `previous` is not needed: the values of the
