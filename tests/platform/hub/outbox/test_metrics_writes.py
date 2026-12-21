@@ -1,6 +1,6 @@
-"""U-HUB-outbox (task 01a298c9): the set-based writes of a `metrics` item (`handlers_metrics.write_samples`: one
-statement for the samples, one for the newest of each entity) store exactly what one statement per sample and per
-entity stored (develop 6d9ffc6, `SAMPLE_ROW` and `LATEST_ROW` below).
+"""U-HUB-outbox (task 01a298c9): the set-based writes of a `metrics` item (`handlers_metrics.store`: one statement for
+the newest of each entity, one for the samples) store exactly what one statement per sample and per entity stored
+(develop 6d9ffc6, `SAMPLE_ROW` and `LATEST_ROW` below) while no other push claims the same work VM.
 
 Every `metrics` item of these tests runs both inside the real push, in the item's own transaction (`Writes`): the
 reference statements on copies of `hub.metric_sample` and `hub.metric_latest` taken just before the item's writes
@@ -49,23 +49,31 @@ DIFFERENCE = (
     " (SELECT count(*) FROM (TABLE ref_{1} EXCEPT ALL TABLE hub.{0}) b),"
     " (SELECT count(*) FROM hub.{0}), (SELECT count(*) FROM ref_{1})"
 )
-ORIGINAL = handlers_metrics.write_samples
+ORIGINAL = handlers_metrics.store
 MAX_COUNT = 2**53 - 1
 
 
 @dataclass
 class Writes:
-    """The reference and the hub's writes over every `metrics` item (module docstring)."""
+    """The reference and the hub's writes over every `metrics` item (module docstring). No other push writes in these
+    tests, so no claim is lost."""
 
     compared: list[tuple[int, int]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def __call__(self, cursor: Cursor[Any], rows: list[tuple[Any, ...]], latest: list[tuple[Any, ...]]) -> None:
+    def __call__(
+        self,
+        cursor: Cursor[Any],
+        rows: list[tuple[Any, ...]],
+        latest: list[tuple[Any, ...]],
+        fresh: dict[str, handlers_metrics.Seen],
+    ) -> set[str]:
         for statement in COPIES:
             cursor.execute(statement)
+        lost = ORIGINAL(cursor, rows, latest, fresh)
+        assert lost == set()
         cursor.executemany(SAMPLE_ROW, rows)
         cursor.executemany(LATEST_ROW, latest)
-        ORIGINAL(cursor, rows, latest)
         for table, copy in (("metric_sample", "sample"), ("metric_latest", "latest")):
             found = cursor.execute(DIFFERENCE.format(table, copy)).fetchone()
             assert found is not None
@@ -74,6 +82,7 @@ class Writes:
             assert stored == copied, table
         with self.lock:
             self.compared.append((len(rows), len(latest)))
+        return lost
 
 
 @pytest.fixture
@@ -88,7 +97,7 @@ def writes(outbox: Outbox, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyP
             )
         )
     found = Writes()
-    monkeypatch.setattr(handlers_metrics, "write_samples", found)
+    monkeypatch.setattr(handlers_metrics, "store", found)
     return found
 
 

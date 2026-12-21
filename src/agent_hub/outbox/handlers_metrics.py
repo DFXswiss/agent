@@ -10,7 +10,10 @@ the item named another one. A work VM stays with the device and session of its n
 none, of its first sample in the item (body order); a sample of it that names another session, or whose newest stored
 sample has another device, is dropped - never stored under another session (a device cannot write into the series of
 a foreign work VM, and an ID that two devices happen to draw - 32 random bits per device - costs only the samples of
-that work VM, never the whole item).
+that work VM, never the whole item). Two pushes that report the first samples of the same work VM at the same time do
+not both win: the upsert of its newest row is its claim (`LATEST`), so the push that writes second waits for the
+first one's transaction and, once that committed, drops its samples of that work VM, its newest row, its test VM row
+and everything else of the item under that ID; when the first one rolls back, the second one's claim holds.
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
@@ -121,17 +124,31 @@ INSERT = (
 )
 """Insert the kept samples of the item in one statement, one array per column, in body order (`ORDER BY n`): a sample
 whose key is already stored, or repeats an earlier sample of the item, is ignored, as one statement per sample did."""
+_NEWER = "CASE WHEN l.ts < EXCLUDED.ts THEN EXCLUDED.{0} ELSE l.{0} END"
 LATEST = (
     "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
-    " SELECT u.entity_kind, u.entity_id, u.ts, u.device_id, u.session_id, u.state FROM unnest(%s::text[], %s::text[],"
-    " %s::timestamptz[], %s::uuid[], %s::uuid[], %s::text[]) WITH ORDINALITY"
-    " AS u(entity_kind, entity_id, ts, device_id, session_id, state, n) ORDER BY n"
-    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
-    " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
+    " SELECT u.entity_kind, u.entity_id, u.ts, u.device_id, u.session_id, u.state FROM unnest(%(kind)s::text[],"
+    " %(id)s::text[], %(ts)s::timestamptz[], %(device)s::uuid[], %(session)s::uuid[], %(state)s::text[])"
+    " WITH ORDINALITY AS u(entity_kind, entity_id, ts, device_id, session_id, state, n) ORDER BY n"
+    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET "
+    + ", ".join(f"{name} = {_NEWER.format(name)}" for name in ("ts", "device_id", "session_id", "state"))
+    + " WHERE CASE WHEN l.entity_kind = 'workvm' AND l.entity_id = ANY(%(fresh)s::text[]) THEN EXISTS (SELECT 1"
+    " FROM unnest(%(fresh)s::text[], %(seen_ts)s::timestamptz[], %(seen_device)s::uuid[], %(seen_session)s::uuid[])"
+    " AS c(entity_id, ts, device_id, session_id) WHERE c.entity_id = l.entity_id AND c.ts IS NOT DISTINCT FROM l.ts"
+    " AND c.device_id IS NOT DISTINCT FROM l.device_id AND c.session_id IS NOT DISTINCT FROM l.session_id)"
+    " ELSE l.ts < EXCLUDED.ts END"
+    " RETURNING l.entity_kind, l.entity_id"
 )
 """Keep the newest sample of each entity of the item in `hub.metric_latest` (module docstring), one row per entity in
 the order of its key (`ORDER BY n` over the sorted rows): an older sample, one reported twice or one that arrives after
-a newer one changes nothing."""
+a newer one changes nothing.
+
+It is also the claim of every fresh work VM of the item (`fresh`: one without a stored sample, which the item keeps):
+its row must still be what `owners` read (`seen_*`, all NULL when there was none). A device whose push claims the same
+fresh work VM first inserts or changes that row; a second push waits for that row's transaction at this statement and,
+once it committed, finds the row changed and gets the ID not back (`RETURNING`): its samples of that work VM are then
+dropped (`store`), as if it had read the winner's samples. Row locks only, in the sorted order the upsert always took;
+nothing waits unless two pushes write the same entity."""
 
 
 def joined_alarms(alarms: list[str] | None) -> str | None:
@@ -140,17 +157,37 @@ def joined_alarms(alarms: list[str] | None) -> str | None:
     return None if alarms is None else ",".join(alarms)
 
 
-def write_samples(cursor: Cursor[Any], rows: list[tuple[Any, ...]], latest: list[tuple[Any, ...]]) -> None:
-    """Store the kept samples (`INSERT`, one array per column in row order) and the newest of each entity (`LATEST`,
-    `latest` sorted by key): two statements, whatever the number of samples; nothing for an item without a kept
-    sample."""
+Seen = tuple[Any, UUID | None, UUID | None]
+"""The `metric_latest` row of a fresh work VM as `owners` read it: time, device and session, all None for no row."""
+
+
+def store(
+    cursor: Cursor[Any], rows: list[tuple[Any, ...]], latest: list[tuple[Any, ...]], fresh: dict[str, Seen]
+) -> set[str]:
+    """Store the item's kept samples: first the newest of each entity (`LATEST`, `latest` sorted by key), which claims
+    the fresh work VMs (`fresh`), then the samples (`INSERT`, one array per column in row order) except those of a
+    fresh work VM whose claim another push won; two statements whatever the number of samples, nothing for an item
+    without a kept sample. Returns the work VMs whose claim was lost."""
     if not rows:
-        return
-    arrays = [list(values) for values in zip(*rows, strict=True)]
-    alarms = 5 + COLUMNS.index("mem_alarms")
-    arrays[alarms] = [joined_alarms(value) for value in arrays[alarms]]
-    cursor.execute(INSERT, arrays)
-    cursor.execute(LATEST, [list(values) for values in zip(*latest, strict=True)])
+        return set()
+    claimed = sorted(fresh)
+    names = ("kind", "id", "ts", "device", "session", "state")
+    params: dict[str, Any] = dict(zip(names, map(list, zip(*latest, strict=True)), strict=True))
+    params |= {
+        "fresh": claimed,
+        "seen_ts": [fresh[vm][0] for vm in claimed],
+        "seen_device": [fresh[vm][1] for vm in claimed],
+        "seen_session": [fresh[vm][2] for vm in claimed],
+    }
+    written = {(kind, entity) for kind, entity in cursor.execute(LATEST, params).fetchall()}
+    lost = {vm for vm in claimed if ("workvm", vm) not in written}
+    kept = [row for row in rows if not (row[0] == "workvm" and row[1] in lost)]
+    if kept:
+        arrays = [list(values) for values in zip(*kept, strict=True)]
+        alarms = 5 + COLUMNS.index("mem_alarms")
+        arrays[alarms] = [joined_alarms(value) for value in arrays[alarms]]
+        cursor.execute(INSERT, arrays)
+    return lost
 
 
 QUEUE = (
@@ -226,12 +263,14 @@ SESSIONS = (
 """Device, workgroup and pull-request link of each session the item names (`Owners`), as `session_on_device` and
 `session_of_workvm` read them one by one: one read by the primary key and `pr_link_session` for at most 1000 IDs."""
 NEWEST_WORKVM = (
-    "SELECT e.id, n.device_id, n.session_id FROM unnest(%s::text[]) AS e(id)"
-    " JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
+    "SELECT e.id, n.device_id, n.session_id, l.ts, l.device_id, l.session_id FROM unnest(%s::text[]) AS e(id)"
+    " LEFT JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
     " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) n ON true"
+    " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'workvm' AND l.entity_id = e.id"
 )
-"""Device and session of the newest stored sample of each work VM the item samples (`Owners`): per ID a backward primary
-key probe with `LIMIT 1`, in one statement for at most 1000 IDs."""
+"""Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
+key probe with `LIMIT 1`), and its `metric_latest` row (by its primary key), which the claim of a work VM without a
+stored sample compares against (`LATEST`); one statement for at most 1000 IDs."""
 
 
 @dataclass(frozen=True)
@@ -248,6 +287,8 @@ class Owners:
     vms: dict[str, UUID]
     sessions: dict[UUID, tuple[UUID | None, UUID, bool]]
     newest: dict[str, tuple[UUID, UUID | None]]
+    seen: dict[str, Seen]
+    """The `metric_latest` row of each work VM of the item without a stored sample (all None when it has none)."""
 
 
 def owners(item: ItemContext, body: MetricsBody) -> Owners:
@@ -278,10 +319,17 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
         if sessions
         else {}
     )
-    newest = (
-        {row[0]: (row[1], row[2]) for row in connection.execute(NEWEST_WORKVM, (sorted(workvms),))} if workvms else {}
-    )
-    return Owners(found_vms, found_sessions, newest)
+    newest: dict[str, tuple[UUID, UUID | None]] = {}
+    latest: dict[str, Seen] = {}
+    if workvms:
+        for vm, device, session, ts, latest_device, latest_session in connection.execute(
+            NEWEST_WORKVM, (sorted(workvms),)
+        ):
+            if device is not None:
+                newest[vm] = (device, session)
+            else:
+                latest[vm] = (ts, latest_device, latest_session)
+    return Owners(found_vms, found_sessions, newest, latest)
 
 
 def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims: dict[str, tuple[UUID, str]]) -> bool:
@@ -346,9 +394,14 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
         if key not in newest or row[2] > newest[key][2]:
             newest[key] = row
     state = 5 + COLUMNS.index("state")
+    # a fresh work VM the item keeps: its claim is the upsert of its newest row (`LATEST`)
+    fresh = {entity: known.seen[entity] for kind, entity in newest if kind == "workvm" and entity in known.seen}
     with item.connection.cursor() as cursor:
         # sorted by key: two items of one device in parallel lock the rows in the same order
-        write_samples(cursor, rows, [(*row[:5], row[state]) for _, row in sorted(newest.items())])
+        lost = store(cursor, rows, [(*row[:5], row[state]) for _, row in sorted(newest.items())], fresh)
+        for decided in checked:
+            if decided[0] == "workvm" and decided[1] in lost:
+                checked[decided] = False  # a claim another push won: nothing else of the item under that work VM
         tested = test_vms(item, body, checked)
         if tested:
             cursor.executemany(TEST_VM, tested)
