@@ -219,7 +219,7 @@ NEXT: dict[str, str] = {
         "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
     "deploy_refused": (
-        "The deploy request may not be signed (see `reason`), so nothing was signed or stored. "
+        "The deploy request may not be signed (see `reason`), so nothing was stored. "
         "`request_expired`, `request_superseded`, `request_deployed`: it is no longer open, see "
         "`agent-platform deploy pending`; `mailbox_cut`: the target's mailbox holds more entries than this tool reads, "
         "so a newer proposal or a deployed status could be missed; sign on the approval page; `target_retired`: the "
