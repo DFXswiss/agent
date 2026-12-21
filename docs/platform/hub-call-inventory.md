@@ -2197,9 +2197,11 @@ A statement whose plan passed the JIT thresholds at volume, found by #1907 and r
 ### A11
 
 - `agent_hub.subscriptions.shared.RELEASED`, the one release statement of the shared subscriptions (ADR-788), behind `GET /v1/me/subscriptions` and its summary (`usable_by`), the device state (`store.shared_for`), the model picker and the access decision.
-- Before #1930 it walked the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each: at 1,000 released records of five organizations the estimate passed the JIT thresholds, and the statement took 82 to 140 ms on a one-core work VM, about 80 ms of it JIT compiling.
-- Since #1930 it walks the asked organizations instead, with the same rows in the same order: 3.5 ms at the same volume, `released_in` 4.0 ms, `store.shared_for` 7.2 ms and `usable_by` 4.2 ms, each the slowest of 20 calls (`tests/platform/hub/models/test_release_statement_timing.py`, work VM).
-- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
+- The scene of both measurements is `tests/platform/hub/models/test_release_statement_timing.py`: 1,000 released records, five organizations with 200 each, asked at once, among 20,000 other organizations with three members each and 20,000 private organizations of one member each (80,000 more rows of `hub.org_member`), analysed and quieted; one-core work VM, three runs.
+- Before #1930 it walked the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, and probed the membership table by an index scan for each element.
+- Its plan's estimate was 846,803, past the JIT thresholds, and JIT compiled with inlining and optimization (112.6 to 131.8 ms of JIT in `EXPLAIN ANALYZE`); the slowest of 20 calls took 91.5 to 136.1 ms (`FORMER` of `tests/platform/hub/usage/test_subscription_one_rule.py`, measured in the test's setup).
+- Since #1930 it walks the asked organizations instead, with the same rows in the same order: estimate 42,490, no JIT, the slowest of 20 calls 3.6 to 4.2 ms.
+- In the same runs `released_in` took 4.2 to 5.0 ms, `store.shared_for` 8.1 to 9.7 ms and `usable_by` 4.9 to 5.5 ms, each the slowest of 20 calls.- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
 
 ## Candidates the owner must decide
 

@@ -72,9 +72,11 @@ RELEASED = (
 """The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of
 (`released_in` sorts them). The organizations of a record are found by walking the asked organizations - a handful, no
 duplicates (`released_in` asks each once) - and asking the record's use for each (`?`), not by walking the elements of
-its use: the planner estimates a hundred rows for every `jsonb_array_elements_text`, so at 1,000 released records the
-estimate of the former statement passed the JIT thresholds and JIT compiling took about 80 of its 82-140 ms; this one
-stays far below them (3-5 ms, the same rows in the same order; `test_release_statement_timing.py`)."""
+its use: the planner estimates a hundred rows for every `jsonb_array_elements_text`, each with a probe of the
+membership table, so at 1,000 released records among 40,000 other organizations the former statement's estimate was
+846,803, past the JIT thresholds, with 113-132 ms of JIT and 91-136 ms per call; this one estimates 42,490, compiles
+nothing and takes 3.6-4.2 ms, with the same rows in the same order (`test_release_statement_timing.py`, which
+measures both in one scene; `docs/platform/hub-call-inventory.md`, A11)."""
 
 
 @dataclass(frozen=True)
