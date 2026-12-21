@@ -30,10 +30,16 @@ so a change merged by an agent can never relax the gate that let it in. A pull r
 because only the default branch's file counts.
 
 Every form error fails closed (`PolicyInvalid`): a policy that does not load approves nothing.
+
+**The preferred Review 2 model** (ADR-1882): a base may name, beside `review2_model`, the model Review 2 prefers and
+its agent program (`review2_model_preferred`). This module only reads both (`BaseRule.review2_model`,
+`review2_preferred`, `review2_program`); which of them Review 2 must name now is the hub's decision, which the device
+takes from its device state (`agent_runner.github.review2_decision`, rule E-76).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import json
 import re
@@ -57,6 +63,13 @@ OVERRIDE_KEYS = frozenset({"schema"}) | RULE_KEYS
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 MODEL_KEY = "review2_model"
 """The optional key of a base that names the model Review 2 must run with (`BaseRule.review2_model`)."""
+PREFERRED_KEY = "review2_model_preferred"
+"""The optional key of a base that names the model Review 2 prefers once the hub decides its agent program accepted
+(ADR-1882): `{"model": <model number>, "program": <agent program>}`, only beside `review2_model`."""
+PREFERRED_FIELDS = frozenset({"model", "program"})
+PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
+"""The agent programs a preferred Review 2 model may name: the further program that runs review subagents (ADR-1027
+section 13: the third program runs none)."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -85,7 +98,12 @@ class BaseRule:
     merge: str
     review2_model: str | None = None
     """The model number Review 2 must name on every pass lane (`review2_model`, owner decision of 2026-12-14); None:
-    any model counts."""
+    any model counts. Where the base also names a preferred model, the hub decides which one applies (ADR-1882,
+    `review2_decision`)."""
+    review2_preferred: str | None = None
+    """The preferred model the base names (`review2_model_preferred.model`)."""
+    review2_program: str | None = None
+    """The agent program of the preferred model (`review2_model_preferred.program`)."""
 
 
 @dataclass(frozen=True)
@@ -185,6 +203,24 @@ def _strings(value: Any, pattern: re.Pattern[str], where: str, *, empty: bool) -
     return tuple(value)
 
 
+def _parse_next_model(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
+    if raw is None:
+        return None, None
+    entry = _object(raw, PREFERRED_FIELDS, f"bases.{name}.{PREFERRED_KEY}")
+    model, program = entry["model"], entry["program"]
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY}.model must be a model number")
+    if program not in PREFERRED_PROGRAMS:
+        raise PolicyInvalid(
+            f"bases.{name}.{PREFERRED_KEY}.program must be one of {', '.join(sorted(PREFERRED_PROGRAMS))}"
+        )
+    if fallback is None:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} needs {MODEL_KEY}, the model while its program is pending")
+    if model == fallback:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} must name another model than {MODEL_KEY}")
+    return model, program
+
+
 def _bases(value: Any) -> dict[str, BaseRule]:
     if not isinstance(value, dict) or not value or len(value) > MAX_ITEMS:
         raise PolicyInvalid("bases must be a non-empty object")
@@ -192,7 +228,7 @@ def _bases(value: Any) -> dict[str, BaseRule]:
     for name, raw in value.items():
         if not BRANCH_RE.fullmatch(name):
             raise PolicyInvalid(f"bases: {name!r} is no branch name")
-        entry = _object(raw, BASE_KEYS | {MODEL_KEY}, f"bases.{name}", required=BASE_KEYS)
+        entry = _object(raw, BASE_KEYS | {MODEL_KEY, PREFERRED_KEY}, f"bases.{name}", required=BASE_KEYS)
         heads = entry["heads"]
         allowed = None if heads == FEATURE else _strings(heads, BRANCH_RE, f"bases.{name}.heads", empty=False)
         if entry["reviews"] not in REVIEWS:
@@ -204,7 +240,8 @@ def _bases(value: Any) -> dict[str, BaseRule]:
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
         if model is not None and entry["reviews"] != "a38":
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
-        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model)
+        preferred, program = _parse_next_model(entry.get(PREFERRED_KEY), name, model)
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model, preferred, program)
     return found
 
 
@@ -255,7 +292,8 @@ def parse(data: Any) -> Policy:
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
+    rule = _rule(entry)
+    return Policy(check, environments, repositories, rule, inline, removed, frozenset(accounts), app_id)
 
 
 def load(path: Path | None = None) -> Policy:
@@ -283,6 +321,10 @@ def _narrower_base(name: str, central: BaseRule, found: BaseRule, branches: froz
         raise PolicyInvalid(f"override gives the merge into {name} to the agent")
     if central.review2_model is not None and found.review2_model != central.review2_model:
         raise PolicyInvalid(f"override changes the Review 2 model of {name}")
+    named = (found.review2_preferred, found.review2_program)
+    if named not in ((None, None), (central.review2_preferred, central.review2_program)):
+        # leaving the key out keeps the central one (the base takes the central decision, `override`)
+        raise PolicyInvalid(f"override changes the preferred Review 2 model of {name}")
 
 
 def override(rule: Rule, data: Any) -> Rule:
@@ -294,12 +336,21 @@ def override(rule: Rule, data: Any) -> Rule:
         raise PolicyInvalid(f"override schema must be {SCHEMA}")
     bases = rule.bases
     if "bases" in entry:
-        bases = _bases(entry["bases"])
-        for name, found in bases.items():
+        named = _bases(entry["bases"])
+        bases = {}
+        for name, found in named.items():
             central = rule.bases.get(name)
             if central is None:
                 raise PolicyInvalid(f"override adds the base {name}")
             _narrower_base(name, central, found, rule.branches)
+            # leaving the preferred model out keeps the central one (ADR-1882): the base names the same two models
+            bases[name] = (
+                found
+                if central.review2_preferred is None
+                else dataclasses.replace(
+                    found, review2_preferred=central.review2_preferred, review2_program=central.review2_program
+                )
+            )
     checks = rule.required_checks
     if "required_checks" in entry:
         checks = _strings(entry["required_checks"], CHECK_RE, "required_checks", empty=True)

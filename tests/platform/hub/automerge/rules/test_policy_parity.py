@@ -21,7 +21,7 @@ from agent_hub.automerge.rules import policy as hub
 from agent_hub.automerge.rules.read import HOLDING
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.github import approval_policy as original
-from agent_runner.github import review_rule
+from agent_runner.github import review2_decision, review_rule
 from agent_runner.github.client import GitHubError
 from tests.platform.hub.automerge.rules import device_original as device
 
@@ -97,6 +97,14 @@ MUTATIONS: list[tuple[tuple[Any, ...], Any]] = [
     (("bases", "develop", "review2_model"), ...),
     (("bases", "staging", "review2_model"), "model-1"),
     (("bases", "main", "heads"), ["staging", "develop"]),
+    (("bases", "develop", "review2_model_preferred"), ...),
+    (("bases", "develop", "review2_model_preferred"), 5),
+    (("bases", "develop", "review2_model_preferred"), {"model": "gpt-6.3-astra"}),
+    (("bases", "develop", "review2_model_preferred"), {"model": "Bad", "program": "codex-app-server"}),
+    (("bases", "develop", "review2_model_preferred"), {"model": "m-1", "program": "antigravity-cli"}),
+    (("bases", "develop", "review2_model_preferred"), {"model": "claude-fable-5-2", "program": "codex-app-server"}),
+    (("bases", "develop", "review2_model_preferred", "extra"), 1),
+    (("bases", "staging", "review2_model_preferred"), {"model": "m-1", "program": "codex-app-server"}),
     (("required_checks",), "x"),
     (("required_checks",), ["bad!"]),
     (("required_checks",), []),
@@ -167,6 +175,8 @@ BASES = ("develop", "staging", "main", "feature/x")
 def test_the_readings_of_the_rule_agree(data: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     mine, theirs = hub.load(data), device_policy(data)
     monkeypatch.setattr(original, "load", lambda path=None: theirs)
+    # the device takes the hub's decision of a base with a preferred Review 2 model from its device state (ADR-1882)
+    monkeypatch.setattr(review2_decision, "_HELD", [mine.decisions()])
     assert mine.release_rule_bases() == device.release_rule_bases()
     for repo in REPOS:
         assert mine.guard_removed(repo) == theirs.a38_for(repo)[1]
