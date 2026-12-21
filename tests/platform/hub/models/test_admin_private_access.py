@@ -53,7 +53,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.urgency.support import kept_as_computed
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
@@ -251,31 +251,84 @@ def test_an_older_runner_gets_no_such_order_and_the_organizations_sessions_keep_
     assert _served(_decide(keys, ours, T0 + timedelta(seconds=1)), record)
 
 
+UNASSIGN = (
+    "UPDATE hub.wg_device SET unassigned_seq = {seq} WHERE device_id = %s"
+    " AND wg_id IN (SELECT id FROM hub.wg WHERE org_id = %s)"
+)
+"""Unassign the device from every workgroup of an organization (`seq` `assigned_seq + 1`), or assign it again
+(`NULL`); its membership stays."""
+
+
+def _elsewhere(keys: Keys, member: str) -> str:
+    """A further organization in which the scene's device is assigned to a workgroup where `member` has explicit write
+    access: the device stays eligible for `member`'s `CK` through it, whatever its workgroups elsewhere."""
+    org, wg, device = new_id(), new_id(), keys.device.id
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+        org,
+        wg,
+        member,
+        T0,
+    )
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
+    joined = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+    keys.execute(joined, org, device, "device", "device")
+    keys.execute(joined, org, member, "user", "member")
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device)
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, member
+    )
+    return org
+
+
 def test_a_device_enrolled_in_the_admins_organization_without_a_workgroup_there_gets_no_such_order(
     keys: Keys, bound: None
 ) -> None:
     """The device state lists a device's shared rows only for the organizations it is assigned to a workgroup of, and
     the runner admits a shared order only when its row names the organization: a device that is a member of the
-    admin's organization without a workgroup there would refuse the order (`not_released`). It gets none, and the
-    private organization's views promise none through it; assigned again, it serves."""
+    admin's organization without a workgroup there would refuse the order (`not_released`). The device stays eligible
+    for the record's owner through a workgroup of another organization, so only that condition (`shared.ASSIGNED`)
+    keeps the order away: it gets none, and the private organization's views promise none through it; assigned again,
+    it serves."""
     private, record, session = _scene(keys)
+    writer = keys.bill.scene.writer.id
+    _elsewhere(keys, keys.bill.scene.reader.id)
     assert _served(_decide(keys, session, T0), record)
-    unassign = (
-        "UPDATE hub.wg_device SET unassigned_seq = {seq} WHERE device_id = %s"
-        " AND wg_id IN (SELECT id FROM hub.wg WHERE org_id = %s)"
-    )
-    keys.execute(unassign.format(seq="assigned_seq + 1"), keys.device.id, keys.org)
-    assert keys.rows(
-        "SELECT count(*) FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
-        keys.org,
-        keys.device.id,
-    ) == [(1,)]  # still a member of the organization
+    keys.execute(UNASSIGN.format(seq="assigned_seq + 1"), keys.device.id, keys.org)
+    still = "SELECT count(*) FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL"
+    assert keys.rows(still, keys.org, keys.device.id) == [(1,)]  # still a member of the organization
+    with keys.hub.pool.connection() as connection:
+        # the record's owner is still one whose `CK` the device may hold: eligibility alone would keep the order
+        assert connection.execute(
+            "SELECT 1 FROM hub.wg_device d JOIN hub.wg_access a ON a.wg_id = d.wg_id AND NOT a.inherited"
+            " WHERE d.device_id = %s AND d.unassigned_seq IS NULL AND a.user_id = %s",
+            (keys.device.id, keys.bill.scene.reader.id),
+        ).fetchone()
+        assert shared.admin_orgs(connection, private, writer, on=True, device=keys.device.id) == []
+        assert shared.admin_orgs(connection, private, writer, on=True) == []
+        assert shared.admin_orgs_of(connection, [private], on=True) == []
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
     assert not _offered(keys, private)
-    with keys.hub.pool.connection() as connection:
-        assert shared.admin_orgs_of(connection, [private], on=True) == []
-    keys.execute(unassign.format(seq="NULL"), keys.device.id, keys.org)
+    keys.execute(UNASSIGN.format(seq="NULL"), keys.device.id, keys.org)
     assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
+    assert _offered(keys, private)
+
+
+def test_a_device_that_is_only_a_member_of_the_private_organization_promises_nothing(keys: Keys, bound: None) -> None:
+    """The views of the private organization count the admin's organization only through a device assigned to a
+    workgroup of the private organization (`shared.IN_PRIVATE`): a device that is only a member there runs no session
+    of it, so its picker, default, quotas, figure, health state and occasions promise nothing through it."""
+    private, _record, _session_id = _scene(keys)
+    writer = keys.bill.scene.writer.id
+    assert _offered(keys, private)
+    keys.execute(UNASSIGN.format(seq="assigned_seq + 1"), keys.device.id, private)
+    with keys.hub.pool.connection() as connection:
+        assert shared.admin_orgs(connection, private, writer, on=True) == []
+        assert shared.admin_orgs_of(connection, [private], on=True) == []
+        assert shared.admin_private_of(connection, [keys.org], on=True) == []
+    assert not _offered(keys, private)
+    keys.execute(UNASSIGN.format(seq="NULL"), keys.device.id, private)
     assert _offered(keys, private)
 
 
@@ -291,7 +344,16 @@ def test_an_older_central_executor_of_the_relay_gets_no_such_order_either(keys: 
     ours = _session(keys)
     executor = keys.issuer
     keys.execute(
-        "UPDATE hub.device SET features = %s WHERE id = %s", [shared.RELAY_EXECUTOR, MODEL_ACCESS_ORDER], executor.id
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL, state = 'active', certified_seq = 0, features = %s"
+        " WHERE id = %s",
+        [shared.RELAY_EXECUTOR, MODEL_ACCESS_ORDER],
+        executor.id,
+    )
+    keys.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+        executor.id,
+        bytes(64),
+        T0,
     )
     # the executor is older, but the session's device is no device of the relay: nothing of the executor counts
     assert _served(_decide(keys, session, T0), record)
@@ -307,10 +369,23 @@ def test_an_older_central_executor_of_the_relay_gets_no_such_order_either(keys: 
     _admits(keys, executor)
     assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
     assert _offered(keys, private)
-    # an executor below the minimum runner version takes nothing of the relay (`central.store.serving`): it counts not
+    # only an executor that can still serve the relay counts: one below the minimum runner version, a decertified or
+    # removed one and one certified after its newest central certificate take nothing of it
+    # (`central.store.serving`, `executors`)
     _admits(keys, executor, admits=False)
-    keys.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", executor.id)
-    assert _served(_decide(keys, session, T0 + timedelta(seconds=3)), record)
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=3)), record)
+    moment = iter(range(4, 20))
+    for change, undo in (
+        ("runner_version = NULL", "kind = kind"),
+        ("state = 'decertified'", "state = 'active'"),
+        ("state = 'removed'", "state = 'active'"),
+        ("certified_seq = 1", "certified_seq = 0"),
+    ):
+        [(version,)] = keys.rows("SELECT runner_version FROM hub.device WHERE id = %s", executor.id)
+        keys.execute(f"UPDATE hub.device SET {change} WHERE id = %s", executor.id)
+        assert _served(_decide(keys, session, T0 + timedelta(seconds=next(moment))), record), change
+        keys.execute(f"UPDATE hub.device SET {undo}, runner_version = %s WHERE id = %s", version, executor.id)
+        assert not _served(_decide(keys, session, T0 + timedelta(seconds=next(moment))), record), undo
 
 
 def test_with_the_switch_off_nothing_changes(keys: Keys, bound: None) -> None:
@@ -505,9 +580,8 @@ def test_the_default_access_kind_and_the_explanation_follow_the_rule(keys: Keys,
 
 
 def _private_wg(keys: Keys, private: str) -> str:
-    """The default workgroup of the private organization, which its owner writes in."""
+    """The default workgroup of the private organization (`_private_org` creates it), which its owner writes in."""
     [(wg,)] = keys.rows("SELECT default_wg::text FROM hub.org WHERE id = %s", private)
-    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, private)
     keys.execute(
         "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)",
         wg,

@@ -324,7 +324,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `POST /v1/tasks/{task}/prompts` (a follow-up).
 - Since #1907 (2026-12-21): the call runs the access decision of a new session inside the request (`agent_hub.models.access.decide_placed`, from `sessions.lifecycle.place` when it creates a main session).
   For a session of an admin's private organization (ADR-1907, behind `admin_private_accesses`) whose owner is an active admin of 5 organizations with 200 released subscriptions each, the decision alone took 257.5 ms on develop's release statement and 125.9 ms with #1930's, the slowest of 20 (earlier runs 289 to 456 and 97 to 203 ms).
-  A session of one of those organizations took 50.7 and 36.0 ms; at 3 organizations of 60 the private organization's took 44.5 ms.
+  A session of one of those organizations took 50.7 and 36.0 ms.
+  At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
   The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
 - Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
@@ -364,7 +365,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `POST /v1/tasks`.
 - Since #1907 (2026-12-21): the call runs the access decision of a new session inside the request (`agent_hub.models.access.decide_placed`, from `sessions.lifecycle.place` of the new main session).
   For a session of an admin's private organization (ADR-1907, behind `admin_private_accesses`) whose owner is an active admin of 5 organizations with 200 released subscriptions each, the decision alone took 257.5 ms on develop's release statement and 125.9 ms with #1930's, the slowest of 20 (earlier runs 289 to 456 and 97 to 203 ms).
-  A session of one of those organizations took 50.7 and 36.0 ms; at 3 organizations of 60 the private organization's took 44.5 ms.
+  A session of one of those organizations took 50.7 and 36.0 ms.
+  At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
   The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
@@ -1079,7 +1081,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `POST /v1/device/operations` (until #1734 M31).
 - Since #1907 (2026-12-21): the call runs the access decision of a new session inside the request (`agent_hub.models.access.decide_placed`, from `operations.children.create_child` of a `subagent.request`).
   For a session of an admin's private organization (ADR-1907, behind `admin_private_accesses`) whose owner is an active admin of 5 organizations with 200 released subscriptions each, the decision alone took 257.5 ms on develop's release statement and 125.9 ms with #1930's, the slowest of 20 (earlier runs 289 to 456 and 97 to 203 ms).
-  A session of one of those organizations took 50.7 and 36.0 ms; at 3 organizations of 60 the private organization's took 44.5 ms.
+  A session of one of those organizations took 50.7 and 36.0 ms.
+  At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
   The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
@@ -2065,10 +2068,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Calls of an admin's private organization (ADR-1907, behind `admin_private_accesses`), slowest of 20 each: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` of the private organization.
 - Volume: the owner an active admin of 3 organizations with 60 released subscriptions each, among 40,000 other organizations: 20,000 of three members and 20,000 private ones.
 - The test: `tests/platform/hub/models/test_admin_private_access_timing.py`.
-- `GET /v1/orgs/{org}/models` 18.6 ms, `GET /v1/orgs/{org}/quotas` 9.6 ms (with the conditions of the assigned workgroup and of the relay's executors, `shared.ASSIGNED` and `shared.RELAY_ADMITS`; 18.9 and 8.6 ms before them); every statement of the rule at most 0.7 ms (`ADMIN_ORGS` with `ON_DEVICE` and with `ON_ORG_DEVICE`, `ADMIN_ORGS_OF`, `ADMIN_PRIVATE_OF`).
+- `GET /v1/orgs/{org}/models` 18.1 ms, `GET /v1/orgs/{org}/quotas` 8.6 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3, with the conditions `shared.ASSIGNED`, `shared.IN_PRIVATE` and `shared.RELAY_ADMITS`); every statement of the rule at most 3.2 ms (`ADMIN_ORGS` with `ON_DEVICE` 0.7 ms and with `ON_ORG_DEVICE` 1.0 ms, `ADMIN_ORGS_OF` 1.0 ms, `ADMIN_PRIVATE_OF` 3.2 ms).
 - At 5 organizations of 200 released records each: `GET /v1/orgs/{org}/models` 29.7 ms (28.6 ms with #1930's release statement) and `GET /v1/orgs/{org}/quotas` 10.0 ms (8.8 ms).
 - The decision of a session's access runs inside other calls, not these two; its figures are violations of the calls that run it, [V6](#v6), [V7](#v7) and [V33](#v33).
-- Measured: 2026-12-21 by #1907 (after the fixes of its first review) on a work VM with 1 core and PostgreSQL 16.
+- Measured: 2026-12-21 by #1907 on a work VM with 1 core and PostgreSQL 16; the 5 x 200 figures on head adbf0c0.
 
 ## Partly measured
 

@@ -56,6 +56,9 @@ def _private(meter: Meter, owner: Actor) -> str:
     meter.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
     meter.execute(MEMBER, org, owner.id, "user", "admin")
     meter.execute(MEMBER, org, meter.desk.scene.device.id, "device", "device")
+    meter.execute(
+        "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, meter.desk.scene.device.id
+    )
     _admits(meter)
     return org
 
@@ -164,10 +167,26 @@ def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Mete
     # the admin sees the own use
     mine = admin.browser.get("/v1/me/subscriptions/usage?period=week").json()
     assert {item["subscription_id"] for item in mine["subscriptions"]} >= {record}
+    # the device conditions of the decision changed since the order (an older runner, no workgroup of the private
+    # organization): a use the hub ordered and the runner admitted is still kept on the record, with the session's
+    # own organization - the accounting reads the rule alone
+    _admits(meter, admits=False)
+    meter.execute(
+        "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s AND wg_id = "
+        "(SELECT default_wg FROM hub.org WHERE id = %s)",
+        meter.desk.scene.device.id,
+        private,
+    )
+    with meter.hub.pool.connection() as connection:
+        assert shared.admin_orgs(connection, private, admin.id, on=True) == []  # what the views count now
+    assert _push(meter, session, record) == ("ok", None)
+    assert _kept(meter) == [(record, reader.id, admin.id, private, session, 2)]
+    [(access,)] = meter.rows("SELECT DISTINCT access FROM hub.token_usage WHERE session_id = %s", session)
+    assert access == "shared"
     # the admin role is gone: the next use is dropped, as any use of a record that may not serve the session
     _role(meter, org, admin.id, "member")
     assert _push(meter, session, record) == ("ok", None)
-    assert [row[5] for row in _kept(meter)] == [1]
+    assert [row[5] for row in _kept(meter)] == [2]
 
 
 @pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])

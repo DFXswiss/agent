@@ -74,7 +74,13 @@ def record_usage(item: ItemContext, body: UsageBody) -> None:
     session = (UUID(body.session_id), org, owner, session_access, session_model)
     # an admin's private organization is served for the organizations its owner is an active admin of (ADR-1907): the
     # one rule of the placement, asked only while the switch is on and only for an item that names a record
-    admin = [] if body.subscription_id is None else admin_orgs(item.connection, org, owner, on=item.push.admin)
+    # the rule alone, not the device conditions of the decision: a use the hub ordered and the runner admitted is kept
+    # even when a device or an executor changed since the order
+    admin = (
+        []
+        if body.subscription_id is None
+        else admin_orgs(item.connection, org, owner, on=item.push.admin, devices=False)
+    )
     orgs = [str(org), *admin] if admin else None
     tokens.record(item.connection, slot=slot, session=session, person=person, body=body, orgs=orgs)
     if body.subscription_id is None:

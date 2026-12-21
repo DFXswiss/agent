@@ -2,9 +2,9 @@
 
 Status: Accepted (2026-12-08); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
 (2026-12-08, rule E-73): §1, §3, §4 and §5 - the hub places a session on a released subscription and orders the move
-when a release ends; the runner's own check of the sealed use and "never keeps the token" stay;
-amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §1 and §3 -
-a session of an admin's private organization is also served for the organizations its owner is an active admin of
+when a release ends; the runner's own check of the sealed use and "never keeps the token" stay
+Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §1 and §3 -
+a session of an admin's private organization is also served for the organizations its owner is an active admin of.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no

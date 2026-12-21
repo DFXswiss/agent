@@ -191,7 +191,9 @@ ADMIN_ORGS = "SELECT a.org_id::text" + PAIRS + " AND o.id = %(org)s AND p.princi
 """`admin_orgs`: the organizations of the pairs of one private organization and its owner."""
 RELAY_ADMITS = (
     " AND (dv.kind <> 'platform' OR NOT (%(relay_runner)s = ANY(dv.features)) OR NOT EXISTS (SELECT 1 FROM hub.device e"
-    " WHERE %(relay)s = ANY(e.features) AND NOT (%(feature)s = ANY(e.features)) AND "
+    " WHERE e.kind = 'platform' AND e.state = 'active' AND e.certified_seq <= (SELECT max(cc.seq)"
+    " FROM hub.central_certificate cc WHERE cc.device_id = e.id)"
+    " AND %(relay)s = ANY(e.features) AND NOT (%(feature)s = ANY(e.features)) AND "
     + runner_version.meets_sql("e")
     + "))"
 )
@@ -201,18 +203,29 @@ them, a session goes to another one when its executor fails (ADR-538 section 1, 
 older executor checks the sealed use against the session's own organization only (`sealed_use`, kept as a
 `runner_refused` limit of the record). So such a device counts only while no central executor that announces
 `central.relay` and meets the minimum runner version (`agent_hub.central.store.serving`) lacks `model.admin_private`;
-an executor that is offline counts as well, since it takes sessions again once it is back. Every other device needs
-nothing of the relay."""
-ASSIGNED = (
-    " AND EXISTS (SELECT 1 FROM hub.wg_device w JOIN hub.wg g ON g.id = w.wg_id AND g.org_id = a.org_id"
-    " WHERE w.device_id = dv.id AND w.unassigned_seq IS NULL)"
+an executor that is offline counts as well, since it takes sessions again once it is back. Only an executor that can
+still serve counts: an active platform device certified at or before its newest central certificate - the condition of
+`agent_hub.central.store.EXECUTORS` and `executors`, read from the projection (`hub.device.state`,
+`hub.device.certified_seq`, `hub.central_certificate`); what differs is that `executors` verifies the certificate and
+the certification against the platform log under the root key, which no statement can, so a stored certificate that no
+longer verifies would still count here (it holds the feature back, it never gives an order). A decertified or removed
+executor no longer counts. Every other device needs nothing of the relay."""
+ASSIGNED_IN = (
+    " AND EXISTS (SELECT 1 FROM hub.wg_device {w} JOIN hub.wg {g} ON {g}.id = {w}.wg_id AND {g}.org_id = {org}"
+    " WHERE {w}.device_id = dv.id AND {w}.unassigned_seq IS NULL)"
 )
+"""Over a device `dv`: it is assigned to at least one workgroup of the organization `{org}` (`ASSIGNED`,
+`IN_PRIVATE`)."""
+ASSIGNED = ASSIGNED_IN.format(w="w", g="g", org="a.org_id")
 """Over a device `dv` and the organization `a.org_id`: the device is assigned to at least one workgroup of it
 (`hub.wg_device`, the effective assignments - explicit and through the whole organization - of the projection, by the
 index `wg_device_device`). The device state lists a device's shared rows only for those organizations
 (`agent_hub.subscriptions.device_state.provide`, `view.assigned()`), and the runner admits a shared order only when its
 row names the organization (`Pool.lists`), so a device that is a member of the organization without a workgroup there
 would refuse such an order (`not_released`)."""
+IN_PRIVATE = ASSIGNED_IN.format(w="pw", g="pg", org="o.id")
+"""Over a device `dv` and the private organization `o.id`: the device is assigned to a workgroup of it, so a session of
+it can run there (`ON_ORG_DEVICE`; the device of a session of it is, so `ON_DEVICE` needs no such condition)."""
 ON_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member d JOIN hub.device dv ON dv.id = d.principal_id"
     " AND %(feature)s = ANY(dv.features) WHERE d.org_id = a.org_id AND d.principal_id = %(device)s"
@@ -228,10 +241,15 @@ ON_ORG_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
     " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
     " JOIN hub.device dv ON dv.id = pd.principal_id AND %(feature)s = ANY(dv.features)"
-    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL" + ASSIGNED + RELAY_ADMITS + ")"
+    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL"
+    + IN_PRIVATE
+    + ASSIGNED
+    + RELAY_ADMITS
+    + ")"
 )
 """Without a device (the views of the private organization, its figure and the occasions): only the organizations at
-least one device of the private organization acts in with an assigned workgroup while its runner (and the relay,
+least one device that is assigned to a workgroup of the private organization (`IN_PRIVATE`) acts in with an assigned
+workgroup while its runner (and the relay,
 `RELAY_ADMITS`) admits such an order - `ON_DEVICE` for some
 device of it, so no view counts an organization no decision of a session of it could place it on (ADR-1907 section
 2)."""
@@ -248,15 +266,24 @@ ADMIN_ORGS_OF = (
 
 
 def admin_orgs(
-    connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool, device: UUID | str | None = None
+    connection: Connection,
+    org: UUID | str,
+    owner: UUID | str,
+    *,
+    on: bool,
+    device: UUID | str | None = None,
+    devices: bool = True,
 ) -> list[str]:
     """The organizations the private organization `org` of `owner` is served for besides itself (module docstring):
     with `device` those the device acts in while its runner admits such an order (`ON_DEVICE`, the decision), without
-    those some device of `org` does (`ON_ORG_DEVICE`, the views); empty while `on` - the caller's configuration's
-    switch `admin_private_accesses` - is false: then no statement is made."""
+    those some device of `org` does (`ON_ORG_DEVICE`, the views); without `devices` the rule alone (`PAIRS`), for the
+    accounting of a use the hub already ordered and a runner admitted (`agent_hub.subscriptions.outbox`), whatever
+    the devices are now; empty while `on` - the caller's configuration's switch `admin_private_accesses` - is false:
+    then no statement is made."""
     if not on:
         return []
-    query = ADMIN_ORGS + (ON_DEVICE if device is not None else ON_ORG_DEVICE) + " ORDER BY 1"
+    condition = "" if not devices else ON_DEVICE if device is not None else ON_ORG_DEVICE
+    query = ADMIN_ORGS + condition + " ORDER BY 1"
     names = {"org": str(org), "owner": str(owner), "device": None if device is None else str(device)}
     return [str(row[0]) for row in connection.execute(query, {**names, **FEATURE_NAMES})]
 
