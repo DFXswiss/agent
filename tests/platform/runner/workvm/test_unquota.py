@@ -466,17 +466,43 @@ def test_any_process_with_a_file_open_below_the_homes_blocks_the_plan(lsof: tupl
     assert not any(call[:3] == (D, "apfs", "addVolume") for call in fake.calls)
 
 
-def test_the_per_user_services_and_macos_own_root_entries_hold_files_without_blocking() -> None:
-    """secd keeps the slot's keychain open and Spotlight reads the homes; mds and fseventsd keep their own entries at
-    the volume root, which the copy skips. None of them is a use of what is copied."""
+def test_only_the_volume_daemons_hold_their_own_root_entries_without_blocking() -> None:
+    """mds and fseventsd keep the volume root and their own entries at it, which the copy skips and which they give up
+    on an unmount: no block."""
     fake = device()
     fake.lsof = _lsof(
-        ("secd", [f"{HOMES}/wvm00/Library/Keychains/k/keychain-2.db"]),
-        ("mdworker_shared", [f"{HOMES}/wvm01/lima/vm/config.yaml"]),
         ("mds", [HOMES, f"{HOMES}/.Spotlight-V100/Store-V2/x"]),
+        ("mds_stores", [f"{HOMES}/.Spotlight-V100/Store-V2/y"]),
         ("fseventsd", [f"{accounts.HOME_ROOT}/.fseventsd/0000"]),
     )
     assert unquota.plan(fake.host(), SLOTS).action == "ready"
+
+
+@pytest.mark.parametrize(
+    ("lsof", "reason"),
+    [
+        # Review 2 of 5c293b7: a per-user service that holds a home's file open would refuse the swap's unmount after
+        # the whole copy, so it blocks the plan like any other holder
+        (
+            _lsof(
+                ("secd", [f"{HOMES}/wvm00/Library/Keychains/k/keychain-2.db"]),
+                ("mdworker_shared", [f"{HOMES}/wvm01/lima/vm/config.yaml"]),
+            ),
+            "open:mdworker_shared,secd",
+        ),
+        (_lsof(("zsh", [HOMES])), "open:zsh"),  # a working directory at the volume root
+        (_lsof(("cat", [f"{HOMES}/.Spotlight-V100/x"])), "open:cat"),  # macOS's entry, but no volume daemon
+        (_lsof(("mds", [f"{HOMES}/wvm00/x"])), "open:mds"),  # a volume daemon outside its own entries
+        (_lsof(("fseventsd", ["/dev/disk3s7"])), "open:fseventsd"),  # a name outside the homes' paths
+    ],
+)
+def test_a_service_a_shell_at_the_root_or_a_daemon_outside_its_entries_blocks(
+    lsof: tuple[int, str, str], reason: str
+) -> None:
+    fake = device()
+    fake.lsof = lsof
+    found = unquota.plan(fake.host(), SLOTS)
+    assert (found.action, found.reasons) == ("blocked", (reason,))
 
 
 @pytest.mark.parametrize(

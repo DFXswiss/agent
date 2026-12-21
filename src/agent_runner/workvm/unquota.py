@@ -22,8 +22,11 @@ removes or changes the quota of an existing volume. So its content moves, and th
    The busy test counts what really uses the slots' files, not the account: the per-user services of macOS
    (`PER_USER_SERVICES`: distnoted, cfprefsd, lsd, secd, mdworker_shared) stay in an idle slot's user domain for days
    after its VM stopped (dfx256, 2026-12-21: on all 56 slots, so the plan could never be `ready`). A slot that runs
-   anything else - a VM, Lima, an unknown program - is `busy`, and any other process with a file open below the homes
-   is `open`. Ending the slot's user domain instead (`launchctl bootout user/<uid>`) was not chosen: the plan must stay
+   anything else - a VM, Lima, an unknown program - is `busy`. Any process that holds a file open below the homes is
+   `open`, the per-user services included: it could write into the copy, and it would refuse the swap's unmount after
+   the whole copy (only the volume daemons at the root and in their own entries are not, `VOLUME_DAEMONS`). An idle
+   service that holds nothing there does not block; one that does is ended by a person (runbook work-vms.md:
+   `launchctl bootout user/<uid>` of that idle slot). Ending the user domains here was not chosen: the plan must stay
    read-only, and macOS starts such services again on demand (Spotlight's importer), so a check for an empty domain
    after a bootout could fail at random. An error of either probe is never read as idle: both run through `/bin/sh`,
    which appends their exit code (`_probe`), because the runner answers a program that could not start or ran out of
@@ -149,8 +152,12 @@ PER_USER_SERVICES = frozenset({"cfprefsd", "distnoted", "lsd", "mdworker_shared"
 stop and the stop of every VM (measured on dfx256, 2026-12-21: on all 56 slots, with 11 VMs running): the preferences,
 notification, Launch Services and keychain daemons and Spotlight's importer. Their programs lie on the sealed system
 volume, and they act only for a client of the same account, which an idle slot no longer runs (`running` makes sure
-none runs). The manifest comparison after the copy catches a write they make before it; a write after it, before the
-swap, is not seen - `holders` leaves them out - and is accepted for that reason."""
+none runs). Only `running` leaves them out: one that holds a file open below the homes (secd its keychain) is `open`
+(`holders`), since it could write into the copy and would refuse the swap's unmount."""
+VOLUME_DAEMONS = frozenset({"fseventsd", "mds", "mds_stores"})
+"""The system daemons that keep the volume root and their own entries at it (`SYSTEM_ENTRIES`: `.fseventsd`,
+`.Spotlight-V100`) open and let go of them when the volume is unmounted (assumed: they follow DiskArbitration's
+unmount; not run on a device). The copy skips those entries."""
 CHUNK = 1 << 20
 SLACK_BYTES = CHUNK
 """How many more allocated bytes a copied file may hold than its source (block size, metadata): far below a hole of a
@@ -503,8 +510,12 @@ def running(host: Host, slot_accounts: Sequence[str]) -> list[str]:
     return found
 
 
-def _own(name: str, mount: str) -> bool:
-    """`name` is the volume root itself or lies below one of macOS's own entries at it (`SYSTEM_ENTRIES`)."""
+def _own(command: str, name: str, mount: str) -> bool:
+    """A volume daemon (`VOLUME_DAEMONS`) holds the volume root itself or an entry below one of macOS's own entries at
+    it (`SYSTEM_ENTRIES`); anything else, also any other process at the root (a shell's working directory), is no
+    such hold."""
+    if command not in VOLUME_DAEMONS:
+        return False
     for root in {mount, accounts.HOME_ROOT, "/private" + accounts.HOME_ROOT}:
         if name == root:
             return True
@@ -516,9 +527,11 @@ def _own(name: str, mount: str) -> bool:
 def holders(host: Host, mount: str) -> list[str]:
     """The names of the processes, of any account, that hold a file open below the homes (module docstring, 1):
     `lsof` of the volume's mount point lists every open file of that file system - a file, a working directory, a
-    mapped program. Not counted: the per-user services (`PER_USER_SERVICES`), and an open volume root or an entry of
-    `SYSTEM_ENTRIES` at it (Spotlight and fseventsd keep theirs open; the copy skips them). lsof answers 1 both for no
-    open file and for an error, and an error writes to stderr: 1 counts as none only without output on either stream."""
+    mapped program. Each of them may write into what is copied, and each would refuse the swap's unmount after the
+    whole copy; so the per-user services count here too (an idle one that holds nothing does not). Not counted: a volume
+    daemon at the volume root or in its own entries of `SYSTEM_ENTRIES` (`_own`), which the copy skips. lsof answers 1
+    both for no open file and for an error, and an error writes to stderr: 1 counts as none only without output on
+    either stream."""
     code, text, error = _probe(host, [LSOF, "-nP", "-w", "+c", "0", "-F", "pcn", "--", mount])
     if code == 1 and not text.strip() and not error.strip():
         return []
@@ -532,7 +545,7 @@ def holders(host: Host, mount: str) -> list[str]:
             command = ""
         elif tag == "c":
             command = value
-        elif tag == "n" and command not in PER_USER_SERVICES and not _own(value, mount):
+        elif tag == "n" and not _own(command, value, mount):
             found.add(_label(command))
     return sorted(found)
 

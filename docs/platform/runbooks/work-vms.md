@@ -216,8 +216,12 @@ its content moves to a volume without one, with supported commands only (`agent_
    program; `open:<processes>`: processes of any account that hold a file open below the homes; `space`: the container
    cannot hold the copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
    macOS's per-user services, which stay in an idle slot account for days after its VM stopped (`distnoted`,
-   `cfprefsd`, `lsd`, `secd`, `mdworker_shared`), count for neither `busy` nor `open`.
-   Nothing needs to end them.
+   `cfprefsd`, `lsd`, `secd`, `mdworker_shared`), are no `busy`.
+   They are `open` only while one of them holds a file open below the homes (for example `secd` its keychain).
+   Such a file would refuse the unmount of the swap after the whole copy, so the plan blocks before the copy.
+   For `open:` with only those names, end the per-user services of the idle slots: for each slot account that runs no
+   VM, `sudo launchctl bootout user/$(id -u <slot account>)`, then plan again.
+   Spotlight and fseventsd on their own entries at the volume root (`.Spotlight-V100`, `.fseventsd`) never block.
    The copy writes only those allocated bytes, never the apparent size of a disk.
    The plan also names the entries macOS keeps itself at the volume root (`skipped`, for example `.fseventsd`).
    They are neither copied nor compared, since the new volume has its own.
@@ -249,7 +253,8 @@ its content moves to a volume without one, with supported commands only (`agent_
    An error of the file system stops the copy as `copy`.
    Then the copy is checked against a manifest of the source - every path with its kind, size, mode, owner, group,
    flags, modification time, link target, extended attributes, ACL, hard-link group and, for a file, its SHA-256
-   (`verify`) - and the slot accounts checked idle again.
+   (`verify`) - and checked again that the old volume still serves and that nothing uses the homes: no slot account
+   runs anything but its per-user services and no process holds a file open below them (`busy`).
    Each of these stops before the swap: the old volume still serves, untouched, and the copy stays as
    `AgentWorkVMOpen` for a person to look at or remove.
    Before the first device, run the probe `scripts/probes/probe_unquota_copy.py` on a Mac: it runs the same copy
