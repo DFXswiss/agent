@@ -4,7 +4,7 @@ Status: Proposed (2026-12-09); the owner decided Q1 to Q4 on 2026-12-12 and Q5 a
 Reworked on 2026-12-15: the approval mailbox moves from a Git repository into the hub (Q4), the gate is for production only (Q5), and a person may hold several approval passkeys (Q6).
 The request text and the gate's checks come from the two-key deploy gate of DFXServer/server (`docs/architecture/zwei-schluessel-deploy-gate.md`, `infrastructure/deploy-gate/deploy_gate.py`), which this decision follows and never redefines (section 6).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) with an attention record per deploy target and person (section 7).
-Does not change the correction of 2026-12-14 of [ADR-758](758-three-environments-each-follows-its-branch.md) for this platform's own production (section 2, "This platform's own production").
+Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) for this platform's own production (section 2, "This platform's own production").
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
