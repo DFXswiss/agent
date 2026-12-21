@@ -5,7 +5,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
-- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects the version of its own release.
+- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects a minimum that is never above the version of its own release (since ADR-1932 raised for VM operation only).
   A device whose running runner is below it, or names none, gets no new work from the hub: no session, follow-up, move, successor, subagent and no operation handed to it as a central executor.
   Running work is not stopped; work that has no other device waits visibly with `device_outdated` and is never placed on the old device.
   The device lists show `below_minimum_version` with the running and the expected version.
