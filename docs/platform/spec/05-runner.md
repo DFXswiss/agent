@@ -4550,8 +4550,11 @@ clear (`pull {repo, number}`); once the hub's own records tie that pull request 
 GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head
 and base tip, derived by the hub from its reader's row -, which the watch reports as it is, with no read of the pull
 request for its state, no base tip read and no batch query.
-The device then reads GitHub with the task's identity only where the hub asks for it: for a `conflict`, the keeper's
-merge on the base tip the hub names (the conflicting files) and the migration note of the notice;
+The device then reads GitHub with the task's identity only where the hub asks for it: for a `conflict`, the pull
+request once for its head repository (the reader keeps no fork, so a fork's conflict is told as a fork's and
+`keeper.moved` is asked, as for a link read at GitHub), and the keeper's merge on exactly the head and base tip the
+hub names, the conflict's key and row, reading only their merge base (the conflicting files), and the migration note
+of the notice on the same tip and head;
 while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last
 judgement), the pull request for its title and text, the base tip, the rule on a new tip and the changed files when
 the text changed; that judgement goes back with the hub's `text_mark`.

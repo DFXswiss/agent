@@ -24,7 +24,8 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto import prnotice
-from agent_runner.github import keeper, ops, pulls, text_rules, watch
+from agent_runner.github import keeper, merge_base, ops, pulls, text_rules, watch
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubTransportError
 
@@ -159,6 +160,13 @@ def test_a_conflict_of_the_hubs_state_is_told_with_the_keepers_files(
         await state(r, sid, "failed")
         tag = await assign(r, hub, sid, state_name="failed")  # type: ignore[arg-type]
         core(hub, hub_pull(github, state="conflict", base_sha=repo(github).branch("main"), text_due=False))
+
+        async def no_read(*_args: Any, **_kwargs: Any) -> Any:
+            raise AssertionError("the merge and the notice take the hub's tip and head: no tip, no keeper.read")
+
+        # D2 of Review 1: neither the keeper's merge nor the notice reads a tip or the pull request's merge state
+        monkeypatch.setattr(merge_base, "_tip", no_read)
+        monkeypatch.setattr(keeper, "read", no_read)
         await watch.run_once(deliverer)
         report = hub.reports[-1]
         assert (report["state"], report["told_session_id"], "text" in report) == ("conflict", None, False)
@@ -362,6 +370,8 @@ class Fakes:
     connected: bool = True
     text: Any = "own"
     moved: bool = False
+    head_repo: str | None = "Octo-Org/Hello"
+    """`head.repo.full_name` of the pull request GitHub answers (None: a deleted fork)."""
     calls: list[str] = field(default_factory=list)
 
 
@@ -386,7 +396,8 @@ def faked(monkeypatch: pytest.MonkeyPatch, fakes: Fakes) -> SimpleNamespace:
 
     async def read_pull(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         fakes.calls.append("read")
-        return {}
+        named = None if fakes.head_repo is None else {"full_name": fakes.head_repo}
+        return {"head": {"ref": "feature", "sha": SHA, "repo": named}}
 
     async def text_round(*_args: Any, **_kwargs: Any) -> str | None:
         fakes.calls.append("text")
@@ -395,7 +406,7 @@ def faked(monkeypatch: pytest.MonkeyPatch, fakes: Fakes) -> SimpleNamespace:
         return None if fakes.text is None else str(fakes.text)
 
     async def deliver(*_args: Any, **kwargs: Any) -> None:
-        fakes.calls.append(f"deliver {kwargs['base_sha']}")
+        fakes.calls.append(f"deliver {kwargs['hub'].base_sha} fork={kwargs['item'].fork}")
 
     async def tell(*_args: Any, **kwargs: Any) -> None:
         fakes.calls.append(f"retell report={kwargs['report']}")
@@ -490,13 +501,62 @@ async def test_a_conflict_is_carried_out_on_the_hubs_tip(monkeypatch: pytest.Mon
     fakes = Fakes()
     deliverer = faked(monkeypatch, fakes)
     found = await round_of(deliverer, hubbed(watch.CONFLICT))
-    assert (found.state, fakes.calls) == (watch.CONFLICT, [f"deliver {SHA}"])
+    # the reader keeps no fork: the pull request is read for it, a branch of the repository itself has none
+    assert (found.state, found.fork, fakes.calls) == (watch.CONFLICT, "", ["read", f"deliver {SHA} fork="])
     # the task moved a fork pull request into the repository (`keeper.moved`): nothing to tell
     fakes.calls.clear()
-    fakes.moved = True
-    watch.memory(deliverer.env.context).own_forks[link().candidate_key] = "someone/hello"
+    fakes.moved, fakes.head_repo = True, "someone/hello"
     found = await round_of(deliverer, hubbed(watch.CONFLICT))
-    assert (found.state, found.fork, fakes.calls) == (watch.CHECKING, "someone/hello", [])
+    assert (found.state, found.fork, fakes.calls) == (watch.CHECKING, "someone/hello", ["read"])
+    # a pull request read for its text is not read again for the fork
+    fakes.calls.clear()
+    fakes.moved = False
+    found = await round_of(deliverer, hubbed(watch.CONFLICT, due=True))
+    assert fakes.calls == ["read", "text", f"deliver {SHA} fork=someone/hello"]
+
+
+@pytest.mark.parametrize(
+    ("head_repo", "own", "fork"),
+    [
+        # a person's fork pull request the task is involved in: this device's journal names no fork of it
+        ("person/hello", None, "person/hello"),
+        # the task's own fork pull request after its session moved to this device: no journal entry here either
+        ("taskbot/hello", None, "taskbot/hello"),
+        # the task's own fork as the keeper names it: one text per prompt ID
+        ("TaskBot/Hello", "taskbot/hello", "taskbot/hello"),
+        (None, None, "(a deleted fork)"),
+        ("octo-org/HELLO", None, ""),  # the repository itself, in another case
+    ],
+)
+@synced
+async def test_a_conflict_of_a_fork_takes_its_fork_from_the_pull_request(
+    monkeypatch: pytest.MonkeyPatch, head_repo: str | None, own: str | None, fork: str
+) -> None:
+    """D1 of Review 1: the hub's reader names no fork, and `Memory.own_forks` holds only the pull requests this device's
+    journal opened from the task's fork. The conflict takes the fork from the pull request at GitHub, as a link read
+    there does, so the notice is `FORKED` (never a merge into a branch of the repository) and `keeper.moved` is
+    asked; the keeper's candidate of the link keeps it in the next rounds, also those that read nothing."""
+    fakes = Fakes(head_repo=head_repo)
+    deliverer = faked(monkeypatch, fakes)
+    kept = watch.memory(deliverer.env.context)
+    if own is not None:
+        kept.own_forks[link().candidate_key] = own
+    asked: list[str] = []
+
+    async def moved(_env: Any, item: keeper.Candidate, head_sha: str) -> bool:
+        asked.append(f"{item.fork} {head_sha}")
+        return False
+
+    monkeypatch.setattr(keeper, "moved", moved)
+    found = await round_of(deliverer, hubbed(watch.CONFLICT))
+    assert (found.state, found.fork, fakes.calls) == (watch.CONFLICT, fork, ["read", f"deliver {SHA} fork={fork}"])
+    assert asked == ([f"{fork} {SHA}"] if fork else [])
+    # a clean round reads nothing and keeps the fork for the keeper's candidate of the link
+    fakes.calls.clear()
+    kept.links = [link(core=True)]
+    found = await round_of(deliverer, hubbed())
+    assert (found.fork, fakes.calls) == (fork, [])
+    assert [item.fork for item in watch.extra(deliverer.env.context, [])] == [fork]
 
 
 @pytest.mark.parametrize("state", [watch.CLEAN, watch.CONFLICT])
@@ -540,3 +600,67 @@ async def test_a_judgement_handed_again_reports_no_codes() -> None:
     assert found.text_codes is None
     await watch._text_tell(deliverer, session, link(), found, judged=judged, own="own")  # type: ignore[arg-type]
     assert found.text_codes == ["title_prefix"]
+
+
+TIP, HEAD, COMMON = "d" * 40, "e" * 40, "f" * 40
+
+
+@synced
+async def test_the_merge_of_a_conflict_the_hub_names_is_on_its_tip_and_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D2 of Review 1: the pull request as the hub names its conflict is its head and the base tip of the row's key,
+    with only their merge base read (`compare`); no common history is no merge, as `keeper.read`."""
+    hub = watch.HubPull("conflict", "feature", HEAD, "main", TIP, False, MARK)
+    compared: list[tuple[str, str, str]] = []
+
+    async def merge_base_of(_client: Any, name: str, base: str, head: str) -> str:
+        compared.append((name, base, head))
+        if name == "octo-org/none":
+            raise CheckFailed("merge_unsupported")
+        return COMMON
+
+    monkeypatch.setattr(merge_base, "_merge_base", merge_base_of)
+    client: Any = SimpleNamespace()
+    assert await watch._on_hub_tip(client, "octo-org/hello", hub) == keeper.Pull("feature", HEAD, "main", TIP, COMMON)
+    assert await watch._on_hub_tip(client, "octo-org/none", hub) is None
+    assert compared == [("octo-org/hello", TIP, HEAD), ("octo-org/none", TIP, HEAD)]
+
+
+@synced
+async def test_the_files_and_the_note_of_a_conflict_the_hub_names_read_no_pull_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2 of Review 1: `_paths` and `_notice` take the hub's tip and head (`_on_hub_tip`) and never read the pull
+    request with its own tip (`keeper.read`), so the files and the note belong to the row's key."""
+    hub = watch.HubPull("conflict", "feature", HEAD, "main", TIP, False, MARK)
+    tips: list[str] = []
+
+    async def on_tip(_client: Any, _repo: str, named: watch.HubPull) -> keeper.Pull:
+        tips.append(str(named.base_sha))
+        return keeper.Pull(named.head, named.head_sha, named.base, str(named.base_sha), str(named.base_sha))
+
+    async def no_read(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("keeper.read")
+
+    noted: list[keeper.Pull] = []
+
+    async def recall(_client: Any, _item: Any, pull: keeper.Pull, _row: Any) -> str:
+        noted.append(pull)
+        return "note"
+
+    async def notice_of(*args: Any, migrations: str) -> tuple[str, list[str]]:
+        return f"{args[3].head_sha} {migrations}", []
+
+    monkeypatch.setattr(watch, "_on_hub_tip", on_tip)
+    monkeypatch.setattr(keeper, "read", no_read)
+    monkeypatch.setattr(keeper, "recall", recall)
+    monkeypatch.setattr(keeper, "notice_of", notice_of)
+    env: Any = Env()
+    client: Any = SimpleNamespace()
+    item = keeper.Candidate("s", "Octo-Org/Hello", 1, "", TASK)
+    # the head contains the hub's tip (its merge base is that tip): nothing to merge, and nothing read for it
+    assert await watch._paths(env, client, item, hub=hub) is None
+    row = ("conflict", HEAD, ["src/app.py"], datetime.now(UTC), None)
+    text = await watch._notice(env, client, item, branch="feature", base_ref="main", base_sha=TIP, row=row, hub=hub)
+    assert text == (f"{HEAD} note", [])
+    assert tips == [TIP, TIP]
+    assert noted == [keeper.Pull("feature", HEAD, "main", TIP, TIP)]
