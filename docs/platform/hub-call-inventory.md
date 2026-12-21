@@ -26,7 +26,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 577 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 128 rows - 90 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 38 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 128 rows - 91 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 37 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
@@ -83,7 +84,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1697: `GET /v1/orgs/{org}/pulls/open-counts` is the violation [V47](#v47), until then the held entry M41, because it went over 100 ms in production behind device work and the audit lock; #1697 and #1653 repair it.
 - #1632 had named its three entries V22 to V24 and #1697 its entry V24, IDs #1729, #1732 and #1734 had taken first; #1745 gave them V44 to V47.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
-- The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and M12 (now [V44](#v44)), #1415 [M16](#m16) to M21 (now [V55](#v55)), #1437 [V34](#v34) (the violation V15 of #1415; its repair is not measured on CI).
+- The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and M12 (now [V44](#v44)), #1415 M16 (now [V58](#v58)) to M21 (now [V55](#v55)), #1437 [V34](#v34) (the violation V15 of #1415; its repair is not measured on CI).
 - Further new entries: #1397 M22 (now [V46](#v46)), [M23](#m23) and M24 (now [V45](#v45); their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [V33](#v33).
 - Of #1415's entries M19 and M20 are since #1734 the violations [V28](#v28) and [V43](#v43).
 - Renamed since: #1536 M44 (now [V23](#v23), by #1732); #1516 M41 (now [V47](#v47), by #1697 and #1745); #1496 M53 of the credential upload (now [V48](#v48)) and #1608 M53 of the task counters (now [M56](#m56)), both by #1745.
@@ -1613,6 +1614,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1392 on a work VM with 16 cores and PostgreSQL 16; the events are copies of one stored event with their own position, kind, task and `ref`; the plan of the begin's statement reads the primary key or `event_kind_ref`, 0.3 ms.
 - Repair: none yet.
 
+### V58
+
+- Call: `GET /v1/monitoring/series` (a work VM's `cpu_ratio`, the read log's first row of a new read key).
+- Until #1900 this entry was M16 (held); a statement of the call over 100 ms measured on a work VM makes it a violation (owner order of 2026-12-19), and it stays one until a run of CI measures the call within the bound, whatever later runs on work VMs show.
+- Statement over 100 ms: `COMMIT` 109.3 ms, owner `GET /v1/monitoring/series`, at `agent_hub/http/readlog.py:289` (`ReadLog._store_first`: the transaction that stores the first row of a read key, committed durably before the answer leaves), the teardown error of `tests/platform/hub/monitoring/test_workvm.py::test_work_vm_series_and_rights` on head f46ee71 of #1891 (a work VM of the platform, PostgreSQL 16 in Docker, 2026-12-21).
+- That run took no server log and no I/O figures (not a timing test), so the time inside the `COMMIT` is not split there; the request's own duration was not recorded.
+- The `COMMIT` follows the request's replay nonce, stored with an asynchronous commit (`agent_hub.http.nonces`) a few milliseconds before; [V38](#v38) shows on a slow flush that such a durable `COMMIT` can wait for two flushes of the write-ahead log.
+- Not evidence for this call: a `COMMIT` of 104.6 ms in the test fixture's sign-in (`tests/platform/hub/conftest.py:620`, `HubHarness.session`, owner `(unattributed)`) on head 4c818de of #1891, in `test_overview.py::test_the_admin_sees_devices_vms_and_sessions`; no hub route ran it.
+- Production: no figure; the hub's statement log of production was not read for this entry.
+- Repair: none.
+- The record of M16: 20 warm requests over 6 hours at step 60 s from the raw samples, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1642,11 +1655,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base 5f61542 (its merge base) and head, four rounds, 100 warm requests per path and run (a copy of `_measure` that keeps every request's duration), so 400 per path and side; p50, p95, p99 and slowest in ms; 0 of 1,600 over 100 ms.
 - A mode with a device driver (the report kept): base 13.4, 16.6, 23.8, 28.4; head 12.4, 15.1, 19.0, 69.8.
 - A mode without one (`auto_merge`): base, where it was kept, 13.5, 16.9, 31.0, 64.9; head, where it is refused `404` before any database statement (ADR-1417), 8.0, 9.0, 9.3, 12.6.
-
-### M16
-
-- Call: `GET /v1/monitoring/series` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms).
-- Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415.
 
 ### M17
 
@@ -2458,7 +2466,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/monitoring/overview` | browser | plain | holds [M17](#m17) |
 | GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M18](#m18) |
 | GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V34](#v34) |
-| GET | `/v1/monitoring/series` | browser | plain | holds [M16](#m16) |
+| GET | `/v1/monitoring/series` | browser | plain | violation [V58](#v58) |
 | GET | `/v1/monitors` | browser | plain | not measured |
 | GET | `/v1/notifications` | browser | plain | not measured |
 | POST | `/v1/notifications/read` | browser | plain | not measured |
