@@ -18,7 +18,7 @@ Every figure is the median and the largest of `RUNS` single runs on one core; th
 Run it as root in the work VM of `setup.sh`, from the repository root with `/root/venv/bin/python`.
 """
 
-# ruff: noqa: PLC0415, PLW0603, T201
+# ruff: noqa: PLC0415, PLW0603
 # (a measurement script, outside the linted paths of the Makefile: the hub imports are taken where they are needed)
 
 from __future__ import annotations
@@ -297,7 +297,8 @@ def receive() -> None:
             times = []
             for _ in range(RUNS):
                 answer = client.post("/", content=found, headers={"content-type": "application/json"})
-                assert answer.status_code == 200 and received["bytes"] == size
+                assert answer.status_code == 200
+                assert received["bytes"] == size
                 times.append(received["ms"])
             print(f"| {name} | {statistics.median(times):.2f} / {max(times):.2f} |", flush=True)
     server.should_exit = True
