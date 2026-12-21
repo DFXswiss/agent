@@ -169,7 +169,7 @@ def mark_idle(
         if claude_session_id is not None:
             session = replace(session, claude_session_id=claude_session_id)
         context.state.save_session(replace(session, state="idle"), db)
-        body: dict[str, str] = {"state": "idle", "at": at}
+        body: dict[str, Any] = {"state": "idle", "at": at}
         if session.claude_session_id is not None:
             body["claude_session_id"] = session.claude_session_id
         if stop_error is not None:
