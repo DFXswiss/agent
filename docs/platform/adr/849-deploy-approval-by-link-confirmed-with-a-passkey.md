@@ -93,9 +93,9 @@ The page shows the digest, the label `org.opencontainers.image.revision` the dev
 
 **This platform's own production.**
 Since the correction of 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key), production of this platform is released only after one valid approval from an allowlisted key.
-From 2026-12-14 to 2026-12-21 its production needed exactly two valid approvals.
-The two keys of the gate this decision designs stay its design; they are not the rule of today's manual release of this platform.
 This decision does not change that text; whether that gate also lists approval passkeys is a change of those texts for the owner, named as a follow-up in the pull request of this rework.
+From 2026-12-14 to 2026-12-21 this platform's production needed exactly two valid approvals.
+The two keys of the gate this decision designs stay its design; they are not the rule of today's manual release of this platform.
 
 ### 3. The mailbox in the hub and the device API (wire format, version 1)
 All formats here are exact; a device client and the hub implement them from this section and the vector cases of `agent_hub.deploy.vectors` (written to `contracts/vectors/deploy-mailbox.json` from step 5 on).
