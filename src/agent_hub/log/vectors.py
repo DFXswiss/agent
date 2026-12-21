@@ -2869,8 +2869,9 @@ def build_wraps() -> Json:
                 "current_epoch": 2,
             },
         ),
-        # Key model KM-35 (ADR-078): the `cred` scope of the org itself (company credentials) is read by the devices
-        # assigned to its workgroups only; an active admin wraps each epoch for them, a device wraps for a device.
+        # Key model KM-35 (ADR-078, as amended by ADR-1892): the `cred` scope of the org itself (company credentials and
+        # the org's subscriptions) is read by the devices assigned to its workgroups and by every active admin; an
+        # active admin wraps each epoch for them, a device wraps for a device and for an admin.
         ("cred_org_admin_for_device", {**args("alice", "cred", ORG, 1, "device"), "current_epoch": 1}),
         ("cred_org_device_for_device", {**args("device", "cred", ORG, 1, "pdev"), "current_epoch": 1}),
         ("cred_org_device_self", {**args("pdev", "cred", ORG, 1, "pdev"), "current_epoch": 1}),
@@ -2878,6 +2879,9 @@ def build_wraps() -> Json:
             "cred_org_admin_by_inheritance_for_device",
             {**edge_args("carol", "cred", ORG, 1, "dev2"), "current_epoch": 1},
         ),
+        ("cred_org_admin_self", {**args("alice", "cred", ORG, 1, "alice"), "current_epoch": 1}),
+        ("cred_org_device_for_admin", {**args("device", "cred", ORG, 1, "alice"), "current_epoch": 1}),
+        ("cred_org_admin_for_other_admin", {**edge_args("alice", "cred", ORG, 1, "carol"), "current_epoch": 1}),
     ):
         ctx.run("check_cred_wrap", case)
         cred_valid.append({"name": name, "args": case})
@@ -2941,12 +2945,18 @@ def build_wraps() -> Json:
             {**args("carol", "cred", pid("alice"), 2, "device"), "current_epoch": 2},
             "wrap_unauthorized",
         ),
-        # Key model KM-35: no user receives the org's credential key, not even an admin; a member that is no admin
-        # and a removed admin do not wrap it; an epoch after the current one is refused.
+        # Key model KM-35 (as amended by ADR-1892): a member that is no admin and a removed admin neither receive nor
+        # wrap the org's credential key; an epoch after the current one is refused.
         neg(
-            "cred_org_admin_is_no_recipient",
+            "cred_org_member_is_no_recipient",
             "check_cred_wrap",
-            {**args("alice", "cred", ORG, 1, "alice"), "current_epoch": 1},
+            {**edge_args("carol", "cred", ORG, 1, "bob"), "current_epoch": 1},
+            "wrap_unauthorized",
+        ),
+        neg(
+            "cred_org_removed_admin_is_no_recipient",
+            "check_cred_wrap",
+            {**args("alice", "cred", ORG, 1, "carol"), "current_epoch": 1},
             "wrap_unauthorized",
         ),
         neg(

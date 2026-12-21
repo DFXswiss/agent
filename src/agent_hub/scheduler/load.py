@@ -113,7 +113,7 @@ from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import health, occupancy, settings
+from agent_hub.scheduler import diskroom, health, occupancy, settings
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -247,12 +247,15 @@ def _capacity(stored: Any, *, stale: bool) -> Capacity:
 def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
     """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
     found: dict[str, list[Vm]] = {}
-    for device, vm_id, state, sessions in connection.execute(
+    for device, vm_id, state, sessions, disk_gib in connection.execute(
         "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
-        " AND s.state = ANY(%s)) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted' ORDER BY v.id",
+        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
+        " ORDER BY v.id",
         (list(OCCUPYING), wg_id),
     ):
-        found.setdefault(str(device), []).append(Vm(str(vm_id), _state(str(state)), int(sessions)))
+        found.setdefault(str(device), []).append(
+            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
+        )
     return found
 
 
@@ -281,7 +284,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
         " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
-        f" {runner_version.meets_sql('d')}"
+        f" {runner_version.meets_sql('d')},"
+        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
+        f" w.session_vm_cpus, {vm_size.class_sql('d')}"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -308,6 +313,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    reserved = diskroom.reservations(connection, [str(row[0]) for row in found], now)  # #1855, one statement
     # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
     # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
     # placement runs the count once
@@ -326,13 +332,28 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[12],
             cores=occupancy.cores(row[1]),
+            session_cpus=int(row[13] or 0),
+            session_disk_mib=_session_disk_mib(row[13], row[14]),
+            # its own workgroup's pending session VMs count in its placement itself (`pending_new`)
+            reserved=reserved.get(str(row[0]), diskroom.NONE).without(wg_id),
+            wg_id=str(wg_id),
+            read_at=now,
         )
         for row in found
     ]
 
 
+def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
+    """The disk of a new session VM of `cpus` cores on a device of `vm_class` in MiB (`vm_size.disk_gib`); 0 when
+    either is unknown (a device without a class takes no placement anyway, `class_allows`)."""
+    if not cpus or vm_class not in vm_size.CLASSES:
+        return 0
+    return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
+
+
 def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:
-    """`found` with the occupancy of every candidate read after the placement lock (ADR-1452,
+    """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
+    after the placement lock (ADR-1452,
     `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
@@ -342,7 +363,21 @@ def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = 
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
     round_ = occupancy.next_turn(connection) if locked else -1
-    return [replace(item, occupancy=units.get(item.device_id, 0), turn=round_) for item in found]
+    # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start another
+    # transaction placed since `candidates` read them is never promised the same disk again
+    at = found[0].read_at
+    reserved = {} if at is None else diskroom.reservations(connection, [item.device_id for item in found], at)
+    return [
+        replace(
+            item,
+            occupancy=units.get(item.device_id, 0),
+            turn=round_,
+            reserved=item.reserved
+            if item.read_at is None
+            else reserved.get(item.device_id, diskroom.NONE).without(item.wg_id),
+        )
+        for item in found
+    ]
 
 
 def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str | None) -> list[Candidate]:

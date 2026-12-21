@@ -1279,6 +1279,9 @@ The hub checks every condition at the current head itself - not a draft, Review 
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
+Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
 ```
@@ -2361,6 +2364,12 @@ agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessi
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
+agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
+agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
+agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
+agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
+agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
@@ -2389,6 +2398,11 @@ agent-platform passkey remove --id=<credential_id>               # "=": an ID ma
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
+agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
+agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
+agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
+agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
@@ -2464,6 +2478,20 @@ platform; until then "the device" is a platform device.
 When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.
+
+**Subscriptions of an organization** (ADR-1892, while the hub has the switch `org_subscriptions` on).
+A subscription may belong to an organization: it is sealed under the organization's credential key, which every
+active admin of the organization and the admin's agents read, so every admin has exactly the owner's access - the
+login, its renewal, the check for humans and the subscription's own mailbox - and no admin more than another.
+`subscriptions org --org` lists them; `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and
+`remove` take such a subscription by its `--id` like an own one.
+`subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
+`@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
+request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
+interruption; `--back --job` moves them back to you).
+When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
+`subscriptions org-rotate --org`.
+A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**
 A subscription logs in again by itself (`subscriptions login --automatic`) only

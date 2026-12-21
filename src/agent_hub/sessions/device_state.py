@@ -1,6 +1,12 @@
-"""The sections `vm_class`, `default_cpus`, `test_rule`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`,
-`prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `sessions`, `pending_prompts`,
+`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
+
+- `session_vm_order` (ADR-1872): the hub's decision which running session VMs of the device take a new session of a
+  workgroup and in which order, by its soft target of open sessions (`agent_hub.placement.density`: per workgroup
+  `{order, withheld}`, one statement for the whole device, only while the device has a session in `sessions`; empty
+  otherwise). The runner takes its running VMs in that order through its room check and passes the withheld ones over
+  (`agent_runner.vm.lifecycle`); an older runner reads past the field and keeps the order by VM ID.
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
   set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
@@ -11,10 +17,18 @@
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
 
+- `warm_pool` (ADR-1824): whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs -
+  before any demand: the switch `warm_vm_pool` of the hub's environment (`src/agent_hub/features.json`). False: the
+  device creates a VM only for a request and gives back the ready reserve VMs it holds; the runner reads an absent
+  field as false. A constant of the configuration: no statement reads it.
+
 - `work_max_cpus` (ADR-1836): the most cores of an ordinary work VM (`agent_hub.sessions.work_cap`), 1 while the switch
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
   `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
+
+- `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
+  a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -133,13 +147,16 @@ from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
+from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, test_rule, work_cap
+from agent_hub.sessions import controls, prompts, review2, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -192,17 +209,26 @@ class _Mains:
     """`resume_from` by session (`RESUME_FROM_SQL`)."""
     overflowed: dict[str, list[str]]
     """`overflowed_sessions` by task (`start_failures.overflowed_sessions_of`)."""
+    offers: dict[str, start_failures.Offer]
+    """`context` / `context_refused` by session (`start_failures.offered_many`: one read per session and question took
+    13,944 statements in 21 requests of a device with 664 main sessions)."""
 
 
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
     resumed = request.connection.execute(
-        RESUME_FROM_SQL, ([session for session, _task in mains], [task for _session, task in mains])
+        RESUME_FROM_SQL,
+        (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
     ).fetchall()
     return _Mains(
         kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
         resumed={str(row[0]): str(row[1]) for row in resumed if row[2]},
         overflowed=start_failures.overflowed_sessions_of(request.connection, sorted({task for _s, task in mains})),
+        offers=start_failures.offered_many(
+            request.connection,
+            request.config.model_catalog,
+            [(str(row[1]), str(row[0]), row[17]) for row in rows if row[6] == 0],
+        ),
     )
 
 
@@ -336,9 +362,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous
-        checkpoint, refused = start_failures.offered(
-            request.connection, request.config.model_catalog, item["task_id"], item["session_id"], row[17]
-        )
+        checkpoint, refused = mains.offers[item["session_id"]]
         if checkpoint is not None:
             item["context"] = checkpoint
         elif refused is not None:
@@ -362,13 +386,16 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" {access.REQUIRED_MODEL},"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
-        " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
-        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id,"
+        " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+        " COALESCE(sc.provider_family,"
+        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+        " COALESCE(sc.model_id, t.model_id),"
         " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
         f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
+        " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
         " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
         f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
@@ -409,21 +436,29 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
     # the requesting device's row exists: the signature gate admitted it
     device_class = cast(
-        tuple[str | None],
+        tuple[str | None, Any],
         request.connection.execute(
-            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (request.device_id,)
+            f"SELECT {vm_size.class_sql('d')}, d.capacity FROM hub.device d WHERE d.id = %s", (request.device_id,)
         ).fetchone(),
     )
+    # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
+    # device has a session of the hub (no session, no placement)
+    order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
     return {
         "vm_class": device_class[0],
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
         "default_cpus": vm_size.default_cpus(device_class[0]),
+        density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
+        "warm_pool": request.config.features.enabled(WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
+        # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
+        review2.FIELD: review2.models(),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -439,10 +474,13 @@ SECTION = Section(
     fields=(
         "vm_class",
         "default_cpus",
+        density.FIELD,
         "test_rule",
+        "warm_pool",
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
+        review2.FIELD,
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

@@ -79,6 +79,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
+from agent_runner import hub_binding
 from agent_runner.github import quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
@@ -210,11 +211,31 @@ class ReadyRefused(GitHubError):
         self.refusal = refusal
 
 
+class HubMismatchRefused(GitHubError):
+    """A request of a device whose identity and configuration name hubs of different environments
+    (`agent_runner.hub_binding`, ADR-1778): refused before it is sent, kind `forbidden`, never retryable; `ops.failure`
+    makes it `rights_denied` with `refusal`."""
+
+    def __init__(self, refusal: str) -> None:
+        super().__init__("forbidden", message=refusal)
+        self.refusal = refusal
+
+
+async def _bound(_request: httpx.Request) -> None:
+    """The request hook of every client (ADR-1778): nothing leaves a misconfigured device (`hub_binding.check`) - an
+    API call, a redirect target, a download or a Git fetch."""
+    try:
+        hub_binding.check()
+    except hub_binding.HubMismatch as refused:
+        raise HubMismatchRefused(str(refused)) from None
+
+
 def refused_here(error: GitHubError) -> bool:
-    """Whether the client itself refused the request before it was sent (`TextRefused`, `ReadyRefused`): a handler
-    that reads GitHub's `unprocessable` or `conflict` as an answer of GitHub (an existing branch, a lease) raises such a
-    refusal on instead, so it reaches the session with its own code and sentence (`ops.failure`)."""
-    return isinstance(error, TextRefused | ReadyRefused)
+    """Whether the client itself refused the request before it was sent (`TextRefused`, `ReadyRefused`,
+    `HubMismatchRefused`): a handler that reads GitHub's `unprocessable` or `conflict` as an answer of GitHub (an
+    existing branch, a lease) raises such a refusal on instead, so it reaches the session with its own code and
+    sentence (`ops.failure`)."""
+    return isinstance(error, TextRefused | ReadyRefused | HubMismatchRefused)
 
 
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
@@ -538,6 +559,7 @@ class GitHubClient:
             timeout=timeout,
             trust_env=False,
             verify=tls_context(trust_env=False),  # one per process, not one per client (HOT-63)
+            event_hooks={"request": [_bound]},  # ADR-1778: nothing leaves a device configured for another hub
         )
 
     @property
@@ -643,7 +665,8 @@ class GitHubClient:
 
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
-        `rate_limited` until the reset, noted for the running step (the pipeline holds or waits it; the keeper
+        `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
+        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the keeper
         skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()

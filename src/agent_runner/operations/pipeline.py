@@ -52,11 +52,13 @@
    later scan). The state lives in the store, so a restarted daemon goes on with it.
    **GitHub's quota** (HOT-52): a check that fails while the GitHub account's request quota is used up (the client
    noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
-   failure: until `QUOTA_HOLD_S` after the request, checked again once the quota's reset has passed (no request to
-   GitHub before), then it goes on by itself. Nobody is asked to do anything, so there is no `waiting` event and no
-   `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with `upstream_error` after a request
-   found GitHub unreachable or failing (`quota.Note.transient`; after a reset every waiting step asks at once) is held
-   the same way with the reason `github_unavailable` and checked again after `UNAVAILABLE_RECHECK_S`.
+   failure: until `QUOTA_HOLD_S` after the request, checked again once the wait the client noted has passed - the
+   quota's reset, or below a floor of the hub the end of the hub's view that named it (`quota.Budget.recheck`) - with
+   no request to GitHub before, then it goes on by itself or is held again. Nobody is asked to do anything, so there is
+   no `waiting` event and no `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with
+   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`; after a reset every
+   waiting step asks at once) is held the same way with the reason `github_unavailable` and checked again after
+   `UNAVAILABLE_RECHECK_S`.
    **Telling it** (HOT-52, `GITHUB_WAITS`): while an operation waits for GitHub (held, or an executor waiting for the
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
@@ -77,7 +79,7 @@
 4. **Execution** (`_execute`): outbox `operation_transition executing`, then the executor of `EXECUTORS` with
    retries for retryable failures - at most 3 more attempts after 2 s, 8 s, 30 s (at least `retry_after`; a
    `retry_after` above 60 s ends the retries) - then `failed` with `retryable:true`. A retryable failure while the
-   GitHub account's quota is used up (noted by the client, HOT-52) waits until the quota's reset and runs again,
+   GitHub account's quota is used up or held (noted by the client, HOT-52) waits for the noted time and runs again,
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
@@ -298,9 +300,9 @@ TRANSIENT_CODES = frozenset({"upstream_error"})
 GITHUB_WAITS = frozenset({QUOTA_REASON, UNAVAILABLE_REASON})
 """Waiting reasons nobody is asked to act on: no `waiting` event, no `HOLD_MAX`; the operation goes on by itself."""
 WAITING_TEXTS = {
-    QUOTA_REASON: "Waiting for GitHub quota: the GitHub account's request quota is used up. The platform continues"
-    " this operation by itself at {time} UTC. GitHub is not broken: do not request the operation again; read its"
-    " result with get_operation or wait for the notice that it finished.",
+    QUOTA_REASON: "Waiting for GitHub quota: the GitHub account's request quota is low or used up. The platform checks"
+    " again at {time} UTC and continues this operation by itself. GitHub is not broken: do not request the operation"
+    " again; read its result with get_operation or wait for the notice that it finished.",
     UNAVAILABLE_REASON: "Waiting for GitHub: GitHub did not answer properly. The platform checks again at {time} UTC"
     " and continues this operation by itself. Do not request it again; read its result with get_operation or wait"
     " for the notice that it finished.",
@@ -968,6 +970,7 @@ class Pipeline:
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
+                        review_models=review_once.hub_takes_models(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
                         release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
@@ -1149,7 +1152,8 @@ class Pipeline:
         if code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
             text = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
         elif code == review_once.CODE:
-            text = review_once.message(data.get(review_once.DATA), repo, number)
+            models = review_once.hub_takes_models(self.env.desired)
+            text = review_once.message(data.get(review_once.DATA), repo, number, models=models)
         elif code == label_ci.CODE:
             text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):

@@ -134,18 +134,27 @@ export function unconfirmed(states: Iterable<OrgState>, owner: string): string[]
  * For a user: the owner, its active agents that are not revoked, and every active device assigned to a workgroup in
  * which the owner has explicit access, over all orgs in which the owner joined by its own entry (an org that admitted
  * the owner without its consent gets no credential key, ADR-060; neither does one whose join of the owner a revoked
- * agent signed, ADR-082, unless the owner confirmed that membership since, `anchored`). For an organization among `states` (the credential key of its company accounts, KM-35,
- * ADR-078): every active device assigned to a workgroup of it – devices only, no user, no agent.
+ * agent signed, ADR-082, unless the owner confirmed that membership since, `anchored`). For an organization among `states` (the credential key of its company accounts and
+ * its subscriptions, KM-35, ADR-078 as amended by ADR-1892): every active device assigned to a workgroup of it, every
+ * active admin of it and every agent of such an admin that is not revoked.
  */
 export function credReaders(states: Iterable<OrgState>, owner: string, excluded: Iterable<string> = []): Set<string> {
   const skip = new Set(excluded);
   const list = [...states];
+  const revoked = revokedAgents(list);
   const org = list.find((state) => state.org === owner);
   if (org !== undefined) {
-    return new Set([...org.principals.keys()].filter((device) => !skip.has(device) && credDevice(org, owner, device)));
+    const readers = new Set(
+      [...org.principals.keys()].filter((device) => !skip.has(device) && credDevice(org, owner, device)),
+    );
+    for (const [id, principal] of org.principals) {
+      if (principal.kind !== USER || org.member(id) === null || !org.isAdmin(id)) continue; // active admins (ADR-1892)
+      readers.add(id);
+      for (const agent of org.activeAgents(id)) if (!revoked.has(agent.id)) readers.add(agent.id);
+    }
+    return readers;
   }
   const found = new Set([owner]);
-  const revoked = revokedAgents(list);
   for (const state of list) {
     const user = state.member(owner);
     if (user === null) continue;

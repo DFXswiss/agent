@@ -31,6 +31,7 @@ from agent_hub.pulls import core_repos
 
 if TYPE_CHECKING:
     from agent_hub.dfx_app import DfxAppDelivery
+    from agent_hub.github_access import Admission
     from agent_hub.pulls.github_app import AppCredentials
 
 PREFIX = "AGENT_HUB_"
@@ -94,6 +95,14 @@ GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
+GITHUB_APP_PROVISIONED = "AGENT_HUB_GITHUB_APP_PROVISIONED"
+"""The provisioning record of that App's credential, `origin=...;org=...;key=...;api=...;writer=yes|no`: the credential
+is loaded only on the hub, for the organization, at the API and with the key it names (`agent_hub.github_access`,
+ADR-1778)."""
+GITHUB_API_URL = "AGENT_HUB_GITHUB_API_URL"
+"""The GitHub API the organization's installation lives at; no default - a credential needs it, equal to its record's
+`api` (a DEV or STG hub names a test endpoint such as the GitHub double, ADR-1778)."""
+GITHUB_CREDENTIAL_VARIABLES = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
 DFX_APP_INSTALLATION_ID = "AGENT_HUB_DFX_APP_INSTALLATION_ID"
 DFX_APP_KEY_SOCKET = "AGENT_HUB_DFX_APP_KEY_SOCKET"
 """The installation of the one GitHub App of DFX Agent (App 6080269, `agent_hub/dfx_app/dfx_app.json`) and the path of
@@ -157,6 +166,8 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_ID,
         GITHUB_APP_INSTALLATION_ID,
         GITHUB_APP_KEY,
+        GITHUB_APP_PROVISIONED,
+        GITHUB_API_URL,
         DFX_APP_INSTALLATION_ID,
         DFX_APP_KEY,
         DFX_APP_KEY_SOCKET,
@@ -459,7 +470,19 @@ class HubConfig:
     github_app: AppCredentials | None = field(default=None, repr=False)
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
-    start without naming it); None = the pull reader does not run and every repository says `not_configured`."""
+    start without naming it); None = the pull reader does not run and every repository says `not_configured`. Read
+    only on the production hub while the containment of ADR-1759 section 0 holds, and there loaded only when
+    `AGENT_HUB_GITHUB_APP_PROVISIONED` names this hub's public origin, `core_repos_org`, the API and the key
+    (`agent_hub.github_access.admit`, ADR-1778); otherwise None and `github_refused` says why."""
+    github_refused: str | None = None
+    """Why credential variables that are set were not loaded (`agent_hub.github_access.REASONS`), None when they were
+    loaded or none is set; named once at the start (`agent_hub.cli`), never a value."""
+    github_api_url: str | None = None
+    """The GitHub API of the organization's installation: `AGENT_HUB_GITHUB_API_URL` as the loaded credential's
+    record names it (ADR-1778); None without a loaded credential. There is no default."""
+    github_writer: bool = False
+    """The loaded record's `writer=yes`: the operator's decision that the organization's own installation is the merge
+    executor's token source where no shared provider is configured (`merging.jobs.wire`, ADR-1778)."""
     dfx_app: DfxAppDelivery | None = None
     """`AGENT_HUB_DFX_APP_INSTALLATION_ID` and `…_KEY_SOCKET`: where the hub's key of the one GitHub App of DFX Agent
     comes from (ADR-1759 section 5), checked at the start (`agent_hub.dfx_app.credentials`: both or neither, only with
@@ -976,6 +999,12 @@ def load_config(
     if root is None or not ed25519_public_key_valid(root):
         raise ConfigError(f"{PLATFORM_ROOT_KEY} must be the b64u text of a valid Ed25519 public key")
     trusted = _trusted_proxies(environ)
+    features = _features(public, features_path)
+    core_repos_org = parse_core_repos_org(_value(environ, CORE_REPOS_ORG))
+    api_url = _github_api_url(environ)
+    # both hold: the containment of ADR-1759 section 0 (only the production hub reads real credentials) and the
+    # provisioning record of ADR-1778 (only on the hub, for the organization and at the API it names)
+    admitted = _github_app(environ, public.origin, core_repos_org, api_url, readable=real_access)
     return HubConfig(
         public=public,
         database=database,
@@ -1039,14 +1068,18 @@ def load_config(
         ),
         modes_test=_switch(environ, MODES_TEST),
         loki=_loki(environ),
-        features=_features(public, features_path),
+        features=features,
         commit=parse_commit(environ.get(COMMIT)),
-        core_repos_org=parse_core_repos_org(_value(environ, CORE_REPOS_ORG)),
+        core_repos_org=core_repos_org,
         core_repo_aliases=parse_core_repo_aliases(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
-        # outside the production hub the settings of real DFX access are never read, also not checked (ADR-1759 s. 0)
-        github_app=_github_app(environ) if real_access else None,
+        # outside the production hub the settings of real DFX access are never read, also not checked (ADR-1759 s. 0);
+        # on it the reader's credential also needs its provisioning record (ADR-1778)
+        github_app=admitted.credentials,
+        github_refused=admitted.reason,
+        github_api_url=admitted.api_url,
+        github_writer=admitted.writer,
         dfx_app=_dfx_app(environ) if real_access else None,
         real_access_ignored=real_ignored,
         slow_request_ms=_bounded_int(
@@ -1055,12 +1088,43 @@ def load_config(
     )
 
 
-def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
-    """The App's credentials, checked at the start (ADR-1137 section 2). Imported here: the client module imports the
-    names and `ConfigError` of this module."""
+def _github_app(
+    environ: Mapping[str, str], origin: str, org_id: str | None, api_url: str | None, *, readable: bool
+) -> Admission:
+    """The App's credentials, checked at the start (ADR-1137 section 2): never read outside the production hub
+    (`readable` false, the containment of ADR-1759 section 0, `agent_hub.dfx_app.boundary`), and on it loaded only on
+    the hub, for the organization, at the API and with the key their provisioning record names
+    (`agent_hub.github_access.admit`, ADR-1778). Imported here: the client module imports the names and `ConfigError`
+    of this module."""
+    from agent_hub.github_access import Admission, admit  # noqa: PLC0415
     from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
 
-    return credentials(environ)
+    if not readable:  # named by `real_access_ignored` and the start's line of the containment, never read
+        return Admission(None)
+    credentials(environ)  # on the production hub the reader's own check of its settings' form stops a bad start
+    return admit(
+        environ,
+        origin,
+        org_id,
+        api_url,
+        variables=GITHUB_CREDENTIAL_VARIABLES,
+        provisioned=GITHUB_APP_PROVISIONED,
+        load=credentials,
+    )
+
+
+_API_URL_RE = re.compile(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?")
+
+
+def _github_api_url(environ: Mapping[str, str]) -> str | None:
+    """`AGENT_HUB_GITHUB_API_URL`: an `http(s)://host[:port]` in lower case without path, query or user; None unset (no
+    default: a credential needs it and its record names it, ADR-1778)."""
+    value = _value(environ, GITHUB_API_URL)
+    if value is None:
+        return None
+    if _API_URL_RE.fullmatch(value) is None:
+        raise ConfigError(f"{GITHUB_API_URL} must be an http(s) origin without path, query or user")
+    return value
 
 
 def _production(origin: str) -> bool:

@@ -98,7 +98,15 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, memory_alarmed, share
+from agent_hub.monitoring.read import (
+    ENDED,
+    SESSION_GRACE,
+    STALE_SECONDS,
+    is_stale,
+    latest_samples,
+    memory_alarmed,
+    share,
+)
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
@@ -122,8 +130,6 @@ TEST_KINDS = ("ci", "test_run")
 or `test_run` (the test VM of one `test.run`). They count apart from the ordinary work VMs (kind `work`)."""
 STOPPED = frozenset({"stopping", "stopped", "deleting"})
 """The VM states of the group `stopped`."""
-ENDED = "deleted"
-"""The state of the one sample a runner sends for a test VM that ended (ADR-1836): such a VM is listed no more."""
 OCCUPYING_SQL = ", ".join(f"'{state}'" for state in OCCUPYING)
 """`OCCUPYING` as SQL literals: the predicate of the partial index `session_vm_occupying` (migration
 `20261219172651_session_vm_occupying`), which the planner can prove only from literals, never from a parameter."""

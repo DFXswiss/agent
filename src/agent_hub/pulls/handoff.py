@@ -74,6 +74,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
@@ -312,13 +313,15 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
 
 
 def listed_repos(connection: Any, full_name: str) -> list[Repo]:
-    """The listed core repositories named `full_name` (one per organization that lists it)."""
+    """The listed core repositories in effect named `full_name` (one per organization that lists it;
+    `agent_hub.github_access.IN_EFFECT`: a delivery of a repository a save of the overview setting removed is no
+    longer handed to the reader, also before the job `pulls.sync_overview` unlists it)."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.default_branch,"
         " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}'),"
         " r.one_review_authors"
         " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id"
-        " WHERE r.full_name = %s AND r.unlisted_at IS NULL GROUP BY r.id ORDER BY r.id",
+        " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.id",
         (full_name,),
     ).fetchall()
     return [

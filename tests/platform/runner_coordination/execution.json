@@ -31,6 +31,7 @@
     "vm-idle": "execution:VM",
     "vm-pool": "execution:VM",
     "workvm": "execution:VM",
+    "workvm_disk": "execution:VM",
     "workvm_health": "execution:VM",
     "ws": "execution:support"
   },
@@ -55,6 +56,7 @@
     "central_channel": "credential",
     "central_device_builds": "execution:CI",
     "central_minted": "credential",
+    "central_operations": "credential",
     "credentials": "credential",
     "dfx_keys": "credential",
     "github_revoke": "credential",
