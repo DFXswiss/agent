@@ -4045,9 +4045,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-15
 - **Regel:**
   1. **Eine Runner-Version je Release.**
-     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
-     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
-     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+     Jedes Release hat eine Runner-Version, eine ganze Zahl (`agent_runner.sync.ws.RUNNER_VERSION`); der Hub eines Releases erwartet eine Mindestversion (`agent_hub.device.runner_version.MINIMUM`), die nie über der Version seines eigenen Releases liegt.
+     Beide stehen einmal im Repository, nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ergänzt am 2026-12-21 ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), in den Worten des Auftraggebers: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
+     Die Mindestversion steigt nur für den Betrieb von Lima-VMs (starten, stoppen, dimensionieren, verbinden), nie für eine Geschäftsregel; `runner_version.RAISES` nennt zu jeder Runner-Version Grund und Art (`vm` oder `rule`), und ein Test verweigert eine Mindestversion der Art `rule`.
   2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**

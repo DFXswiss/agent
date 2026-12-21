@@ -62,6 +62,50 @@ def test_without_a_pull_request_the_machine_waits_in_start() -> None:
     assert step(None, rounds) == State(rounds=3)  # the pull request is gone from the hub's state: start again
 
 
+def test_without_a_pull_request_the_start_names_why() -> None:
+    """The second live test of the mode (2026-12-21): a task that stays in `start` names why the hub has no pull
+    request of it, with auto-merge's reasons; a new reason is a new state, the same one is none."""
+    tied = decide(None, State(), NOW, make_id, ("not_tied", None, ()))
+    assert (tied.step, tied.start_reason, tied.start_code, tied.start_read) == (machine.START, "not_tied", None, ())
+    assert decide(None, tied, NOW, make_id, ("not_tied", None, ())) == tied
+    unread = decide(None, tied, NOW, make_id, ("read_failed", "not_configured", ()))
+    assert (unread.step, unread.start_reason, unread.start_code) == (machine.START, "read_failed", "not_configured")
+    assert State.of(unread.json(NOW)) == unread
+    assert State.of({key: value for key, value in unread.json(NOW).items() if not key.startswith("start_")}) == State()
+    gone = decide(None, replace(State(), step=machine.CHECKS, rounds=3), NOW, make_id, ("not_read_yet", None, ()))
+    assert gone == State(rounds=3, start_reason="not_read_yet")
+    observed = step(facts(turn_ended=False), unread)  # the pull request is read: the reason is gone
+    assert (observed.step, observed.start_reason, observed.start_code) == (machine.OBSERVE, None, None)
+    closed = step(facts(open=False), unread)  # read first when it is closed already: no reason either
+    assert (closed.step, closed.start_reason, closed.start_code) == (machine.CLOSED, None, None)
+
+
+def test_the_start_keeps_the_failed_read_and_starts_anew_only_for_a_new_reason_or_code() -> None:
+    """E-88 (Review 2 of #1880): GitHub's error and the account's quota stay on the state of `read_throttled` and
+    `read_failed`; a moving time or count of the same failed read only updates them, a new code is a new start."""
+    at, reset = ("read_at", "2026-12-21T07:40:00.000Z"), ("read_reset_at", "2026-12-21T08:00:00.000Z")
+    first = (at, ("read_remaining", 0), reset)
+    throttled = decide(None, State(), NOW, make_id, ("read_throttled", "rate_limited", first))
+    assert (throttled.start_reason, throttled.start_code) == ("read_throttled", "rate_limited")
+    assert throttled.start_read == first
+    assert decide(None, throttled, NOW, make_id, ("read_throttled", "rate_limited", first)) == throttled
+    later = (
+        ("read_at", "2026-12-21T07:50:00.000Z"),
+        ("read_remaining", 0),
+        ("read_reset_at", "2026-12-21T08:10:00.000Z"),
+    )
+    moved = decide(None, throttled, NOW, make_id, ("read_throttled", "rate_limited", later))
+    assert moved == replace(throttled, start_read=later)  # the same reason and code: only the read moves
+    status = (("read_status", 503),)
+    failed = decide(None, replace(moved, rounds=2), NOW, make_id, ("read_failed", "unavailable", status))
+    assert failed == State(rounds=2, start_reason="read_failed", start_code="unavailable", start_read=status)
+    assert State.of(failed.json(NOW)) == failed
+    assert failed.json(NOW)["start_read"] == {"read_status": 503}
+    assert State.of({**failed.json(NOW), "start_read": "not an object"}).start_read == ()
+    assert step(facts(open=False), failed).start_read == ()  # closed: no failed read either
+    assert step(facts(turn_ended=False), failed).start_read == ()  # observed: none
+
+
 def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:
     state = step(facts(turn_ended=False), State())
     assert (state.step, state.head, state.repo, state.number, state.order) == (machine.OBSERVE, HEAD, REPO, 7, None)

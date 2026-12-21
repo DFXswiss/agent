@@ -77,6 +77,7 @@ guard runs per real pull request event.
    The
    required workflow is the new `platform-pr-check.yml`: it runs for every pull request into every branch, in
    seconds, and checks that the repository's JSON configuration files parse.
+   Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static.yml` is a required workflow beside `platform-pr-check.yml`, since the gate dispatches it for every change.
    The fast checks that do run for a head
    still block Ready while they are not green, as every workflow does.
    `workflow_approval` names the three fast

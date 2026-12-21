@@ -100,7 +100,13 @@ _ORG_ELIGIBLE = (
     " JOIN hub.credential c ON c.owner_id = m.org_id AND c.kind = ANY(%(kinds)s::text[])"
     " WHERE m.removed_seq IS NULL AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap k WHERE k.user_id = m.org_id)"
 )
-_ELIGIBLE_OWNERS = "SELECT * FROM (" + _USER_ELIGIBLE + " UNION " + _ORG_ELIGIBLE + ") x WHERE {owner}"
+_ELIGIBLE_OWNERS = (
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.online FROM ("
+    + _USER_ELIGIBLE
+    + " UNION "
+    + _ORG_ELIGIBLE
+    + ") x WHERE {owner}"
+)
 """The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
 `20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume
 of `tests/platform/hub/models/test_program_quota_timing.py`) on every quota push (ADR-1191). `{owner}` is the owner's

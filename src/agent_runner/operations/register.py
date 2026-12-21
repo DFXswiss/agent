@@ -52,10 +52,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   that sends them (`limits.api` 5): the hub refuses on these facts (`merge_release_base`) and refuses a merge without
   them.
 - `merge_target` (ADR-1905): for a `github.merge` that passed the local checks, its repository, number and head
-  (`github.merge_release.target_of`) and the pull request's link tag (`target_field`), in plaintext, only towards a hub with `limits.api` 8 or more (`merge_targets`,
-  `merge_release.hub_takes_target`): the hub asks its own merge request of the person the session acts for and answers
-  it (`merge_request`, `Decision.merge_request`), which the pipeline keeps with the checks for the executor; it refuses
-  a merge without them.
+  (`github.merge_release.target_of`) and the pull request's link tag (`target_field`), in plaintext, only towards a
+  hub with `limits.api` 8 or more (`merge_targets`, `merge_release.hub_takes_target`): the hub asks its own merge
+  request of the person the session acts for and answers it (`merge_request`, `Decision.merge_request`), which the
+  pipeline keeps with the checks for the executor; it refuses a merge without them.
 - `mac_booking` (ADR-1106): for a `mac.request` that passed the local checks, its duration in plaintext
   (`{duration_minutes}`), only towards a hub that decides bookings (`mac_facts`, `hub_books_macs`: its desired state
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
