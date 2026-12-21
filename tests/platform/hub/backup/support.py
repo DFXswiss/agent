@@ -871,6 +871,12 @@ class Estate:
                 (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
             ),
             (
+                # a case of the moved-target check, as the guest's report stored it (ADR-1316 P9b)
+                "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule,"
+                " turn_at, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, %s FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, now, new_id()),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
