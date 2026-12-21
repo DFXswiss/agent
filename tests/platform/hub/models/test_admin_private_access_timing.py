@@ -21,11 +21,13 @@ import pytest
 
 from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.models import access
+from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.orgs.support import new_id
@@ -270,3 +272,69 @@ def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_
     print(f"\nE-87 POST /v1/tasks (private organization): {figure * 1000:.1f} ms; access kinds {sorted(set(kinds))}")
     assert set(kinds) == {"subscription"}
     assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms"
+
+
+def _ended(keys: Keys) -> str:
+    """A task of the private organization's workgroup whose main session ran and stopped: its next prompt starts a new
+    main session (`POST /v1/tasks/{task}/prompts`, V6)."""
+    desk = keys.bill.meter.desk
+    task, session = desk.started(keys.bill.scene.writer)
+    [(placed,)] = keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
+    device = next(actor for actor in (keys.device, keys.bill.scene.other_device) if actor.id == placed)
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle", "stopping", "stopped", device=device)
+    return str(task)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms(
+    keys: Keys, private_estate: str
+) -> None:
+    """The two other calls that run the decision of a new session of the private organization inside the request,
+    each within 100 ms on every single request (neither is an open call, ADR-1191 section 5): `POST
+    /v1/tasks/{task}/prompts` to a task whose main session stopped (V6 of `docs/platform/hub-call-inventory.md`) and
+    `POST /v1/device/operations` with a `subagent.request` of such a session (V33). Each new session is placed on one
+    of the admin organizations' released subscriptions."""
+    writer, desk, ops = keys.bill.scene.writer, keys.bill.meter.desk, keys.bill.meter.ops
+    # only the scene's device acts in the admin organizations: the other one is offline, so every new session is
+    # placed where its decision runs over their released subscriptions
+    keys.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL",
+        keys.hub.clock(),
+        keys.bill.scene.other_device.id,
+    )
+    desk.online(keys.device)
+    tasks = iter([_ended(keys) for _ in range(TRIES)])
+
+    def followed() -> None:
+        desk.online(keys.device)
+        response = desk.prompt(writer, next(tasks))
+        _ok(response)
+
+    _task, parent = ops.session(keys.device)
+    desk.set_capacity(
+        keys.device,
+        {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB)},
+    )
+    operations: list[str] = []
+
+    def requested() -> None:
+        body = ops.request(parent, "subagent.request")
+        operations.append(str(body["operation_id"]))
+        _ok(ops.register(body))
+
+    figures = {"POST /v1/tasks/{task}/prompts": _slowest(followed)}
+    figures["POST /v1/device/operations (subagent.request)"] = _slowest(requested)
+    print("".join(f"\nE-87 {name} (private organization): {found * 1000:.1f} ms" for name, found in figures.items()))
+    # every new session's decision named a released subscription (`hub.access_decision`, by its trigger)
+    placed = dict(
+        keys.rows(
+            "SELECT trigger, count(*) FROM hub.access_decision WHERE org_id = %s AND source = %s GROUP BY trigger",
+            keys.org,
+            access.SHARED,
+        )
+    )
+    assert placed.get(access.CHILD, 0) == TRIES, placed
+    assert placed.get(access.START, 0) == 2 * TRIES, placed  # the tasks' first sessions and their follow-ups
+    assert [ops.state(operation) for operation in operations] == ["accepted"] * TRIES
+    assert all(seconds < BOUND for seconds in figures.values()), figures
