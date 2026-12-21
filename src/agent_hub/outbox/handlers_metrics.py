@@ -96,13 +96,20 @@ TEST_VM = (
 """Record a test VM once (migration `20261219183000_test_vm`): its key is the VM ID and the session."""
 ASSIGNMENT = (
     "INSERT INTO hub.workvm_assignment AS a (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
-    " check_name, head_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO UPDATE"
+    " check_name, head_sha) SELECT x.vm_id, x.session_id, x.device_id, x.ts, x.role, x.image, x.executing, x.check_id,"
+    " x.check_name, x.head_sha FROM unnest(%s::text[], %s::uuid[], %s::uuid[], %s::timestamptz[], %s::text[],"
+    " %s::text[], %s::boolean[], %s::text[], %s::text[], %s::text[]) WITH ORDINALITY AS x(vm_id, session_id,"
+    " device_id, ts, role, image, executing, check_id, check_name, head_sha, n) ORDER BY x.n"
+    " ON CONFLICT (vm_id, session_id) DO UPDATE"
     " SET device_id = EXCLUDED.device_id, ts = EXCLUDED.ts, role = EXCLUDED.role, image = EXCLUDED.image,"
     " executing = EXCLUDED.executing, check_id = EXCLUDED.check_id, check_name = EXCLUDED.check_name,"
     " head_sha = EXCLUDED.head_sha WHERE a.ts < EXCLUDED.ts"
 )
 """Keep the newest assignment of each work VM and session (migration `20261221090000_workvm_assignment`): an older
-sample, one reported twice or one that arrives after a newer one changes nothing."""
+sample, one reported twice or one that arrives after a newer one changes nothing. One statement for every row of the
+item (`assignments`, one row per key, in key order: `ORDER BY` the arrays' order, so two items of one device lock the
+rows in the same order), each column an array - a set operation instead of a statement per row; the history trigger
+still keeps every changed row."""
 SINCE_JITTER = timedelta(seconds=1)
 """How far a reported `since` may lie from the stored one and still be the same wait (module docstring)."""
 
@@ -203,7 +210,7 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
             cursor.executemany(TEST_VM, tested)
         assigned = assignments(item, body, checked)
         if assigned:
-            cursor.executemany(ASSIGNMENT, assigned)
+            cursor.execute(ASSIGNMENT, [list(column) for column in zip(*assigned, strict=True)])
     store_queue(item, body)
 
 

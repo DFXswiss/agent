@@ -61,17 +61,17 @@ def test_a_metrics_push_with_assignments_holds_the_bound(seeded: Outbox, monkeyp
     timer = Timer(outbox.hub.app.middleware_stack)
     monkeypatch.setattr(outbox.hub.app, "middleware_stack", timer)
     upserts: list[float] = []
-    executemany = psycopg.Cursor.executemany
+    execute = psycopg.Cursor.execute
 
     def measured(self: psycopg.Cursor[Any], query: Any, *args: Any, **kwargs: Any) -> Any:
         begun = time.perf_counter()
         try:
-            return executemany(self, query, *args, **kwargs)
+            return execute(self, query, *args, **kwargs)
         finally:
             if query == handlers_metrics.ASSIGNMENT:
                 upserts.append(time.perf_counter() - begun)
 
-    monkeypatch.setattr(psycopg.Cursor, "executemany", measured)
+    monkeypatch.setattr(psycopg.Cursor, "execute", measured)
     seq = 0
 
     def push(named: bool, round_: int) -> None:
