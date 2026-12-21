@@ -304,6 +304,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "head_read_installation": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }
