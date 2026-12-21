@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts
-from agent_hub.coordinator import jobs, light, machine, store, texts
+from agent_hub.coordinator import carry, jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
@@ -720,7 +720,8 @@ def _restored_and_dropped(
     assert store.key_of(REPO, NUMBER) in _driver(ops, task)[store.OTHERS]
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = %s", repo, NUMBER)
     _sweep(ops, now + timedelta(minutes=6))
-    assert store.OTHERS not in _driver(ops, task)  # closed: dropped
+    closed = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (closed.step, closed.order) == ("closed", None)  # closed: decided `closed`, its state kept
 
 
 def _second_repo(ops: Ops) -> str:
@@ -772,7 +773,16 @@ def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wai
     assert _state(ops, task).step == "closed"
     _another(ops, task, second, NUMBER + 6, "f" * 40)
     _sweep(ops, now + timedelta(minutes=3))
-    assert set(_driver(ops, task)[store.OTHERS]) == {store.key_of(REPO, NUMBER)}  # the closed one is not kept
+    driver = _driver(ops, task)
+    # the closed one is kept as it closed, never decided as the newer one's state
+    assert set(driver[store.OTHERS]) == {
+        store.key_of(REPO, NUMBER),
+        store.key_of("invented-org/invented-other", NUMBER + 5),
+    }
+    assert (
+        machine.State.of(driver[store.OTHERS][store.key_of("invented-org/invented-other", NUMBER + 5)]).step == "closed"
+    )
+    assert (driver["number"], driver["step"]) == (NUMBER + 6, "review_1")
 
 
 def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing_job(ops: Ops) -> None:
@@ -810,10 +820,11 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
     with transaction(ops.hub.pool) as connection:
         newest = cast(tuple[machine.Facts, Any], store.facts(connection, UUID(task), switches, now))[0]
         [found] = store.others(connection, UUID(task), switches, now, newest)
+    # what a kept state holds still counts (`carry_on`, `scope_on`); no new judgement is waited for
     assert (found.number, found.carry_on, found.scope_on, found.carriable, found.scopable) == (
         NUMBER,
-        False,
-        False,
+        True,
+        True,
         frozenset(),
         False,
     )
@@ -872,12 +883,49 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "number": NUMBER}
     assert hub[-2:] == [{"mode": "coordinator", "step": "closed"}, {**review1, "reason": "session_ended"}]
-    # the older one closes: decided `closed` with its number, then dropped
+    # the older one closes: decided `closed` with its number, its state kept; a later pass reads it no more
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=1))
-    assert store.OTHERS not in _driver(ops, task)
+    kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (kept.step, kept.order) == ("closed", None)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert hub[-1] == {"mode": "coordinator", "step": "closed", "number": NUMBER}
+    events.clear()
+    assert _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=2)) == 0
+    assert "audit closed" not in events
+    assert events.count("read") == 1  # the newest one's facts only: a kept `closed` one is not read again
+
+
+def test_a_kept_pull_request_keeps_the_reviews_carried_to_its_head(ops: Ops) -> None:
+    """Review 1 of #1958 (round 6): a pull request whose reviews the hub carried over (ADR-1468) and that is `done`
+    keeps counting them once a newer pull request makes it a kept one - no review job for the same head - and its
+    carried runs count for its merged head (`carry.covered`) also once it is closed, its state kept `closed`."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _checks(ops, repo, "success", built=now)
+    _session(ops, session, "idle")
+    carried = tuple(
+        machine.Carry(run, "carried", "a" * 40, 300 + run, store.in_ms(now), "tree", "1" * 40) for run in (1, 2)
+    )
+    done = machine.State(
+        step="done", repo=REPO, number=NUMBER, head=HEAD, since=store.in_ms(now), closed_head=True, carry=carried
+    )
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(done.json(now)), task)
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # a newer pull request becomes the task's
+    switches = features.Switches("local", frozenset({features.COORDINATOR_REVIEW_CARRY}))
+    with transaction(ops.hub.pool) as connection:
+        assert store.step(connection, UUID(task), now + timedelta(minutes=1), switches) is not None
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (older.step, older.order, older.carry) == ("done", None, carried)  # no review job for the same head
+    with transaction(ops.hub.pool) as connection:
+        assert carry.carried_runs(connection, UUID(repo), NUMBER) == frozenset({1, 2})
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = %s", repo, NUMBER)
+    with transaction(ops.hub.pool) as connection:
+        assert store.step(connection, UUID(task), now + timedelta(minutes=2), switches) is not None
+        assert carry.covered(connection, (UUID(repo), NUMBER), "missing", "missing") == ("ok", "clean")
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (older.step, older.head, older.carry) == ("closed", HEAD, carried)
 
 
 def test_a_kept_state_of_the_newest_pull_request_beside_its_own_is_dropped(ops: Ops) -> None:

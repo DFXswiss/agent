@@ -215,19 +215,20 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 In this task's own run (task `01a29823`), once DFXswiss/agent#1944 was opened at 17:22Z the driver followed only it (section 2: the task's pull request is the highest number).
 DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and its closing comment was written by hand (comment 7921718825).
 
-- The driver keeps every open pull request of the task until it is merged or closed: the newest one's state stays the driver state's own, every other one's is kept under `others` by `owner/name#number`, and the same machine decides each in the same pass (`store.others`).
-- When a newer pull request becomes the task's, the state of the one before moves to `others`, so it goes on from where it stood and never gets a job a second time (for example a second closing job); the newer one starts from its own state, its rounds its own.
+- The driver keeps every pull request of the task: the newest one's state stays the driver state's own, every other one's is kept under `others` by `owner/name#number`, and the same machine decides each open one in the same pass (`store.others`).
+- When a newer pull request becomes the task's, the state of the one before moves to `others` (a closed one too), so it goes on from where it stood and never gets a job a second time (for example a second closing job or a review a carried one already gave); the newer one starts from its own state, its rounds its own.
 - An older open pull request the driver sees for the first time - at the rollout of this addendum, or when a link to it comes later - is kept from the first decision that judges its head, once its session's turn has ended (while it runs, nothing is kept and nothing audited).
   When that decision finds both reviews of the head clean and its checks green, the pull request gets no closing job for that head: its closing step may have run before, by the hub or by hand (DFXswiss/agent#1899, comment 7921718825).
   Any other first decision is kept as decided: with a review or a check still missing the closing step cannot have run, so its closing job comes as always, as it does for a new head.
-- Only the task's newest pull request is carried over (ADR-1468) and scoped (ADR-1476): their judges read and write the driver state's own head, so another open pull request gets full reviews and never waits `CARRY_WAIT` for a judgement; every writer of the newest one's state keeps `others`.
+- Only the task's newest pull request gets new carry-over judgements (ADR-1468) and scopes (ADR-1476): their judges read and write the driver state's own head, so another open pull request never waits `CARRY_WAIT` for a judgement and a new head of it gets full reviews; every writer of the newest one's state keeps `others`.
+  A review carried over or a scope written while a pull request was the newest still counts for its head once it is kept under `others`, in the machine and in `carry.covered` (the merge obligation of a merged one).
 - The wait reason of each pull request is its own: auto-merge's read reason of exactly that pull request.
 - Each pull request's jobs reach the session as today, each its own prompt, the oldest job first (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
 - The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
 - A wake (addendum "No silent stall") starts at most one session in a pass: once a job of the pass started one, the later jobs of the pass wake nothing (a started session is no ended one).
-- A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number` - and then drops out of `others`; one that is no longer the task's (its link or its repository gone) drops without a decision.
+- A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number` - and its state stays kept, not read again until it is reopened; one that is no longer the task's (its link or its repository gone) drops without a decision.
 - A decision keeps the global audit lock behind every read (ADR-1191 section 3): every pull request of the task is read and decided first, then the pass's one wake (a start audits its session), then the state's write and the audit rows of every pull request.
-- No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest is carried over and scoped (above).
+- No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest gets new carry-over judgements and scopes (above).
 
 ## Later
 

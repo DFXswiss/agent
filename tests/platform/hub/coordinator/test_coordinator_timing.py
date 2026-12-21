@@ -18,14 +18,15 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import store
+from agent_hub.coordinator import machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session, _sweep, _tied
+from tests.platform.hub.coordinator.test_coordinator import REPO, _now, _on, _session, _sweep, _tied
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -282,6 +283,26 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     def kept() -> None:
         return None
 
+    _timed(
+        (
+            ("others (_OPEN)", opened, kept),
+            ("start_reason_of (one pull request)", reason, kept),
+            (f"step ({OPEN} open pull requests, written)", decision, cleared),
+        )
+    )
+    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert len(value[store.OTHERS]) == OPEN - 1  # every older one decided and kept
+    _kept_and_started(ops, owner, (task, repo), value, now)
+
+
+def _kept_and_started(
+    ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str], value: dict[str, Any], now: Any
+) -> None:
+    """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_100_ms` beyond its open pull requests:
+    a kept one closed, a kept one whose link is gone (each from the decided state `value`), and a pass whose wake starts
+    a main session."""
+    task, repo = ids
+    pool, task_id = ops.hub.pool, UUID(task)
     online = ops.hub.app.state.hub.config.device_online_seconds
     elsewhere, _elsewhere_session = ops.session()
 
@@ -294,17 +315,27 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     def without_session() -> None:
         # the task's main sessions, the started one too, move to another task: the next decision starts one again
         ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE task_id = %s AND depth = 0", elsewhere, task)
-        cleared()
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = NULL WHERE task_id = %s", task)
 
-    _timed(
-        (
-            ("others (_OPEN)", opened, kept),
-            ("start_reason_of (one pull request)", reason, kept),
-            (f"step ({OPEN} open pull requests, written)", decision, cleared),
-        )
-    )
-    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
-    assert len(value[store.OTHERS]) == OPEN - 1  # every older one decided and kept
+    # beside the decided state, a kept one whose link is gone: a pull request the hub does not keep for the task (the
+    # links are append-only, so a kept state of a pull request without a link stands for it)
+    gone = "invented-org/invented-gone#7"
+    before = {**value, store.OTHERS: {**value[store.OTHERS], gone: value[store.OTHERS][store.key_of(REPO, 42)]}}
+
+    def restored() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(before), task)
+
+    def kept_one() -> None:
+        with transaction(pool) as connection:
+            assert store.step(connection, task_id, now, None) is not None
+
+    # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (`_ONE`
+    # alone, dropped), decided afresh from the state before each time (Review 1, round 6)
+    owner.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = 42", (repo,))
+    _timed(((f"step ({OPEN} pull requests, a kept one closed, one whose link is gone)", kept_one, restored),))
+    [(after,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert machine.State.of(after[store.OTHERS][store.key_of(REPO, 42)]).step == "closed"
+    assert gone not in after[store.OTHERS]
     # a pass whose wake starts a session: every read before it, only the write and the rows after it (Review 1, round 5)
     _timed(((f"step ({OPEN} open pull requests, a start)", started, without_session),))
     [(woken,)] = ops.desk.rows("SELECT driver_state -> 'order' ->> 'woken' FROM hub.task_mode WHERE task_id = %s", task)
