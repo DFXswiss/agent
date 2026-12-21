@@ -12,6 +12,7 @@
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
 | `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
+| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
 
@@ -58,7 +59,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, ignores, overview, read, sync
+from agent_hub.pulls import frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -333,6 +334,29 @@ async def get_open_list(
         return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found)
 
     return await _read(context, principal, org, "open_list", work)
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-history", auth="browser", right="org:member", read_resource="org.pull_open_history"
+)
+async def get_open_history(
+    context: Context, principal: CurrentPrincipal, org: str, *, days: str | None = None, person: str | None = None
+) -> dict[str, Any]:
+    window = history.check_days(days)
+    if window is None:
+        raise _invalid("days")
+    # `mine` is the caller, as the responsible-person filter of the page writes it into the address
+    mine = person == history.MINE
+    now, who = context.clock(), None if mine else _id("person", person)
+    return await _read(
+        context,
+        principal,
+        org,
+        "open_history",
+        lambda connection, org_id, user: history.history(
+            connection, org_id, user, days=window, person=user if mine else who, now=now
+        ),
+    )
 
 
 def _overview(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:

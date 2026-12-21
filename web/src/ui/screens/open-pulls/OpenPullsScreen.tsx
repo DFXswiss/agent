@@ -64,13 +64,14 @@ import { useAppEnv } from '../../shell/context';
 import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
 import { usePeople } from '../tasks/tickets';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { personName } from '../../names/names';
 
 /** The key of the address that holds the chosen responsible person (ADR-1516 section 6): a user ID, `mine`, or absent
- *  for "All". */
-export const PERSON_KEY = 'person';
+ *  for "All" - the one key of the chart (`OpenPullHistory`) and the counts. */
+export { PERSON_KEY };
 const PERSON_KEYS = [PERSON_KEY];
 
 /** `path` with the chosen person's query, so a link keeps the choice ('' adds nothing). */
@@ -457,6 +458,9 @@ function Landing({ org }: { readonly org: string }) {
           <ReadAt at={read.readAt} />
         </header>
         <PersonBar org={org} />
+        {/* the open pull requests over time, at the top of the page (`OpenPullHistory`, ADR-1516 section 8); it reads
+            the same responsible person from the address as the counts below */}
+        <OpenPullHistory org={org} />
         <Read read={read} />
         {answer !== null &&
           (answer.repos.length === 0 ? (

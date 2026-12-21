@@ -253,6 +253,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       // the used device capacity per hour (ADR-1291)
       'src/ui/screens/monitoring/RunnerHoursChart.tsx',
+      // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
+      'src/ui/screens/open-pulls/OpenPullHistory.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',

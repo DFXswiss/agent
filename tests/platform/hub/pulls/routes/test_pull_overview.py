@@ -377,6 +377,45 @@ def test_the_volume_seed_writes_the_setting_within_its_bound(desk: Desk, count: 
         assert answer["repos"][0]["repo"] == "DFXswiss/agent"
 
 
+def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Seeder.read_core` and `Seeder.serve_round` of `scripts/hub_test_volume.py` (Review 2 of #1828): the core
+    repository of `core_pulls` is read when seeded, a read older than `overview.STALE_SECONDS` (a cached data set)
+    lists no row, and `read_core` makes the page list its open pull requests again, newest first; without an
+    organization it writes nothing. `serve_round` reads in its first round, then only once `READ_CORE_SECONDS` passed."""
+    volume: Any = script("hub_test_volume")
+    monkeypatch.setattr(volume, "now", desk.hub.clock)
+    seeder = volume.Seeder(Director(desk.hub.pool))
+    org = SimpleNamespace(id=str(desk.scene.org))
+    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 6)  # 3 and 6 merged: 1, 2, 4 and 5 open
+    seeder.pull_overview(org, SimpleNamespace(id=str(desk.scene.admin.id)), 1)
+    page = open_list(desk, repo="DFXswiss/agent")
+    assert (page["open"], [row["number"] for row in page["pulls"]]) == (4, [5, 4, 2, 1])
+    stale = timedelta(seconds=overview.STALE_SECONDS + 60)
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.core_repo SET read_at = read_at - %s WHERE org_id = %s", (stale, org.id))
+    seeder.read_core()  # no organization yet: writes nothing
+    page = open_list(desk, repo="DFXswiss/agent")
+    assert (page["open"], page["pulls"]) == (None, [])
+    seeder.org = org
+    seeder.read_core()
+    page = open_list(desk, repo="DFXswiss/agent")
+    assert (page["open"], [row["number"] for row in page["pulls"]]) == (4, [5, 4, 2, 1])
+
+    calls: list[str] = []
+    clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round
+    monkeypatch.setattr(volume, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(seeder, "read_core", lambda: calls.append("read"))
+    monkeypatch.setattr(seeder, "serve_community", lambda: calls.append("serve"))
+    read = seeder.serve_round(None)
+    clock[0] = 5.0 + volume.READ_CORE_SECONDS - 1
+    read = seeder.serve_round(read)
+    clock[0] = 5.0 + volume.READ_CORE_SECONDS
+    assert seeder.serve_round(read) == 5.0 + volume.READ_CORE_SECONDS
+    assert calls == ["read", "serve", "serve", "read", "serve"]
+
+
 def open_list(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.reader).browser.get(

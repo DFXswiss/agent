@@ -1593,21 +1593,28 @@ class Seeder:
                 (at, at, org.id),
             )
 
+    def serve_round(self, read: float | None) -> float | None:
+        """One round of `serve_forever`: `read_core` in the first round (`read` None) and once `READ_CORE_SECONDS` have
+        passed since the newest one at `read` (`time.monotonic`), then `serve_community`; the time of the newest
+        `read_core`. A round that fails leaves `read` as it was, so the next round reads again."""
+        if read is None or time.monotonic() - read >= READ_CORE_SECONDS:
+            self.read_core()
+            read = time.monotonic()
+        self.serve_community()
+        return read
+
     def serve_forever(self) -> None:
-        """`serve_community` once a second for the rest of the process, and `read_core` at the start and every
-        `READ_CORE_SECONDS` (a failed round is tried again; a failure is printed once until it changes)."""
+        """`serve_round` once a second for the rest of the process (a failed round is tried again; a failure is printed
+        once until it changes)."""
         last = ""
-        read = 0.0
+        read: float | None = None
         while True:
             try:
-                if time.monotonic() - read >= READ_CORE_SECONDS:
-                    self.read_core()
-                    read = time.monotonic()
-                self.serve_community()
+                read = self.serve_round(read)
                 last = ""
             except Exception as error:  # printed; the next round tries again
                 if str(error) != last:
-                    print(f"volume: community key service failed: {error}", flush=True)
+                    print(f"volume: core read or community key service failed: {error}", flush=True)
                 last = str(error)
             time.sleep(1.0)
 

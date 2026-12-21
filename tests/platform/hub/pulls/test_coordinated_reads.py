@@ -22,6 +22,7 @@ READER = {
         "the counts of the overview and the page of one repository's open pull requests, which take the repositories"
         " of the setting (ADR-1516 sections 3 and 5)"
     ),
+    "pulls/history.py": "the snapshots of those counts and their persons, the same repositories (ADR-1516 section 8)",
     "github_access.py": "the organization's list half of the installation's scope: every repository the reader reads"
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
 }

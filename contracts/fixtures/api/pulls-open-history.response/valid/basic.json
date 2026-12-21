@@ -1,0 +1,13 @@
+{
+  "slot_seconds": 1800,
+  "days": 1,
+  "person": null,
+  "first_at": "2026-12-19T16:00:00.000Z",
+  "latest_at": "2026-12-19T17:30:12.345Z",
+  "points": [
+    { "at": "2026-12-19T16:00:00.000Z", "open": 12, "state": "complete" },
+    { "at": "2026-12-19T16:30:00.000Z", "open": null, "state": "partial" },
+    { "at": "2026-12-19T17:00:00.000Z", "open": null, "state": "missing" },
+    { "at": "2026-12-19T17:30:00.000Z", "open": 0, "state": "complete" }
+  ]
+}

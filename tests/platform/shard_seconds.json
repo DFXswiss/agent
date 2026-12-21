@@ -833,6 +833,8 @@
   "hub/pulls/routes/test_claim_races_order.py": 2.1,
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 0.0,
  "hub/pulls/routes/test_open_counts_device_load_timing.py": 0.0,
+  "hub/pulls/routes/test_open_history.py": 4.4,
+  "hub/pulls/routes/test_open_history_timing.py": 0.0,
   "hub/pulls/routes/test_pull_overview.py": 9.8,
   "hub/pulls/routes/test_pull_overview_lock_timing.py": 0.0,
   "hub/pulls/routes/test_pull_overview_timing.py": 0.0,
