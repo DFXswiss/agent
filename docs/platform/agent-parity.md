@@ -474,6 +474,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
+- Action: deploy-request-show
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7)
+  - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
+  - State: n/a
+- Action: deploy-approve
+  - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
+  - Command: (gap: the agent tool's `deploy sign --key` with an SSH key is ADR-849 step 7, built in its own pull request; a passkey signature is the person's gesture, ADR-1528 section 3)
+  - State: n/a
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)
   - Command: `deploy targets --wg --id` (the records opened with the workgroup key; the reader's private key is never printed)
@@ -1497,7 +1505,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/me/recovery/begin`
   - Actions: recovery-new
 - Route: `GET /v1/me/approval-passkeys`
-  - Actions: release-keys-list
+  - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
   - Actions: release-keys-add
 - Route: `POST /v1/me/approval-passkeys/register/finish`
@@ -1507,15 +1515,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/workgroups/{wg}/deploy-targets`
   - Actions: deploy-target-add
 - Route: `GET /v1/deploy-targets/{id}`
-  - Actions: deploy-targets-list, deploy-target-add
+  - Actions: deploy-targets-list, deploy-target-add, deploy-request-show
 - Route: `PUT /v1/deploy-targets/{id}/ask`
   - Actions: deploy-target-ask
 - Route: `POST /v1/deploy-targets/{id}/retire`
   - Actions: deploy-target-retire
 - Route: `GET /v1/deploy-targets/{id}/entries`
-  - Actions: release-request-show
+  - Actions: release-request-show, deploy-request-show
 - Route: `POST /v1/deploy-targets/{id}/signatures`
-  - Actions: release-approve
+  - Actions: release-approve, deploy-approve
 - Route: `GET /v1/workgroups/{wg}/release-approvals`
   - Actions: release-request-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`

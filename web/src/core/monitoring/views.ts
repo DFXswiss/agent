@@ -137,6 +137,8 @@ export const VIEW_PATTERNS = {
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
     '/github/:owner/:repo/pull/:number',
     '/github/:owner/:repo/pull/:number/all',
+    // the approval page of a production deploy request (ADR-849 section 7)
+    '/deploy/:target/:request',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

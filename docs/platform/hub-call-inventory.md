@@ -2237,6 +2237,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/build-manifest.json` | anon | plain | open, section 5 |
 | GET | `/community` | anon | plain | open, section 5 |
 | GET | `/connect` | anon | plain | open, section 5 |
+| GET | `/deploy/{target}/{request}` | anon | plain | not measured |
 | GET | `/downloads/runner/{name}` | anon | plain | open, section 5 |
 | GET | `/github/{owner}/{repo}/pull/{number}` | anon | plain | holds [M40](#m40) |
 | GET | `/github/{owner}/{repo}/pull/{number}/all` | anon | plain | holds [M40](#m40) |

@@ -5,7 +5,8 @@
 // accept. `wrapAssertion` refuses with `header_invalid` what OpenSSH or the gate would refuse and with
 // `signature_invalid` an assertion whose P-256 signature does not verify, so the page never stores one.
 // `verifyDeviceSignature` checks the device's own Ed25519 SSHSIG over a proposal or a status (section 3.2), before the
-// page shows a line of it.
+// page shows a line of it. `verifyApproval` checks an approval signature the approval page counts (section 7): a wrapped
+// passkey assertion with WebCrypto, or an Ed25519 SSH key of the agent tool.
 import { fail } from '../crypto/errors';
 import { ed25519Verify, P256_ORDER, p256VerifyRaw } from '../crypto/keys';
 import { sha256, subtle } from '../crypto/subtle';
@@ -306,4 +307,91 @@ export async function verifyDeviceSignature(
   const raw = inner.string();
   inner.end();
   await ed25519Verify(deviceKey, raw, await signedData(message, namespace, sig.hash));
+}
+
+// --- approval signatures on the approval page (ADR-849 sections 3.4 and 7) ---
+
+/** The point and RP ID of an `sk-ecdsa-sha2-nistp256@openssh.com` key blob, or null for another key. */
+export function skKeyOf(keyBlob: Uint8Array): { readonly point: Uint8Array; readonly application: string } | null {
+  try {
+    const reader = new Reader(keyBlob);
+    if (reader.text() !== SK_ECDSA || reader.text() !== 'nistp256') return null;
+    const point = copy(reader.string());
+    const application = reader.text();
+    reader.end();
+    skKeyBlob(point, application);
+    return { point, application };
+  } catch {
+    return null;
+  }
+}
+
+/** A positive mpint below 2^256 as 32 bytes (at most 32 bytes after an optional leading zero). */
+function scalarBytes(raw: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (raw.length === 0 || raw[0]! & 0x80 || raw.length > 33 || (raw.length === 33 && raw[0] !== 0)) {
+    fail('header_invalid');
+  }
+  return padded(raw);
+}
+
+/**
+ * Verifies a wrapped passkey approval over `message` as OpenSSH and the gate do (twin of
+ * `agent_hub.deploy.sshsig.verify_webauthn`, with the key taken from the signature): the namespace `dfx-deploy-prd`,
+ * user presence and verification without attested data or extensions, the origin `origin` in the signature and at the
+ * start of `clientDataJSON` with the challenge of exactly `message`, no `crossOrigin` true, empty extensions, and the
+ * P-256 signature over `SHA-256(application) || flags || counter || SHA-256(clientDataJSON)` (WebCrypto).
+ */
+export async function verifyWebauthn(armored: string, message: Uint8Array, origin: string): Promise<void> {
+  const sig = parseSshsig(armored);
+  const key = skKeyOf(sig.keyBlob);
+  if (key === null || sig.namespace !== NS_PRD) fail('signature_invalid');
+  const inner = new Reader(sig.signature);
+  if (inner.text() !== WEBAUTHN_SK) fail('signature_invalid');
+  const rs = new Reader(inner.string());
+  const flags = inner.bytes(1)[0]!;
+  const counter = copy(inner.bytes(4));
+  const sigOrigin = inner.string();
+  const clientData = copy(inner.string());
+  const extensions = inner.string();
+  inner.end();
+  const raw = concat(scalarBytes(rs.string()), scalarBytes(rs.string()));
+  rs.end();
+  if (!(flags & FLAG_UP) || !(flags & FLAG_UV) || flags & (FLAG_AT | FLAG_ED)) fail('signature_invalid');
+  if (!isAscii(origin) || origin.includes('"') || !equalBytes(sigOrigin, utf8(origin)) || extensions.length > 0) {
+    fail('signature_invalid');
+  }
+  const prefix = clientDataPrefix(await signedData(message, NS_PRD, sig.hash), origin);
+  if (!equalBytes(clientData.subarray(0, prefix.length), prefix)) fail('signature_invalid');
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(fromUtf8(clientData));
+  } catch {
+    parsed = null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || (parsed as { crossOrigin?: unknown }).crossOrigin === true) {
+    fail('signature_invalid');
+  }
+  const authData = concat(await sha256(utf8(key.application)), new Uint8Array([flags]), counter);
+  await p256VerifyRaw(key.point, raw, concat(authData, await sha256(clientData)));
+}
+
+/**
+ * Verifies an approval signature over `message` in the namespace `dfx-deploy-prd` whatever key made it, as far as the
+ * page can (ADR-849 section 7): an approval passkey (`verifyWebauthn`) or an Ed25519 SSH key (the agent tool's
+ * `deploy sign`). Returns the fingerprint of the verified key; another key type is `signature_invalid` here, though the
+ * device may still count it against its own list.
+ */
+export async function verifyApproval(armored: string, message: Uint8Array, origin: string): Promise<string> {
+  const sig = parseSshsig(armored);
+  if (skKeyOf(sig.keyBlob) !== null) {
+    await verifyWebauthn(armored, message, origin);
+  } else {
+    const reader = new Reader(sig.keyBlob);
+    if (reader.text() !== SSH_ED25519) fail('signature_invalid');
+    const key = copy(reader.string());
+    reader.end();
+    if (key.length !== 32 || sig.namespace !== NS_PRD) fail('signature_invalid');
+    await verifyDeviceSignature(armored, message, NS_PRD, key);
+  }
+  return fingerprint(sig.keyBlob);
 }

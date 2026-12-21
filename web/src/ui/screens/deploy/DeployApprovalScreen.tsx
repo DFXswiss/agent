@@ -1,0 +1,452 @@
+// The approval page of one production deploy request, `/deploy/:target/:request` (ADR-849 section 7,
+// `core/deploy/approval.ts`), laid out for a phone first: one column from 360 px, every value wraps.
+//
+// - A malformed address is said in the frame of the error pages; a person who does not read the target's workgroup
+//   gets the hub's `forbidden`, as every other failure with its code and "Try again".
+// - The production warning; the request as the target's device signed it, every line unabridged: repository,
+//   environment, branch, target, the full commit and base with the GitHub compare `base...commit`, rollback, the
+//   artifact (an image with its digest and the revision label the device read, with the warning that the signature
+//   confirms both); then issue time, expiry and nonce.
+// - The device's newest signed status: its time, the deployed commit and what its last run said about this request
+//   (the keys it counted against its own list, or its reason).
+// - "Signatures on the platform": the distinct keys whose signatures verify over exactly this text, of the two the
+//   device needs.
+// - Signing is offered only when nothing refuses it; otherwise each reason is named. Each approval passkey of the
+//   person that has not signed gets its own button; one that signed is shown as such and never offered again. After a
+//   signature the page offers the next key at once. A person without an approval passkey sets one up right here. A
+//   signature whose send did not finish is kept and sent again with the same bytes, never signed anew.
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { CeremonyCancelled } from '../../../core/account/ceremony';
+import {
+  type ApprovalView,
+  assemble,
+  type Kept,
+  loadApproval,
+  offered,
+  type Place,
+  REQUIRED,
+  type Refusal,
+  sign,
+  store,
+  unsignedKeys,
+  validAddress,
+} from '../../../core/deploy/approval';
+import { readEntries } from '../../../core/deploy/mailbox';
+import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
+import { HubError } from '../../../core/net/signedFetch';
+import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
+import { requestErrorCode } from '../../../core/requests/client';
+import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { Page, PageHead } from '../../calm/Page';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { useI18n } from '../../i18n';
+import { ApprovalKeys } from '../../release/ApprovalKeys';
+import { useAppEnv } from '../../shell/context';
+import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
+import { APP_START } from '../login/StartRedirect';
+import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../members/ActionDialog';
+import '../../../core/i18n/lazy/deploy';
+
+const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
+const PRIMARY = `${KIT_PRIMARY} self-start disabled:opacity-50`;
+const LINK =
+  'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+const VALUE = 'min-w-0 font-mono text-xs [overflow-wrap:anywhere]';
+/** The lines of the request text shown after the compare link (time and nonce, ADR-849 section 7). */
+const LATER = ['issued', 'not-after', 'nonce'];
+
+type Load =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly code: string }
+  | {
+      readonly kind: 'ready';
+      readonly place: Place;
+      readonly view: ApprovalView;
+      readonly keys: readonly ApprovalKey[];
+      readonly rpId: string;
+    };
+
+type Notice =
+  | { readonly kind: 'signed' | 'cancelled' | 'unclear' }
+  | { readonly kind: 'error'; readonly code: string };
+
+/** Whether a failed send may have reached the hub (a lost or malformed answer, an outage): the entry is kept. */
+const unclear = (cause: unknown): boolean =>
+  !(cause instanceof HubError) || cause.status >= 500 || cause.code === 'unavailable';
+
+/** The page of the route (module comment). */
+export function DeployApprovalScreen() {
+  const { target, request } = useParams();
+  if (!validAddress(target, request)) return <Invalid />;
+  return <Approval key={`${target} ${request}`} targetId={target!} requestId={request!} />;
+}
+
+function Invalid() {
+  const { t } = useI18n();
+  return (
+    <ErrorLayout
+      testId="deploy.invalid"
+      prefix="deploy.invalid"
+      title={t('deploy.invalid.title')}
+      body={t('deploy.invalid.text')}
+    >
+      <Link className={ERROR_LINK} to={APP_START} data-testid="deploy.home">
+        {t('error-pages.home')}
+      </Link>
+    </ErrorLayout>
+  );
+}
+
+function Approval({ targetId, requestId }: { readonly targetId: string; readonly requestId: string }) {
+  const { app, credentials, origin } = useAppEnv();
+  const { t, error } = useI18n();
+  const [load, setLoad] = useState<Load>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  // the signature of the person's gesture not yet taken by the mailbox: sent again unchanged
+  const [kept, setKept] = useState<Kept | null>(null);
+  const reread = useCallback(() => {
+    setLoad({ kind: 'loading' });
+    setAttempt((value) => value + 1);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    const read = async (): Promise<Load> => {
+      const found = await loadApproval(app.tasks, targetId, requestId, origin);
+      const request = (method: string, path: string, options?: { body: unknown }) =>
+        app.tasks.client.request(method, path, options);
+      const keys = await loadApprovalKeys(request);
+      return { kind: 'ready', place: found.place, view: found.view, keys: keys.keys, rpId: keys.rpId };
+    };
+    read().then(
+      (next) => live && setLoad(next),
+      (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, targetId, requestId, origin, attempt]);
+
+  /** Reads the mailbox again and recounts, keeping the page (after a signature). */
+  const recount = async (ready: Extract<Load, { kind: 'ready' }>) => {
+    const { entries, cut } = await readEntries(app.tasks, ready.view.target.id);
+    const view = await assemble(ready.view.target, entries, requestId, app.tasks.now(), origin, cut);
+    setLoad({ ...ready, view });
+    return view;
+  };
+
+  const deliver = async (ready: Extract<Load, { kind: 'ready' }>, signature: Kept) => {
+    try {
+      await store(app.tasks, signature);
+      setKept(null);
+      setNotice({ kind: 'signed' });
+      await recount(ready);
+    } catch (caught) {
+      if (!unclear(caught)) {
+        setKept(null);
+        setNotice({ kind: 'error', code: requestErrorCode(caught) });
+        return;
+      }
+      setKept(signature);
+      setNotice({ kind: 'unclear' });
+      try {
+        // the mailbox may hold it already: then nothing is sent again
+        const view = await recount(ready);
+        if (view.fingerprints.includes(signature.key.fingerprint)) {
+          setKept(null);
+          setNotice({ kind: 'signed' });
+        }
+      } catch {
+        // the mailbox is unreadable as well: the kept signature waits for "Send again"
+      }
+    }
+  };
+
+  const give = async (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await deliver(ready, await sign(app.tasks, credentials, ready.view, key, ready.rpId, origin));
+    } catch (caught) {
+      setNotice(caught instanceof CeremonyCancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async (ready: Extract<Load, { kind: 'ready' }>, signature: Kept) => {
+    setBusy(true);
+    setNotice(null);
+    await deliver(ready, signature);
+    setBusy(false);
+  };
+
+  return (
+    <Page
+      head={<PageHead title={t('deploy.title')} testId="deploy.head" />}
+      testId="deploy.screen"
+      data={{ 'data-status': load.kind }}
+    >
+      <div className="flex w-full min-w-0 max-w-2xl flex-col gap-4">
+        <p className="m-0 text-sm font-medium text-amber-900" role="note" data-testid="deploy.warning">
+          {t('deploy.warning')}
+        </p>
+        {load.kind === 'loading' && (
+          <p role="status" className="m-0 text-sm text-gray-600" data-testid="deploy.loading">
+            {t('deploy.loading')}
+          </p>
+        )}
+        {load.kind === 'failed' && (
+          <div role="alert" className="flex flex-col gap-2" data-testid="deploy.failed" data-code={load.code}>
+            <p className="m-0 text-sm text-red-800">{error(load.code).title}</p>
+            <button type="button" className={BUTTON} onClick={reread} data-testid="deploy.retry">
+              {t('deploy.retry')}
+            </button>
+          </div>
+        )}
+        {load.kind === 'ready' && (
+          <Ready
+            load={load}
+            busy={busy}
+            kept={kept}
+            onSign={(key) => void give(load, key)}
+            onResend={(signature) => void resend(load, signature)}
+            onKeys={reread}
+          />
+        )}
+        {notice !== null && <NoticeLine notice={notice} />}
+        {load.kind === 'ready' && (
+          <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="deploy.reload">
+            {t('deploy.reload')}
+          </button>
+        )}
+      </div>
+    </Page>
+  );
+}
+
+function NoticeLine({ notice }: { readonly notice: Notice }) {
+  const { t, error } = useI18n();
+  if (notice.kind === 'error') {
+    return (
+      <p role="alert" className="m-0 text-sm text-red-800" data-testid="deploy.notice" data-kind="error" data-code={notice.code}>
+        {error(notice.code).title}
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="m-0 text-sm text-gray-800" data-testid="deploy.notice" data-kind={notice.kind}>
+      {t(`deploy.notice.${notice.kind}`)}
+    </p>
+  );
+}
+
+function Line({ name, value }: { readonly name: string; readonly value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5" data-testid="deploy.line" data-field={name}>
+      <span className="text-xs font-medium text-gray-600">{name}</span>
+      <span className={VALUE}>{value}</span>
+    </div>
+  );
+}
+
+function RefusalLine({ refusal }: { readonly refusal: Refusal }) {
+  const { t } = useI18n();
+  const reason = refusal.kind === 'text' ? refusal.reason : '';
+  return (
+    <li className="m-0" data-testid="deploy.refusal" data-kind={refusal.kind} data-reason={reason}>
+      {refusal.kind === 'text'
+        ? t('deploy.refusal.text', { reason: t(`deploy.reason.${refusal.reason}`) })
+        : t(`deploy.refusal.${refusal.kind}`)}
+    </li>
+  );
+}
+
+function Ready({
+  load,
+  busy,
+  kept,
+  onSign,
+  onResend,
+  onKeys,
+}: {
+  readonly load: Extract<Load, { kind: 'ready' }>;
+  readonly busy: boolean;
+  readonly kept: Kept | null;
+  readonly onSign: (key: ApprovalKey) => void;
+  readonly onResend: (signature: Kept) => void;
+  readonly onKeys: () => void;
+}) {
+  const { t } = useI18n();
+  const { view, keys } = load;
+  const request = view.proposal?.request ?? null;
+  const secret = view.target.secret!;
+  const compare = request === null ? null : compareUrl(request);
+  const images = request === null ? [] : request.artifacts.flatMap((item) => imageOf(item) ?? []);
+  const open = offered(view);
+  const unsigned = unsignedKeys(keys, view);
+  // the inline key steps report their count after every read: a new key reads the page again
+  const keyCount = useCallback(
+    (count: number) => {
+      if (count !== keys.length) onKeys();
+    },
+    [keys.length, onKeys],
+  );
+  return (
+    <>
+      <section className={CARD_SECTION} aria-label={t('deploy.request')} data-testid="deploy.request">
+        <h2 className={CARD_TITLE}>{t('deploy.request')}</h2>
+        <p className="m-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="deploy.label">
+          {t('deploy.target', { label: secret.label })}
+        </p>
+        {request === null && view.proposal?.text != null && (
+          <pre className={`${VALUE} m-0 whitespace-pre-wrap`} data-testid="deploy.raw">
+            {view.proposal.text}
+          </pre>
+        )}
+        {request !== null && (
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.lines.what">
+              {request.lines
+                .filter(([name]) => !LATER.includes(name))
+                .map(([name, value], index) => (
+                  <Line key={`${name} ${index}`} name={name} value={value} />
+                ))}
+            </div>
+            {compare !== null ? (
+              <a className={LINK} href={compare} target="_blank" rel="noreferrer" data-testid="deploy.compare">
+                {t('deploy.compare')}
+              </a>
+            ) : (
+              <a className={LINK} href={commitUrl(request)} target="_blank" rel="noreferrer" data-testid="deploy.commit">
+                {t('deploy.commit')}
+              </a>
+            )}
+            {images.map((image) => (
+              <div key={image.digest} className="flex min-w-0 flex-col gap-1" data-testid="deploy.image">
+                <Line name={t('deploy.image.digest')} value={image.digest} />
+                <Line name="org.opencontainers.image.revision" value={request.commit} />
+                <p className="m-0 text-xs text-amber-900">{t('deploy.image.warning')}</p>
+              </div>
+            ))}
+            <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.lines.when">
+              {request.lines
+                .filter(([name]) => LATER.includes(name))
+                .map(([name, value]) => (
+                  <Line key={name} name={name} value={value} />
+                ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className={CARD_SECTION} aria-label={t('deploy.status')} data-testid="deploy.status">
+        <h2 className={CARD_TITLE}>{t('deploy.status')}</h2>
+        {view.status === null ? (
+          <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.none">
+            {t('deploy.status.none')}
+          </p>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-2">
+            <TimeLabel at={view.status.status.time} testId="deploy.status.time" />
+            <Line name={t('deploy.status.deployed')} value={view.status.status.deployed ?? t('deploy.status.nothing')} />
+            {view.status.results.length === 0 ? (
+              <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.silent">
+                {t('deploy.status.silent')}
+              </p>
+            ) : (
+              view.status.results.map((line, index) => (
+                <div key={index} data-testid="deploy.status.result" data-kind={line.kind}>
+                  <Line name={t(`deploy.status.${line.kind}`)} value={line.detail} />
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className={CARD_SECTION} aria-label={t('deploy.sign')} data-testid="deploy.signing">
+        <h2 className={CARD_TITLE}>{t('deploy.sign')}</h2>
+        <p
+          className="m-0 text-sm font-medium text-gray-900"
+          data-testid="deploy.count"
+          data-count={view.fingerprints.length}
+        >
+          {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
+        </p>
+        <p className="m-0 text-xs text-gray-600">{t('deploy.count.note')}</p>
+        {view.refusals.length > 0 && (
+          <div role="alert" className="flex flex-col gap-1 text-sm text-red-800" data-testid="deploy.refused">
+            <p className="m-0">{t('deploy.refused')}</p>
+            <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
+              {view.refusals.map((refusal) => (
+                <RefusalLine key={refusal.kind} refusal={refusal} />
+              ))}
+            </ul>
+          </div>
+        )}
+        {keys.length < REQUIRED && open && kept === null && (
+          <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.keys.setup">
+            <p className="m-0 text-sm text-gray-800">{t(keys.length === 0 ? 'deploy.keys.none' : 'deploy.keys.more')}</p>
+            <ApprovalKeys onCount={keyCount} />
+          </div>
+        )}
+        {keys.length > 0 && (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0" data-testid="deploy.keys">
+            {keys.map((key, index) => {
+              const signed = view.fingerprints.includes(key.fingerprint);
+              const usable = open && !signed && kept === null && unsigned.includes(key);
+              return (
+                <li
+                  key={key.credentialId}
+                  className="flex min-w-0 flex-col gap-1"
+                  data-testid="deploy.key"
+                  data-credential={key.credentialId}
+                  data-state={signed ? 'signed' : 'unsigned'}
+                >
+                  <span className={VALUE}>{t('deploy.key', { n: index + 1, fingerprint: key.fingerprint })}</span>
+                  {signed && (
+                    <span className="text-sm text-green-800" data-testid="deploy.key.signed">
+                      {t('deploy.key.signed')}
+                    </span>
+                  )}
+                  {usable && (
+                    <button
+                      type="button"
+                      className={PRIMARY}
+                      onClick={() => onSign(key)}
+                      disabled={busy}
+                      data-testid="deploy.sign.key"
+                      data-credential={key.credentialId}
+                    >
+                      {t('deploy.sign.key', { n: index + 1 })}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {open && view.fingerprints.some((print) => keys.some((key) => key.fingerprint === print)) && unsigned.length > 0 && (
+          <p className="m-0 text-sm text-gray-800" data-testid="deploy.sign.second">
+            {t('deploy.sign.second')}
+          </p>
+        )}
+        {kept !== null && (
+          <button
+            type="button"
+            className={PRIMARY}
+            onClick={() => onResend(kept)}
+            disabled={busy}
+            data-testid="deploy.resend"
+            data-credential={kept.key.credentialId}
+          >
+            {t('deploy.resend')}
+          </button>
+        )}
+      </section>
+    </>
+  );
+}

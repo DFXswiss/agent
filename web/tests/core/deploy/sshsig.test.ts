@@ -160,6 +160,18 @@ describe('deploy approval passkey format', () => {
     expect(await codeOf(() => sshsig.skKeyBlob(point, application))).toBe('header_invalid');
   });
 
+  it('verifies the shared vector and a fresh wrapped assertion as the page counts them, by the key inside', async () => {
+    expect(await sshsig.verifyApproval(VECTOR.armored, TEXT, VECTOR.origin)).toBe(VECTOR.fingerprint);
+    const key = await authenticator();
+    const armored = await sshsig.wrapAssertion(key.approval, (await key.assert()).assertion);
+    expect(await sshsig.verifyApproval(armored, TEXT, ORIGIN)).toBe(
+      await sshsig.fingerprint(sshsig.skKeyBlob(key.point, RP)),
+    );
+    // another text, another origin
+    expect(await codeOf(() => sshsig.verifyWebauthn(armored, utf8('another text\n'), ORIGIN))).toBe('signature_invalid');
+    expect(await codeOf(() => sshsig.verifyWebauthn(armored, TEXT, 'https://example.org'))).toBe('signature_invalid');
+  });
+
   it('refuses a signed-data blob without a namespace', async () => {
     expect(await codeOf(() => sshsig.signedData(TEXT, ''))).toBe('header_invalid');
   });

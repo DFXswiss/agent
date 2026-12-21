@@ -258,6 +258,8 @@ def concrete(path: str) -> str:
         .replace("{name}", "agent")
         .replace("{former}", "manage")
         .replace("{member}", "0192f3a0-0000-7000-8000-000000000005")
+        .replace("{target}", "0192f3a0-0000-7000-8000-000000000006")
+        .replace("{request}", "0" * 64)
     )
 
 
@@ -297,9 +299,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # device with central work starts of the platform overview (WORK-DISK, 06-web.md section 7.6); and the full list of
     # a task's children (WM-08, a route of work management: the web client shows not-found while it is off); and the
     # one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's open pull
-    # requests
-    assert len(SPA_ROUTES) == 104
+    # requests; and the approval page of a production deploy request (ADR-849 section 7)
+    assert len(SPA_ROUTES) == 105
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
+    assert "/deploy/{target}/{request}" in SPA_ROUTES
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)

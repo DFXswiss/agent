@@ -1,0 +1,364 @@
+// The approval page of one production deploy request, `/deploy/<target>/<request ID>` (ADR-849 section 7): everything
+// it reads, checks, counts and signs, through the Agent API only.
+//
+// - `loadApproval`: the target (`GET /v1/deploy-targets/{id}`; a person who does not read its workgroup gets the hub's
+//   `forbidden`), found in the organization whose verified log holds its workgroup and opened with the workgroup key
+//   (`targets.ts`); then every entry of its mailbox (`mailbox.ts`), opened with the reader key.
+// - `assemble` (pure but for WebCrypto, the unit tests' entry point): the proposal of the request - opened, the device's
+//   signature checked against the target's device key in `dfx-deploy-proposal`, `meta` matching the text, the text
+//   parsed with the gate's rules (`request.ts`), its repository, environment, branch and target those of the target -,
+//   the newest status the device signed, and the signatures of the request. Signing is refused, each with its reason,
+//   when the target is retired, the request is not in the mailbox, its box does not open, the device's signature does
+//   not verify, its `meta` names another text, the gate's parser refuses the text, it names another target, it expired,
+//   a newer proposal the device signed superseded it, or the device's newest status names it deployed.
+// - Counting follows the gate's T7 as far as the page sees it: distinct fingerprints of the signatures that verify over
+//   exactly the text (a passkey with WebCrypto, an Ed25519 key of the agent tool); the same key twice is one, two keys of
+//   one person are two. The number is "signatures on the platform"; what the device counted against its own list is in
+//   its status.
+// - `sign`: the person's gesture with one approval passkey that has not signed, over exactly the shown text (the
+//   options of `release/releaseApproval.ts`: the signed-data blob, that one credential, user verification required, no
+//   extensions), wrapped unchanged and verified here (P-256 with WebCrypto), sealed to the device and the reader. `store`
+//   posts the kept entry (`POST .../signatures`); a retry after a lost reply sends the same bytes, so the mailbox answers
+//   the same `seq` and no key is counted twice.
+import { meOrgs } from '../account/session';
+import { getAssertion, type Credentials } from '../account/ceremony';
+import { b64uDecode } from '../encoding/b64u';
+import { bytesOf, equalBytes, utf8 } from '../encoding/bytes';
+import { isPlainObject } from '../encoding/json';
+import { WG } from '../log/state';
+import { HubError } from '../net/signedFetch';
+import type { ApprovalKey } from '../release/approvalKeys';
+import { approvalOptions } from '../release/releaseApproval';
+import { orgEntry } from '../store/slices/orgs';
+import type { TasksContext } from '../tasks/pull';
+import { type Entry, type Listed, openEntry, postSignature, readEntries, signatureEntry } from './mailbox';
+import {
+  checkTime,
+  type DeployRequest,
+  type DeviceStatus,
+  parseRequest,
+  parseStatus,
+  type RequestReason,
+  RequestRefused,
+} from './request';
+import { NS_PROPOSAL, NS_STATUS, verifyApproval, verifyDeviceSignature, wrapAssertion } from './sshsig';
+import { type DeployTarget, openTarget } from './targets';
+
+/** The signatures one deploy needs on the device (the gate's `REQUIRED_KEYS`). */
+export const REQUIRED = 2;
+const REQUEST_ID = /^[0-9a-f]{64}$/;
+const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Why signing is not offered, each with its own words on the page. */
+export type Refusal =
+  | { readonly kind: 'retired' }
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'device_signature' }
+  | { readonly kind: 'meta' }
+  | { readonly kind: 'text'; readonly reason: RequestReason }
+  | { readonly kind: 'target_mismatch' }
+  | { readonly kind: 'expired' }
+  | { readonly kind: 'superseded' }
+  | { readonly kind: 'deployed' };
+
+/** The proposal of the request, as far as it opened. */
+export interface ProposalView {
+  readonly seq: number;
+  /** The text, only once the device's signature over it verified. */
+  readonly text: string | null;
+  /** The parsed request, only for a text the gate's parser takes. */
+  readonly request: DeployRequest | null;
+}
+
+/** One signature entry of the request. */
+export interface SignatureView {
+  readonly seq: number;
+  /** The fingerprint of the key that verified, or null for one that did not. */
+  readonly fingerprint: string | null;
+  /** The fingerprint `meta` names (what the entry claims). */
+  readonly claimed: string;
+}
+
+/** The device's newest status that verified, with its lines about this request. */
+export interface StatusView {
+  readonly seq: number;
+  readonly status: DeviceStatus;
+  readonly results: DeviceStatus['results'];
+}
+
+/** Everything the page shows. */
+export interface ApprovalView {
+  readonly target: DeployTarget;
+  readonly requestId: string;
+  readonly proposal: ProposalView | null;
+  /** Empty: signing is offered. */
+  readonly refusals: readonly Refusal[];
+  readonly signatures: readonly SignatureView[];
+  /** Distinct fingerprints of the verified signatures (module comment). */
+  readonly fingerprints: readonly string[];
+  readonly status: StatusView | null;
+  /** More entries exist than one read follows. */
+  readonly cut: boolean;
+}
+
+const kindOf = (item: Listed): unknown =>
+  isPlainObject(item.entry) && isPlainObject(item.entry.header) ? item.entry.header.kind : undefined;
+
+const requestOf = (item: Listed): unknown =>
+  isPlainObject(item.entry) && isPlainObject(item.entry.header) && isPlainObject(item.entry.header.meta)
+    ? item.entry.header.meta.request
+    : undefined;
+
+type Opened =
+  | { readonly ok: true; readonly text: string; readonly sig: string; readonly meta: Readonly<Record<string, string>> }
+  | { readonly ok: false; readonly refusal: Refusal };
+
+/** One proposal opened and its device signature checked (ADR-849 section 3.4, "Checks of a reader after opening"). */
+async function openProposal(target: DeployTarget, item: Listed): Promise<Opened> {
+  let opened;
+  try {
+    opened = await openEntry(item.entry, 'proposal', target.id, 'reader', target.reader!);
+  } catch {
+    return { ok: false, refusal: { kind: 'unreadable' } };
+  }
+  const text = opened.body.text!;
+  try {
+    await verifyDeviceSignature(opened.body.sig, utf8(text), NS_PROPOSAL, target.deviceKey);
+  } catch {
+    return { ok: false, refusal: { kind: 'device_signature' } };
+  }
+  return { ok: true, text, sig: opened.body.sig, meta: opened.header.meta };
+}
+
+/** The checks of the text of a verified proposal: `meta`, the gate's parser, the target, the time. */
+async function checkText(
+  target: DeployTarget,
+  opened: Extract<Opened, { ok: true }>,
+  requestId: string,
+  now: number,
+): Promise<{ request: DeployRequest | null; refusals: Refusal[] }> {
+  let request: DeployRequest;
+  try {
+    request = await parseRequest(opened.text);
+  } catch (caught) {
+    if (!(caught instanceof RequestRefused)) throw caught;
+    return { request: null, refusals: [{ kind: 'text', reason: caught.reason }] };
+  }
+  const notAfter = request.lines.find(([name]) => name === 'not-after')![1];
+  if (request.requestId !== requestId || opened.meta.request !== requestId || opened.meta.not_after !== notAfter) {
+    return { request: null, refusals: [{ kind: 'meta' }] };
+  }
+  const refusals: Refusal[] = [];
+  const secret = target.secret!;
+  if (
+    request.repository !== secret.repository ||
+    request.environment !== secret.environment ||
+    request.branch !== secret.branch ||
+    request.target !== secret.target
+  ) {
+    refusals.push({ kind: 'target_mismatch' });
+  }
+  try {
+    checkTime(request, now);
+  } catch (caught) {
+    if (!(caught instanceof RequestRefused)) throw caught;
+    refusals.push(caught.reason === 'expired' ? { kind: 'expired' } : { kind: 'text', reason: caught.reason });
+  }
+  return { request, refusals };
+}
+
+/** The device's newest status that verifies and names the target. */
+async function newestStatus(target: DeployTarget, entries: readonly Listed[]): Promise<StatusView | null> {
+  const statuses = entries.filter((item) => kindOf(item) === 'status').reverse();
+  for (const item of statuses) {
+    try {
+      const { body } = await openEntry(item.entry, 'status', target.id, 'reader', target.reader!);
+      await verifyDeviceSignature(body.sig, utf8(body.text!), NS_STATUS, target.deviceKey);
+      const status = parseStatus(body.text!);
+      if (status.target !== target.secret!.target) continue;
+      return { seq: item.seq, status, results: [] };
+    } catch {
+      // a status that does not open or verify is no status of the device
+    }
+  }
+  return null;
+}
+
+/** The signatures of the request, each verified over exactly `text` (null: nothing can be verified). */
+async function signaturesOf(
+  target: DeployTarget,
+  entries: readonly Listed[],
+  requestId: string,
+  text: string | null,
+  origin: string,
+): Promise<SignatureView[]> {
+  const out: SignatureView[] = [];
+  for (const item of entries) {
+    if (kindOf(item) !== 'signature' || requestOf(item) !== requestId) continue;
+    let claimed = '';
+    let fingerprint: string | null = null;
+    try {
+      const { header, body } = await openEntry(item.entry, 'signature', target.id, 'reader', target.reader!);
+      claimed = header.meta.fingerprint!;
+      if (text !== null) {
+        const verified = await verifyApproval(body.sig, utf8(text), origin);
+        // `meta.fingerprint` is the fingerprint of the key inside the signature (section 3.4)
+        if (verified === claimed) fingerprint = verified;
+      }
+    } catch {
+      fingerprint = null;
+    }
+    out.push({ seq: item.seq, fingerprint, claimed });
+  }
+  return out;
+}
+
+/** The page of request `requestId` of an opened `target` from its mailbox `entries` at `now` (module comment). */
+export async function assemble(
+  target: DeployTarget,
+  entries: readonly Listed[],
+  requestId: string,
+  now: number,
+  origin: string,
+  cut = false,
+): Promise<ApprovalView> {
+  const refusals: Refusal[] = [];
+  if (target.retiredAt !== null) refusals.push({ kind: 'retired' });
+  const named = entries.filter((item) => kindOf(item) === 'proposal' && requestOf(item) === requestId);
+  // the newest proposal that names the request and verifies; without one, the reason of the newest that names it
+  let found: { item: Listed; opened: Extract<Opened, { ok: true }> } | null = null;
+  let failed: Refusal | null = null;
+  for (const item of [...named].reverse()) {
+    const opened = await openProposal(target, item);
+    if (opened.ok) {
+      found = { item, opened };
+      break;
+    }
+    failed ??= opened.refusal;
+  }
+  let proposal: ProposalView | null = null;
+  if (found === null) {
+    refusals.push(failed ?? { kind: 'not_found' });
+    if (named.length > 0) proposal = { seq: named.at(-1)!.seq, text: null, request: null };
+  } else {
+    const checked = await checkText(target, found.opened, requestId, now);
+    proposal = { seq: found.item.seq, text: found.opened.text, request: checked.request };
+    refusals.push(...checked.refusals);
+    // a newer proposal of the target that the device signed supersedes this one (section 3.7 step 4)
+    for (const item of entries) {
+      if (item.seq <= found.item.seq || kindOf(item) !== 'proposal' || requestOf(item) === requestId) continue;
+      if ((await openProposal(target, item)).ok) {
+        refusals.push({ kind: 'superseded' });
+        break;
+      }
+    }
+  }
+  const newest = await newestStatus(target, entries);
+  const status =
+    newest === null
+      ? null
+      : { ...newest, results: newest.status.results.filter((line) => line.request === requestId) };
+  if (status !== null && status.status.request === requestId) refusals.push({ kind: 'deployed' });
+  const verifiedText = proposal?.request !== null && proposal?.request !== undefined ? proposal.text : null;
+  const signatures = await signaturesOf(target, entries, requestId, verifiedText, origin);
+  const fingerprints = [...new Set(signatures.flatMap((item) => (item.fingerprint === null ? [] : [item.fingerprint])))];
+  return { target, requestId, proposal, refusals, signatures, fingerprints, status, cut };
+}
+
+/** Where the target lives: its organization and workgroup. */
+export interface Place {
+  readonly org: string;
+  readonly wg: string;
+}
+
+const refused = (code: string, status = 403): never => {
+  throw new HubError(code, status);
+};
+
+/** The organization of the user whose verified log holds `wg` and in which the user reads it, else `forbidden`. */
+async function placeOf(context: TasksContext, wg: string): Promise<Place> {
+  const { userId, profile } = context.store.getState().me;
+  for (const { org_id: org } of meOrgs(profile)) {
+    const known = () => orgEntry(context.store.getState().orgs, org);
+    if (known().log === null && known().blocked === null) await context.refreshLog(org);
+    const log = known().log;
+    if (log === null || !log.state.workgroups.has(wg)) continue;
+    if (userId === null || !log.state.canRead(userId, WG, wg)) return refused('forbidden');
+    return { org, wg };
+  }
+  return refused('forbidden');
+}
+
+/** Whether a route's parameters name a target and a request (a UUIDv7 and 64 lower-case hex characters). */
+export const validAddress = (target: unknown, request: unknown): boolean =>
+  typeof target === 'string' && UUID7.test(target) && typeof request === 'string' && REQUEST_ID.test(request);
+
+/** The page of `/deploy/<target>/<request>` (module comment); a target that does not open is `header_invalid`. */
+export async function loadApproval(
+  context: TasksContext,
+  targetId: string,
+  requestId: string,
+  origin: string,
+): Promise<{ readonly place: Place; readonly view: ApprovalView }> {
+  if (!validAddress(targetId, requestId)) return refused('not_found', 404);
+  const answer = await context.client.request('GET', `/v1/deploy-targets/${encodeURIComponent(targetId)}`);
+  const row = isPlainObject(answer) ? answer.target : undefined;
+  const wg = isPlainObject(row) && typeof row.wg === 'string' ? row.wg : refused('unavailable', 200);
+  const place = await placeOf(context, wg);
+  const target = await openTarget(context, place.org, wg, row);
+  if (target.id !== targetId) return refused('unavailable', 200);
+  if (target.secret === null || target.reader === null) return refused(target.code ?? 'header_invalid', 200);
+  const { entries, cut } = await readEntries(context, target.id);
+  return { place, view: await assemble(target, entries, requestId, context.now(), origin, cut) };
+}
+
+/** The approval keys of the person that have not signed (by the fingerprints that verified), in their order. */
+export const unsignedKeys = (keys: readonly ApprovalKey[], view: ApprovalView): ApprovalKey[] =>
+  keys.filter((key) => !view.fingerprints.includes(key.fingerprint));
+
+/** Whether signing is offered: no refusal and a parsed request. */
+export const offered = (view: ApprovalView): boolean => view.refusals.length === 0 && view.proposal?.request != null;
+
+/** One signature kept in memory after the gesture: every retry sends exactly this entry again (module comment). */
+export interface Kept {
+  readonly key: ApprovalKey;
+  readonly signature: string;
+  readonly entry: Entry;
+}
+
+/** The person's gesture over exactly the shown text with exactly `key`, wrapped, verified and sealed; nothing is sent.
+ *  A cancelled gesture rejects with `CeremonyCancelled`. */
+export async function sign(
+  context: Pick<TasksContext, 'now'>,
+  credentials: Credentials,
+  view: ApprovalView,
+  key: ApprovalKey,
+  rpId: string,
+  origin: string,
+): Promise<Kept> {
+  const request = view.proposal?.request;
+  if (!offered(view) || request == null || view.fingerprints.includes(key.fingerprint)) {
+    return refused('forbidden');
+  }
+  const assertion = await getAssertion(credentials, await approvalOptions(request.text, key, rpId));
+  if (!equalBytes(bytesOf(assertion.rawId), b64uDecode(key.credentialId))) refused('credential_invalid', 400);
+  // `wrapAssertion` refuses what OpenSSH or the gate would refuse and verifies the P-256 signature (WebCrypto)
+  const signature = await wrapAssertion(
+    { message: utf8(request.text), point: key.point, application: rpId, origin },
+    {
+      authenticatorData: bytesOf(assertion.response.authenticatorData),
+      clientDataJSON: bytesOf(assertion.response.clientDataJSON),
+      signature: bytesOf(assertion.response.signature),
+    },
+  );
+  // and the wrapped signature verifies as the page counts it, under exactly this key
+  if ((await verifyApproval(signature, utf8(request.text), origin)) !== key.fingerprint) refused('signature_invalid');
+  const entry = await signatureEntry(view.target, view.requestId, key.fingerprint, signature, context.now());
+  return { key, signature, entry };
+}
+
+/** Stores a kept signature (`POST /v1/deploy-targets/{id}/signatures`); answers its `seq`. */
+export function store(context: Pick<TasksContext, 'client'>, kept: Kept): Promise<number> {
+  return postSignature(context, kept.entry);
+}

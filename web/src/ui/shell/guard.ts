@@ -14,6 +14,9 @@ const PROTECTED = [
   // the GitHub-shaped deep link of a pull request (PR-DEEP-LINK): only the unlocked browser can compute its tags; any
   // spelling of the first segment, as the router matches it without case
   /^\/github\//i,
+  // the approval page of a production deploy request (ADR-849 section 7): signed in, and only the unlocked browser
+  // opens the target with the workgroup key
+  /^\/deploy\//,
 ];
 
 export function needsUnlock(pathname: string): boolean {

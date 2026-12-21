@@ -44,6 +44,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/deploy/:target/:request':
+    'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
 };
 
 /** Each view and the one module that renders it. */

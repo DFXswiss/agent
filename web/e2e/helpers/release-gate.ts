@@ -173,36 +173,58 @@ export function releaseText(head: string, tree: string = TREE): string {
   );
 }
 
-/** The device proposes `text` (ADR-849 sections 3.4 to 3.6): signed, sealed to the reader key, posted as itself. */
-export async function propose(by: Device, origin: string, target: string, reader: Buffer, text: string) {
+/** The device proposes `text` (ADR-849 sections 3.4 to 3.6): signed, sealed to the reader key, posted as itself;
+ *  `signer` signs the text in its stead (a proposal whose device signature does not verify). */
+export async function propose(
+  by: Device,
+  origin: string,
+  target: string,
+  reader: Buffer,
+  text: string,
+  signer: Device = by,
+) {
   const notAfter = /\nnot-after (\S+)\n/.exec(text)![1]!;
-  const header = {
-    enc_alg: 'HPKE-X25519-A256GCM',
-    id: uuid7(),
-    kind: 'proposal',
-    meta: { not_after: notAfter, request: createHash('sha256').update(text).digest('hex') },
-    target,
-    ts: new Date().toISOString(),
-    v: 1,
-  };
-  const plain = Buffer.from(canonical({ sig: sshsign(by, text, 'dfx-deploy-proposal'), text, v: 1 }));
+  const meta = { not_after: notAfter, request: createHash('sha256').update(text).digest('hex') };
+  const sig = sshsign(signer, text, 'dfx-deploy-proposal');
+  return deviceWrite(by, origin, target, reader, 'proposal', meta, { sig, text, v: 1 });
+}
+
+/** The device reports its signed status `text` (the gate's `dfx-deploy-status-v1`), `deployed` its `meta`. */
+export function report(by: Device, origin: string, target: string, reader: Buffer, text: string, deployed = '') {
+  const sig = sshsign(by, text, 'dfx-deploy-status');
+  return deviceWrite(by, origin, target, reader, 'status', { deployed }, { sig, text, v: 1 });
+}
+
+/** One entry of the device, sealed to the reader key and sent through the device API with its signed headers. */
+async function deviceWrite(
+  by: Device,
+  origin: string,
+  target: string,
+  reader: Buffer,
+  kind: 'proposal' | 'status',
+  meta: Record<string, string>,
+  content: Record<string, unknown>,
+) {
+  const header = { enc_alg: 'HPKE-X25519-A256GCM', id: uuid7(), kind, meta, target, ts: new Date().toISOString(), v: 1 };
+  const plain = Buffer.from(canonical(content));
   const info = Buffer.concat([
     Buffer.from('agent.dfx.swiss/v1/deploy-entry\0reader\0'),
     Buffer.from(canonical(header)),
   ]);
   const body = canonical({ boxes: { reader: b64u(hpkeSeal(reader, info, plain)) }, header });
-  const path = `/v1/deploy-targets/${target}/proposals`;
+  const method = kind === 'proposal' ? 'POST' : 'PUT';
+  const path = `/v1/deploy-targets/${target}/${kind === 'proposal' ? 'proposals' : 'status'}`;
   const time = `${new Date().toISOString().slice(0, 19)}Z`;
   const nonce = randomBytes(16).toString('hex');
   const request =
-    `dfx-deploy-hub-request-v1\nmethod POST\npath ${path}\ntarget ${target}\ntime ${time}\nnonce ${nonce}\n` +
+    `dfx-deploy-hub-request-v1\nmethod ${method}\npath ${path}\ntarget ${target}\ntime ${time}\nnonce ${nonce}\n` +
     `body-sha256 ${createHash('sha256').update(body).digest('hex')}\n`;
   const signature = sshsign(by, request, 'dfx-deploy-hub')
     .split('\n')
     .filter((line) => line !== '' && !line.startsWith('-----'))
     .join('');
   const answer = await fetch(`${origin}${path}`, {
-    method: 'POST',
+    method,
     headers: {
       'content-type': 'application/json',
       'x-deploy-time': time,
@@ -212,7 +234,7 @@ export async function propose(by: Device, origin: string, target: string, reader
     body,
   });
   const found = (await answer.json()) as { seq: number };
-  if (!answer.ok) throw new Error(`POST ${path}: ${answer.status} ${JSON.stringify(found)}`);
+  if (!answer.ok) throw new Error(`${method} ${path}: ${answer.status} ${JSON.stringify(found)}`);
   return found;
 }
 
