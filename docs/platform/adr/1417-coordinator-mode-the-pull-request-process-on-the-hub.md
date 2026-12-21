@@ -55,6 +55,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
   The hub deletes nothing (E-66): the history of the row keeps every earlier state.
 - A new step is audited `task.mode_driver {mode, step}` by the hub.
+  In `start` the state also names why the hub keeps no pull request of the task (`start_reason`, `start_code`), and each new reason is audited once as `task.mode_driver {mode, step, reason, read_code?}` (second live test of the mode, 2026-12-21).
 - The state stays at the hub: a mode without a device driver (`drivers: []`, `agent_hub.modes.catalog.driven`) gets no driver state in the device state (`driver` null) and takes no driver report of a device (`404`), so no device reads or overwrites what the hub decided.
 - A task whose decision fails is logged with its ID and left; the pass goes on with the other tasks.
 - The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
@@ -67,7 +68,7 @@ It decides only while the task's newest main session has ended its turn (`idle`,
 The steps, in the order of today's process:
 
 - Step: `start`
-  - The hub: waits until the task has a pull request the hub keeps.
+  - The hub: waits until the task has a pull request the hub keeps, and records why it has none with auto-merge's reasons of a link without facts (`agent_hub.automerge.reads.reason_of`): `not_tied`, `not_core`, `read_failed` with its code (for example `not_configured`), `read_throttled` or `not_read_yet`.
 - Step: `observe`
   - The hub: a new head starts here; the next of the steps below that applies decides.
 - Step: `conflict`

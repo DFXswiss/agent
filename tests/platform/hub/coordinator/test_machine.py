@@ -76,6 +76,8 @@ def test_without_a_pull_request_the_start_names_why() -> None:
     assert gone == State(rounds=3, start_reason="not_read_yet")
     observed = step(facts(turn_ended=False), unread)  # the pull request is read: the reason is gone
     assert (observed.step, observed.start_reason, observed.start_code) == (machine.OBSERVE, None, None)
+    closed = step(facts(open=False), unread)  # read first when it is closed already: no reason either
+    assert (closed.step, closed.start_reason, closed.start_code) == (machine.CLOSED, None, None)
 
 
 def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:

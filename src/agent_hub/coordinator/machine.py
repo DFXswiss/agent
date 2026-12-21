@@ -481,7 +481,9 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
             return state
         return State(rounds=state.rounds, start_reason=reason, start_code=code)
     if not facts.open:
-        return state if state.step == CLOSED else replace(state, step=CLOSED, order=None, since=now)
+        if state.step == CLOSED:
+            return state
+        return replace(state, step=CLOSED, order=None, since=now, start_reason=None, start_code=None)
     if state.step == CLOSED:
         state = State()  # reopened: the machine starts over
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
