@@ -332,7 +332,8 @@ async def get_subscription_limits(
 def _write_owner(connection: Any, record_id: UUID, user: UUID, org_id: str | None, *, enabled: bool) -> records.Owner:
     """The owner of a browser write (module docstring): the stored record's owner when the caller manages it, else -
     a new record - the caller, or the organization `org_id` names while the caller is an active admin of it and the
-    switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is `403 forbidden`."""
+    switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is written as the caller's, which
+    `records.put_identity` refuses (`409 id_conflict`, as before ADR-1892); the primary record is `403 forbidden`."""
     stored = records.load_identity(connection, record_id, KIND)
     if stored is not None:
         if stored.primary:
@@ -340,7 +341,7 @@ def _write_owner(connection: Any, record_id: UUID, user: UUID, org_id: str | Non
         try:
             return orgowned.manageable(connection, record_id, user, enabled=enabled).owner
         except HubError:
-            raise HubError("forbidden") from None
+            return records.Owner(user, records.USER)
     if org_id is None:
         return records.Owner(user, records.USER)
     org = UUID(org_id)

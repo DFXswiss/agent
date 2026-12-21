@@ -1,0 +1,317 @@
+"""U-HUB-subscriptions, ADR-1892: subscriptions owned by an organization. Every active admin reads the organization's
+credential key and so has the owner's full access - the record, its own mailbox, a new login on a device, every
+change and the removal -, the same for a second admin as for the first; a member that is no admin, a former admin
+and strangers get nothing. A user's own subscriptions move to the organization as a transfer job without a new login
+(the same record ID, its reading follows) and back; the organization's key rotates with every record. Switched off,
+none of it exists."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto import wrap as wrap_format
+from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.github.support import Studio
+from tests.platform.hub.orgs.support import Actor
+
+KIND = "claude_subscription"
+MAILBOX = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "seat",
+    "imap_password": "own-mailbox-canary",
+    "email": "seat@example.com",
+}
+Json = dict[str, Any]
+
+
+def _studio(desk: Any) -> Studio:
+    return Studio(desk)
+
+
+def _body(**extra: Any) -> Json:
+    return {"email": "seat@example.com", "kind": "oauth_login", "name": "Seat", "mailbox": dict(MAILBOX), **extra}
+
+
+def _key_epoch(
+    studio: Studio, epoch: int, recipients: list[Actor], records: list[Json] | None = None
+) -> httpx.Response:
+    """`POST /v1/orgs/{org}/credentials/rotate` by the scene's admin."""
+    admin = studio.scene.admin
+    body = {
+        "epoch": epoch,
+        "wraps": [studio.wrap(admin, epoch, recipient) for recipient in recipients],
+        "records": records or [],
+    }
+    return admin.browser.post(f"/v1/orgs/{studio.org}/credentials/rotate", json=body)
+
+
+def _first_key(studio: Studio, *admins: Actor) -> None:
+    scene = studio.scene
+    response = _key_epoch(studio, 1, [scene.device, scene.other_device, scene.admin, *admins])
+    assert response.status_code == 200, response.text
+    assert response.json() == {"epoch": 1, "records": 0}
+
+
+def _org_record(studio: Studio, record_id: str, version: int, author: Actor, body: Json | None = None) -> Json:
+    epoch = studio.org_epoch()
+    return studio.desk.record(
+        studio.org_actor,
+        KIND,
+        record_id=record_id,
+        version=version,
+        epoch=epoch,
+        author=author,
+        key=studio.org_key(epoch),
+        body=body or _body(),
+    )
+
+
+def _put(caller: Actor, record: Json, expected: int, *, org: str | None = None) -> httpx.Response:
+    body: Json = {"record": record, "expected_version": expected}
+    if org is not None:
+        body["org_id"] = org
+    return caller.browser.put(f"/v1/subscriptions/{record['header']['id']}", json=body)
+
+
+def _created(studio: Studio) -> str:
+    record_id = uuid7()
+    response = _put(studio.scene.admin, _org_record(studio, record_id, 1, studio.scene.admin), 0, org=studio.org)
+    assert (response.status_code, response.json()) == (200, {"version": 1})
+    return record_id
+
+
+def _opened(studio: Studio, reader: Actor, answer: Json, author: Actor) -> Json:
+    """The body of an organization's record as `reader` opens it: with the organization's key from its own wrap."""
+    wraps = reader.browser.get("/v1/wraps", params={"scope": "cred", "scope_id": studio.org}).json()["wraps"]
+    epoch = answer["record"]["header"]["epoch"]
+    [wrap] = [item for item in wraps if item["epoch"] == epoch]
+    key = wrap_format.unwrap_key(
+        reader.identity.kem, scope="cred", scope_id=studio.org, epoch=epoch, recipient=reader.id, wrap=wrap["wrap"]
+    )
+    plain = credential_format.open_credential(key, answer["record"], author.identity.sig_public())
+    return dict(json.loads(plain))
+
+
+def test_a_second_admin_reads_the_mailbox_and_logs_the_subscription_in_again(desk: Any) -> None:
+    studio = _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    _first_key(studio)
+    second = studio.promote(studio.scene.writer)  # an admin added later: the key reaches it by catch-up
+    record_id = _created(studio)
+    assert studio.rows(
+        "SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = %s", record_id
+    ) == [(studio.org, "org", False)]
+    # the admin hands the organization's key to the second admin (catch-up): stored while the switch is on
+    response = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, second)]})
+    assert response.status_code == 200, response.text
+    # the second admin reads the record and opens its own mailbox exactly as the first one does
+    for reader in (admin, second):
+        answer = reader.browser.get(f"/v1/subscriptions/{record_id}").json()
+        assert (answer["owner_id"], answer["primary"]) == (studio.org, False)
+        assert _opened(studio, reader, answer, admin)["mailbox"] == MAILBOX
+        listed = reader.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
+        assert [row["id"] for row in listed["subscriptions"]] == [record_id]
+        assert listed["rotation_due"] is False
+    # the second admin changes it (a logout) like the owner
+    response = _put(second, _org_record(studio, record_id, 2, second, _body(note="logged out")), 1)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+    assert studio.audit("credential.put")[-1][:2] == ("user", desk.uuid(second))
+    # the second admin logs it in again on a device that holds the organization's key
+    envelope = desk.request(second, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+    sent = second.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    client = desk.client(device)
+    renewed = _org_record(studio, record_id, 3, device, _body(token="renewed-token"))
+    body = {"owner_id": studio.org, "record": renewed, "expected_version": 2, "request_id": envelope["header"]["id"]}
+    response = client.put(f"/v1/device/subscriptions/{record_id}", json=body)
+    assert (response.status_code, response.json()) == (200, {"version": 3})
+    assert (
+        _opened(studio, second, second.browser.get(f"/v1/subscriptions/{record_id}").json(), device)["token"]
+        == "renewed-token"
+    )
+    # and removes it like the owner
+    assert second.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE id = %s", record_id) == [(0,)]
+
+
+def test_a_member_that_is_no_admin_gets_nothing(desk: Any) -> None:
+    studio = _studio(desk)
+    admin, reader, stranger, device = (
+        studio.scene.admin,
+        studio.scene.reader,
+        studio.scene.stranger,
+        studio.scene.device,
+    )
+    _first_key(studio)
+    record_id = _created(studio)
+    for person in (reader, stranger):
+        assert person.browser.get(f"/v1/subscriptions/{record_id}").status_code == 404
+        assert person.browser.get(f"/v1/subscriptions/{record_id}/limits").status_code == 404
+        assert person.browser.get(f"/v1/orgs/{studio.org}/subscriptions").status_code == 404
+        assert person.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers").status_code == 404
+        assert _put(person, _org_record(studio, record_id, 2, person), 1).status_code == 400
+        assert person.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 404
+    # a member cannot create one for the organization, and nobody wraps the organization's key for it
+    assert _put(reader, _org_record(studio, uuid7(), 1, reader), 0, org=studio.org).status_code == 403
+    refused = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, reader)]})
+    assert (refused.status_code, refused.json()) == (400, {"error": "wrap_unauthorized"})
+    # its login request for the organization is refused
+    envelope = desk.request(reader, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+    sent = reader.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 403
+    assert studio.rows("SELECT version FROM hub.credential WHERE id = %s", record_id) == [(1,)]
+
+
+def test_an_admin_who_is_no_admin_any_more_loses_the_access(desk: Any) -> None:
+    studio = _studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    record_id = _created(studio)
+    assert second.browser.get(f"/v1/subscriptions/{record_id}").status_code == 200
+    # the hub's projection of the membership log after a demotion
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, second.id
+    )
+    assert second.browser.get(f"/v1/subscriptions/{record_id}").status_code == 404
+    assert _put(second, _org_record(studio, record_id, 2, second), 1).status_code == 400
+    assert second.browser.get(f"/v1/orgs/{studio.org}/subscriptions").status_code == 404
+
+
+def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) -> None:
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    record_id = uuid7()
+    own = desk.record(admin, KIND, record_id=record_id, body=_body())
+    assert _put(admin, own, 0).json() == {"version": 1}
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, '[]'::jsonb, false, %s, %s)",
+        record_id,
+        admin.id,
+        now,
+        studio.scene.device.id,
+    )
+    job = uuid7()
+    start = {"id": job, "direction": "to_org", "filter": "domain=example.com", "subscriptions": [record_id]}
+    started = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start)
+    assert started.status_code == 200, started.text
+    assert [item["state"] for item in started.json()["items"]] == ["pending"]
+    assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
+    moved = _org_record(studio, record_id, 2, admin)
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
+    response = admin.browser.put(url, json={"record": moved, "expected_version": 1})
+    assert (response.status_code, response.json()) == (200, {"state": "done", "version": 2})
+    assert admin.browser.put(url, json={"record": moved, "expected_version": 1}).json() == {
+        "state": "done",
+        "version": 2,
+    }
+    assert studio.rows("SELECT owner_id::text, owner_kind, version FROM hub.credential WHERE id = %s", record_id) == [
+        (studio.org, "org", 2)
+    ]
+    assert studio.rows("SELECT owner_id::text FROM hub.subscription_quota WHERE credential_id = %s", record_id) == [
+        (studio.org,)
+    ]
+    # every admin sees the job; the mailbox came along without a new login
+    view = second.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert (view["transfer"]["state"], view["transfer"]["done"]) == ("finished", 1)
+    assert [job] == [
+        item["id"] for item in second.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers").json()["transfers"]
+    ]
+    assert (
+        _opened(studio, admin, admin.browser.get(f"/v1/subscriptions/{record_id}").json(), admin)["mailbox"] == MAILBOX
+    )
+    assert studio.audit("subscription.transfer_item")[-1][5]["to_owner"] == studio.org
+    # the rollback: the former owner moves it back under its own key
+    back = uuid7()
+    body = {"id": back, "direction": "to_user", "filter": f"back={job}", "subscriptions": [record_id]}
+    assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body).status_code == 200
+    returned = desk.record(admin, KIND, record_id=record_id, version=3, body=_body())
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{back}/items/{record_id}"
+    assert admin.browser.put(url, json={"record": returned, "expected_version": 2}).json() == {
+        "state": "done",
+        "version": 3,
+    }
+    assert studio.rows("SELECT owner_id::text, owner_kind FROM hub.credential WHERE id = %s", record_id) == [
+        (admin.id, "user")
+    ]
+    # nobody moves a subscription that is not the caller's
+    other = uuid7()
+    refused = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other]}
+    assert second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=refused).status_code == 400
+
+
+def test_a_transfer_item_the_client_cannot_move_ends_failed(desk: Any) -> None:
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = uuid7()
+    assert _put(admin, desk.record(admin, KIND, record_id=record_id, body=_body()), 0).status_code == 200
+    job = uuid7()
+    start = {"id": job, "direction": "to_org", "filter": "domain=example.com", "subscriptions": [record_id]}
+    assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
+    assert admin.browser.put(url, json={"failed": "decrypt_failed"}).json() == {"state": "failed"}
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert (view["transfer"]["failed"], view["items"][0]["reason"]) == (1, "decrypt_failed")
+    assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", record_id) == [("user",)]
+
+
+def test_the_rotation_takes_every_reader_and_every_record(desk: Any) -> None:
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    missing = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin])
+    assert missing.status_code == 409
+    sealed = _org_record(studio, record_id, 2, scene.admin)  # epoch 1 still: refused as stale
+    no_admin = _key_epoch(studio, 2, [scene.device, scene.other_device], [sealed])
+    assert (no_admin.status_code, no_admin.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/wraps"]}},
+    )
+    record = studio.desk.record(
+        studio.org_actor,
+        KIND,
+        record_id=record_id,
+        version=2,
+        epoch=2,
+        author=scene.admin,
+        key=studio.org_key(2),
+        body=_body(),
+    )
+    done = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin], [record])
+    assert (done.status_code, done.json()) == (200, {"epoch": 2, "records": 1})
+    assert studio.rows("SELECT version, epoch FROM hub.credential WHERE id = %s", record_id) == [(2, 2)]
+    (_, actor, _device, _kind, _target, detail) = studio.audit("credential.rotate")[-1]
+    assert (str(actor), detail) == (scene.admin.id, {"epoch": 2, "records": 1, "owner_kind": "org"})
+
+
+@switched_off
+def test_switched_off_nothing_of_it_exists(desk: Any) -> None:
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    studio.created_company()  # the organization's key exists (a company record)
+    ignored = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, admin)]})
+    assert ignored.status_code == 200
+    assert studio.rows(
+        "SELECT count(*) FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
+        studio.org,
+        admin.id,
+    ) == [(0,)]
+    assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").status_code == 404
+    rotate = {"epoch": 2, "wraps": [studio.wrap(admin, 2, studio.scene.device)], "records": []}
+    assert admin.browser.post(f"/v1/orgs/{studio.org}/credentials/rotate", json=rotate).status_code == 404
+    refused = _put(admin, _org_record(studio, uuid7(), 1, admin), 0, org=studio.org)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/org_id"]}},
+    )

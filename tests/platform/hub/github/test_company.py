@@ -1,7 +1,7 @@
 """U-HUB-github (ADR-078 section 1, key model KM-35): company identities of an organization. Only an active admin
 writes one, each version under a fresh epoch of the org credential key whose wraps go to every reader device (the
-devices assigned to a workgroup of the org; no user, not even the admin); members see the metadata and the
-ciphertext, strangers nothing; a forged write by a member is refused."""
+devices assigned to a workgroup of the org; an admin may be wrapped too since ADR-1892, a member that is no admin
+never); members see the metadata and the ciphertext, strangers nothing; a forged write by a member is refused."""
 
 from __future__ import annotations
 
@@ -125,7 +125,8 @@ def test_refused_company_writes(studio: Studio, case: str) -> None:
         response = studio.put_company(record, 0, key=key)
         expected = (400, {"error": "request_invalid", "detail": {"pointers": ["/key/wraps/0"]}})
     elif case == "user_recipient":
-        key = studio.key(1, [studio.scene.device, studio.scene.other_device, admin])
+        # a member that is no admin never reads the org's key (KM-35 as amended by ADR-1892; an admin does)
+        key = studio.key(1, [studio.scene.device, studio.scene.other_device, studio.scene.writer])
         response = studio.put_company(record, 0, key=key)
         expected = (400, {"error": "wrap_unauthorized"})
     else:

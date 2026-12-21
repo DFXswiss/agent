@@ -32,6 +32,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, records
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.errors import HubError
@@ -175,6 +176,7 @@ def start_transfer(
     if stored is not None:
         if (stored[0], stored[1], stored[2], stored[3]) != (org, user, direction, filter_text):
             raise HubError("id_conflict")
+        unchanged()  # an identical repeat writes nothing
         return transfer_view(connection, org, transfer_id)
     owners = [(record_id, *_item_owners(connection, org, user, direction, record_id)) for record_id in wanted]
     connection.execute(
@@ -319,6 +321,7 @@ def put_item(
     records.lock_owner(connection, target, target_kind)
     stored = records.load_identity(connection, record_id, KIND)
     if state == "done" and stored is not None and stored.owner == owner:
+        unchanged()  # an idempotent retry writes nothing
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})

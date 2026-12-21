@@ -601,16 +601,16 @@ def _new_org_epoch(
     org_admins: bool = False,
     pointer: str = "/key/wraps",
 ) -> frozenset[str]:
-    """Store the next epoch of the org's credential key and its wraps (module docstring); their recipients. With
-    `org_admins` (the switch `org_subscriptions`, ADR-1892) the wraps must also reach every active admin and every
-    agent of one that is not revoked, and are stored for them."""
+    """Store the next epoch of the org's credential key and its wraps (module docstring); their recipients. The wraps
+    must reach every reader device; with `org_admins` (the switch `org_subscriptions`, ADR-1892) wraps for active
+    admins and their agents are stored as well (else ignored), and an admin without one gets it by catch-up."""
     current = cred_epoch(connection, str(org)) or 0
     if key.epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
     for index, wrap in enumerate(key.wraps):
         if (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch")) != (CRED, str(org), key.epoch):
             raise HubError("request_invalid", detail={"pointers": [f"{pointer}/{index}"]})
-    readers = org_cred_readers(connection, org, root_key, admins=org_admins)
+    readers = org_cred_readers(connection, org, root_key)
     if not readers <= {wrap.get("recipient_id") for wrap in key.wraps}:
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     connection.execute(
