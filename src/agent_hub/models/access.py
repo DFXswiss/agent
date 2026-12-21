@@ -2013,21 +2013,29 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     section 1): the organization whose subscriptions serve it (`Reader.org`) - and for a session of an admin's private
     organization (`Reader.admin`, ADR-1907) whose order names a subscription of an organization it is served for, that
     organization, so the session is held and released by the same figure as a session of that organization on the same
-    subscription. A record released for the session's own organization stays its own, and so does a record none of
-    them releases now (the organizations of the release default to the session's own); else the first of the
-    organizations it is served for that releases the record (by ID). A token file: the session's own organization when
-    the platform log grants it the operator's subscriptions, else the first granted one. Without `Reader.admin` (every
-    other session, and every session while the switch `admin_private_accesses` is off) nothing is read."""
+    subscription. A record released for the session's own organization stays its own; else the first of the
+    organizations it is served for that releases the record (by ID); a record none of them releases any more - a
+    release withdrawn and committed between the walk and this read - is the session's own. A token file: the session's
+    own organization when the platform log grants it the operator's subscriptions, else the first granted one - the
+    walk offers a token file only while one of them is granted, by the same verified state (`_files`, `Scope.platform`
+    is `Facts.platform`). Without `Reader.admin` (every other session, and every session while the switch
+    `admin_private_accesses` is off) nothing is read."""
     if not reader.admin or order.key is None or order.source not in (SHARED, FILE):
         return reader.org
     served = [reader.org, *reader.admin]
     if order.source == FILE:
         platform = facts.platform
         granted = [org for org in served if platform is not None and platform.operator_subscribed(str(org))]
-        return granted[0] if granted else reader.org
-    releases = released_in(connection, [str(org) for org in served], facts.platform)
-    named = next((release.orgs() for release in releases if str(release.id) == order.key), [str(reader.org)])
-    return reader.org if str(reader.org) in named else UUID(named[0])
+        assert granted  # `_files` offers a token file only while one of them is granted, by the same verified state
+        return granted[0]
+    for release in released_in(connection, [str(org) for org in served], facts.platform):
+        if str(release.id) != order.key:
+            continue
+        named = release.orgs()
+        if str(reader.org) in named:
+            return reader.org
+        return UUID(named[0])
+    return reader.org
 
 
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges

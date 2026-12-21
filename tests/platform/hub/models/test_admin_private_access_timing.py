@@ -184,6 +184,10 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
     figures["GET /v1/orgs/{org}/quotas (private organization)"] = _slowest(
         lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/quotas"))
     )
+    # the explanation of the decision (`models.explain.shown`: `serving` for a member of the session's organization)
+    figures["GET /v1/sessions/{session} (private organization)"] = _slowest(
+        lambda: _ok(writer.browser.get(f"/v1/sessions/{session}"))
+    )
     with keys.hub.pool.connection() as connection:
         figures["urgency live_figures (the job, with the admin's organizations)"] = _slowest(
             lambda: urgency_store.live_figures(connection, T0, None, admin=True)
@@ -202,3 +206,64 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
 
 def _ok(response: Any) -> None:
     assert response.status_code == 200, response.text
+
+
+def _private_scene(keys: Keys) -> str:
+    """The volume of the module docstring around the scene's own organization as the writer's private organization (a
+    real one, whose workgroup takes new tasks): private, the writer its only active user member, with a live DFX key;
+    `ADMIN_ORGS` further organizations the writer is an active admin of, each releasing `RELEASED` subscriptions of the
+    writer, the scene's device acting in each and admitting such orders; the noise organizations. The workgroup."""
+    writer = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.org SET private = true WHERE id = %s", keys.org)
+    keys.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id <> %s AND removed_seq IS NULL",
+        keys.org,
+        writer,
+    )
+    for org in [_admin_org(keys, writer) for _ in range(ADMIN_ORGS)]:
+        for number in range(RELEASED):
+            _further(keys, writer, float(number % 90), orgs=[org])
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], keys.device.id
+    )
+    keys.execute(
+        "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
+        new_id(),
+        keys.org,
+        keys.device.id,
+        T0,
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
+        connection.execute("ANALYZE " + ", ".join(SEEDED))
+    return str(keys.bill.meter.desk.wg)
+
+
+@pytest.fixture
+def private_estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> str:
+    """`_private_scene`, loaded as the fixture's setup (`statement_budget.fixture_setup`)."""
+    with statement_budget.fixture_setup("private_estate"):
+        found = _private_scene(keys)
+        quiet(migrated_db, *SEEDED)
+    return found
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_estate: str) -> None:
+    """`POST /v1/tasks` in the private organization's workgroup: while the switch is on its default access kind
+    (`agents.defaults._pooled` through `shared.serving`) reads the rule and a wider `released_in`, and its placement
+    decides the session's access over the admin organizations' subscriptions. The route is the violation V7 of
+    `docs/platform/hub-call-inventory.md` already; its figure is printed for that entry, not asserted."""
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    kinds: list[str] = []
+
+    def created() -> None:
+        response = desk.create(writer)
+        _ok(response)
+        kinds.append(response.json()["task"]["combination"]["access_kind"])
+
+    figure = _slowest(created)
+    print(f"\nE-87 POST /v1/tasks (private organization): {figure * 1000:.1f} ms; access kinds {sorted(set(kinds))}")
+    assert set(kinds) == {"subscription"}

@@ -38,9 +38,11 @@ it was excluded (null: eligible) and `until` the release of a used-up one.
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
 one rule of the list shows it to the reader (`agent_hub.subscriptions.shared.usable_by`: the page "My subscriptions");
 a token file carries its `label` when the reader is an active member of the session's organization and the verified
-platform log grants that organization the operator's subscriptions (the labels `GET /v1/orgs/{org}/quotas` shows its
-members). Any other subscription is listed without a name - its source and its figures only - so the reader still
-sees how many there were and why the chosen one won. Never an owner, a sealed name, a token or a credential.
+platform log grants the operator's subscriptions to that organization or, for an admin's private organization while
+the switch `admin_private_accesses` is on, to an organization it is served for (`shared.serving`; the labels
+`GET /v1/orgs/{org}/quotas` shows its members). Any other subscription is listed without a name - its source and its
+figures only - so the reader still sees how many there were and why the chosen one won. Never an owner, a sealed
+name, a token or a credential.
 """
 
 from __future__ import annotations

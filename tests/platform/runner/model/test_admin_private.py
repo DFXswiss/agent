@@ -196,6 +196,13 @@ def test_the_daemons_desired_state_is_read_when_none_is_given(monkeypatch: pytes
     assert asyncio.run(hosted.of_desired(SimpleNamespace(context=context, desired=ON), item)) == {PRIVATE, ADMINED}
 
 
+def test_without_a_verified_log_nothing_is_added() -> None:
+    """A daemon that holds no book of verified logs (no identity, no book: it has verified nothing) proves no admin
+    role: with the hub's switch on, `private_served` adds no organization, and the session is served for its own."""
+    context = SimpleNamespace()
+    assert hosted.private_served(context, PRIVATE, OWNER, ON) == frozenset()
+
+
 # --- the runner's check of an order (`model.ordered.entry`) ---
 
 

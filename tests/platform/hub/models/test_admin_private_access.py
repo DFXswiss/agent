@@ -656,6 +656,74 @@ def test_a_token_file_of_the_admins_organization_holds_by_that_organizations_fig
     assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 
+def test_a_record_released_for_the_private_organization_itself_holds_by_its_own_figure(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`figure_org`: a record whose use names the private organization itself as well (and the admin's organization)
+    stays the private organization's - its hold is judged by its own figure, which counts that record."""
+    kept_as_computed(keys, monkeypatch)
+    writer = keys.bill.scene.writer.id
+    _role(keys, keys.org, writer, "admin")
+    private = _private_org(keys, keys.device)
+    wg = _private_wg(keys, private)
+    record = _further(keys, writer, orgs=[private, keys.org])
+    _used(keys, record, 95.0)
+    session = _obeying_on(keys, org_id=private, wg_id=wg)
+    _task(keys, session, org_id=private, wg_id=wg)
+    assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
+    with keys.hub.pool.connection() as connection:
+        released = {release.id: release.orgs() for release in shared.released_in(connection, [private, keys.org], None)}
+    assert sorted(released[UUID(record)]) == sorted([private, keys.org])  # both name it; the session's own wins
+    assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
+
+
+def test_the_figure_of_the_ordered_record_is_found_among_several_releases(keys: Keys, bound: None) -> None:
+    """`figure_org` walks the releases of the organizations the session is served for, newest change first, and
+    passes those that are not the ordered record: an older record with more free quota is ordered while a newer one
+    with less is released as well; the decision names the ordered one."""
+    private, chosen, session = _scene(keys)
+    newer = _further(keys, keys.bill.scene.reader.id, 80)
+    with keys.hub.pool.connection() as connection:
+        first = shared.released_in(connection, [private, keys.org], None)[0]
+    assert str(first.id) == newer  # the newer record is read before the ordered one
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, chosen)
+
+
+def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions_own(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`figure_org` reads the releases after the walk in a statement of its own (read committed): when the owner
+    withdraws the release and commits in between, no organization releases the ordered record any more, and the
+    session is judged by its own organization's figure - here none, so it is not held - while the same scene without
+    the withdrawal holds it by the admin organization's low figure."""
+    kept_as_computed(keys, monkeypatch)
+    writer = keys.bill.scene.writer.id
+    _role(keys, keys.org, writer, "admin")
+    private = _private_org(keys, keys.device)
+    wg = _private_wg(keys, private)
+    record = _low(keys)
+    held_session = _obeying_on(keys, org_id=private, wg_id=wg)
+    _task(keys, held_session, org_id=private, wg_id=wg)
+    raced = _obeying_on(keys, org_id=private, wg_id=wg)
+    _task(keys, raced, org_id=private, wg_id=wg)
+    now = _now(keys)
+    assert _placed(keys, held_session) == Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
+    walked = access._walked
+
+    def withdrawn_after_the_walk(*args: Any, **kwargs: Any) -> Any:
+        found = walked(*args, **kwargs)
+        # the owner's client withdraws the release for the admin's organization now (it names another one), in a
+        # transaction of its own that commits at once
+        keys.execute(
+            "UPDATE hub.subscription_use SET orgs = %s WHERE credential_id = %s", json.dumps([new_id()]), record
+        )
+        return found
+
+    monkeypatch.setattr(access, "_walked", withdrawn_after_the_walk)
+    assert _placed(keys, raced) == Order("subscription", SHARED, record)
+    assert keys.rows("SELECT count(*) FROM hub.urgency_hold WHERE session_id = %s", raced) == [(0,)]
+
+
 # --- the jobs read the switch of their configuration ---
 
 

@@ -104,7 +104,7 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
   It finds organizations only for a session of P; every other session keeps `UPSERT` and `tokens.RECORD`.
 - No index and no migration: the plans use the existing keys.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
-- At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
+- At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, to be merged before this one).
 - The decision costs about 0.09 ms per candidate with warm signature checks and about 0.19 ms right after a restart (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization alike; that cost is not changed here and is reported in #1930.
 
 ### 8. The private organization's own views and the hold by urgency

@@ -34,7 +34,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
 - Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M65](#m65) (two rows more held and two fewer not measured than the counts above say).
-  The figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), and the figures of the `usage` item it changes to [V2](#v2), before and after - rows that were violations already.
+  The figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), the figures of the `usage` item it changes to [V2](#v2) and of the explanation of a session it changes to [V4](#v4), before and after - rows that were violations already.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -317,6 +317,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 11 on 539a5dc: 0 of 20, 30.6 ms, 2.1 ms / 0 of 5, 27.2 ms, 1.8 ms.
 - Read on no rows in the volume test's scene: `usage_counter`, `subscription_usage` with `credential`, and `platform_entry` (production has rows, how many is not known here); the reads are per-session index probes and the newest entry by its key, so what runs 8 to 11 show for this call rests on the measurement at this volume with that limit.
 - Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells, and runs 8 to 11 held warm and on fresh connections.
+- Changed by #1907 (behind the switch `admin_private_accesses`, ADR-1907): while the switch is on, the explanation of the decision (`agent_hub.models.explain.shown`) reads the rule once more (`shared.serving`, `ADMIN_ORGS` with `ON_ORG_DEVICE`) for every reader who is a member of the session's organization.
+- Its figures by `tests/platform/hub/models/test_admin_private_access_timing.py` (a session of an admin's private organization, 3 admin organizations of 60 released subscriptions each among 40,000 other organizations, the slowest of 20 single requests per run): with the switch on 23.4, 24.2 and 22.6 ms in three runs.
+  Measured on a work VM with 1 core and PostgreSQL 16, on the head after d17eb5d that adds this measurement.
+- Before, measured the same way on the same head with the switch read as off for the route (the former statements): 27.1, 23.8 and 21.1 ms in three runs; none at 100 ms or more.
 - Repair: none yet.
 
 ### V5
@@ -377,6 +381,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
   The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
+- While the switch is on, the call also reads the default access kind of the new task through the rule (`agent_hub.agents.defaults._pooled`, `shared.serving`: one statement more) and a wider `released_in` over the private organization and its admin organizations, besides the decision of its session.
+  Measured by `test_a_new_task_of_the_private_organization_is_measured` in `tests/platform/hub/models/test_admin_private_access_timing.py` (the scene's organization as the private organization, 3 admin organizations of 60 released subscriptions each among 40,000 other organizations, the slowest of 20 single requests per run).
+  On a work VM with 1 core and PostgreSQL 16, on the head after d17eb5d: with the switch on 96.3, 92.4 and 99.1 ms in three runs, the new task on `subscription` and its session placed on one of the 180 released subscriptions.
+  With the switch read as off for the route and the decision (the former path, the new task on DFX access): 39.9, 41.4 and 42.3 ms in three runs; the difference is mostly the decision over 180 candidates (about 0.1 ms each, above), which the repair of the decision addresses.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
