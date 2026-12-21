@@ -1401,6 +1401,13 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-94](KONZEPT.md#e-94)
+  - Bearing on the key model: The hub accepts every webhook event GitHub offers and stores every delivery completely and in the clear ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), proposed): a rule on what the hub stores, not on keys.
+    Once it is built, the texts and code excerpts a delivery carries lie in the hub's database in the clear for every repository, no longer only four routed fields sealed for the platform key; the pull request that builds it rewrites what sections 6 and 7 say about deliveries.
+    A hook's secret stays where it is today, in the hub's database only; no workgroup key, no person's key and no platform key is involved in storing a delivery.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
