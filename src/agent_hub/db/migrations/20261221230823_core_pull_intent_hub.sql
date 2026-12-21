@@ -1,4 +1,4 @@
--- 20261221230001_core_pull_intent_hub: widens the mode CHECK of hub.core_pull_intent to the hub's own Ready writes (WP-29b of ADR-1932)
+-- 20261221230823_core_pull_intent_hub: widens the mode CHECK of hub.core_pull_intent to the hub's own Ready writes (WP-29b of ADR-1932)
 -- requires: 20261218193540_core_pull_intent_run
 --
 -- A runner decides nothing about Ready and writes no Ready any more (the owner's rule of 2026-12-21, ADR-1932). The hub

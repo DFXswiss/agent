@@ -59,7 +59,7 @@ An accepted answer always comes with a recorded intent.
 
 ### 2. The hub writes Ready outside the request path
 
-An accepted Ready records one `ready` intent of the new mode `hub` in `hub.core_pull_intent` (migration `20261221230001_core_pull_intent_hub`), keyed by the pull request, the head and the operation, and answers `ready_target: {accepted: true}`; the device's executor then writes nothing.
+An accepted Ready records one `ready` intent of the new mode `hub` in `hub.core_pull_intent` (migration `20261221230823_core_pull_intent_hub`), keyed by the pull request, the head and the operation, and answers `ready_target: {accepted: true}`; the device's executor then writes nothing.
 The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each such intent out at most once, like
 `prflow.live` (its claim and its run rows in `hub.core_pull_intent_run`): pending intents are read in pages with a
 cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory
@@ -69,7 +69,7 @@ organization's writer of the coordinator role (`prflow.live.OrgWriters.writer_of
 that `prflow.live` already writes `pull.lifecycle` with: `ready`, GraphQL `markPullRequestReadyForReview`), and
 records `done`, `refused:<code>` or `failed`.
 The pull request's node ID is the central reader's (`hub.core_pull.node_id`, migration
-`20261221230002_core_pull_node_id`, read with every read of the pull request) and is handed to the writer with the
+`20261221230824_core_pull_node_id`, read with every read of the pull request) and is handed to the writer with the
 write, so the writer reads no GitHub before it (E-93); while one is missing the intent stays unclaimed for the next
 pass.
 The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no token.
