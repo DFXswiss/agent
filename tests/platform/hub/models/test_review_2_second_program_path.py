@@ -32,7 +32,16 @@ from agent_runner.operations import checks
 from agent_runner.sessions.desired import desired_sessions, program_fields
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _order, _pinned, _record
-from tests.platform.hub.models.test_review_child import ASTRA, CODEX, _accepted, _gates, _instructed, _main, _record_of
+from tests.platform.hub.models.test_review_child import (
+    ASTRA,
+    CODEX,
+    ROOM,
+    _accepted,
+    _gates,
+    _instructed,
+    _main,
+    _record_of,
+)
 from tests.platform.runner.operations.test_checks import request as check_request
 
 SUBAGENT = "subagent.request"
@@ -44,6 +53,10 @@ def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    # the parent's device has room and is the less occupied one: an ordinary child would stay with its parent
+    desk = keys.bill.meter.desk
+    desk.set_capacity(keys.device, ROOM)
+    ops.occupy(keys.issuer, 2)
     # the session follows the coordinator's real Review 2 job
     model, profile = _instructed()
     assert (model, profile) == (ASTRA, "review")
@@ -84,7 +97,6 @@ def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
     choice = ordered.model_of(None, desired, orders.Order(seq=1, kind=kind, source=source))
     assert (choice.access, choice.model_id) == ("subscription", ASTRA)
     # 5. the device reports the start on the model; the hub records it, and the review record is checked against it
-    desk = keys.bill.meter.desk
     desk.walk(child, "vm_assigning", "prompt_delivering", device=keys.issuer)
     desk.transition(child, "working", device=keys.issuer, model_access="subscription", model_id=ASTRA)
     response = ops.fleet.client(ops.device).get(f"/v1/device/tasks/{task}")
