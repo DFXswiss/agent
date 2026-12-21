@@ -6,8 +6,10 @@ reaches it - in one transaction per case (`decide`, the job `movedtarget.decide`
 (`hub.moved_target_event`, the unique index `moved_target_event_decided`) and stays undecided only while the hub's pull
 request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
 
-1. **Still the session's turn end**: the task is open, the session is its newest main session and has started no turn
-   since (`idle` or `suspended`); else `final` `task_closed`, `superseded` or `newer_turn`.
+1. **Still the session's turn end**: the task is open, the session is its newest main session, has ended its turn
+   (`idle` or `suspended`) and has no `working` transition after the reported turn's end; else `final` `task_closed`,
+   `superseded` or `newer_turn`. So a person's prompt that came first leaves the case unanswered, and of several cases
+   of one session only the newest can be answered.
 2. **No legitimate reason** (the runner's `LEGITIMATE` before P9b, from the hub's operations and sessions): a
    `human.question`, `human.approval` or `person.request` of the session since the last prompt of a person (its newest
    `working` transition without a reason, `agent_hub.sessions.prompts`); a `task.complete` or `review.verdict` of the
@@ -133,6 +135,10 @@ _TURN_START = (
     " ORDER BY seq DESC LIMIT 1"
 )
 """The `working` transition that began the reported turn: the newest one not after its end."""
+_NEWEST_TURN = (
+    "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' ORDER BY seq DESC LIMIT 1"
+)
+"""The session's newest `working` transition: a turn that began after the reported turn's end makes the case past."""
 _PERSON_AT = (
     "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND reason IS NULL"
     " AND at <= %s ORDER BY seq DESC LIMIT 1"
@@ -279,6 +285,11 @@ def _session_reason(connection: Connection, case: Case) -> tuple[str | None, UUI
     if depth != 0 or newest != case.session_id:
         return "superseded", device
     if state not in TURN_ENDED:
+        return "newer_turn", device
+    newest = connection.execute(_NEWEST_TURN, (case.session_id,)).fetchone()
+    if newest is not None and newest[0] > case.turn_at:
+        # a turn began after the reported one ended (a person's prompt, or a later turn of its own): the case is
+        # past, and of several cases of one session only the newest stays answerable
         return "newer_turn", device
     return None, device
 

@@ -14,12 +14,15 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
+from agent_hub.errors import HubError, busy
 from agent_hub.movedtarget import device_state, jobs, rule, store, texts
 from agent_hub.notices import moved_target
 from agent_hub.notices.routes import NOTICE_HINT
@@ -430,6 +433,162 @@ def test_a_subagent_s_report_is_refused(ops: Ops) -> None:
     )
     assert _report(ops, child, now) == [(SEQ[0], "rejected", "request_invalid")]
     assert _events(ops, child) == []
+
+
+def test_a_persons_newer_turn_before_the_job_runs_leaves_the_case_unanswered(ops: Ops) -> None:
+    """Review 1 of #1970: a turn that began after the reported one ended - here a person's prompt that came first and
+    whose turn ended as well - makes the case past, though the session is idle again when the job runs."""
+    _runner(ops)
+    _task, session, ended = _case(ops)
+    _turn(ops, session, ended + timedelta(seconds=10))
+    assert _decide(ops, _now(ops) + timedelta(minutes=5)) == {"newer_turn": 1}
+    assert _notices(ops) == []
+
+
+def test_two_cases_of_one_session_in_one_pass_give_one_answer(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    _report(ops, session, now - timedelta(minutes=9))
+    _turn(ops, session, now - timedelta(minutes=5))
+    _report(ops, session, now - timedelta(minutes=4))
+    assert _decide(ops, now) == {"newer_turn": 1, "ordered": 1}
+    assert len(_notices(ops)) == 1
+    assert [row[:2] for row in _events(ops, session) if row[0] in ("ordered", "final")] == [
+        ("final", "newer_turn"),
+        ("ordered", None),
+    ]
+
+
+def _undecided_of(ops: Ops, session: str, now: datetime) -> store.Case:
+    with transaction(ops.hub.pool) as connection:
+        [case] = [found for found in store.undecided(connection, now, 100) if str(found.session_id) == session]
+    return case
+
+
+def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, _session, ended = _case(ops)
+    # a newer main session of the same task: the case's session is no longer the one that works on it
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 0, 'idle', %s)",
+        str(uuid7()),
+        task,
+        ops.desk.org,
+        ops.desk.wg,
+        ops.desk.scene.writer.id,
+        ops.device.id,
+        now + timedelta(seconds=1),
+    )
+    assert _decide(ops, now) == {"superseded": 1}
+    # a case of a session the hub does not know
+    gone = store.Report(UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), uuid7_uuid(), 1, ended)
+    with transaction(ops.hub.pool) as connection:
+        store.record(connection, gone, now)
+    assert _decide(ops, now) == {"superseded": 1}
+
+
+def uuid7_uuid() -> UUID:
+    return UUID(str(uuid7()))
+
+
+def test_a_decision_another_decider_wrote_first_writes_nothing(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    _task, session, _ended = _case(ops)
+    case = _undecided_of(ops, session, now)
+    with transaction(ops.hub.pool) as connection:
+        assert store.decide(connection, case, now).event == store.ORDERED
+    with transaction(ops.hub.pool) as connection:  # the same case, read before the first decision committed
+        assert store.decide(connection, case, now) == store.Decided(None, None, None)
+    assert sorted(row[0] for row in _events(ops, session)) == ["found", "ordered"]
+    assert len(audit_rows(ops.desk, store.AUDIT)) == 1
+
+
+def test_a_failing_case_is_logged_and_the_pass_goes_on(ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: Any) -> None:
+    _runner(ops)
+    _case(ops)
+    _case(ops)
+    original = store.decide
+    calls: list[str] = []
+
+    def decide(connection: Any, case: store.Case, now: datetime) -> store.Decided:
+        calls.append(str(case.id))
+        if len(calls) == 1:
+            raise RuntimeError("bug")
+        return original(connection, case, now)
+
+    monkeypatch.setattr(store, "decide", decide)
+    with caplog.at_level("ERROR", logger="agent_hub.movedtarget"):
+        assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert f"movedtarget.decide case={calls[0]} failed" in caplog.text
+    monkeypatch.setattr(store, "decide", original)
+    assert _decide(ops, _now(ops)) == {"ordered": 1}  # the failed case is decided by the next pass
+
+
+def test_an_outcome_of_other_covers_is_refused(ops: Ops) -> None:
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _decide(ops, _now(ops))
+    [notice] = _notices(ops)
+    body = {"kind": moved_target.KIND, "outcome": "delivered", "session_id": session, "covers": [str(uuid7())]}
+    answer = ops.fleet.client(ops.device).post(f"/v1/device/notices/{notice['id']}", json=body)
+    assert answer.status_code == 400, answer.text
+
+
+def test_a_delivery_that_raced_another_one_writes_it_once(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two reports that both read the answer undelivered: the unique index keeps one delivery and one audit row."""
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _decide(ops, _now(ops))
+    [notice] = _notices(ops)
+    case = UUID(notice["id"])
+    monkeypatch.setattr(moved_target, "_DELIVERED", "SELECT 1 WHERE %s::uuid IS NULL")  # neither sees the other
+    assert _reported(ops, case, UUID(session), "delivered")[0] == {"state": "delivered"}
+    assert _reported(ops, case, UUID(session), "delivered") == ({"state": "delivered"}, None)
+    assert [row[0] for row in _events(ops, session)].count("delivered") == 1
+    assert [row[3]["step"] for row in audit_rows(ops.desk, store.AUDIT)].count("delivered") == 1
+
+
+def test_a_held_audit_lock_answers_busy_and_writes_nothing(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _decide(ops, _now(ops))
+    [notice] = _notices(ops)
+
+    def held(*_args: Any, **_kwargs: Any) -> None:
+        raise psycopg.errors.LockNotAvailable("held")
+
+    monkeypatch.setattr(store, "audit", held)
+    with pytest.raises(HubError) as refused:
+        _reported(ops, UUID(notice["id"]), UUID(session), "delivered")
+    assert refused.value.code == busy().code
+    assert "delivered" not in [row[0] for row in _events(ops, session)]
+
+
+def test_no_room_lists_nothing(ops: Ops) -> None:
+    _runner(ops)
+    _case(ops)
+    _decide(ops, _now(ops))
+    with transaction(ops.hub.pool) as connection:
+        assert moved_target.listed(connection, UUID(str(ops.device.id)), 0, _now(ops)) == []
+
+
+def test_other_audits_pass_and_a_report_without_a_session_is_refused(ops: Ops) -> None:
+    seq = ops.outbox.position() + 1
+    detail = {"rule": rule.VERSION, "at": format_time(_now(ops))}
+    assert ops.outbox.statuses(ops.outbox.audit(seq, "session.target_moved", detail)) == [
+        (seq, "rejected", "request_invalid")
+    ]
+    _task, session = ops.session()
+    fact = {"fact": "turn_finished", "at": format_time(_now(ops))}
+    other = ops.outbox.audit(seq + 1, "session.context_fact", fact, session_id=session)
+    assert ops.outbox.statuses(other) == [(seq + 1, "ok", None)]
+    assert _events(ops, session) == []
 
 
 def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:

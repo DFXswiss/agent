@@ -2,8 +2,9 @@
 
 - `listed`: every answer the hub ordered (`ordered` of `hub.moved_target_event`, `agent_hub.movedtarget.store`) within
   `LIST_WINDOW` that was not delivered, whose session is its open task's newest main session, runs on the requesting
-  device, has ended its turn (`idle`, `suspended`) and has started no turn since the answer was ordered - a prompt of a
-  person that came first started that turn, and the answer is then left. Only to a runner of `MOVED_TARGET_RUNNER` or
+  device, has ended its turn (`idle`, `suspended`) and has started no turn after the case's turn ended (its `turn_at`) -
+  a prompt of a person that came first started that turn, and the answer is then left. Only to a runner of
+  `MOVED_TARGET_RUNNER` or
   later: an older runner knows no kind `moved_target` and still checks its own sessions itself, so no session is
   answered twice. The text is the hub's (`agent_hub.movedtarget.texts`), `prompt_id` derived from the case and the
   session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it
@@ -47,13 +48,14 @@ _NAMES = (
 _LISTED = (
     "SELECT o.case_id, o.session_id, o.heads FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " JOIN hub.moved_target_event o ON o.session_id = s.id AND o.event = 'ordered' AND o.at > %(since)s"
+    " JOIN hub.moved_target_event f ON f.id = o.case_id"
     " WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed') AND s.state IN ('idle', 'suspended')"
     " AND s.depth = 0 AND t.state <> 'closed'"
     " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
     " ORDER BY x.created_at DESC, x.id DESC LIMIT 1)"
     " AND NOT EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id AND d.event = 'delivered')"
     " AND COALESCE((SELECT w.at FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
-    " ORDER BY w.seq DESC LIMIT 1) <= o.at, true)"
+    " ORDER BY w.seq DESC LIMIT 1) <= f.turn_at, true)"
     " ORDER BY o.at, o.case_id LIMIT %(limit)s"
 )
 """The answers of the module docstring, read from the device's live sessions (the partial index
