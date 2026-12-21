@@ -42,6 +42,9 @@
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/pulls/history.py": {
+   "ORGS_MAX": "page"
+  },
   "src/agent_hub/supervision/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -2864,6 +2867,7 @@
    "/oneOf/1/properties/central/properties/functions/maxItems": "answer",
    "/oneOf/1/properties/central/properties/operations/maxItems": "answer",
    "/oneOf/1/properties/central/properties/routed/maxItems": "answer",
+   "/oneOf/1/properties/review2_models/maxProperties": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/ci_retry/properties/attempts/maximum": "retry",
    "/oneOf/1/properties/ci_retry/properties/backoff_s/items/maximum": "time",
@@ -4854,6 +4858,9 @@
   },
   "contracts/api/pulls-open-counts.response.json": {
    "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/pulls-open-history.response.json": {
+   "/properties/points/maxItems": "page"
   },
   "contracts/audit/org.pull_overview.json": {
    "/properties/before_count/maximum": "setting",
