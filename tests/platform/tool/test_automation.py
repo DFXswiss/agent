@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,6 +17,7 @@ from agent_hub.automation import catalog
 from agent_platform import automation, taskhistory
 from agent_platform import work as platform_work
 from agent_platform.account import Account
+from agent_platform.cli import build_parser
 from agent_platform.errors import PlatformError
 
 ORG = "0193a000-0000-7000-8000-000000000001"
@@ -319,6 +322,77 @@ def test_every_command_runs_its_function_with_its_arguments(monkeypatch: pytest.
         ("task_offers", (TASK,), {}),
         ("offer_answer", (TASK, OFFER, "taken"), {}),
     ]
+
+
+GUIDE = Path(__file__).resolve().parents[3] / "src" / "agent_platform" / "guide.md"
+PLACES = {"<org_id>": ORG, "<topic_id>": TOPIC, "<rule_id>": RULE, "<wg_id>": OTHER, "<offer_id>": OFFER,
+          "<template>": "pull_merged_task_done", "SEC-12": TASK}  # fmt: skip
+"""The placeholders of the guide's examples and what a reader puts there (a task key is turned into its ID before a
+command runs, `agent_platform.taskkeys`)."""
+RUNS: dict[str, Callable[[Any, argparse.Namespace], Any]] = {
+    "automation catalog": lambda hub, args: automation.catalog(hub, args.org),
+    "automation list": lambda hub, args: automation.rule_list(hub, args.org, topic=args.topic, archived=args.archived),
+    "automation show": lambda hub, args: automation.rule_show(hub, args.org, args.rule),
+    "automation save": lambda hub, args: automation.rule_save(
+        hub, args.org, rule=args.rule, template=args.template, topic=args.topic, trigger=args.trigger,
+        field=args.field, where=args.where, actor=args.actor, actions=args.action, disabled=args.disabled,
+        name=args.name, description=args.description,
+    ),
+    "automation archive": lambda hub, args: automation.rule_archive(hub, args.org, args.rule),
+    "automation runs": lambda hub, args: automation.rule_runs(hub, args.org, args.rule, args.workgroup),
+    "task rule-runs": lambda hub, args: automation.task_runs(hub, args.task),
+    "task offers": lambda hub, args: automation.task_offers(hub, args.task),
+    "task offer-answer": lambda hub, args: automation.offer_answer(hub, args.task, args.offer, args.answer),
+}  # fmt: skip
+"""What each command runs with its parsed arguments, as `automation.register` wires it."""
+
+
+def _examples() -> list[str]:
+    """The guide's examples of the automation commands, each line as a reader copies it (without its comment)."""
+    found = []
+    for line in GUIDE.read_text(encoding="utf-8").splitlines():
+        words = line.split("#", 1)[0].split()
+        if words[:1] == ["agent-platform"] and " ".join(words[1:3]) in RUNS:
+            found.append(line.split("   #", 1)[0].strip())
+    return found
+
+
+def test_the_guide_has_an_example_of_every_automation_command() -> None:
+    assert {" ".join(shlex.split(example)[1:3]) for example in _examples()} == set(RUNS)
+
+
+@pytest.mark.parametrize("example", _examples())
+def test_every_example_of_the_guide_is_accepted_up_to_the_hub(monkeypatch: pytest.MonkeyPatch, example: str) -> None:
+    """Each example of the guide, its placeholders filled in, parses with the tool's own parser and runs through the
+    command's checks to its call of the hub; a rule it saves is one the hub's catalog takes (`catalog.parse`)."""
+    _events(monkeypatch, [])
+    words = shlex.split(example)
+    for place, value in PLACES.items():
+        words = [word.replace(place, value) for word in words]
+    args = build_parser().parse_args(words[1:])
+    template: dict[str, Any] = {"template": "pull_merged_task_done", "rule": catalog.TEMPLATES[1]["rule"]}
+    sent: list[Any] = []
+
+    def saved(body: Any) -> Any:
+        sent.append(body)
+        return {"rule": {"rule_id": RULE, **body}}
+
+    hub = Hub(
+        {
+            "GET /v1/orgs/" + ORG + "/rule-catalog": {"catalog": {"templates": [template]}},
+            "GET /v1/orgs/" + ORG + "/rules/" + RULE + "/runs": {"runs": [], "next_before": None},
+            "GET /v1/orgs/" + ORG + "/rules?": {"rules": [], "next_before": None},
+            "GET /v1/orgs/" + ORG + "/rules/": {"rule": {"rule_id": RULE}},
+            "PUT /v1/orgs/": saved,
+            "POST /v1/orgs/": {"rule": {"rule_id": RULE, "state": "archived"}},
+            "GET /v1/tasks/": {"runs": [], "offers": [], "next_before": None},
+            "POST /v1/tasks/": lambda body: {"offer": {"offer_id": OFFER, "state": body["answer"]}},
+        }
+    )
+    RUNS[" ".join(words[1:3])](hub, args)
+    assert hub.calls
+    for body in sent:
+        catalog.parse(body)
 
 
 def test_the_history_names_the_rule_of_a_change() -> None:

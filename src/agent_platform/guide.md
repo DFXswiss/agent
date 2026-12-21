@@ -812,7 +812,7 @@ Names and descriptions of rules are encrypted here.
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
 agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
-agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}'
+agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
 agent-platform automation show --org <org_id> --rule <rule_id>
 agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks

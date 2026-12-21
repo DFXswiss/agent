@@ -2711,7 +2711,7 @@ line and a goal of 1-1000 characters; the hub never reads it.
 
 Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
 (`404 not_found`), the event kind `rule.profile` is refused like a kind the hub does not have, and the job
-`automation.rules` writes nothing.
+`automation.rules` runs no rule and moves no cursor: its one write is the mark `paused` of its own cursor row, once.
 Reading needs org:member; saving and archiving a rule org:admin with write (ADR-906, open decision D-906-2).
 The routes of a task are for the members of its workgroup: a support person gets `404` on the reads and `403` on the
 answer (ADR-906 §12, invariant 16).
