@@ -44,6 +44,7 @@
   "hub/models/test_access_none_timing.py": 33.6,
   "hub/models/test_program_limits_timing.py": 107.2,
   "hub/models/test_program_quota_timing.py": 98.4,
+  "hub/models/test_review_child_timing.py": 47.9,
   "hub/models/test_subscription_summary_program_timing.py": 156.8,
   "hub/models/test_subscription_summary_rules.py": 3.4,
   "hub/modes/test_driver_timing.py": 24.1,
