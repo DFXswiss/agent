@@ -113,19 +113,17 @@ differently on the same tip was never told.
    attempt's ID in `pending_attempt`, and `identity_id` null while the workgroup holds it; nothing is read or carried
    out, the stored outcome is reported, and an attempt this device has no row for is recorded and reported `outdated`,
    `automerge.unbegun`). Its report item carries
-   `auto_merge {facts, attempt}`: an attempt the assignment orders is carried out first (the facts read again right
-   before the merge call; merged only on the same head key and facts key, with the merge account the hub names, and an
-   attempt ID at most once), then the facts of the head as it is now are read with the merge account (null when they
-   cannot be read, or when the order misses a field or names no merge account), and the oldest outcome the hub has
-   not taken is added. An outcome is reported until the hub's answer names its item (`answered`) or the hub answers
-   that it no longer awaits it (step 8); an attempt the hub
-   orders in its answer is carried out right after the report, and its outcome goes with the next one. An item
+   `auto_merge {facts, attempt}` with `facts` null (the hub builds them, ADR-1316 P5) and the oldest outcome the hub
+   has not taken. The device never merges (RG-04, WP-29a: only the hub's merge executor merges): an attempt an older
+   hub still orders, in the assignment or in its answer, is recorded `outdated` like a pending one it has no row for,
+   with no GitHub write. An outcome is reported until the hub's answer names its item (`answered`) or the hub answers
+   that it no longer awaits it (step 8). An item
    without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
    device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
-   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
-   `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`; `automerge` module
+   docstring, "Consumer").
    Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
    with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
    `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
@@ -1524,9 +1522,10 @@ async def answered(
     """Step 7 after the report: an outcome the hub took is reported no more (`automerge.acknowledge`) - only an answer
     item that names the item, says `found` true and carries `auto_merge` took it (the hub answers `auto_merge` for
     every item it decided on; one it did not take, `found` false, keeps the outcome for the next report) - and an
-    attempt the hub orders in such an answer is carried out now (`automerge.carry_out`); its outcome goes with the next
-    report. A finished draft the answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start
-    of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
+    attempt an older hub orders in such an answer is never carried out: it is recorded `outdated` (`automerge.unbegun`,
+    RG-04: only the hub's merge executor merges), and that outcome goes with the next report. A finished draft the
+    answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start of the light checks the
+    answer orders (`dispatch`) is carried out (`automerge.dispatch`),
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
     repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
@@ -1550,12 +1549,11 @@ async def answered(
             _orders(found, merging[key], answer["auto_merge"])
     await automerge.acknowledge(env, taken)
     for link, attempt in found["attempt"]:
-        order = automerge.order_of(link.auto_merge)
-        if order is None or order.identity_id is None:  # no merge account: nothing is carried out
-            continue
+        # only an older hub orders an attempt (RG-04, WP-29a): it is never carried out, only recorded `outdated` when
+        # the device has no row for it, with no GitHub write; its outcome goes with the next report
         try:
-            await automerge.carry_out(env, _target(link), order, attempt)
-        except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
+            await automerge.unbegun(env, _target(link), attempt.id)
+        except Exception as exc:  # this attempt only
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
     readied = await _carried_orders(env, found["ready"], automerge.ready, found["tell"])
     # the hub's `readied` is handed only for a draft the device did mark ready now (a failed call is told by itself)

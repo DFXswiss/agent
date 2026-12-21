@@ -1,11 +1,10 @@
-"""ADR-695 section 10: the central watch (`agent_runner.github.watch`, step 7) reports the auto-merge facts of a link
-the hub made a candidate and carries out the merge the hub orders - in the assignment or in the answer of a report -
-at most once per attempt, also across a restart; the outcome is reported until the hub's answer took it. An item
-without `auto_merge` is read and reported as before. Against the RUN-10 kit (real store, the GitHub double for the
-watch's own reads) and a hub that records what it is told; the facts' reader and the merge account's client are
-replaced (`automerge` proves them on their own, `test_automerge.py`).
-
-Red on the old state: the watch ignored `auto_merge` of the assignment and never merged."""
+"""ADR-695 section 10: the central watch (`agent_runner.github.watch`, step 7) reports the auto-merge outcomes of a link
+the hub made a candidate until the hub's answer took them. Since RG-04 (WP-29a) the device merges nothing: an attempt an
+older hub still orders - in the assignment or in the answer of a report - is recorded `outdated` with no GitHub write,
+and a row a device before WP-29a wrote is reported and settled as before. An item without `auto_merge` is read and
+reported as before. Against the RUN-10 kit (real store, the GitHub double for the watch's own reads) and a hub that
+records what it is told; the merge account's client is replaced and recorded (`automerge` proves it on its own,
+`test_automerge.py`)."""
 
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import automerge, merge, review_rule, watch
-from agent_runner.github.ops import READ_CONTENTS
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.taskwipe import wipe
@@ -97,7 +95,7 @@ def order(**changes: Any) -> dict[str, Any]:
 
 
 MERGER_ID = 900
-"""The merge account's own GitHub user (`automerge.duties_hold`)."""
+"""The merge account's own GitHub user."""
 HEAD_KEY = "A" * 43
 FACTS_KEY = "B" * 42 + "A"
 """The hub's opaque keys of the head and the facts it decided on (ADR-1316 P5: the device computes none)."""
@@ -231,13 +229,13 @@ def test_an_item_without_auto_merge_is_read_and_reported_as_before(
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-def test_a_candidate_reports_no_facts_and_the_merge_the_hub_orders_is_carried_out_once(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("where", ["answer", "assignment"])
+def test_an_attempt_an_older_hub_orders_is_recorded_outdated_and_never_merged(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
-    """ADR-1316 P5: a candidate's item carries no facts - the hub builds them itself. The order of the answer is carried
-    out right after the report with the merge account at exactly the ordered head; its outcome goes with the next
-    report until the hub's answer took it; the same attempt in the assignment (the hub has not seen the outcome yet)
-    and after a restart is never carried out again."""
+    """RG-04 (WP-29a, ADR-1932): only the hub's merge executor merges. ADR-1316 P5: a candidate's item carries no facts.
+    An attempt an older hub orders - in the answer of a report or in the assignment - opens no client and writes nothing
+    at GitHub: it is recorded `outdated` and reported until the hub's answer took it, also after a restart."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -251,57 +249,22 @@ def test_a_candidate_reports_no_facts_and_the_merge_the_hub_orders_is_carried_ou
         report = hub.reports[-1]
         assert report["state"] == "clean"  # the watch's own state as before
         assert report["auto_merge"] == {"facts": None, "attempt": None}  # no facts: the device reads none
-        assert (state.reads, state.opened) == ([], [])
         ordered = attempt_of()
-        hub.orders[tag] = ordered
-        await watch.run_once(deliverer)  # the answer orders the merge: carried out after the report
-        assert state.merges == [("PUT", f"/repos/{REPO}/pulls/1/merge", {"sha": HEAD, "merge_method": "merge"})]
-        # the base and `github.merge`'s checks read with the merge account, then the merge with it
-        assert state.opened == [(READ_CONTENTS, IDENTITY), (automerge.MERGE_TYPE, IDENTITY)]
-        assert merged_part(hub)["attempt"] is None  # reported with the next report
-        hub.items[0]["auto_merge"] = order(attempt=ordered)  # the hub has not seen the outcome yet
+        if where == "answer":
+            hub.orders[tag] = ordered
+            await watch.run_once(deliverer)  # recorded after the report, reported with the next one
+            assert merged_part(hub)["attempt"] is None
+        else:
+            hub.items[0]["auto_merge"] = order(attempt=ordered)
         await watch.run_once(deliverer)
-        assert merged_part(hub)["attempt"] == {"id": ordered["id"], "outcome": "merged", "code": None}
-        assert len(state.merges) == 1  # carried out at most once
+        assert merged_part(hub)["attempt"] == {"id": ordered["id"], "outcome": "outdated", "code": None}
         await watch.run_once(deliverer)  # the hub took the outcome with the last answer
         assert merged_part(hub)["attempt"] is None
-        assert await attempts(r) == [(ordered["id"], "merged", None, True)]
+        assert await attempts(r) == [(ordered["id"], "outdated", None, True)]
         # a restart: the daemon's memory is gone, the store is not
         setattr(r.ok.kit.session_env.context, watch.ATTRIBUTE, None)
         await watch.run_once(deliverer)
-        assert len(state.merges) == 1
-
-    run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
-
-
-@pytest.mark.parametrize("change", ["head", "unread"])
-def test_an_order_on_a_stale_head_is_outdated_without_a_merge(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
-) -> None:
-    """The assignment's order is carried out in the round; the pull request read under the merge lock is not at the
-    head the hub ordered (or does not read), so nothing merges and the attempt is `outdated`."""
-    github = start_github(world=world())
-    hub = MergeHub()
-    with_hub(monkeypatch, hub)
-    state = World()
-    state.install(monkeypatch)
-
-    async def body(r: R10) -> None:
-        sid, deliverer = await checked_out(r)
-        tag = await candidate(r, hub, sid)
-        await watch.run_once(deliverer)
-        ordered = attempt_of()
-        if change == "head":
-            state.head = OTHER  # a push after the hub decided
-        else:
-            state.unread = True
-        hub.items[0]["auto_merge"] = order(attempt=ordered)
-        await watch.run_once(deliverer)
-        assert state.merges == []
-        assert state.opened == [(READ_CONTENTS, IDENTITY)]  # only the attempt's reads
-        report = merged_part(hub)
-        assert report == {"facts": None, "attempt": {"id": ordered["id"], "outcome": "outdated", "code": None}}
-        assert tag == hub.reports[-1]["tag"]
+        assert (state.merges, state.opened, state.reads) == ([], [], [])
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
@@ -340,8 +303,8 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
 ) -> None:
     """ADR-695 section 10 point 2 (defect 1 of Review 2 on #956): a link that is no candidate any more is assigned with
     `attempt` null (and `identity_id` null while the workgroup holds it) only for its pending outcome. A device that
-    never began the hub's attempt (the answer that ordered it was lost) never merges it, also when an answer names an
-    attempt; one that carried the attempt out reports its outcome, also when GitHub cannot be read."""
+    never began the hub's attempt (the answer that ordered it was lost) never merges it; one whose earlier runner
+    release carried the attempt out before WP-29a reports the stored outcome, also when GitHub cannot be read."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -353,25 +316,18 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         tag = await candidate(r, hub, sid, order(identity_id=identity))
         await watch.run_once(deliverer)
         assert merged_part(hub) == {"facts": None, "attempt": None}
-        if identity is None:  # no merge account: an attempt of an answer is not carried out either
-            hub.orders[tag] = attempt_of()
-            await watch.run_once(deliverer)
         assert (state.reads, state.merges, state.opened, await attempts(r)) == ([], [], [], [])
-        # a device that carried out the attempt the hub ordered while the link was a candidate
-        hub.items[0]["auto_merge"] = order()
-        await watch.run_once(deliverer)
+        # the attempt a device before WP-29a carried out while the link was a candidate (its row survives the update)
         ordered = attempt_of()
-        hub.orders[tag] = ordered
-        await watch.run_once(deliverer)
-        assert len(state.merges) == 1
-        # then the link is no candidate any more: only the stored outcome goes with the report
-        hub.items[0]["auto_merge"] = order(identity_id=identity)
+        await stored(r, ordered["id"], tag, "merged")
+        hub.awaited.add(ordered["id"])
+        # the link is no candidate any more: only the stored outcome goes with the report
         state.unread = True
         await watch.run_once(deliverer)
         assert merged_part(hub) == {"facts": None, "attempt": {"id": ordered["id"], "outcome": "merged", "code": None}}
         await watch.run_once(deliverer)  # the hub took it with the last answer
         assert merged_part(hub) == {"facts": None, "attempt": None}
-        assert len(state.merges) == 1
+        assert (state.merges, state.opened) == ([], [])
         assert await attempts(r) == [(ordered["id"], "merged", None, True)]
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
@@ -434,7 +390,7 @@ def test_a_failure_of_auto_merge_ends_only_its_part_of_the_link(
 
         monkeypatch.setattr(env, "log", log)
         monkeypatch.setattr(automerge, "item", broken)
-        monkeypatch.setattr(automerge, "carry_out", broken)
+        monkeypatch.setattr(automerge, "unbegun", broken)
         hub.orders[tag] = attempt_of()
         assert await watch.run_once(deliverer) == 1
         assert merged_part(hub) == {"facts": None, "attempt": None}
@@ -457,10 +413,11 @@ async def gated(r: R10) -> list[Any]:
 def test_an_outcome_whose_answer_was_lost_is_settled_once_the_hub_no_longer_awaits_it(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    """Defect 1 of Review 2 on 5c16404: the hub took the reported `merged`, but the answer of that report was lost (and
+    """Defect 1 of Review 2 on 5c16404: the hub took the reported outcome, but the answer of that report was lost (and
     the hub could not be asked); then the hub assigns the link without `auto_merge` or not at all, so no report carries
     the outcome again. After the round the device names its unreported rows to the hub, which no longer awaits this one:
-    the row is marked reported and the wipe's gate holds nothing. An attempt the hub still awaits is never marked."""
+    the row is marked reported and the wipe's gate holds nothing. An attempt the hub still awaits is never marked. The
+    attempt is one an older hub ordered in its answer: recorded `outdated`, never merged (RG-04)."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -474,15 +431,15 @@ def test_an_outcome_whose_answer_was_lost_is_settled_once_the_hub_no_longer_awai
         assert hub.asked == []  # no row: nothing to ask
         ordered = attempt_of()
         hub.orders[tag] = ordered
-        await watch.run_once(deliverer)  # carried out after the report; still awaited: kept
-        assert len(state.merges) == 1
+        await watch.run_once(deliverer)  # recorded after the report; still awaited: kept
+        assert state.merges == []
         assert hub.asked == [[ordered["id"]]]
-        assert await attempts(r) == [(ordered["id"], "merged", None, False)]
+        assert await attempts(r) == [(ordered["id"], "outdated", None, False)]
         hub.lost = True
         await watch.run_once(deliverer)
-        assert merged_part(hub)["attempt"] == {"id": ordered["id"], "outcome": "merged", "code": None}
+        assert merged_part(hub)["attempt"] == {"id": ordered["id"], "outcome": "outdated", "code": None}
         assert ordered["id"] not in hub.awaited  # the hub took it
-        assert await attempts(r) == [(ordered["id"], "merged", None, False)]
+        assert await attempts(r) == [(ordered["id"], "outdated", None, False)]
         assert await gated(r) != []
         hub.lost = False
         if how == "no_auto_merge":
@@ -491,12 +448,12 @@ def test_an_outcome_whose_answer_was_lost_is_settled_once_the_hub_no_longer_awai
             hub.items = []
         await watch.run_once(deliverer)
         assert hub.asked[-1] == [ordered["id"]]
-        assert await attempts(r) == [(ordered["id"], "merged", None, True)]
+        assert await attempts(r) == [(ordered["id"], "outdated", None, True)]
         assert await gated(r) == []
         asked = len(hub.asked)
         await watch.run_once(deliverer)  # nothing unreported: no question
         assert len(hub.asked) == asked
-        assert len(state.merges) == 1
+        assert (state.merges, state.opened) == ([], [])
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
@@ -675,13 +632,14 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
     carried: list[Any] = []
     taken: list[list[str]] = []
 
-    async def carry_out(env: Any, target: Any, ordered: Any, attempt: Any, **_: Any) -> None:
-        carried.append((target.tag, attempt.id))
+    async def unbegun(env: Any, target: Any, attempt_id: str) -> bool:
+        carried.append((target.tag, attempt_id))  # recorded `outdated`, never carried out (RG-04)
+        return True
 
     async def acknowledge(env: Any, ids: list[str]) -> None:
         taken.append(ids)
 
-    monkeypatch.setattr(automerge, "carry_out", carry_out)
+    monkeypatch.setattr(automerge, "unbegun", unbegun)
     monkeypatch.setattr(automerge, "acknowledge", acknowledge)
 
     async def body(r: R10) -> None:

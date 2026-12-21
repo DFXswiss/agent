@@ -8,6 +8,7 @@ operation"); they decide whether a pull request leaves draft and whether a merge
 is a rule of the platform, not a property of the device.
 Each is recorded here with the verdict `moves`, package WP-29.
 Line numbers refer to b4a8ee6.
+RG-04 is removed since WP-29a (its section below names what went).
 
 ## Modules
 
@@ -16,7 +17,7 @@ Line numbers refer to b4a8ee6.
 `src/agent_runner/github/review_rule.py` | RG-02
 `src/agent_runner/github/review2_decision.py` | RG-02
 `src/agent_runner/github/checks_rule.py` | RG-03
-`src/agent_runner/github/automerge.py` | RG-04
+`src/agent_runner/github/automerge.py` | none since WP-29a (RG-04 removed)
 
 ## Items
 
@@ -67,7 +68,10 @@ Line numbers refer to b4a8ee6.
 - inputs: the order of the hub, GitHub reads of the head, the rules of RG-01 to RG-03 and `text_rules`.
 - hub knows today: the outcome of the attempt and its refusal code.
 - two devices differ: the same order is carried out by one release and refused by another.
-- verdict: moves
-- why: the hub decides auto-merge (ADR-695, ADR-1316 P5) from its own facts; the device carries out the order at exactly the ordered head or reports why GitHub refused it.
+- verdict: removed
+- why: the hub decides auto-merge (ADR-695, ADR-1316 P5) from its own facts and merges with its own merge executor (ADR-1660); a device merges nothing.
 - adr538: P4
 - risk: medium
+- done: WP-29a (2026-12-21) removed `carry_out` and everything only it used (the merge checks, the duties check, the merge call and the attempt's use of `github.merge`'s lock).
+- done: the hub never orders a device to merge; a candidate it cannot hand to its executor waits with `executor_unavailable`, `out_of_scope` or `constraints_unjudged` and is decided again at its next report.
+- done: a runner records an attempt an older hub still orders `outdated` with no GitHub write; an attempt a device already held before the deploy is still reported and settled.

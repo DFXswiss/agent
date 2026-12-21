@@ -76,9 +76,9 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 145 | 10 | 4 | 159 |
-| medium | 196 | 23 | 13 | 232 |
+| medium | 195 | 24 | 13 | 232 |
 | low | 92 | 23 | 86 | 201 |
-| total | 433 | 56 | 103 | 592 |
+| total | 432 | 57 | 103 | 592 |
 
 592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
@@ -89,6 +89,7 @@ The items of the device read of pull-request states (GB-21, GB-22) are removed w
 Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
 The item of the runner's copy of the hub's rule for the hosted orchestrator's requests (MI-21) is removed with its code: the hub alone decides which routes that agent calls (ADR-1528).
 Its module `src/agent_runner/orchestrator/scope.py` is gone and has no line in the module table.
+The item of the device's own merge of an auto-merge attempt (RG-04) is removed with its code by WP-29a: the hub hands every attempt to its merge executor or lets the link wait with a reason, and never orders a device to merge.
 
 ## The five highest risks
 
@@ -1475,10 +1476,10 @@ covers that.
   - Package: -
 - ID: RG-04
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check
-  - Where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule it calls (`ready_rule.check`, 1077)
-  - Decides: that an auto-merge attempt the hub already ordered is refused on the device by the device's own copy of the text, review and light-check rules, so the outcome of a hub decision depends on the runner release.
+  - Where: removed by WP-29a (2026-12-21); it was `src/agent_runner/github/automerge.py` `carry_out` (851) with its re-check before the merge (719-723) and the separation check over `review_rule.facts` (802), at b4a8ee6
+  - Decides: nothing any more: the hub orders no device to merge, and only its merge executor merges (ADR-1660); a runner records an attempt of an older hub `outdated` with no GitHub write.
   - Package: WP-29
 - ID: AD-01
   - Risk: medium
@@ -5356,7 +5357,7 @@ covers that.
 - Module: `src/agent_runner/github/autofix.py`
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
-  - Items: RG-04
+  - Items: none - merges nothing since WP-29a (RG-04 removed); it reports the stored outcomes of attempts and carries out the hub's `dispatch` and `ready` orders, whose Ready rule is the item of `ready_rule.py`
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`

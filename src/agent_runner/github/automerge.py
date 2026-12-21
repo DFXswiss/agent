@@ -1,9 +1,11 @@
-"""Auto-merge on the watching device: the merge the hub orders (ADR-695 section 10 point 5,
+"""Auto-merge on the watching device: the records of attempts and the orders of the hub's answer (ADR-695 section 10,
 `contracts/changes/ADR-695.md`; 05-runner.md section 11.5).
 
-The hub decides auto-merge (ADR-820, E-76); this module carries out, and decides nothing. A link of the
-central watch (`github.watch`, ADR-608) whose assignment item carries `auto_merge` is a candidate the hub chose; for it
-the watch carries out an `attempt` the hub ordered (`carry_out`) and reports its outcome (`item`), with the merge
+The hub decides auto-merge (ADR-820, E-76) and merges it with its own merge executor (ADR-1660); this module merges
+nothing (RG-04, WP-29a: the owner's rule of 2026-12-21, ADR-1932 - a runner runs Lima VMs and decides nothing). A link
+of the central watch (`github.watch`, ADR-608) whose assignment item carries `auto_merge` is a candidate the hub chose,
+or one whose attempt's outcome the hub has not taken; for it the watch reports the outcome the device stored for an
+attempt a device before WP-29a carried out (`item`), and carries out the answer's `ready` and `dispatch` with the merge
 account the hub names (`identity_id`, an organization's company record, ADR-681) and with no other identity.
 
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
@@ -19,8 +21,7 @@ names no account: the device carries nothing out (with an `attempt` such an orde
 **Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that may not carry it out
 (no candidate any more, or restarted by a person's setting) the hub sends `attempt` null and only the attempt's ID.
 The device carries nothing out for it; an ID it has no row for it never began, so it writes the
-row as `outdated` - the fact of its records, written as `begin` writes a row, so a later order of the same ID is never
-carried out either - and a row it has stays as it is.
+row as `outdated` - the fact of its records - and a row it has stays as it is.
 The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts. A link the device
 cannot open (`unopened_item`: no record of its session, no key of its epoch) carries nothing out and reads nothing: the
 attempt its item names - `attempt` or `pending_attempt` - is taken as a pending one, and its report carries the oldest
@@ -33,17 +34,9 @@ for them any more (no auto-merge any more, another device, the link removed). Th
 
 **Facts**: none. The hub builds the facts of a candidate itself (ADR-1316 P5, `agent_hub.automerge.hubfacts`, with its
 reader's read-only App and its copies of the rules this module once applied, `agent_hub.automerge.rules`); a report
-item carries the outcome of an attempt and `facts` null for a hub before it (`item`, `report`). Decision A of the
-owner (2026-12-15): `criteria` - the workgroup's protected branches, merge criteria and separate duties, sealed for the
-hub - is enforced where it always was enforced as well, by `github.merge`'s own checks under the merge lock
-(`merge_checks`), and decision D4 by the attempt's own read under the lock (`duties_hold`). A head whose checks agent
-CI's merge gate waits for there (`gate_held`) is `outdated`, not counted: the hub cannot know which repositories the
-gate covers; a gate without an app or a valid definition is `refused` `rights_denied`, counted.
-
-**Classes**: the answer that orders the attempt of a link merged by its class (`by_class`) names the class the hub
-decided on (`Attempt.change_class`; since ADR-1276 the hub merges only a head in a class); after such an attempt
-merged, the device posts one comment on the pull request with the merge account naming the class and the head
-(`report_merge`; a comment that fails changes nothing of the outcome).
+item carries the outcome of an attempt and `facts` null for a hub before it (`item`, `report`). The workgroup's
+protected branches, merge criteria and separate duties and decision D4 are the hub's executor's to check
+(`agent_hub.mergepolicy`, ADR-1316 D-7).
 
 **Dispatch** (`dispatch`): the hub's answer may order the start of the CI gate of ADR-902 for a head without light
 checks (`{head_key, workflow}`); the device starts it with the merge account (`DISPATCH_TYPE`, `actions: write`) by
@@ -65,38 +58,15 @@ head) is written as a notice here, with the repository, the number and the head 
 (`head_sha`; `UNKNOWN_HEAD` without one) and a red guard in the words of the source the hub's facts name
 (`guard_source`, `GUARD_TEXTS`), and the watch hands it to the link's session; the hub never sees the text.
 
-**Attempt** (`carry_out`): an attempt ID is carried out at most once on this device - its row in
-`runner.auto_merge_attempt` is written before anything else (`begin`), and an ID with a row is never carried out again,
-also after a restart. Like `github.merge` on a base with migration series (ADR-855), the device then reads the pull
-request's base and takes `github.merge`'s lock of the repository and base (`merge.serialised`, `merge.lock_key`), so
-no `github.merge` of this device and no other attempt passes its checks against the same tip; under the lock it reads
-the pull request again, and only when it is open, at exactly the head the hub ordered (`Attempt.head_sha`), on the
-locked base and mergeable without a conflict (`still`), and the merge account is neither its author, nor the poster of
-the Review 1 or Review 2 comment the guard counts for that head, nor an approver of that head, nor the author or
-committer of a commit of it (`duties_hold`, decision D4: the merger is no reviewer; else, and when GitHub refuses one
-of these reads, `refused` `rights_denied`; a transient failure of GitHub is `outdated`, not counted), does it run
-`github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no session - open and not a draft,
-exactly the head, the workgroup's protected branches, merge criteria and separate duties, agent CI's merge gate, the
-text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and its light checks
-(`checks_rule.refusal`) - and the migration check against the current tip of the base (`merge.migration_refusal`).
-A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
-`merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
-call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
-merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
-other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened). A failure that may
-have lost GitHub's answer (a timeout, a `5xx`, an answer out of form) is never `refused` on the first read: when GitHub
-then reports the pull request merged at the ordered head it is `merged`, else the row keeps no outcome (`UNSETTLED`) and
-is settled like a row the daemon stopped in, on a later round and never in the round of the call - GitHub may complete
-the merge moments later; whether it did is decided by the hub's next order and the pull request, never by a timer of
-the device (ADR-820). Settled without a merge of the ordered head it is `outdated` with the code `upstream_error`, which
-the hub counts against the head like a refusal (three stop the link). Any failure before
-the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
-refusal of the head). The outcome is kept until the hub took the
-report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
-the pull request itself, read with the merge account: `merged` when GitHub reports it merged - at exactly the ordered
-head while the order still names the attempt (`merged_now`) -, else `outdated` - so
-while the order names no merge account (`identity_id` null), or the device cannot open the link, it is reported only
-once the account is valid again and the link opens, and nothing merges meanwhile - unless the hub answers that it no
+**Attempt** (RG-04, WP-29a): the device never merges. An `attempt` an older hub still orders - in the assignment or in
+the answer of a report (`watch.answered`) - is recorded like a pending one: `outdated` when the device has no row for
+it (`unbegun`), with no GitHub read or write, and reported; the hub takes `outdated` without counting it and hands the
+link to its own merge executor. A row a device before WP-29a wrote when it began an attempt keeps its outcome until the
+hub took the report that carried it (`outcome_of`, `acknowledge`); a row without an outcome (that device stopped
+during its merge call, or the call's answer was lost) is settled by the pull request itself, read with the merge
+account: `merged` when GitHub reports it merged at exactly the head the row recorded (`merged_now`), else `outdated`
+with `upstream_error` - so while the order names no merge account (`identity_id` null), or the device cannot open the
+link, it is reported only once the account is valid again and the link opens - unless the hub answers that it no
 longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows until each is reported
 (`agent_runner.taskwipe.wipe`, gate `auto_merge`), unless the device recorded the task `gone`: the hub never ends an
 attempt of a task the device may no longer read, so those rows go with the wipe.
@@ -106,42 +76,28 @@ dispatch, the Ready marking; the facts are the hub's, ADR-1316 P5) are the type 
 `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below the
 background floor like the keeper's, and the meter counts them as their own consumer
 (`agent_runner_github_requests_total{type="auto_merge"}`).
-An attempt (`carry_out`) is `ATTEMPT_KIND` without a session, in the read lane: it reads under `github.merge`'s lock of
-the base, and a read held at the background floor would keep every merge onto that base waiting until the reset. As
-one of `quota.UNFRESH_KINDS` each of its reads asks GitHub, never a fresh answer of the response cache, as
-`github.merge`'s gates do.
 
 Nothing is logged with a repository, branch or path.
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import contextlib
 import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
-from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.github import (
-    a38,
     app,
-    approval_gate,
-    checks_rule,
     keeper,
-    merge,
-    merge_release,
     ops,
     pull_update,
-    quota,
     ready_rule,
-    review_rule,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -151,19 +107,11 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 
 CONFIG_PATH = ".github/pr-guard.json"
-CLASSES_PATH = ".github/auto-merge.json"
-"""The trusted file of a repository's classes (module docstring, "Classes"), read on the default branch's tip."""
 CLASS_NAMES = ("markdown", "tests")
 """The classes in the order they are tried: a head of `.md` files the tests class also takes is `markdown`."""
-MERGE_TYPE = merge_release.TYPE
-"""The scope of the merge call's client (`app.WANTED`: `contents: write`): the type of `github.merge`."""
 KIND = "auto_merge"
 """The type of work of the round's reads of a link (module docstring, "Consumer"; one of
 `quota.BACKGROUND_KINDS`)."""
-ATTEMPT_KIND = "auto_merge_attempt"
-"""The type of work of an attempt (`carry_out`): its reads under `github.merge`'s lock and the merge call, in the read
-lane (not in `quota.BACKGROUND_KINDS`), so a held read never keeps the base's lock until the reset, and one of
-`quota.UNFRESH_KINDS`, so each of its reads asks GitHub like `github.merge`'s gates."""
 ORDERED_METHODS = ("merge", "squash")
 """The merge methods an attempt may name (the hub's choice, `auto_merge_order.merge_method`)."""
 DISPATCH_TYPE = "github.ci_dispatch"
@@ -185,29 +133,7 @@ WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}\.ya?ml$")
 READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 """What the facts' client reads beyond `contents` (`app.reading`): the pull request, its files, reviews, comments,
 commits and timeline, the head's check runs, statuses and workflow runs (the repository activity is `contents`)."""
-MAX_COMMITS = 250
-"""GitHub lists at most this many commits of a pull request: a list that long may be cut (`criteria` false)."""
 MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
-UNSETTLED = "unsettled"
-"""What `carry_out` answers for an attempt whose merge call's answer was lost and that GitHub does not report merged
-at the ordered head yet: its row keeps no outcome, and `outcome_of` settles it on a later round, never this one."""
-REFUSALS: Mapping[int | None, str] = {
-    403: "rights_denied",
-    405: "rights_denied",
-    409: "merge_outdated",
-    422: "rights_denied",
-}
-"""GitHub's clear refusals of the merge call: `405` (not mergeable by its rules) and `409` (the head moved) as
-`github.merge` passes them on (`merge._put`), and `403` (the merge account may not merge) and `422` (GitHub refuses the
-request, for example a merge method the base does not allow) as `rights_denied` - each `refused`, counted against the
-head. Any other failure - a timeout, a `5xx`, an answer out of form - is `upstream_error`, whose outcome stays unsettled
-until GitHub tells whether it merged (`carry_out`)."""
-CHECK_REFUSALS: Mapping[str, str] = {"branch_protected": "rights_denied", "rights_denied": "rights_denied"}
-"""The refusals of `github.merge`'s own checks (`merge._decide`) that refuse the attempt, by the code it reports (the
-contract's codes: a protected base is `rights_denied`); its other refusals - not open or a draft, another head - mean
-that the pull request changed: `outdated`."""
-NO_TIME = datetime(1970, 1, 1, tzinfo=UTC)
-"""The creation time of the merger's stand-in session (`merger_session`; `github.merge`'s checks never read it)."""
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
 """The permissions of a collaborator whose approval counts (`may_write`)."""
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -448,32 +374,6 @@ def _skipped(run: Mapping[str, Any]) -> bool:
     return bool(run["status"] == "completed" and run["conclusion"] == "skipped")
 
 
-def duties_apart(merger: int, commits: Iterable[Mapping[str, Any]]) -> bool:
-    """Whether the merge account's GitHub user is neither the author nor the committer of any commit of the pull
-    request (GitHub's `author` and `committer` users; a commit whose e-mail GitHub maps to no user names none)."""
-    for commit in commits:
-        for role in ("author", "committer"):
-            user = commit.get(role)
-            if isinstance(user, dict) and user.get("id") == merger:
-                return False
-    return True
-
-
-class FactsApi(approval_gate.GateApi):
-    """The guard's synchronous interface on the merge account's client (`approval_gate.GateApi`): its own user is the
-    App's bot for a company App, else the account `GET /user` names."""
-
-    def resolve_own_user(self) -> tuple[int, str]:
-        if self.client.company_app:
-            return super().resolve_own_user()
-        status, data, _headers = self.request("GET", "/user")
-        found = data if isinstance(data, dict) else {}
-        user, login = found.get("id"), found.get("login")
-        if status != 200 or type(user) is not int or not isinstance(login, str):
-            raise GuardError("guard identity unavailable")
-        return user, login
-
-
 async def _branches(client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> tuple[str, str]:
     """The base branch and the repository's default branch (the pull request names it, else `GET /repos/{r}`)."""
     base = ops.obj(pull.get("base"))
@@ -504,46 +404,8 @@ async def may_write(client: GitHubClient, repo: str, login: str) -> bool:
     return data.get("role_name") in WRITE_ROLES or data.get("permission") in WRITE_ROLES
 
 
-class Refusal(Exception):
-    """A refusal of `github.merge`'s own checks (`merge._decide`'s `failure`): its operation error code."""
-
-    def __init__(self, code: str, *, message: str = "", **_: Any) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def merger_session(target: Target) -> records.LocalSession:
-    """The merger as `github.merge`'s checks see it: no session (the ID is empty, so no verdict or commit is the
-    merger's own, ADR-695 section 10 point 5), in the link's workgroup."""
-    return records.LocalSession(
-        id="",
-        task_id=target.task_id,
-        org_id="",
-        wg_id=target.wg_id,
-        vm_id=None,
-        parent_id=None,
-        depth=0,
-        state="running",
-        claude_session_id=None,
-        model_access=None,
-        model_id=None,
-        owner_id=None,
-        created_at=NO_TIME,
-        ready_at=None,
-        ended_at=None,
-    )
-
-
-def _params(target: Target, head: str) -> dict[str, Any]:
-    return {"repo": target.repo, "number": target.number, "head_sha": head}
-
-
 # -- the device's records ----------------------------------------------------------------------------------------------
 
-BEGIN = (
-    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, head_key, head_sha)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id"
-)
 UNBEGUN = (
     "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at)"
     " VALUES (%s, %s, %s, %s, %s, 'outdated', now()) ON CONFLICT (id) DO NOTHING RETURNING id"
@@ -563,16 +425,6 @@ SETTLE_PAGE = 100
 """The IDs of one question (the route's `ids`, at most 100)."""
 OPEN = "SELECT id::text FROM runner.auto_merge_attempt WHERE reported_at IS NULL ORDER BY created_at, id LIMIT %s"
 SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND reported_at IS NULL"
-
-
-async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
-    """Write the attempt's row with the head it was ordered for, by its key and in the clear (`outcome_of` settles a row
-    without an outcome only by a merge of exactly that head); False when it has one already (carried out before: never
-    again)."""
-    row = (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag, attempt.head_key, attempt.head_sha)
-    async with env.transaction() as conn:
-        cur = await conn.execute(BEGIN, row)
-        return await cur.fetchone() is not None
 
 
 async def unbegun(env: SessionEnv, target: Target, attempt_id: str) -> bool:
@@ -655,273 +507,6 @@ async def merger_client(
             yield client, settings
 
 
-async def merge_call(
-    env: SessionEnv, target: Target, order: Order, head: str, method: str = "merge"
-) -> tuple[str, str | None]:
-    """`PUT …/pulls/{n}/merge` at exactly `head` with the method the hub ordered (`method`), with the merge account
-    (module docstring). Its client is opened with the reading scope reset (`merge._own_permissions`): the call runs
-    inside the facts' client's `app.reading` scope, and its token holds only the merge type's permissions."""
-    path = f"/repos/{target.repo}/pulls/{target.number}/merge"
-    try:
-        with merge._own_permissions():
-            async with merger_client(env, target, order, MERGE_TYPE) as (client, _settings):
-                answer = await client.request("PUT", path, body={"sha": head, "merge_method": method})
-    except ops.NotConnected:
-        return REFUSED, "github_not_connected"
-    except GitHubError as error:
-        return REFUSED, REFUSALS.get(error.status, "upstream_error")
-    except Exception:  # any other failure of the call: refused, the hub counts it against the head
-        return REFUSED, "upstream_error"
-    data = answer.data if isinstance(answer.data, dict) else {}
-    return (MERGED, None) if data.get("merged") is True else (REFUSED, "upstream_error")
-
-
-GATE_STATE = merge.GATE.split("{state}", 1)[0]
-"""The start of the gate's refusal that names the state of the checks (`merge.GATE`)."""
-
-
-def gate_held(message: str) -> bool:
-    """The refusal of `merge._decide` is agent CI's merge gate waiting for the head's checks (`merge.GATE`: missing,
-    pending or red): the head waits for its CI. A gate that holds for good - no app named (`merge.GATE_NO_APP`), no
-    valid `.agent/ci.json` on the base (`merge.GATE_UNDEFINED`) - is no wait, and neither are the workgroup's criteria
-    or separate duties, which refuse with their own texts (`criteria.refusal`): those are refused and counted."""
-    return message.startswith(GATE_STATE)
-
-
-async def merge_checks(
-    env: SessionEnv, client: GitHubClient, settings: WorkgroupSettings, *, target: Target, head: str, base_ref: str
-) -> tuple[str, str | None] | None:
-    """`github.merge`'s own checks right before the call, under the lock (module docstring, "Attempt"): its checks of
-    the pull request, the workgroup's protected branches, merge criteria and separate duties and agent CI's merge gate
-    (`merge._decide`, the merger no session), then the migration check against the current tip of the base
-    (`merge.migration_refusal`, ADR-855); the outcome of a refusal, None when the merge may be called."""
-    try:
-        found = await merge._decide(
-            client,
-            pool=env.context.pool,
-            session=merger_session(target),
-            settings=settings,
-            params=_params(target, head),
-            failure=Refusal,
-            gate=merge.gate_of(env.context, target.repo),
-        )
-    except Refusal as refusal:
-        if gate_held(str(refusal)):
-            # agent CI's merge gate waits for the head's checks (missing, pending or red): the head waits for its CI -
-            # `outdated`, never counted against the head (Review 2 of #1325 at 0a7357a1: the hub cannot know which
-            # repositories the CI controller gates); a gate without an app or a definition is refused below
-            return OUTDATED, None
-        code = CHECK_REFUSALS.get(refusal.code)
-        return (OUTDATED, None) if code is None else (REFUSED, code)
-    if found != base_ref:
-        return OUTDATED, None
-    try:
-        await merge.text_refusal(client, target.repo, target.number, Refusal)
-        # the A38 review rule of every merge on exactly this head (`github.merge`'s check, ADR-1153)
-        await review_rule.refusal(client, target.repo, target.number, head=head, base_ref=base_ref, failure=Refusal)
-        # the light checks of exactly this head (`github.merge`'s check, ADR-1153 decision 10)
-        await checks_rule.refusal(client, target.repo, target.number, head=head, failure=Refusal)
-    except Refusal:
-        return REFUSED, "rights_denied"  # the text, reviews or light checks broke the rule since the facts were read
-    # the facts' client reads the pull request's files (`READS` has `pull_requests`, `merge.MIGRATION_READS`)
-    refused = await merge.migration_refusal(client, repo=target.repo, number=target.number, base_ref=base_ref)
-    return None if refused is None else (REFUSED, "merge_outdated")
-
-
-def still(pull: Mapping[str, Any], attempt: Attempt, base_ref: str) -> bool:
-    """The pull request read under the lock is still the one the hub decided on: open, at exactly the ordered head, on
-    the base the lock serialises (a pull request retargeted meanwhile is not) and mergeable without a conflict (ADR-1316
-    P5: the attempt reads only the head and `mergeable` again, every other fact is the hub's)."""
-    head = ops.obj(pull.get("head")).get("sha")
-    base = ops.obj(pull.get("base")).get("ref")
-    if pull.get("state") != "open" or pull.get("merged") is True or head != attempt.head_sha or base != base_ref:
-        return False
-    return pull.get("mergeable") is True and pull.get("mergeable_state") == "clean"
-
-
-def poster(comment: Mapping[str, Any]) -> int | None:
-    """The GitHub user ID of a comment's poster; None when it names none in its form."""
-    user = comment.get("user")
-    ident = user.get("id") if isinstance(user, dict) else None
-    return ident if type(ident) is int else None
-
-
-def approved_by(reviews: Iterable[Mapping[str, Any]], merger: int, login: str, head: str) -> bool:
-    """The merge account approved `head` itself: a review `APPROVED` of exactly that head by its own user (by ID, or by
-    login without case where a review names no ID) - its own approval never counts (ADR-695 section 10 point 3)."""
-    for review in reviews:
-        user = review.get("user")
-        ident = user.get("id") if isinstance(user, dict) else None
-        name = user.get("login") if isinstance(user, dict) else None
-        mine = ident == merger if type(ident) is int else isinstance(name, str) and name.casefold() == login.casefold()
-        if mine and review.get("state") == "APPROVED" and str(review.get("commit_id") or "").lower() == head.lower():
-            return True
-    return False
-
-
-def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -> frozenset[int] | None:
-    """The author and the posters of the counted review comments (`comments`, None for a run without one); None when one
-    of them names no user."""
-    if type(author_id) is not int:
-        return None
-    found = {author_id}
-    for comment in comments:
-        if comment is None:
-            continue
-        ident = poster(comment)
-        if ident is None:
-            return None
-        found.add(ident)
-    return frozenset(found)
-
-
-async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any], head: str) -> bool:
-    """Decision D4 under the lock (ADR-695 section 10, decision A of ADR-1316 P5): the merge account's own GitHub user
-    (`FactsApi.resolve_own_user`, in a worker thread) is none of the people of the head - the pull request's author,
-    the posters of the Review 1 and Review 2 comments the guard counts for `head` (`people_of`, the guard's selection
-    of `review_rule.facts`: the merger is no reviewer), not an approver of `head` (`approved_by`: the device's facts
-    never counted the merge account's own approval) - and neither the author nor the committer of any of its commits
-    (`duties_apart`). `merge._decide` does not check it - it judges the workgroup's criteria and separate duties of
-    sessions -, so the attempt reads exactly this: the pull request's review comments, reviews and commits and the
-    merger's own user, never a fact the device reports. False when one of them does not read - also when GitHub refuses
-    the read (a `GitHubError` that is not `retryable`: a 403 that is no rate limit, a 404, an answer out of form), so it
-    is refused `rights_denied` like a breach - or the list may be cut (fail closed). A `retryable` `GitHubError` (a rate
-    limit, a 5xx, a network error) is raised: the attempt is `outdated` and not counted against the head, so a quota
-    stall never stops auto-merge of a head (ADR-695 addendum of 2026-12-15, ADR-1316 P5)."""
-    api = FactsApi(client, asyncio.get_running_loop())
-    try:
-        merger, login = await asyncio.to_thread(api.resolve_own_user)
-    except a38.Transient as transient:
-        # GitHub's transient failure, which the guard's interface wraps (`a38.GuardApi._call`): `outdated`, never
-        # counted against the head (as below)
-        raise transient.error from None
-    except Exception:  # the guard's own error (`GuardError`) or a refused read: no merger is known, nothing merges
-        return False
-    user = pull.get("user")
-    try:
-        reviews = await review_rule.facts(client, repo, number, head, review_rule.Requirement())
-        if review_rule.UNREAD in (reviews.review1, reviews.review2):
-            return False  # the counted review comments do not read: their posters are unknown
-        people = people_of(user.get("id") if isinstance(user, dict) else None, (reviews.first, reviews.second))
-        if people is None or merger in people:
-            return False
-        approvals = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/reviews")]
-        if approved_by(approvals, merger, login, head):
-            return False
-        listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
-    except GitHubError as error:
-        if error.retryable:
-            raise  # GitHub's transient failure (rate limit, 5xx, network): `outdated`, never counted (`carry_out`)
-        return False  # a read under the lock that GitHub refuses: nobody is known, nothing merges
-    return len(listed) < MAX_COMMITS and duties_apart(merger, listed)
-
-
-async def _carried(env: SessionEnv, target: Target, order: Order, attempt: Attempt) -> tuple[str, str | None]:
-    """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
-    base read first, then under the lock the pull request read again (`still`: the ordered head, the base, mergeable),
-    decision D4 (`duties_hold`), `github.merge`'s own checks (`merge_checks`), and only then the merge call at exactly
-    the ordered head. A failure once the call answered (letting go of the client) does not change its outcome."""
-    called: list[tuple[str, str | None]] = []
-    try:
-        async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
-            base_ref = str((await merge._pull(client, target.repo, target.number))["base_ref"])
-            async with merge.serialised(env.context.pool, merge.lock_key(target.repo, base_ref), base_ref):
-                path = f"/repos/{target.repo}/pulls/{target.number}"
-                pull = ops.obj((await client.request("GET", path)).data)
-                if not still(pull, attempt, base_ref):
-                    return OUTDATED, None
-                if not await duties_hold(client, target.repo, target.number, pull, attempt.head_sha):
-                    # the merger is the author, a counted reviewer, an approver of the ordered head or a committer of
-                    # the change, or GitHub refused one of these reads: refused loudly with its code, which the hub
-                    # names to the session (`tell`), never a silent hold; a transient failure of GitHub is raised and
-                    # ends `outdated`, not counted (`duties_hold`)
-                    return REFUSED, "rights_denied"
-                refused = await merge_checks(
-                    env, client, settings, target=target, head=attempt.head_sha, base_ref=base_ref
-                )
-                if refused is not None:
-                    return refused
-                called.append(await merge_call(env, target, order, attempt.head_sha, attempt.merge_method))
-    except Exception:
-        if not called:
-            raise
-    return called[0]
-
-
-async def carry_out(env: SessionEnv, target: Target, order: Order, attempt: Attempt) -> str | None:
-    """Carry out the attempt the hub ordered (module docstring, "Attempt"); its outcome, None when this device carried
-    it out before, `UNSETTLED` when the merge call's answer was lost and GitHub does not report the pull request merged
-    at the ordered head yet (the row then keeps no outcome until `outcome_of` settles it on a later round)."""
-    if not await begin(env, target, attempt):
-        return None
-    # the attempt holds `github.merge`'s lock of the base while it reads: in the read lane, never the background
-    # lane of the round's reads (`KIND`), so it never waits at the background floor while every merge onto the base
-    # waits for the lock; no session, so no session's fair share holds it either (also its read of a lost answer)
-    caller = quota.CALLER.set((ATTEMPT_KIND, None))
-    try:
-        try:
-            outcome, code = await _carried(env, target, order, attempt)
-        except ops.NotConnected:
-            outcome, code = REFUSED, "github_not_connected"
-        except Exception:
-            # before the merge call (`merge_call` answers every failure of its own): the lock's bounded wait for
-            # another merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), the base or the checks did not
-            # read, or a read of decision D4 failed transiently (`duties_hold`) - nothing was called and nothing about
-            # the head is refused, the hub decides again
-            outcome, code = OUTDATED, None
-        # only `merge_call` answers `upstream_error`: the call was made
-        lost = outcome == REFUSED and code == "upstream_error"
-        merged = await merged_now(env, target, order, attempt.head_sha) if lost else False
-    finally:
-        quota.CALLER.reset(caller)
-    if lost and not merged:
-        # the merge call was made and its answer was lost or out of form, and GitHub does not report the pull request
-        # merged at the ordered head - or cannot be read - right now: GitHub may still complete the merge moments
-        # later, so this first read decides nothing. The row keeps no outcome, like a row the daemon stopped in, and
-        # `outcome_of` settles it from the pull request on a later round, when the hub's next order or the pull request
-        # itself decides: `merged` at the ordered head, else `outdated` with `upstream_error` - never `refused`, since a
-        # merge needs its `merged` row and GitHub refused nothing the device saw (the hub counts it like a refusal)
-        env.log(f"runner.github auto_merge session_id={target.session_id} outcome=unsettled code=-")
-        return UNSETTLED
-    if merged:
-        # the merge call was made, but its answer was lost or out of form while GitHub merged the pull request at
-        # exactly the ordered head: the outcome is the merge, so the hub writes its `merged` audit row (a merge without
-        # that row is a defect)
-        outcome, code = MERGED, None
-    await finish(env, attempt.id, outcome, code)
-    env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
-    if outcome == MERGED and order.by_class and attempt.change_class is not None:
-        await report_merge(env, target, order, attempt.change_class, attempt.head_sha)
-    return outcome
-
-
-CLASS_TITLES: Mapping[str, str] = {"markdown": "Markdown-only", "tests": "tests-only"}
-
-
-def merge_comment(change: str, head: str) -> str:
-    """The comment of a merge of a head in a class (module docstring, "Classes"): the class and the head, one
-    sentence."""
-    return (
-        f"Merged automatically as a {CLASS_TITLES[change]} pull request (class `{change}` of the trusted"
-        f" `{CLASSES_PATH}`) at head {head}, after every auto-merge condition of ADR-695 held on that head."
-    )
-
-
-async def report_merge(env: SessionEnv, target: Target, order: Order, change: str, head: str) -> bool:
-    """Post `merge_comment` of the class the hub ordered the attempt with (`Attempt.change_class`) on the merged pull
-    request with the merge account; False when it could not be posted (the merge stands, nothing is tried again)."""
-    if change not in CLASS_TITLES:
-        return False
-    path = f"/repos/{target.repo}/issues/{target.number}/comments"
-    try:
-        async with merger_client(env, target, order, "github.comment") as (client, _settings):
-            await client.request("POST", path, body={"body": merge_comment(change, head)})
-    except Exception as exc:  # the merge happened; the comment is its report only
-        env.log(f"runner.github auto_merge comment_failed session_id={target.session_id} error={type(exc).__name__}")
-        return False
-    return True
-
-
 async def merged_now(env: SessionEnv, target: Target, order: Order, head_sha: str | None) -> bool | None:
     """Whether GitHub reports the pull request merged at exactly `head_sha`, the head the hub ordered the attempt for
     (a merge of another head, a person's merge of a newer one, is no outcome of the attempt: False); None when it
@@ -968,18 +553,18 @@ async def outcome_of(
 
 
 async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
-    """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the outcome the hub has
-    not taken yet (module docstring); for a pending attempt nothing is carried out, an attempt without a row is recorded
-    `outdated` (`unbegun`), and the outcome is reported. The device reads no facts (ADR-1316 P5: the hub builds them
-    itself), so the item carries the attempt and `facts` null (`report`)."""
+    """The `auto_merge` of the link's report item: the outcome the hub has not taken yet (module docstring); nothing is
+    carried out - the attempt the order names, ordered (an older hub) or pending, is recorded `outdated` when the device
+    has no row for it (`unbegun`) - and the outcome is reported. The device reads no facts (ADR-1316 P5: the hub builds
+    them itself), so the item carries the attempt and `facts` null (`report`)."""
     order = order_of(raw)
-    unsettled = None
     if order is not None:
-        if order.pending is not None:
-            await unbegun(env, target, order.pending)
-        elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
-            unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
-    return report(await outcome_of(env, target, order, unsettled=unsettled))
+        named = order.pending if order.attempt is None else order.attempt.id
+        if named is not None:
+            # an ordered attempt (only an older hub sends one) is never carried out: recorded `outdated` like a pending
+            # one without a row, with no GitHub write (module docstring, "Attempt")
+            await unbegun(env, target, named)
+    return report(await outcome_of(env, target, order))
 
 
 def report(attempt: dict[str, Any] | None) -> dict[str, Any]:
