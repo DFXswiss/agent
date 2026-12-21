@@ -178,11 +178,7 @@ the statement reads no other waiting row however many wait)."""
 def deferrable_write(row: AuditRow) -> bool:
     """Whether `row` is a write log row of `ROUTE` (module docstring): `request.write` or `request.refused` whose detail
     names exactly that method and route template."""
-    return (
-        row.action in WRITE_LOG
-        and row.detail.get("method") == ROUTE[0]
-        and row.detail.get("route") == ROUTE[1]
-    )
+    return row.action in WRITE_LOG and row.detail.get("method") == ROUTE[0] and row.detail.get("route") == ROUTE[1]
 
 
 def record(connection: Connection, row: AuditRow) -> int | None:
