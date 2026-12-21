@@ -63,6 +63,10 @@ BOUNDS: dict[str, str] = {
     "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
+    # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
+    "/v1/workgroups/{wg}/deploy-targets": "paged",
+    "/v1/deploy-targets/{id}": ONE,
+    "/v1/deploy-targets/{id}/entries": "paged",
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
@@ -342,6 +346,9 @@ BOUNDS: dict[str, str] = {
     # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either
     "/v1/workgroups/{wg}/merge-grants": "capped:300",
     "/v1/workgroups/{wg}/merge-requests": "capped:600",
+    # ADR-1821: the newest `release.approvals.SHOWN` (20) release requests of one pull request, each with at most two
+    # approvals (`key_used` beyond one per key) and its one merge request
+    "/v1/workgroups/{wg}/release-approvals": "capped:20",
     "/v1/orgs/{org}/merge-freeze": ONE,
     # ADR-1316 D-7: the one row of the workgroup's kept merge constraints (at most 100 patterns, the settings' bound)
     "/v1/workgroups/{wg}/merge-constraints": ONE,
