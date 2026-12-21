@@ -254,9 +254,7 @@ def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) ->
     parent = device(STUDIO, studio(**FULL), 10)
     other = device(ULTRA, studio(**FULL), 60)
     assert placed(STUDIO, parent, other) == placement.Waits("capacity_exhausted", routable=True)
-    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == placement.Waits(
-        "capacity_exhausted", routable=False
-    )
+    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == placement.Waits("capacity_exhausted", routable=False)
 
 
 def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None:

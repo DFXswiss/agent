@@ -200,9 +200,8 @@ def device_for(
     ADR-1882 refuses it), and such a child never waits without a device (the sweep judges the task's program, not the
     child's), so with candidates that run it but none usable with room the request is denied as well (`Waits`,
     `routable` False: `workvm_unavailable`)."""
-    if outdated_parent(connection, task, parent_device):
-        return None
-    if setting and outdated_for_setting(connection, parent_device):
+    outdated = outdated_parent(connection, task, parent_device)
+    if outdated or (setting and outdated_for_setting(connection, parent_device)):
         return None
     # KONZEPT E-89: a parent device below the minimum runner version takes no child (it is no eligible candidate)
     old = below_minimum(connection, parent_device)
