@@ -39,7 +39,7 @@ anyway: a VM of a daemon killed with SIGKILL, or of a clone whose queued work it
 deletion took it; neither has a row, and the startup reconciliation deletes it before any other VM work
 (`VmManager.reconcile`).
 
-`Pool` keeps `POOL_SIZE` (fixed 1 on every device, `agent_runner.config.POOL_SIZE`, ADR-009 addendum) neutral running
+`Pool` keeps the hub's `pool.session` (`Config.pool_size`, the device state's decisions, ADR-820) neutral running
 clones while the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824;
 `VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
 ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while a
@@ -71,7 +71,7 @@ from typing import Any
 
 from agent_runner import vm_size
 from agent_runner.admission import SESSION, Admission
-from agent_runner.config import POOL_SIZE, Config
+from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
@@ -284,9 +284,9 @@ class VmSettings:
     memory_reserve_mib: int | None
     """The host reserve when set; None: the rule of every device (`capacity.host_reserve_mib`)."""
     vm_idle_seconds: int
-    pool_size: int = POOL_SIZE
-    """`Config.pool_size`: the fixed `POOL_SIZE` (1, ADR-009 addendum), 0 only while an E2E test holds the pool empty
-    (`TEST_POOL_EMPTY`, test mode). Unit tests also build settings with other values to isolate a scenario."""
+    pool_size: int
+    """`Config.pool_size`: the ready VMs of the warm pool as the hub decides them (`pool.session` of the device state's
+    decisions, ADR-820; 0 holds it empty). Unit tests also build settings with other values to isolate a scenario."""
     operator_root: bool = False
     """`Config.guest_operator_root`: the value of `OPERATOR_ROOT_PARAM` at every start (`guest_params`); off unless
     the device says on (ADR-465 addendum)."""
@@ -906,7 +906,7 @@ class Pool:
         return None
 
     async def missing(self, golden: GoldenRef | None, disk_gib: int | None = None) -> int:
-        """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots, and only as many as the
+        """Clones to start now: up to the pool size, at most 2 in flight, only into free slots, and only as many as the
         measured disk room holds with the disk each clone really gets (`disk_gib`, `clone_disk_gib`: a larger golden's
         own disk; None: the cores' disk)."""
         if golden is None or self.env.stopping():

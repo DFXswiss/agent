@@ -50,7 +50,7 @@ from typing import Any
 
 import psycopg
 
-from agent_runner import admission, service
+from agent_runner import admission, decisions, service, vm_size
 from agent_runner.config import Config
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
@@ -237,16 +237,21 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     slots = [(str(vm[2]), int(vm[5])) for vm in found["vms"]]
     physical = capacity_module.physical_memory_mib()
     held = capacity_module.SLOT_STATES
+    try:
+        vm_memory_mib, pool_size = config.vm_pool_memory_mib, config.pool_size
+    except decisions.DecisionMissing as missing:
+        # no decision of the hub yet (ADR-820): the device keeps no pool, and the slots count in the hub's size of a
+        # session VM, as at the enrollment
+        out.fact("status.decisions", {"missing": missing.field})
+        vm_memory_mib, pool_size = vm_size.memory_mib(decisions.ENROLL_SLOT_CPUS, config.vm_class), 0
     capacity = capacity_module.compute(
         physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=config.vm_pool_memory_mib,
+        vm_memory_mib=vm_memory_mib,
         vms=slots,
     )
     warm = state.get(WARM_POOL_KEY, "unknown")  # the hub's switch as the daemon applied it last (ADR-1824)
-    out.fact(
-        "status.pool", {"size": warm_pool_size(config.pool_size, warm), "ready": capacity.pool_ready, "warm": warm}
-    )
+    out.fact("status.pool", {"size": warm_pool_size(pool_size, warm), "ready": capacity.pool_ready, "warm": warm})
     out.fact(
         "capacity",
         {

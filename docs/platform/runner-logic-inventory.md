@@ -5280,6 +5280,10 @@ covers that.
   - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/wrap.py`
   - Items: none - wrap format only
+- Module: `src/agent_runner/decisions/__init__.py`
+  - Items: none - the one reader of the hub's decisions (ADR-820, WP-00): it holds and checks what the hub sent and keeps it in the home, deciding nothing
+- Module: `src/agent_runner/decisions/reconcile.py`
+  - Items: none - the reconcile step that takes the hub's decisions of each device state, deciding nothing
 - Module: `src/agent_runner/dfxdebug/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/dfxdebug/access.py`

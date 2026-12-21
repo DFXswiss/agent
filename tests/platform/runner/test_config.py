@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from agent_runner import config as config_module
-from agent_runner import lifecycle, vm_size
+from agent_runner import decisions, lifecycle
 from agent_runner.config import (
     DEFAULT_LOGIN_ARGV,
     HUB_NAMES,
@@ -28,6 +28,7 @@ from agent_runner.config import (
 )
 from agent_runner.encoding import b64u_decode, b64u_encode
 from agent_runner.errors import RunnerError
+from tests.platform.runner import decided
 
 SECRETISH = "s3cr3t-VALUE-must-not-leak"
 
@@ -58,17 +59,17 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.home == runner_home
     assert cfg.hub_url == "http://127.0.0.1:9"
     assert cfg.platform_root_key == root_key
-    # the session-VM pool and the golden have 4 packages (4 cores, 8 GiB); a new workgroup VM has its placement's size
     # a VM keeps 5 GiB of its 20 free (about 4 GiB writable by its sessions) or takes no session (ADR-539)
-    # a pool VM's disk: 15 GiB per core (ADR-1085 D3)
-    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 60, 5120)
+    assert cfg.vm_disk_free_min_mib == 5120
     assert config_module.VM_DISK_FREE_MIN_MIB_DEFAULT == 5120
-    assert cfg.pool_size == 1
-    assert (cfg.ignored, cfg.test_pool_empty, cfg.translated) == ((), False, ())
+    assert (cfg.ignored, cfg.moved) == ((), ())
     assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
     # no fixed number of sessions or VMs: the free resources decide (`vm.room`, ADR-075 addendum 2)
     assert (cfg.vm_load_max_percent, cfg.retired) == (85, ())
-    assert (cfg.session_idle_seconds, cfg.vm_idle_seconds) == (1800, 1800)
+    # the former settings are the hub's decisions (ADR-820): the test device holds the hub's seeded ones
+    # (`tests/platform/runner/decided.py`), and the configuration holds none of its own
+    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.pool_size) == (4, 8192, 60, 1)
+    assert (cfg.session_idle_seconds, cfg.vm_idle_seconds, cfg.guest_operator_root) == (1800, 1800, True)
     assert cfg.textfile_dir is None
     assert cfg.model_catalog is None
     assert cfg.openrouter_key_file is None
@@ -80,8 +81,6 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.anthropic_usage_url == "https://api.anthropic.com/api/oauth/usage"
     assert cfg.login_argv == DEFAULT_LOGIN_ARGV == ("claude", "setup-token")
     assert cfg.login_automation is False
-    # not enrolled: the operator's root in the guest VMs is off (ADR-465 addendum, fail closed)
-    assert (cfg.guest_operator_root, cfg.guest_operator_root_set) == (False, False)
     assert cfg.golden_template is None
     assert cfg.test_mode is True
     assert cfg.vm_prefix == ""
@@ -131,10 +130,12 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
-    # WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable disk
-    # (the sizes in cores, ADR-1085)
-    assert len(NAMES) == len(set(NAMES)) == 74
+    # VM_DISK_GIB is retired (ADR-1085); WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable
+    # disk; the 21 settings of MOVED_TO_HUB and the former VM_CPUS, VM_MEMORY_MIB and WORKVM_MAX_SIZE are the hub's
+    # decisions (ADR-820, WP-00)
+    assert len(NAMES) == len(set(NAMES)) == 53
+    assert not set(config_module.MOVED_TO_HUB) & set(NAMES)
+    assert len(config_module.MOVED_TO_HUB) == len(set(config_module.MOVED_TO_HUB)) == 24
     assert "LOGIN_CONTAINER_IMAGE" in NAMES  # the login containers of the central executor's host (ADR-538 section 2)
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert "ARCHIVE_URL" in NAMES  # the address of a central executor's archive channel (ADR-538 section 4b)
@@ -146,7 +147,7 @@ def test_every_name_is_listed_once() -> None:
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
-    assert "GUEST_OPERATOR_ROOT" in NAMES  # ADR-465 addendum
+    assert "GUEST_OPERATOR_ROOT" not in NAMES  # the hub's `guest_operator_root` (ADR-820)
     assert "TEST_MODE" in NAMES
     assert frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"}) == HUB_NAMES
 
@@ -340,13 +341,9 @@ def test_root_key_invalid(value: str, base: dict[str, str]) -> None:
 
 
 INTEGER_CASES = {
-    "VM_POOL_CPUS": (1, 16),  # 1 to the largest size of any class (M5); the class judges it in `with_class`
-    "WORKVM_MAX_CPUS": (1, 16),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     "VM_LOAD_MAX_PERCENT": (10, 100),
     "VM_DISK_FREE_MIN_MIB": (256, 1_048_576),
-    "SESSION_IDLE_SECONDS": (60, 604_800),
-    "VM_IDLE_SECONDS": (60, 604_800),
 }
 
 
@@ -361,9 +358,9 @@ def test_integers(name: str, base: dict[str, str]) -> None:
         refused(base, name)
 
 
-def test_pool_size_is_fixed_at_one() -> None:
-    """ADR-009 addendum (2026-11-26): the warm pool is 1 on every device, a constant and no setting."""
-    assert config_module.POOL_SIZE == 1
+def test_the_pool_size_is_no_setting() -> None:
+    """The warm pools are the hub's decision (`pool`, ADR-820): neither a constant nor a setting of the device."""
+    assert not hasattr(config_module, "POOL_SIZE")
     assert "POOL_SIZE" not in NAMES
     assert "POOL_SIZE" not in config_module._INTEGERS
     assert config_module.RETIRED_NAMES == ("POOL_SIZE", "VM_DISK_GIB")
@@ -372,8 +369,8 @@ def test_pool_size_is_fixed_at_one() -> None:
 @pytest.mark.parametrize("value", ["20", "40", "abc", ""])
 def test_a_retired_vm_disk_is_ignored(value: str, base: dict[str, str]) -> None:
     """ADR-1085 D3: the disk of every VM is 15 GiB per core; a left-over `VM_DISK_GIB` is not read and not written."""
-    cfg = load({**base, "AGENT_RUNNER_VM_DISK_GIB": value, "AGENT_RUNNER_VM_POOL_CPUS": "2"})
-    assert (cfg.ignored, cfg.vm_disk_gib) == (("VM_DISK_GIB",), 30)
+    cfg = load({**base, "AGENT_RUNNER_VM_DISK_GIB": value})
+    assert (cfg.ignored, cfg.vm_disk_gib) == (("VM_DISK_GIB",), 60)
     assert "AGENT_RUNNER_VM_DISK_GIB" not in environment(cfg)
 
 
@@ -384,26 +381,59 @@ def test_retired_pool_size_is_ignored(value: str, kind: str | None, base: dict[s
     base["AGENT_RUNNER_POOL_SIZE"] = value
     cfg = load(base, device_kind=kind)
     assert cfg.ignored == ("POOL_SIZE",)
-    assert cfg.pool_size == 1
+    assert cfg.pool_size == 1  # the hub's `pool.session`
     assert "AGENT_RUNNER_POOL_SIZE" not in environment(cfg)
 
 
-def test_test_pool_empty_holds_the_pool_empty_in_test_mode_only(base: dict[str, str]) -> None:
-    """The E2E clone-path tests (E2E-07, PERF-02) hold the pool empty; outside test mode that is refused."""
-    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "1"
-    cfg = load(base)
-    assert (cfg.test_pool_empty, cfg.pool_size) == (True, 0)
-    env = environment(cfg)
-    assert env["AGENT_RUNNER_TEST_POOL_EMPTY"] == "1"
-    assert load(env) == cfg
-    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "0"
-    assert load(base).pool_size == 1
-    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "yes"
-    refused(base, "TEST_POOL_EMPTY")
-    base["AGENT_RUNNER_TEST_POOL_EMPTY"] = "1"
-    base["AGENT_RUNNER_TEST_MODE"] = "0"
-    base["AGENT_RUNNER_HUB_URL"] = "https://hub.example.org"
-    refused(base, "TEST_POOL_EMPTY")
+MOVED_VALUES = {
+    "VM_POOL_CPUS": "8",
+    "VM_CPUS": "12",
+    "VM_MEMORY_MIB": "8192",
+    "SESSION_IDLE_SECONDS": "60",
+    "VM_IDLE_SECONDS": "60",
+    "WORKVM_IDLE_SECONDS": "60",
+    "WORKVM_KEEP_STOPPED_SECONDS": "600",
+    "BROWSER_IDLE_SECONDS": "60",
+    "MAC_IDLE_SECONDS": "60",
+    "MAC_LOST_SECONDS": "30",
+    "WORKVM_QUEUE_SECONDS": "0",
+    "MAC_QUEUE_SECONDS": "0",
+    "WORKVM_POOL_SIZE": "0",
+    "TEST_POOL_EMPTY": "1",
+    "WORKVM_MAX_CPUS": "12",
+    "WORKVM_MAX_SIZE": "xlarge",
+    "CONTEXT_INTERVAL_SECONDS": "30",
+    "CONTEXT_WORKSPACE_MIB": "0",
+    "CONTEXT_TRANSCRIPT_MIB": "1",
+    "CONTEXT_WAIT_SECONDS": "0",
+    "LOG_MAX_MIB": "1",
+    "BROWSER_LIVE_MAX_KBPS": "100",
+    "BROWSER_SEARCH_URL": "https://search.example/?q={q}",
+    "GUEST_OPERATOR_ROOT": "off",
+}
+"""A value of each former setting the hub decides now (ADR-820), and one of an invalid form below."""
+
+
+def test_every_moved_setting_is_tested() -> None:
+    assert sorted(MOVED_VALUES) == sorted(config_module.MOVED_TO_HUB)
+
+
+@pytest.mark.parametrize("name", sorted(MOVED_VALUES))
+@pytest.mark.parametrize("value", ["valid", "junk"])
+def test_a_moved_setting_is_never_read(name: str, value: str, base: dict[str, str]) -> None:
+    """ADR-820 (WP-00): a former setting the hub decides now changes nothing - not even an invalid value refuses the
+    start of a device whose service environment the installation once wrote it into -, is named once at the start
+    (`Config.moved`, `runner.config_moved`) and never written back; the values are the hub's decisions (`decided`)."""
+    found = MOVED_VALUES[name] if value == "valid" else "not a value"
+    cfg = load({**base, PREFIX + name: found}, device_kind="org")
+    assert cfg.moved == (name,)
+    assert dataclasses.replace(cfg, moved=()) == load(base, device_kind="org")
+    assert PREFIX + name not in environment(cfg)
+    assert (cfg.session_idle_seconds, cfg.workvm_max_cpus, cfg.pool_size, cfg.workvm_pool_size) == (1800, 8, 1, 1)
+    assert (cfg.browser_search_url, cfg.guest_operator_root, cfg.log_max_mib) == ("", True, 256)
+    lines: list[tuple[str, dict[str, str | int]]] = []
+    lifecycle._announce(cfg, lambda line, fields: lines.append((line, fields)))
+    assert lines == [("config_moved", {"name": name, "reason": "decided_by_hub"})]
 
 
 @pytest.mark.parametrize("value", ["0", "1"])
@@ -693,44 +723,15 @@ def test_approval_gate_invalid(kind: str, value: str, base: dict[str, str]) -> N
     refused(base, "APPROVAL_GATE", device_kind=kind)
 
 
-@pytest.mark.parametrize(
-    ("kind", "value", "expected"),
-    [
-        # ADR-465 addendum: the operator's root only on platform devices by default; before enrollment it is off
-        (None, "", False),
-        ("org", "", False),
-        ("platform", "", True),
-        # an organisation's device admin switches it on explicitly; a platform device may switch it off
-        ("org", "on", True),
-        ("platform", "off", False),
-        (None, "on", True),
-    ],
-)
-def test_guest_operator_root(kind: str | None, value: str, expected: bool, base: dict[str, str]) -> None:
-    if value:
-        base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
-    cfg = load(base, device_kind=kind)
-    assert (cfg.guest_operator_root, cfg.guest_operator_root_set) == (expected, value != "")
-
-
-@pytest.mark.parametrize("value", ["yes", "ON", "1", "true", "on "])
-def test_guest_operator_root_invalid(value: str, base: dict[str, str]) -> None:
-    base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
-    refused(base, "GUEST_OPERATOR_ROOT")
-
-
-def test_environment_leaves_the_operator_root_default_to_the_device_kind(base: dict[str, str]) -> None:
-    """Like `LOGIN_AUTOMATION`: an unset value is not pinned, an explicit one is kept in both directions."""
-    env = environment(load(base))
-    assert "AGENT_RUNNER_GUEST_OPERATOR_ROOT" not in env
-    assert load(env, device_kind="platform").guest_operator_root is True
-    assert load(env, device_kind="org").guest_operator_root is False
-    for value, expected in (("off", False), ("on", True)):
-        base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
-        pinned = environment(load(base))
-        assert pinned["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] == value
-        assert load(pinned, device_kind="platform").guest_operator_root is expected
-        assert load(pinned, device_kind="org").guest_operator_root is expected
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize("kind", [None, "org", "platform"])
+def test_guest_operator_root_is_the_hubs(kind: str | None, value: bool, base: dict[str, str]) -> None:
+    """ADR-820 (WP-00): the operator's root in the guests is the hub's `guest_operator_root` (on for platform devices,
+    off for an organisation's, the device's override at the hub wins) - whatever the device's kind or its environment
+    say."""
+    decided.install({"guest_operator_root": value})
+    assert load(base, device_kind=kind).guest_operator_root is value
+    assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "on" if not value else "off"}).guest_operator_root is value
 
 
 def test_login_sandbox(base: dict[str, str]) -> None:
@@ -773,13 +774,9 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
     catalog.write_text("{}", encoding="utf-8")
     base.update(
         {
-            "AGENT_RUNNER_VM_POOL_CPUS": "8",
-            "AGENT_RUNNER_WORKVM_MAX_CPUS": "12",
             "AGENT_RUNNER_MEMORY_RESERVE_MIB": "1024",
             "AGENT_RUNNER_VM_LOAD_MAX_PERCENT": "70",
             "AGENT_RUNNER_VM_DISK_FREE_MIN_MIB": "8192",
-            "AGENT_RUNNER_SESSION_IDLE_SECONDS": "600",
-            "AGENT_RUNNER_VM_IDLE_SECONDS": "900",
             "AGENT_RUNNER_TEXTFILE_DIR": str(tmp_path / "tf"),
             "AGENT_RUNNER_MODEL_CATALOG": str(catalog),
             "AGENT_RUNNER_GOLDEN_TEMPLATE": str(catalog),
@@ -792,7 +789,6 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
             "AGENT_RUNNER_ANTHROPIC_USAGE_URL": "http://127.0.0.1:20054/usage",
             "AGENT_RUNNER_LOGIN_ARGV": '["login-double"]',
             "AGENT_RUNNER_LOGIN_AUTOMATION": "on",
-            "AGENT_RUNNER_GUEST_OPERATOR_ROOT": "on",
             "AGENT_RUNNER_VM_PREFIX": "wp-run01-",
             "AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE": str(tmp_path / "github.token"),
             "AGENT_RUNNER_OPERATOR_GITHUB_USERS": USER_A,
@@ -836,10 +832,10 @@ def test_environment_leaves_the_login_automation_default_to_the_device_kind(base
     assert load(pinned, device_kind="platform").login_automation is False
 
 
-@pytest.mark.parametrize("name", ["VM_POOL_CPUS", "GITHUB_CLIENT_ID", "VM_PREFIX", "PLATFORM_ROOT_KEY"])
+@pytest.mark.parametrize("name", ["VM_LOAD_MAX_PERCENT", "GITHUB_CLIENT_ID", "VM_PREFIX", "PLATFORM_ROOT_KEY"])
 def test_trailing_newline_is_refused(name: str, base: dict[str, str]) -> None:
     values = {
-        "VM_POOL_CPUS": "4",
+        "VM_LOAD_MAX_PERCENT": "85",
         "GITHUB_CLIENT_ID": "Iv1.abc",
         "VM_PREFIX": "wp-",
         "PLATFORM_ROOT_KEY": base[PREFIX + "PLATFORM_ROOT_KEY"],
@@ -960,7 +956,8 @@ def test_operator_directory_checks(base: dict[str, str], operator_dir: Path, tmp
 
 def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     cfg = load(base)
-    # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide
+    # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide; the times, the pool and the largest
+    # size are the hub's decisions (ADR-820)
     assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (False, 8)
     assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
     assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
@@ -977,24 +974,18 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
         {
             "AGENT_RUNNER_TEST_MODE": "1",
             "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1",
-            "AGENT_RUNNER_WORKVM_MAX_CPUS": "12",
-            "AGENT_RUNNER_WORKVM_IDLE_SECONDS": "900",
-            "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "3600",
             "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "70",
-            "AGENT_RUNNER_WORKVM_POOL_SIZE": "0",
             "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB": "500",
             "AGENT_RUNNER_WORKVM_TEMPLATE": str(template),
         }
     )
     cfg = load(base)
-    assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (True, 12)
-    assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (900, template, 0)
+    assert (cfg.workvm_slots_self, cfg.workvm_template) == (True, template)
     # retired (#1855): an older setting is ignored and named once at the start, never a cap of the work VMs' disk
-    assert (cfg.retired, cfg.workvm_keep_stopped_seconds) == (("WORKVM_DISK_QUOTA_GIB",), 3600)
+    assert cfg.retired == ("WORKVM_DISK_QUOTA_GIB",)
     assert "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB" not in environment(cfg)
     assert cfg.cpu_load_max_percent == 70
     env = environment(cfg)
-    assert env["AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS"] == "3600"
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
     assert env["AGENT_RUNNER_CPU_LOAD_MAX_PERCENT"] == "70"
     assert load(env) == dataclasses.replace(cfg, retired=())  # the retired setting is not written back
@@ -1005,170 +996,65 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     production = {key: value for key, value in base.items() if key != "AGENT_RUNNER_TEST_MODE"}
     production["AGENT_RUNNER_HUB_URL"] = "https://hub.example"
     refused({**production, "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1"}, "WORKVM_SLOTS_SELF")
-    refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "17"}, "WORKVM_MAX_CPUS")
-    refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "0"}, "WORKVM_MAX_CPUS")
-    refused({**base, "AGENT_RUNNER_WORKVM_POOL_SIZE": "17"}, "WORKVM_POOL_SIZE")
-    refused({**base, "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "599"}, "WORKVM_KEEP_STOPPED_SECONDS")
     refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
 
 
-@pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
-def test_a_former_workvm_max_size_is_translated(base: dict[str, str], name: str, cpus: int) -> None:
-    """D7 of the sizes in cores: an old `WORKVM_MAX_SIZE` is read by its name, reported, and never written back."""
-    cfg = load({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": name})
-    assert (cfg.workvm_max_cpus, cfg.translated) == (cpus, ("WORKVM_MAX_SIZE",))
-    env = environment(cfg)
-    assert "AGENT_RUNNER_WORKVM_MAX_SIZE" not in env
-    assert env.get("AGENT_RUNNER_WORKVM_MAX_CPUS") == (None if cpus == 8 else str(cpus))
+@pytest.mark.parametrize("vm_class", ["M5", "M6"])
+def test_the_class_of_the_device_changes_no_size_the_hub_decides(base: dict[str, str], vm_class: str) -> None:
+    """ADR-820: the pool size and the largest work VM are the hub's (`vm_size`, `workvm.max_size`), which sends the RAM
+    and disk of the device's class itself; the class read at the start sizes only the VMs the runner creates from the
+    hub's cores (`vm_size.memory_mib`)."""
+    cfg = config_module.with_class(load(base), vm_class)
+    assert (cfg.vm_class, cfg.vm_pool_cpus, cfg.workvm_max_cpus) == (vm_class, 4, 8)
+    decided.install({"vm_size.cpus": 16, "vm_size.memory_mib": 49152, "vm_size.disk_gib": 240, "workvm.max_size": 16})
+    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.workvm_max_cpus) == (16, 49152, 240, 16)
 
 
 @pytest.mark.parametrize(
-    ("name", "vm_class", "cpus"),
-    [("xlarge", "M5", 16), ("xlarge", "M6", 12), ("large", "M5", 8), ("standard", "M5", 4)],
-)
-def test_a_former_workvm_max_size_follows_the_class_of_the_device(
-    base: dict[str, str], name: str, vm_class: str, cpus: int
-) -> None:
-    """Review 1 of 817a5f5 (ADR-1085 D4, D7): once the device's class is read (`config.with_class`, after
-    `vm.device_class.read`), a former `WORKVM_MAX_SIZE` is translated by that class - `xlarge` keeps the 16 cores of an
-    M5 device; a set `WORKVM_MAX_CPUS` is never changed."""
-    cfg = config_module.with_class(load({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": name}), vm_class)
-    assert (cfg.vm_class, cfg.workvm_max_cpus, cfg.workvm_max_size_name) == (vm_class, cpus, name)
-    kept = config_module.with_class(load({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "4"}), "M5")
-    assert (kept.vm_class, kept.workvm_max_cpus, kept.workvm_max_size_name) == ("M5", 4, None)
-
-
-def test_a_former_workvm_max_size_that_is_no_name_or_comes_with_the_new_one_is_refused(base: dict[str, str]) -> None:
-    refused({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "huge"}, "WORKVM_MAX_SIZE:vm_size_invalid")
-    both = {**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "large", "AGENT_RUNNER_WORKVM_MAX_CPUS": "8"}
-    refused(both, "WORKVM_MAX_SIZE")
-
-
-@pytest.mark.parametrize(
-    ("cpus", "memory", "pool"),
-    [("4", "8192", 4), ("1", "2048", 1), ("12", "24576", 12), ("", "8192", 4), ("4", "", 4), ("8", "16384", 8)],
-)
-def test_a_former_vm_size_that_is_a_package_is_translated(
-    base: dict[str, str], cpus: str, memory: str, pool: int
-) -> None:
-    """D6 of the sizes in cores: `VM_CPUS` / `VM_MEMORY_MIB` (defaults 4 / 8192) become `VM_POOL_CPUS` when they are
-    one row of a class table (`contracts/vm/packages.json`: here M6, 1, 2, 4, 8 and 12 cores with 2 GiB per core); a
-    warning at every start until the setting is renamed."""
-    old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
-    cfg = load({**base, **{PREFIX + name: value for name, value in old.items()}})
-    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib) == (pool, 2048 * pool)
-    assert cfg.translated == tuple(old)
-    env = environment(cfg)
-    assert "AGENT_RUNNER_VM_CPUS" not in env
-    assert "AGENT_RUNNER_VM_MEMORY_MIB" not in env
-    assert env.get("AGENT_RUNNER_VM_POOL_CPUS") == (None if pool == 4 else str(pool))
-    assert load(env).vm_pool_cpus == pool
-
-
-def test_a_former_m5_size_is_translated(base: dict[str, str]) -> None:
-    """16 cores with 48 GiB are a row of the table of class M5: translated like a package of M6."""
-    cfg = load({**base, "AGENT_RUNNER_VM_CPUS": "16", "AGENT_RUNNER_VM_MEMORY_MIB": "49152"})
-    assert (cfg.vm_pool_cpus, cfg.translated, cfg.size_replaced) == (16, ("VM_CPUS", "VM_MEMORY_MIB"), ())
-
-
-@pytest.mark.parametrize(
-    ("cpus", "memory"),
+    ("field", "read"),
     [
-        ("12", "8192"),  # the session VMs of the Mac Studios before the packages: 12 vCPU with 8 GiB
-        ("8", ""),  # 8 cores with the default 8192 MiB: not the RAM of 8 cores
-        ("4", "16384"),
-        ("16", "32768"),  # 16 cores with 32 GiB: no row of any class
-        ("0", ""),
-        ("", "4096"),  # the default 4 cores with 4 GiB
+        ("vm_size.cpus", lambda cfg: cfg.vm_pool_cpus),
+        ("vm_size.memory_mib", lambda cfg: cfg.vm_pool_memory_mib),
+        ("vm_size.disk_gib", lambda cfg: cfg.vm_disk_gib),
+        ("pool.session", lambda cfg: cfg.pool_size),
+        ("pool.workvm", lambda cfg: cfg.workvm_pool_size),
+        ("idle.session_s", lambda cfg: cfg.session_idle_seconds),
+        ("idle.vm_s", lambda cfg: cfg.vm_idle_seconds),
+        ("idle.workvm_s", lambda cfg: cfg.workvm_idle_seconds),
+        ("idle.workvm_keep_stopped_s", lambda cfg: cfg.workvm_keep_stopped_seconds),
+        ("idle.browser_s", lambda cfg: cfg.browser_idle_seconds),
+        ("idle.mac_s", lambda cfg: cfg.mac_idle_seconds),
+        ("idle.mac_lost_s", lambda cfg: cfg.mac_lost_seconds),
+        ("queue.workvm_s", lambda cfg: cfg.workvm_queue_seconds),
+        ("queue.mac_s", lambda cfg: cfg.mac_queue_seconds),
+        ("workvm.max_size", lambda cfg: cfg.workvm_max_cpus),
+        ("context.interval_s", lambda cfg: cfg.context_interval_seconds),
+        ("context.workspace_mib", lambda cfg: cfg.context_workspace_mib),
+        ("context.transcript_mib", lambda cfg: cfg.context_transcript_mib),
+        ("context.wait_s", lambda cfg: cfg.context_wait_seconds),
+        ("log_max_mib", lambda cfg: cfg.log_max_mib),
+        ("browser.live_max_kbps", lambda cfg: cfg.browser_live_max_kbps),
+        ("browser.search_url", lambda cfg: cfg.browser_search_url),
+        ("guest_operator_root", lambda cfg: cfg.guest_operator_root),
     ],
 )
-def test_a_former_vm_size_that_is_no_size_starts_with_the_fallback_and_a_warning(
-    base: dict[str, str], cpus: str, memory: str
+def test_every_decided_value_is_refused_while_the_hub_has_not_sent_it(
+    base: dict[str, str], field: str, read: Callable[[Config], object]
 ) -> None:
-    """ADR-1085 D6: no runner refuses to start at the update. Former settings that are no row of any class table are
-    not translated: the pool has `POOL_CPUS_FALLBACK` (4) cores and the daemon warns at every start
-    (`Config.size_replaced`, `runner.config_size_replaced`)."""
-    old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
-    cfg = load({**base, **{PREFIX + key: value for key, value in old.items()}})
-    assert config_module.POOL_CPUS_FALLBACK == 4
-    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib) == (4, 8192)
-    assert (cfg.translated, cfg.size_replaced) == ((), tuple(old))
-    env = environment(cfg)
-    assert "AGENT_RUNNER_VM_CPUS" not in env
-    assert "AGENT_RUNNER_VM_POOL_CPUS" not in env  # the fallback is the default
-    assert load(env).vm_pool_cpus == 4
-
-
-@pytest.mark.parametrize("cpus", ["3", "5", "6", "7", "9", "10", "11", "13", "14", "15"])
-def test_a_pool_size_that_is_no_size_of_any_class_starts_with_the_fallback(base: dict[str, str], cpus: str) -> None:
-    """Review 2 of #1085, ADR-1085 D6: a `VM_POOL_CPUS` within 1-16 that no class table holds is no refused start;
-    the pool has `POOL_CPUS_FALLBACK` cores and the daemon warns at every start."""
-    cfg = load({**base, "AGENT_RUNNER_VM_POOL_CPUS": cpus})
-    assert (cfg.vm_pool_cpus, cfg.translated, cfg.size_replaced) == (4, (), ("VM_POOL_CPUS",))
-    lines: list[tuple[str, dict[str, str | int]]] = []
-    lifecycle._announce(cfg, lambda event, fields: lines.append((event, fields)))
-    assert lines == [("config_size_replaced", {"name": "VM_POOL_CPUS", "to": "VM_POOL_CPUS", "cpus": 4})]
-
-
-@pytest.mark.parametrize(("cpus", "vm_class", "pool"), [("16", "M6", 4), ("12", "M5", 4), ("16", "M5", 16)])
-def test_a_pool_size_the_class_of_the_device_lacks_starts_with_the_fallback(
-    base: dict[str, str], cpus: str, vm_class: str, pool: int
-) -> None:
-    """Review 2 of #1085, ADR-1085 D6: once the device's class is read (`config.with_class`), a `VM_POOL_CPUS` that
-    class does not offer (16 on M6, 12 on M5) becomes `POOL_CPUS_FALLBACK` with the warning; the RAM of the pool is
-    then a row of the class, never an error at the first pool VM."""
-    cfg = config_module.with_class(load({**base, "AGENT_RUNNER_VM_POOL_CPUS": cpus}), vm_class)
-    assert cfg.vm_pool_cpus == pool
-    assert cfg.size_replaced == (() if pool == int(cpus) else ("VM_POOL_CPUS",))
-    assert cfg.vm_pool_memory_mib == vm_size.memory_mib(pool, vm_class)
-
-
-def test_a_former_size_the_class_of_the_device_lacks_names_the_former_setting(base: dict[str, str]) -> None:
-    """A former `VM_CPUS` / `VM_MEMORY_MIB` of 16 cores with 48 GiB (a row of M5) on an M6 device: the warning names
-    the settings that were set, and they are no longer reported as translated."""
-    cfg = load({**base, "AGENT_RUNNER_VM_CPUS": "16", "AGENT_RUNNER_VM_MEMORY_MIB": "49152"})
-    found = config_module.with_class(cfg, "M6")
-    assert (found.vm_pool_cpus, found.translated, found.size_replaced) == (4, (), ("VM_CPUS", "VM_MEMORY_MIB"))
-    kept = config_module.with_class(cfg, "M5")
-    assert (kept.vm_pool_cpus, kept.translated, kept.size_replaced) == (16, ("VM_CPUS", "VM_MEMORY_MIB"), ())
-
-
-def test_the_daemon_warns_of_every_former_setting_at_its_start(base: dict[str, str]) -> None:
-    """`lifecycle._announce`: a retired setting, a translated one and a replaced size, one line each."""
-    cfg = load(
-        {
-            **base,
-            "AGENT_RUNNER_VM_CPUS": "12",
-            "AGENT_RUNNER_VM_MEMORY_MIB": "8192",
-            "AGENT_RUNNER_WORKVM_MAX_SIZE": "large",
-            "AGENT_RUNNER_VM_DISK_GIB": "20",
-        }
-    )
-    lines: list[tuple[str, dict[str, str | int]]] = []
-    lifecycle._announce(cfg, lambda event, fields: lines.append((event, fields)))
-    assert lines == [
-        ("config_ignored", {"name": "VM_DISK_GIB", "disk_gib_per_core": 15}),
-        ("config_translated", {"name": "WORKVM_MAX_SIZE", "to": "WORKVM_MAX_CPUS", "cpus": 8}),
-        ("config_size_replaced", {"name": "VM_CPUS", "to": "VM_POOL_CPUS", "cpus": 4}),
-        ("config_size_replaced", {"name": "VM_MEMORY_MIB", "to": "VM_POOL_CPUS", "cpus": 4}),
-    ]
-
-
-@pytest.mark.parametrize(("cpus", "memory", "name"), [("x", "", "VM_CPUS"), ("", "x", "VM_MEMORY_MIB")])
-def test_a_former_vm_size_that_is_no_number_stays_refused(
-    base: dict[str, str], cpus: str, memory: str, name: str
-) -> None:
-    """A value that is no number was refused before the packages as well (`config_invalid` with the name)."""
-    old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
-    refused({**base, **{PREFIX + key: value for key, value in old.items()}}, name)
-
-
-def test_a_former_vm_size_next_to_the_new_setting_is_refused(base: dict[str, str]) -> None:
-    refused({**base, "AGENT_RUNNER_VM_POOL_CPUS": "4", "AGENT_RUNNER_VM_CPUS": "4"}, "VM_CPUS")
-    refused({**base, "AGENT_RUNNER_VM_POOL_CPUS": "4", "AGENT_RUNNER_VM_MEMORY_MIB": "8192"}, "VM_MEMORY_MIB")
-    assert config_module.TRANSLATED_NAMES == ("VM_CPUS", "VM_MEMORY_MIB", "WORKVM_MAX_SIZE")
-    assert "VM_CPUS" not in NAMES
-    assert "WORKVM_MAX_SIZE" not in NAMES
+    """ADR-820 (WP-00), a test per sent field: `Config` serves the hub's value and holds no default of its own - a
+    device state without the leaf refuses with `decision_missing <field>` (the three leaves of `vm_size` only come
+    together), one without `decisions` with `decision_missing decisions`."""
+    cfg = load(base)
+    assert read(cfg) == decided.PLATFORM[field]
+    leaves = ("vm_size.cpus", "vm_size.memory_mib", "vm_size.disk_gib") if field.startswith("vm_size.") else (field,)
+    decided.install(None, base={name: value for name, value in decided.PLATFORM.items() if name not in leaves})
+    with pytest.raises(decisions.DecisionMissing) as caught:
+        read(cfg)
+    assert (caught.value.code, caught.value.name) == ("decision_missing", field)
+    decided.install(None, base=None)
+    with pytest.raises(decisions.DecisionMissing) as caught:
+        read(cfg)
+    assert (caught.value.code, caught.value.name) == ("decision_missing", "decisions")
 
 
 def test_the_store_connections_are_a_setting_with_an_empty_default(base: dict[str, str]) -> None:
@@ -1195,44 +1081,8 @@ def test_old_fixed_limits_are_ignored_not_refused(base: dict[str, str], name: st
 
 
 def test_browser_defaults(base: dict[str, str]) -> None:
+    """The idle time, the live picture's cap and the search are the hub's decisions (ADR-820): no setting writes them;
+    their forms are checked where the device reads them (`tests/platform/runner/test_decisions.py`)."""
     cfg = load(base)
     assert (cfg.browser_idle_seconds, cfg.browser_live_max_kbps, cfg.browser_search_url) == (600, 3000, "")
     assert not any(name.startswith("AGENT_RUNNER_BROWSER_") for name in environment(cfg))
-
-
-def test_browser_settings_round_trip(base: dict[str, str]) -> None:
-    base.update(
-        {
-            "AGENT_RUNNER_BROWSER_IDLE_SECONDS": "60",
-            "AGENT_RUNNER_BROWSER_LIVE_MAX_KBPS": "100000",
-            "AGENT_RUNNER_BROWSER_SEARCH_URL": "https://search.example/?q={q}&lang=en",
-        }
-    )
-    cfg = load(base)
-    assert (cfg.browser_idle_seconds, cfg.browser_live_max_kbps) == (60, 100000)
-    assert cfg.browser_search_url == "https://search.example/?q={q}&lang=en"
-    env = environment(cfg)
-    assert env["AGENT_RUNNER_BROWSER_SEARCH_URL"] == "https://search.example/?q={q}&lang=en"
-    assert load(env) == cfg
-    assert load({**base, "AGENT_RUNNER_BROWSER_SEARCH_URL": "http://127.0.0.1:8/{q}"}).browser_search_url
-
-
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [
-        ("BROWSER_IDLE_SECONDS", "59"),
-        ("BROWSER_IDLE_SECONDS", "3601"),
-        ("BROWSER_LIVE_MAX_KBPS", "99"),
-        ("BROWSER_LIVE_MAX_KBPS", "100001"),
-        ("BROWSER_SEARCH_URL", "https://search.example/?q=x"),
-        ("BROWSER_SEARCH_URL", "ftp://search.example/{q}"),
-        ("BROWSER_SEARCH_URL", "https:///{q}"),
-        ("BROWSER_SEARCH_URL", "https://user:pw@search.example/{q}"),
-        ("BROWSER_SEARCH_URL", "https://search.example:0/{q}"),
-        ("BROWSER_SEARCH_URL", "https://search.example:99999/{q}"),
-        ("BROWSER_SEARCH_URL", "https://search.example/ {q}"),
-        ("BROWSER_SEARCH_URL", "https://search.example/{q}" + "x" * 2048),
-    ],
-)
-def test_browser_settings_are_checked(base: dict[str, str], name: str, value: str) -> None:
-    refused({**base, "AGENT_RUNNER_" + name: value}, name)

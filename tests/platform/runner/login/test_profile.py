@@ -1,6 +1,6 @@
 """U-RUN-login (profile): the `LOGIN_AUTOMATION` default per device kind (05-runner.md section 1.3) and
-`agent-runner service install --profile platform|org` (login extra, plist environment with `LOGIN_AUTOMATION` and
-`GUEST_OPERATOR_ROOT`; an explicit setting wins)."""
+`agent-runner service install --profile platform|org` (login extra, plist environment with `LOGIN_AUTOMATION`; an
+explicit setting wins). The operator's root in the guests is the hub's decision (ADR-820): no profile writes it."""
 
 from __future__ import annotations
 
@@ -164,32 +164,21 @@ def test_under_pytest_no_installer_runs() -> None:
 def test_the_org_profile_disables_and_an_explicit_value_wins(tmp_path: Path) -> None:
     org = profile.apply(config(kind="platform"), "org", Host(env={}))
     assert (org.login_automation, org.login_automation_set) == (False, True)
-    # ADR-465 addendum: the org profile also switches the operator's root in the guest VMs off
-    assert (org.guest_operator_root, org.guest_operator_root_set) == (False, True)
-    explicit = dataclasses.replace(
-        home_config(tmp_path),
-        login_automation=False,
-        login_automation_set=True,
-        guest_operator_root=False,
-        guest_operator_root_set=True,
-    )
+    explicit = dataclasses.replace(home_config(tmp_path), login_automation=False, login_automation_set=True)
     kept = profile.apply(explicit, "platform", host_for(tmp_path), run=Runs((0,)), find_spec=lambda _n: object())
     assert kept is explicit
 
 
-def test_the_platform_profile_switches_the_operator_root_on_unless_set_explicitly() -> None:
-    """ADR-465 addendum: the platform install profile gives the operator root in every guest VM; an explicit value -
-    the documented way an organisation's device admin switches it on, or a platform device off - wins, each setting
-    on its own."""
+def test_no_profile_decides_the_operator_root() -> None:
+    """ADR-820 (WP-00): the operator's root in every guest VM is the hub's `guest_operator_root` (on for platform
+    devices, off for an organisation's, an override per device at the hub): the install profile changes nothing of it,
+    and a setting of the device's own is not read."""
     host = Host(env={"PYTEST_CURRENT_TEST": "x"})
-    platform = profile.apply(config(kind="org"), "platform", host)
-    assert (platform.guest_operator_root, platform.guest_operator_root_set) == (True, True)
-    off = profile.apply(config({"AGENT_RUNNER_GUEST_OPERATOR_ROOT": "off"}), "platform", host)
-    assert (off.login_automation, off.guest_operator_root, off.guest_operator_root_set) == (True, False, True)
-    on = profile.apply(config({"AGENT_RUNNER_GUEST_OPERATOR_ROOT": "on"}, kind="org"), "org", host)
-    assert (on.login_automation, on.guest_operator_root, on.guest_operator_root_set) == (False, True, True)
-    automation = profile.apply(config({"AGENT_RUNNER_LOGIN_AUTOMATION": "off"}), "platform", host)
-    assert (automation.login_automation, automation.guest_operator_root) == (False, True)
+    for kind, name in (("org", "platform"), ("platform", "org"), (None, "platform")):
+        applied = profile.apply(config(kind=kind), name, host)  # type: ignore[arg-type]
+        assert applied.guest_operator_root is True  # the hub's decision of the test device (`decided.PLATFORM`)
+    moved = profile.apply(config({"AGENT_RUNNER_GUEST_OPERATOR_ROOT": "off"}), "platform", host)
+    assert (moved.moved, moved.guest_operator_root) == (("GUEST_OPERATOR_ROOT",), True)
 
 
 def test_service_install_with_a_profile_writes_the_setting(
@@ -201,4 +190,4 @@ def test_service_install_with_a_profile_writes_the_setting(
         assert run_cli(["service", "install", "--profile", name, "--user", "svc"], captured.host) == 0
         environment = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
         assert environment["AGENT_RUNNER_LOGIN_AUTOMATION"] == value
-        assert environment["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] == value
+        assert "AGENT_RUNNER_GUEST_OPERATOR_ROOT" not in environment  # the hub's decision (ADR-820)

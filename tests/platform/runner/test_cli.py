@@ -198,11 +198,11 @@ def test_config_error_text(
 def test_config_error_json(
     make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path
 ) -> None:
-    env = env_for(runner_home, AGENT_RUNNER_VM_CPUS=SECRET)
+    env = env_for(runner_home, AGENT_RUNNER_VM_LOAD_MAX_PERCENT=SECRET)
     captured = make_host(env)
     assert run_cli(["run", "--json"], captured.host) == 1
     document = json.loads(captured.stdout.getvalue())
-    assert document == {"ok": False, "facts": [], "error": {"code": "config_invalid", "name": "VM_CPUS"}}
+    assert document == {"ok": False, "facts": [], "error": {"code": "config_invalid", "name": "VM_LOAD_MAX_PERCENT"}}
     assert captured.stderr.getvalue() == ""
     assert SECRET not in captured.stdout.getvalue()
 
@@ -497,8 +497,8 @@ def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
     tmp_path: Path,
     left_over: str,
 ) -> None:
-    """ADR-009 addendum: an old AGENT_RUNNER_POOL_SIZE in runner.env is no config_invalid; the daemon starts, names
-    it once in its log and keeps the fixed pool of 1."""
+    """ADR-009 addendum: an old AGENT_RUNNER_POOL_SIZE in runner.env is no config_invalid; the daemon starts and names
+    it once in its log; the pool is the hub's `pool.session` (ADR-820)."""
     tools, _ = store_tools
     marker = tmp_path / "marker"
     pkg = area_package({"probe/tasks.py": STOP_TASK})
@@ -510,7 +510,7 @@ def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
     finally:
         signal.signal(signal.SIGTERM, previous)
     assert captured.stdout.getvalue() == (
-        "runner.config_ignored name=POOL_SIZE pool_size=1\n"
+        "runner.config_ignored name=POOL_SIZE reason=decided_by_hub\n"
         f'runner.migrate result="{APPLIED}"\nrunner.run tasks=1 enrolled=no\n'
     )
     assert "config_invalid" not in captured.stderr.getvalue()

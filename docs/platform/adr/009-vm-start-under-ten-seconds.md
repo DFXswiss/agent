@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-21)
 Amended by [ADR-1824](1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md) (2026-12-19): a device keeps the warm VMs of this ADR and of its addendum only while the hub's switch `warm_vm_pool` is on; otherwise it creates every VM on demand.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the size of the warm pool (`POOL_SIZE`, the addendum) is the hub's `pool.session` - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): §3, §14.3
 - Deviates from DESIGN.md: no

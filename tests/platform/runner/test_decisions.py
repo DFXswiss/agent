@@ -1,0 +1,226 @@
+"""The device's reader of the hub's decisions (ADR-820, rule E-76, work package WP-00; `agent_runner.decisions`) and its
+reconcile step (`agent_runner.decisions.reconcile`): the device holds what the last verified device state named, keeps
+it in its home, refuses what it was not named and holds no default of its own."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_hub.device import decisions as hub_decisions
+from agent_runner import decisions
+from agent_runner.decisions import reconcile
+from agent_runner.selfcheck import check
+from tests.platform.runner import decided
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def section(leaves: dict[str, object]) -> dict[str, Any]:
+    """The device state's form of dotted leaves."""
+    out: dict[str, Any] = {}
+    for name, value in leaves.items():
+        group, _, key = name.partition(".")
+        if key:
+            out.setdefault(group, {})[key] = value
+        else:
+            out[group] = value
+    return out
+
+
+def test_the_device_reads_exactly_the_leaves_the_hub_sends_and_the_contract_declares() -> None:
+    """One list of leaves on both sides: the hub's stored leaves and the device's, plus the RAM and disk of `vm_size`
+    that the hub computes from the class; each declared in the device state's contract."""
+    assert set(decisions.LEAVES) == set(hub_decisions.LEAVES) | {"vm_size.memory_mib", "vm_size.disk_gib"}
+    assert set(decided.PLATFORM) == set(decisions.LEAVES)
+    contract = json.loads((REPO_ROOT / "contracts/api/device-state.response.json").read_text(encoding="utf-8"))
+    (active,) = [entry for entry in contract["oneOf"] if entry["properties"]["state"].get("const") == "active"]
+    declared = active["properties"]["decisions"]["properties"]
+    for name in decisions.LEAVES:
+        group, _, key = name.partition(".")
+        assert group in declared, name
+        if key:
+            assert key in declared[group]["properties"], name
+
+
+def test_parse_keeps_the_leaves_of_their_form() -> None:
+    assert decisions.parse(None) is None
+    assert decisions.parse([]) is None
+    assert decisions.parse({}) == {}
+    assert decisions.parse(section(dict(decided.PLATFORM))) == dict(decided.PLATFORM)
+    # a later package's field is not read here; a leaf outside its form counts as none
+    found = decisions.parse(
+        {"vm_health": {"free_frac": 0.1}, "idle": {"session_s": 59, "vm_s": "1800", "mac_s": True, "browser_s": 600}}
+    )
+    assert found == {"idle.browser_s": 600}
+    # a size is its cores with their RAM and disk, never one of them alone
+    assert decisions.parse({"vm_size": {"cpus": 4, "memory_mib": 8192}}) == {}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://search.example/?q=x",
+        "ftp://search.example/{q}",
+        "https:///{q}",
+        "https://user:pw@search.example/{q}",
+        "https://search.example:0/{q}",
+        "https://search.example:99999/{q}",
+        "https://search.example/ {q}",
+        "https://search.example/{q}" + "x" * 2048,
+        5,
+    ],
+)
+def test_a_search_url_outside_its_form_is_none(value: object) -> None:
+    assert decisions.parse({"browser": {"search_url": value}}) == {}
+
+
+@pytest.mark.parametrize("value", ["", "https://search.example/?q={q}&lang=en", "http://127.0.0.1:8/{q}"])
+def test_a_search_url_of_its_form_is_kept(value: str) -> None:
+    assert decisions.parse({"browser": {"search_url": value}}) == {"browser.search_url": value}
+
+
+def test_require_names_what_is_missing() -> None:
+    decided.install(None, base=None)
+    with pytest.raises(decisions.DecisionMissing) as caught:
+        decisions.require("idle.session_s")
+    assert str(caught.value) == "decision_missing decisions"
+    decided.install(None, base={"idle.session_s": 900})
+    assert decisions.require("idle.session_s") == 900
+    with pytest.raises(decisions.DecisionMissing) as caught:
+        decisions.require("idle.vm_s")
+    assert (caught.value.code, caught.value.name, caught.value.field) == ("decision_missing", "idle.vm_s", "idle.vm_s")
+    with pytest.raises(KeyError):
+        decisions.require("idle.nothing")
+
+
+def test_the_home_keeps_the_last_verified_decisions(tmp_path: Path) -> None:
+    assert decisions.read(tmp_path) is None
+    decisions.write(tmp_path, dict(decided.PLATFORM))
+    assert stat.S_IMODE((tmp_path / decisions.FILE).stat().st_mode) == 0o600
+    assert decisions.read(tmp_path) == dict(decided.PLATFORM)
+    decided.install(None, base=None)
+    assert decisions.load(tmp_path) == dict(decided.PLATFORM)
+    assert decisions.current() == dict(decided.PLATFORM)
+    # a broken or foreign file is no value, never a crash at a start
+    (tmp_path / decisions.FILE).write_text('{"idle.session_s": 59, "x": 1}', encoding="utf-8")
+    assert decisions.read(tmp_path) == {}
+    (tmp_path / decisions.FILE).write_text("not json", encoding="utf-8")
+    assert decisions.load(tmp_path) == dict(decided.PLATFORM)  # the process keeps what it holds
+    decided.install(None, base=None)
+    assert decisions.load(tmp_path) is None  # nothing at the start of a process
+    assert decisions.current() is None
+    decisions.write(tmp_path, None)
+    assert not (tmp_path / decisions.FILE).exists()
+    decisions.write(tmp_path, None)  # nothing to remove
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.lines.append(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def _run(home: Path, desired: dict[str, Any] | None, enqueued: list[dict[str, Any]]) -> Any:
+    class Connection:
+        async def __aenter__(self) -> Connection:
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+        def transaction(self) -> Connection:
+            return self
+
+    class Pool:
+        def connection(self) -> Connection:
+            return Connection()
+
+    async def enqueue(_conn: object, kind: str, body: dict[str, Any]) -> int:
+        assert kind == "audit"
+        enqueued.append(body)
+        return 1
+
+    identity = SimpleNamespace(device=SimpleNamespace(id="0193002d-0000-7000-8000-0000000000d1"))
+    context = SimpleNamespace(config=SimpleNamespace(home=home), log=Recorder(), identity=identity, pool=Pool())
+    return SimpleNamespace(desired=desired, context=context, pool=context.pool, sync=SimpleNamespace(enqueue=enqueue))
+
+
+def test_the_step_takes_each_device_state(tmp_path: Path) -> None:
+    """First values: held and kept, no restart (the areas that need them start now); new ones: the daemon restarts so
+    every area reads them; the same: nothing; none (an older hub): nothing is held, the file goes, a visible alert."""
+    asked: list[str] = []
+
+    async def ask(_context: object, reason: str, _failed: float) -> bool:
+        asked.append(reason)
+        return True
+
+    enqueued: list[dict[str, Any]] = []
+    decided.install(None, base=None)
+    run = _run(tmp_path, {"state": "active", "decisions": section(dict(decided.PLATFORM))}, enqueued)
+    asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert decisions.current() == dict(decided.PLATFORM)
+    assert decisions.read(tmp_path) == dict(decided.PLATFORM)
+    assert (asked, enqueued) == ([], [])
+    assert run.context.log.lines == [f"runner.decisions changed leaves={len(decided.PLATFORM)}\n"]
+
+    asyncio.run(reconcile.decisions_step(run, ask=ask))  # the same again
+    assert (asked, len(run.context.log.lines)) == ([], 1)
+
+    changed = {**decided.PLATFORM, "idle.session_s": 900}
+    run.desired = {"state": "active", "decisions": section(changed)}
+    asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert (decisions.require("idle.session_s"), decisions.read(tmp_path)) == (900, changed)
+    assert asked == [reconcile.REASON]
+    assert reconcile.REASON in check.ASKED_REASONS
+
+    run.desired = {"state": "active"}  # an older hub
+    asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert decisions.current() is None
+    assert not (tmp_path / decisions.FILE).exists()
+    assert run.context.log.lines[-1] == "runner.decisions decision_missing field=decisions leaves=1\n"
+    assert enqueued == [
+        {
+            "action": "runner.alert",
+            "result": "failed",
+            "target_kind": "device",
+            "target_id": "0193002d-0000-7000-8000-0000000000d1",
+            "detail": {"alert": "decision_missing", "value": 1},
+        }
+    ]
+    assert asked == [reconcile.REASON]  # running work is left alone: no restart for a missing section
+
+    run.desired = None  # a pending device: nothing to take
+    asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert decisions.current() is None
+
+
+def test_a_partial_section_holds_what_it_names(tmp_path: Path) -> None:
+    enqueued: list[dict[str, Any]] = []
+    decided.install(None, base=None)
+    run = _run(tmp_path, {"state": "active", "decisions": {"idle": {"session_s": 600}}}, enqueued)
+    asyncio.run(reconcile.decisions_step(run, ask=None))
+    assert decisions.current() == {"idle.session_s": 600}
+    gaps = len(decisions.LEAVES) - 1
+    assert run.context.log.lines == [f"runner.decisions decision_missing field=browser.live_max_kbps leaves={gaps}\n"]
+    assert [body["detail"] for body in enqueued] == [{"alert": "decision_missing", "value": gaps}]
+    assert reconcile.missing(None) == ["decisions"]
+    assert reconcile.missing(dict(decided.PLATFORM)) == []
+
+
+def test_the_step_runs_before_the_areas_that_need_the_values() -> None:
+    """After the logs and wraps were verified (20, 30), before the assignments (40) and the sessions (50), whose
+    services read the values when they start."""
+    (step,) = reconcile.STEPS
+    assert (step.order, step.name) == (35, "decisions")

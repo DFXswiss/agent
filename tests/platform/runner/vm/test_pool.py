@@ -19,7 +19,6 @@ from typing import Any
 
 import pytest
 
-from agent_runner.config import POOL_SIZE
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
@@ -42,17 +41,18 @@ def test_format_time_and_settings_from_config() -> None:
     class Config:
         # the session-VM pool of 2 packages (`VM_POOL_CPUS`): 4 GiB RAM, 30 GiB disk (ADR-1085)
         vm_pool_cpus, vm_pool_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
-        pool_size = POOL_SIZE  # `Config.pool_size`: fixed, no setting (ADR-009 addendum)
+        pool_size = 1  # `Config.pool_size`: the hub's `pool.session` (ADR-820)
         guest_operator_root = True  # ADR-465 addendum
         vm_class = "M6"  # the device's class (`vm.device_class`)
 
     settings = VmSettings.from_config(Config())  # type: ignore[arg-type]
     assert settings == VmSettings(
         cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60, operator_root=True,
+        pool_size=1,
     )  # fmt: skip
     # without the device saying on, the guests get the restricted rule
     assert SETTINGS.operator_root is False
-    assert settings.pool_size == POOL_SIZE == 1
+    assert settings.pool_size == 1
 
     # a pool VM of another size than the pool's is replaced (HOT-32)
     assert SETTINGS.current_size(SimpleNamespace(cpus=4, memory_mib=8192))  # type: ignore[arg-type]
@@ -326,7 +326,7 @@ def test_the_pool_is_one_vm_and_is_refilled_to_one(harness: Harness) -> None:
     """ADR-009 addendum: the runner's settings keep exactly one pool VM; after an assignment the refill brings the
     pool back to one, never more, even with plenty of free slots."""
     harness.add_golden()
-    assert harness.settings.pool_size == POOL_SIZE == 1
+    assert harness.settings.pool_size == 1
 
     async def body(manager: VmManager) -> Any:
         first = await manager.refill()

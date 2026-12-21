@@ -4,6 +4,7 @@ Status: Accepted (2026-11-26) · Decision of the client · Specification: `docs/
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §6a: the operator's MDM connector (`MAC_MDM_COMMAND`) runs in the central executor, not on the Mac controller of the platform; the controller asks it for the erase of its box and keeps the DFU restore (§2, P4).
 Amended by [ADR-1106](1106-whole-mac-mini-booked-24-hours-per-workgroup.md) (2026-12-14, rule E-86): while the hub switch `mac_booking` is on, a Mac is booked by a workgroup for at least 24 hours (macOS licence, section 3A(ii)), charged for at least 24 hours, held by one session of the workgroup at a time and moved between its sessions without an erase.
 §2 (durations, scope) and §5 (idle, session end, task close) do not apply to such a booked Mac, which is erased only when its booking ends.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): §2 and §5: the idle release, the wait for a free box and the lost box are the hub's `idle.mac_s`, `queue.mac_s` and `idle.mac_lost_s` - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): [E-08](../KONZEPT.md#e-08), [E-05](../KONZEPT.md#e-05), [A5](../KONZEPT.md#a-5), [Idee 35](../KONZEPT.md#k-idee-35), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no

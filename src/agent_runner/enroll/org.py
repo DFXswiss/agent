@@ -54,7 +54,7 @@ import httpx
 import psycopg
 
 from agent_cli import pg
-from agent_runner import __version__
+from agent_runner import __version__, decisions, vm_size
 from agent_runner.config import Config
 from agent_runner.crypto.encoding import canonical
 from agent_runner.crypto.errors import CryptoError, fail
@@ -329,7 +329,8 @@ def enrollment_body(
     capacity = compute(
         physical_mib=options.physical_mib(),
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=config.vm_pool_memory_mib,
+        # before enrollment the hub has named no decision (ADR-820): the slots count in its size of a session VM
+        vm_memory_mib=vm_size.memory_mib(decisions.ENROLL_SLOT_CPUS, config.vm_class),
         vms=[],
     )
     return {
