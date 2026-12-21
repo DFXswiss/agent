@@ -205,6 +205,27 @@ def test_a_target_whose_measured_disk_the_hub_promised_since_takes_no_run(scene:
     assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
 
 
+def test_a_placed_run_reserves_the_disk_its_clone_takes(scene: Moves) -> None:
+    """#1901 for placed runs (Review 2 of #1776 at f6a04ea): a clone never has less disk than the target's work image
+    clone base, so the attempt records and reserves that larger disk, as a grant does - two runs in one measurement
+    interval are never admitted on disk only one of them gets."""
+    _, session = scene.task(state="working")
+    busy(scene, scene.short)
+    measured(scene, scene.short, 500)
+    base = 200 * GIB
+    scene.desk.online(
+        scene.room, {**ROOM, disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0, disk.BASE: base}
+    )
+    scene.desk.execute(
+        "UPDATE hub.device SET updated_at = %s WHERE id = %s", scene.now() - timedelta(seconds=30), scene.room.id
+    )
+    assert disk.need_mib(1, "M6") < base
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert answer["device_id"] == scene.room.id
+    assert scene.desk.rows("SELECT disk_mib FROM hub.run_placement WHERE session_id = %s", session) == [(base,)]
+    assert reserved_on(scene, scene.room).work_mib == base
+
+
 def test_a_placed_run_reserves_its_disk_on_its_target_while_it_lives(scene: Moves) -> None:
     """The attempt's disk counts on its target - never on the source, the caller of its ticket - until the target
     measures it, and no longer once the attempt ended (its VM is gone)."""

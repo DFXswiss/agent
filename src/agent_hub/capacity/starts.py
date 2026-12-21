@@ -352,7 +352,9 @@ def _admit_run(
         cls = sized.get(item.device_id)
         if cls is None:
             continue
-        target_disk = disk.need_mib(req.cpus, cls)
+        # the disk the target's clone really takes (#1901: never less than its work image's clone base), admitted and
+        # reserved alike (`runplace.place` records it, `diskroom.RESERVED_SQL` counts it)
+        target_disk = disk.clone_mib(item.capacity, disk.need_mib(req.cpus, cls))
         # the measured figures less what the hub granted there since (#1855), as every other grant is judged
         if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
             continue
