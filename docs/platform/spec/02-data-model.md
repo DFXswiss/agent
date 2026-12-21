@@ -1018,9 +1018,12 @@ board).
 
 Migration `20261219174310_reports` (`-- requires: 20261216091619_sprints`).
 IDs, codes, numbers and times only, no foreign key: every row is derived from `audit` by the job `reports.project`
-(`agent_hub.reports.projection`), their only writer; `agent-hub reports-reset` puts the cursor back to the first row
-in one short transaction and deletes the derived rows in steps of at most 5,000 rows, each a transaction of its own;
-while rows are left the job does not step, then it computes them anew from `audit` in its steps.
+(`agent_hub.reports.projection`), their only writer; `agent-hub reports-reset`, one run at a time, puts the cursor
+back to the first row and sets the marker `reset_at` in one short durable transaction, deletes the derived rows in
+steps of at most 5,000 rows, each a transaction of its own, and clears the marker in a last durable transaction; while
+the marker is set the job does not step, whatever the tables hold, and logs each pass that a reset has begun and not
+ended (a reset stopped before its end is ended by the next run of the command), then it computes the rows anew from
+`audit` in its steps.
 `agent-hub rebuild-projections` neither locks nor digests them (`agent_hub.backup.rebuild.NOT_PROJECTED`): computing
 them in its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows.
 Class `projection` of §2.10 (`report_cursor`: `cursor`); the writer role has `SELECT`, `INSERT`, `UPDATE`, `DELETE`
@@ -1032,7 +1035,8 @@ the docstring of `agent_hub.reports.projection`).
 The nil UUID as `wg_id` of `report_topic` and `report_sprint_series` is the sum over every workgroup of the scope.
 
 - Table: `report_cursor`
-  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0 (the last audit row the job read), `stepped_at` timestamptz NOT NULL, `reached_at` timestamptz NULL (the last time the job stood at the head of the chain; null after a reset until it stands there again, and the answers' `projected_at`, the time of the last step `stepped_at`, is null while it is)
+  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0 (the last audit row the job read), `stepped_at` timestamptz NOT NULL, `reached_at` timestamptz NULL (the last time the job stood at the head of the chain; null after a reset until it stands there again, and the answers' `projected_at`, the time of the last step `stepped_at`, is null while it is), `reset_at` timestamptz NULL
+  - Notes: `reset_at` is the time a run of `agent-hub reports-reset` began, while it has not ended; the job does not step while it is set
 - Table: `report_task`
   - Columns: `task_id` uuid PK, `wg_id` uuid NOT NULL, `topic_id` uuid NULL, `category` text NULL CHECK in (`todo`,`inProgress`,`completed`), `status_id` uuid NULL, `sprint_id` uuid NULL, `points` integer NULL, `estimate_seconds` bigint NULL, `remaining_seconds` bigint NULL, `seq` bigint NOT NULL CHECK >= 1; index `report_task_sprint` (`sprint_id`) WHERE `sprint_id` IS NOT NULL
   - Notes: what the audit said last of a task, the state its next row changes; no report reads it
@@ -1952,7 +1956,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events);
-    `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` (from `audit`, by the job `reports.project`, §2.4.12)
+    `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (from `audit`, by the job `reports.project`, §2.4.12)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`

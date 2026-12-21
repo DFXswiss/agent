@@ -1839,9 +1839,12 @@ the contract changes `contracts/changes/WM-12.md`).
   A move to another topic that keeps the task's own status names it in the move's audit row (`task.fields`, written by
   `agent_hub.tasks.fields.update` and for the sub-tasks by `agent_hub.workitems.task_fields`), so the audit alone
   decides the status and a rebuild keeps it.
-  `agent-hub reports-reset` rebuilds them anew: one short transaction puts the cursor back to `seq` 0, steps of at
-  most 5,000 rows each (`RESET_ROWS`) delete the derived rows, and while rows are left the job does not step; then it
-  projects the audit again in its steps beside the running hub (2,000,000 audit rows in
+  `agent-hub reports-reset` rebuilds them anew, one run at a time: one short durable transaction puts the cursor back
+  to `seq` 0 and sets the marker `reset_at` of `hub.report_cursor`, steps of at most 5,000 rows each (`RESET_ROWS`)
+  delete the derived rows, and a last durable transaction clears the marker; while it is set the job does not step,
+  whatever the tables hold, so no delete step removes a row the job projected, and it logs each pass that a reset has
+  begun and not ended, while the answers say `current` false (a reset stopped before its end is ended by the next run
+  of the command); then the job projects the audit again in its steps beside the running hub (2,000,000 audit rows in
   264 s of steps of at most 22 ms); `agent-hub rebuild-projections` leaves these tables alone, since computing them
   inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
   job's tables with one computed anew, byte for byte).
@@ -2970,7 +2973,7 @@ three; a package that adds another names it in its pull request.
 - Reused: the days of a request (`src/agent_hub/tasks/days.py:56` `zone_of`, `:93` `parse_day`, `:105` `day_start`): the reader's days (invariant 15)
 - Reused: a sprint, its board and its unit (`src/agent_hub/workplan/store.py:231` `of_org`, `:239` `board_row`, `:109` `UNIT_SQL`) and sprint health's count over the readable workgroups (`src/agent_hub/workplan/health.py:40` `health_of`): the figures in the board's unit
 - Reused: a topic of the organization (`src/agent_hub/tasks/fields.py:240` `topic_known`), a board's path (`src/agent_hub/boards/store.py:157` `parse_board`), a path's ID (`src/agent_hub/workgroups/routes.py:47` `path_id`) and a query's count (`src/agent_hub/events/routes.py:107` `parse_count`)
-- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:684` `CLASSES`, `src/agent_hub/storage/bounds.py:71` `BOUNDS`, `src/agent_hub/backup/tables.py:692`, `src/agent_hub/backup/rebuild.py:69` `NOT_PROJECTED`): the seven new tables
+- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:700` `CLASSES`, `src/agent_hub/storage/bounds.py:71` `BOUNDS`, `src/agent_hub/backup/tables.py:703` (the derived tables not exported), `src/agent_hub/backup/rebuild.py:69` `NOT_PROJECTED`): the seven new tables
 - Reused: the agent tool's switch check and machine zone (`src/agent_platform/work.py:51` `command`, `src/agent_platform/querydays.py:103` `machine_zone`) and the command shape of the sprints (`src/agent_platform/sprints.py:352` `_command`): `agent_platform.reports`
 - Reused: one snapshot per request as the cost monitoring reads its overview (`src/agent_hub/costs/routes.py:71`, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`): `agent_hub.reports.routes._read`, the scope's workgroups and their rows from one snapshot (invariant 2)
 - Reused: the rule that a move keeps an own status valid in the target workflow (`src/agent_hub/workflows/status.py:94` `Place.keeps`): the projection does not decide it again
