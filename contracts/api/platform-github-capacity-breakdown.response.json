@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-capacity-breakdown.response.json",
+  "title": "GET /v1/platform/github-capacity/breakdown response",
+  "description": "The GitHub requests of one credential and resource by outcome, endpoint, caller and task, per hour (oldest first, only hours with a report) and over the window (03-api.md section 4.17, ADR-1914 addendum). `counted` asked GitHub and cost the quota; `not_modified`, `cached`, `fresh`, `coalesced` and `batched` did not (`saved`, `saved_share` of all requests). `untasked` is the counted requests no task named; `background_share` the counted requests of the background lane over all counted ones. A share is a fraction rounded to four places.",
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": "string",
+      "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+    },
+    "resource": {
+      "type": "string",
+      "pattern": "^[a-z_]{1,32}$"
+    },
+    "hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 24
+    },
+    "top": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 25
+    },
+    "total": {
+      "$ref": "#/$defs/part"
+    },
+    "by_hour": {
+      "type": "array",
+      "maxItems": 24,
+      "description": "Each part with its `hour`.",
+      "items": {
+        "$ref": "#/$defs/part"
+      }
+    }
+  },
+  "required": [
+    "identity",
+    "resource",
+    "hours",
+    "top",
+    "total",
+    "by_hour"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "share": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "part": {
+      "type": "object",
+      "properties": {
+        "hour": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "outcomes": {
+          "type": "object",
+          "properties": {
+            "counted": {
+              "$ref": "#/$defs/count"
+            },
+            "not_modified": {
+              "$ref": "#/$defs/count"
+            },
+            "cached": {
+              "$ref": "#/$defs/count"
+            },
+            "fresh": {
+              "$ref": "#/$defs/count"
+            },
+            "coalesced": {
+              "$ref": "#/$defs/count"
+            },
+            "batched": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "counted",
+            "not_modified",
+            "cached",
+            "fresh",
+            "coalesced",
+            "batched"
+          ],
+          "additionalProperties": false
+        },
+        "saved": {
+          "$ref": "#/$defs/count"
+        },
+        "saved_share": {
+          "$ref": "#/$defs/share"
+        },
+        "background_share": {
+          "$ref": "#/$defs/share"
+        },
+        "endpoints": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "pattern": "^(GET|POST|PATCH|PUT|DELETE|HEAD) /[A-Za-z0-9_./{}*-]{0,200}$"
+              },
+              "counted": {
+                "$ref": "#/$defs/count"
+              },
+              "total": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "endpoint",
+              "counted",
+              "total"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "callers": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.]{0,63}$"
+              },
+              "counted": {
+                "$ref": "#/$defs/count"
+              },
+              "total": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "kind",
+              "counted",
+              "total"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "counted": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "task_id",
+              "counted"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "untasked": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "outcomes",
+        "saved",
+        "saved_share",
+        "background_share",
+        "endpoints",
+        "callers",
+        "tasks",
+        "untasked"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1545,6 +1545,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_background", INT),
     ],
     "github_limit_change": [("identity", T), ("resource", T), ("at", TS), ("rate_limit", INT)],
+    # the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151500_github_breakdown)
+    "github_call_hour": [
+        ("identity", T),
+        ("resource", T),
+        ("hour", TS),
+        ("kind", T),
+        ("endpoint", T),
+        ("outcome", T),
+        ("calls", BI),
+    ],
+    "github_task_hour": [("identity", T), ("resource", T), ("hour", TS), ("task_id", U), ("calls", BI)],
     "github_quota_wait": [
         ("identity", T),
         ("resource", T),
@@ -3345,6 +3356,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_budget_hour": ("identity", "resource", "hour"),  # ADR-1914
     "github_quota_wait": ("identity", "resource", "lane"),  # ADR-1914
     "github_limit_change": ("identity", "resource", "at"),  # ADR-1914
+    "github_call_hour": ("identity", "resource", "hour", "kind", "endpoint", "outcome"),  # ADR-1914 addendum
+    "github_task_hour": ("identity", "resource", "hour", "task_id"),  # ADR-1914 addendum
     "github_app_word": ("slug", "device_id"),
     "github_owner_word": ("owner", "device_id"),
     "agent_profile": ("scope", "scope_id", "name"),
@@ -4389,6 +4402,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_budget_hour",  # only added to (E-66, ADR-1914, 20261221141500_github_capacity)
             "github_quota_wait",  # only added to (E-66, ADR-1914, 20261221141500_github_capacity)
             "github_limit_change",  # only appended (E-66, ADR-1914, 20261221141500_github_capacity)
+            "github_call_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151500_github_breakdown)
+            "github_task_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151500_github_breakdown)
             "github_app_word",
             "github_owner_word",
             "direct_message",

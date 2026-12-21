@@ -52,6 +52,9 @@ class Budgets:
     """When the App's webhook events were last read (`read_events`)."""
     timeout: float = REPORT_TIMEOUT_S
     """The time limit of one report's call to the runner (`REPORT_TIMEOUT_S`)."""
+    breakdown: bool = False
+    """The hub's last answer named `breakdown: true`, so the next report carries each budget's requests by type,
+    endpoint and outcome (`github.budgets.collect`, ADR-1914); the controller's are of the type `ci`."""
 
     def body(self) -> tuple[dict[str, Any], list[budgets.Taken]]:
         """The report and what it took of each budget. The JWT's gate `APP_PENDING` is never reported: its key names no
@@ -59,7 +62,7 @@ class Budgets:
         merge their budgets; left out of the report, it gets no view of the hub either (`take` keeps views only for
         what a report took). Its counts stay on the gate and move with it to `app:<numeric App ID>`."""
         gates = {key: gate for key, gate in self.github.gates.items() if key != APP_PENDING}
-        items, taken = budgets.collect(gates)
+        items, taken = budgets.collect(gates, breakdown=self.breakdown)
         slug, events = getattr(self.github, "slug", None), getattr(self.github, "events", None)
         apps = [] if slug is None or events is None else [{"slug": slug, "events": list(events)}]
         return {"budgets": items, "apps": apps, "owners": self.github.owners()}, taken
@@ -104,6 +107,7 @@ class Budgets:
             return None
         found: Mapping[str, Any] = answer
         budgets.take(taken, found, self.github.wall())
+        self.breakdown = found.get("breakdown") is True
         self._state(None)
         return found
 

@@ -28,6 +28,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
+- Since #1914: the new routes `GET /v1/platform/github-capacity` and `GET /v1/platform/github-capacity/breakdown` and the changed `POST /v1/device/github-budgets`, until then not measured, hold as [M65](#m65); the counts above leave the three rows out.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
@@ -1607,7 +1608,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Load: the served hub (`scripts/hub_test_server.py`) on the volume data set of KOR-35 (`scripts/hub_test_volume.py`); eight threads of signed device reads of the volume device of eleven paths (below) for 600 s, with live session events at 50 per second.
 - The load asked eleven paths: nine routes, the six of this entry, [V1](#v1), [V55](#v55) and [V56](#v56), and two paths that match no device route.
 - Those two are `GET /v1/device/pr-links` without its parameters and a `GET` of `/v1/device/github-budgets` (a `POST` route); the web build's catch-all `GET /{rest:path}` answered them with 404 ([M40](#m40)).
-- So `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` and `POST /v1/device/github-budgets` were not measured.
+- So `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` and `POST /v1/device/github-budgets` were not measured; the latter holds since #1914 as [M65](#m65).
 - Counted from the 250th `GET /v1/device/state` on, since the first calls meet the cold database of the restored data set.
 - Runs: base a5bcdce (run 12, an in-process memory probe that walks every object every 30 s) and #1863's code (run 13 with the probe, run 14 without it, the slowest single requests named per run).
 - Cells over 100 ms, `GET /v1/device/tasks/{task}`: median 66 / 66 / 76 ms, p99 139 / 142 / 163 ms, slowest 218.2 / 183.8 / 205.0 ms, over 100 ms 11.9 % / 13.1 % / 23.9 % of 4,090 / 3,621 / 3,585 requests; its statements up to 138.0 ms.
@@ -1794,6 +1795,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 100 requests each, slowest / median in ms: everyone 9.4 / 7.9, one person 17.4 / 9.6; 0 of 200 over 100 ms.
 - The job `pulls.open_history` at the same volume, every statement of its pass: the counts (`overview.counts`) at most 3.3 ms, each page of 250 open pull requests with their responsible person (`history.PERSONS`) at most 2.8 ms.
 - Measured: 2026-12-19 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/pulls/routes/test_open_history_timing.py` on a work VM with 2 cores and PostgreSQL 16; the test asserts every request and every statement within 100 ms.
+
+### M65
+
+- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25) and `POST /v1/device/github-budgets` with held reads and a breakdown of 50 labels and 20 sessions per budget for 10 budgets.
+- Volume: `hub.github_budget_hour` with 20 budgets of a year of hours (175,200 rows), `hub.github_budget_count` with 10 budgets of 30 days of minutes (432,000 rows), `hub.github_call_hour` with 20 budgets of 30 days at 300 labels an hour (4,320,000 rows), `hub.github_task_hour` with 20 tasks per budget and hour (288,000 rows), 300,000 audit rows.
+- 100 requests each, median / p99 / slowest in ms: capacity 28.93 / 37.07 / 61.93, breakdown 55.37 / 58.70 / 90.23, report 37.21 / 49.88 / 51.27; 0 of 300 over 100 ms and no statement over 100 ms.
+- An earlier breakdown over 168 hours took 271.2 ms in its first, cold statement (the outcomes over 50,400 rows), so the breakdown covers at most 24 hours.
+- Measured: 2026-12-21 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/monitoring/test_github_capacity_timing.py` on a work VM with 1 core and PostgreSQL 16; the test asserts every request and the suite's guard every statement within 100 ms.
 
 ### M46
 
@@ -2397,7 +2406,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
 | POST | `/v1/device/fix-orders/{id}` | device | plain | violation [V17](#v17) |
-| POST | `/v1/device/github-budgets` | device | plain | not measured |
+| POST | `/v1/device/github-budgets` | device | plain | holds [M65](#m65) |
 | GET | `/v1/device/github-events` | device | plain | not measured |
 | GET | `/v1/device/github-identities` | device | plain | not measured |
 | GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
@@ -2681,7 +2690,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
-| GET | `/v1/platform/github-capacity` | browser | plain | not measured |
+| GET | `/v1/platform/github-capacity` | browser | plain | holds [M65](#m65) |
+| GET | `/v1/platform/github-capacity/breakdown` | browser | plain | holds [M65](#m65) |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |

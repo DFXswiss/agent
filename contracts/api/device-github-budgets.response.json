@@ -99,6 +99,10 @@
     "next": {
       "type": "integer",
       "minimum": 1
+    },
+    "breakdown": {
+      "description": "The hub takes the breakdown of a budget (`calls`, `session_calls`, ADR-1914 addendum): the executor sends it from its next report on.",
+      "type": "boolean"
     }
   },
   "required": [

@@ -20,6 +20,13 @@ device; the view is the platform's) or answers something else changes nothing: o
 daemon goes by GitHub's word to it alone, and no request ever waits for the hub. After a `403` the hub is not asked
 again for `events.REFUSED_S` (`Reporter.refused_until`, the back-off of the event feed's `403`).
 
+**The breakdown** (ADR-1914): once the hub's answer names `breakdown: true`, each budget item also carries the
+requests of that identity and resource since the last report by type of work (`quota.CALLER`: an operation type,
+`keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `other`), endpoint (`quota.endpoint_of`, a fixed set) and
+outcome (`quota.OUTCOMES`: `counted` asked GitHub, the others were answered without a request) - `calls`, at most
+`MAX_CALLS` - and the counted ones per session (`session_calls`); the client counts them on the budget
+(`quota.Budget.tally`). The daemon only counts and reports; the hub keeps and shows them.
+
 **The CI controller** (`agent_runner.ci`): a fourth consumer of the same App installation, with rate gates of its
 own. It collects its budgets the same way (`collect`) and hands its report over the local socket to the CI area of
 this daemon (`ci.area.Area.budgets`), which sends it through `exchange` and answers the hub's view; the controller
@@ -70,6 +77,8 @@ MAX_SESSIONS = 200
 MAX_APPS = 20
 MAX_EVENTS = 100
 MAX_OWNERS = 100
+MAX_CALLS = 500
+"""The breakdown items of one budget a report carries at most (the largest; the hub's `routes.MAX_CALLS`)."""
 HELD_ALERT = "github_person_held"
 LOW_ALERT = "github_budget_low"
 APP_ALERT = "github_app_events"
@@ -81,6 +90,8 @@ _SESSION_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,33}$")
 _EVENT_RE = re.compile(r"^[a-z_]{1,64}$")
 _OWNER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}$")
+_KIND_RE = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")
+_ENDPOINT_RE = re.compile(r"^(GET|POST|PATCH|PUT|DELETE|HEAD) /[A-Za-z0-9_./{}*-]{0,200}$")
 
 
 @dataclass
@@ -94,6 +105,9 @@ class Reporter:
     apps_read: float = float("-inf")
     refused_until: float = float("-inf")
     """Until when the hub is not asked after it refused the device (`403`, `events.REFUSED_S`)."""
+    breakdown: bool = False
+    """The hub's last answer named `breakdown: true`: it takes the breakdown of a budget (ADR-1914), so the next report
+    carries it; a hub that does not name it gets reports without (its contract refuses unknown fields)."""
 
 
 @dataclass(frozen=True)
@@ -108,6 +122,30 @@ class Taken:
     counted: dict[str, int]
     held: dict[str, int]
     longest: dict[str, float]
+    calls: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    session_calls: dict[str, int] = field(default_factory=dict)
+
+
+def _calls(found: Mapping[tuple[str, str, str], int]) -> list[dict[str, Any]]:
+    """The breakdown items of a budget (module docstring, "The breakdown"), the largest first, at most `MAX_CALLS`; a
+    label outside the contract's form is left out (`give_back` keeps nothing of it either)."""
+    rows: list[dict[str, Any]] = [
+        {"kind": kind, "endpoint": endpoint, "outcome": outcome, "count": count}
+        for (kind, endpoint, outcome), count in found.items()
+        if count > 0 and _KIND_RE.fullmatch(kind) and _ENDPOINT_RE.fullmatch(endpoint) and outcome in quota.OUTCOMES
+    ]
+    rows.sort(key=lambda row: (-row["count"], row["kind"], row["endpoint"], row["outcome"]))
+    return rows[:MAX_CALLS]
+
+
+def _session_calls(found: Mapping[str, int]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = [
+        {"session": session, "count": count}
+        for session, count in found.items()
+        if count > 0 and _SESSION_RE.fullmatch(session)
+    ]
+    rows.sort(key=lambda row: (-row["count"], row["session"]))
+    return rows[:MAX_SESSIONS]
 
 
 def reporter_for(context: Any) -> Reporter:
@@ -132,9 +170,10 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def collect(gates: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[Taken]]:
+def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[dict[str, Any]], list[Taken]]:
     """The budget items of a report from rate gates by key (`client.RateGate`) and what it took of each budget (module
-    docstring), at most `MAX_BUDGETS`."""
+    docstring), at most `MAX_BUDGETS`; with `breakdown` (the hub's last answer took it) each item also carries the
+    requests by type, endpoint and outcome and the counted ones per session since the last report (ADR-1914)."""
     items: list[dict[str, Any]] = []
     taken: list[Taken] = []
     for key, gate in sorted(gates.items()):
@@ -144,21 +183,26 @@ def collect(gates: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[Taken]
             counted, held, longest = budget.drained()
             identity = identity_of(key)
             sessions = sorted(session for session in budget.spent if _SESSION_RE.fullmatch(session))
-            items.append(
-                {
-                    "identity": identity,
-                    "resource": resource,
-                    "limit": budget.limit,
-                    "remaining": budget.remaining,
-                    "reset": int(budget.reset),
-                    "seen": int(budget.seen if budget.seen is not None else budget.reset),
-                    "counted": {lane: counted.get(lane, 0) for lane in quota.LANES},
-                    "held": {lane: held.get(lane, 0) for lane in quota.LANES},
-                    "longest": {lane: int(longest.get(lane, 0.0)) for lane in quota.LANES},
-                    "sessions": sessions[:MAX_SESSIONS],
-                }
-            )
-            taken.append(Taken(key, resource, identity, budget, counted, held, longest))
+            item: dict[str, Any] = {
+                "identity": identity,
+                "resource": resource,
+                "limit": budget.limit,
+                "remaining": budget.remaining,
+                "reset": int(budget.reset),
+                "seen": int(budget.seen if budget.seen is not None else budget.reset),
+                "counted": {lane: counted.get(lane, 0) for lane in quota.LANES},
+                "held": {lane: held.get(lane, 0) for lane in quota.LANES},
+                "longest": {lane: int(longest.get(lane, 0.0)) for lane in quota.LANES},
+                "sessions": sessions[:MAX_SESSIONS],
+            }
+            calls: dict[tuple[str, str, str], int] = {}
+            per_session: dict[str, int] = {}
+            if breakdown:
+                calls, per_session = budget.drained_calls()
+                item["calls"] = _calls(calls)
+                item["session_calls"] = _session_calls(per_session)
+            items.append(item)
+            taken.append(Taken(key, resource, identity, budget, counted, held, longest, calls, per_session))
     return items, taken
 
 
@@ -172,6 +216,10 @@ def give_back(taken: list[Taken]) -> None:
             budget.held[lane] = budget.held.get(lane, 0) + count
         for lane, seconds in item.longest.items():
             budget.longest[lane] = max(budget.longest.get(lane, 0.0), seconds)
+        for key, count in item.calls.items():
+            budget.calls[key] = budget.calls.get(key, 0) + count
+        for session, count in item.session_calls.items():
+            budget.session_calls[session] = budget.session_calls.get(session, 0) + count
 
 
 def _number(value: object) -> int | None:
@@ -371,7 +419,7 @@ async def report(context: Any) -> float:
     settings = github_client.settings_for(context)
     reporter = reporter_for(context)
     await read_apps(context, settings.wall())
-    items, taken = collect(settings.gates)
+    items, taken = collect(settings.gates, breakdown=reporter.breakdown)
     apps = [{"slug": slug, "events": events} for slug, events in sorted(reporter.events.items())]
     if not items and not apps:
         return PERIOD_S
@@ -379,6 +427,7 @@ async def report(context: Any) -> float:
     if answer is None:
         give_back(taken)
         return PERIOD_S
+    reporter.breakdown = answer.get("breakdown") is True
     kept = take(taken, answer, settings.wall())
     if len(kept) != len(taken):
         _line(context, f"runner.github_budgets answer_partial taken={len(taken)} kept={len(kept)}")

@@ -825,7 +825,8 @@ The rules:
   - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
   - For: 0m
 - Rule: `agent-hub-github-quota-wait` (critical, ADR-1914)
-  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (the audit rows `github.quota_wait` name the credential or the session and the seconds; `GET /v1/platform/github-capacity` shows the consumption per hour against the limit)
+  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21
+  - Where to look: the audit rows `github.quota_wait` name the credential or the session and the seconds; `GET /v1/platform/github-capacity` shows the consumption per hour against the limit
   - For: 0m
 - Rule: `agent-runner-reads-slow` (critical, HOT-46)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage)

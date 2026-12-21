@@ -1,0 +1,13 @@
+{
+  "hours": 168,
+  "target_share": 0.6,
+  "budgets": [
+    {
+      "identity": "installation:31",
+      "resource": "core",
+      "limit": 6750,
+      "hours": [],
+      "limits": []
+    }
+  ]
+}

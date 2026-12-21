@@ -74,7 +74,7 @@ def _seconds(value: float) -> int:
     return min(max(int(value), 0), SECONDS_MAX)
 
 
-def count(connection: Any, identity: str, resource: str, lane: str, waits: int, longest: int, now: datetime) -> None:
+def count(connection: Any, identity: str, resource: str, lane: str, *, waits: int, longest: int, now: datetime) -> None:
     """Add `waits` to the counter of the lane (module docstring)."""
     connection.execute(COUNT, (identity, resource, lane, waits, _seconds(longest), now, now))
 
@@ -84,7 +84,7 @@ def budget_holds(connection: Any, device: UUID, found: Sequence[Held], now: date
     its audit row; nothing for a report without a hold."""
     rows: list[AuditRow] = []
     for item in found:
-        count(connection, item.identity, item.resource, item.lane, item.held, item.longest, now)
+        count(connection, item.identity, item.resource, item.lane, waits=item.held, longest=item.longest, now=now)
         if item.lane not in view.PERSON_LANES:
             continue
         rows.append(
@@ -128,7 +128,7 @@ def session_wait(connection: Any, found: SessionWait, now: datetime) -> None:
     """The defect of a session's quota wait (module docstring): its audit row and the counter of the lane
     `operation`."""
     seconds = _seconds((found.until - found.at).total_seconds())
-    count(connection, ANY, ANY, OPERATION, 1, seconds, now)
+    count(connection, ANY, ANY, OPERATION, waits=1, longest=seconds, now=now)
     append_audits(
         connection,
         [

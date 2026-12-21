@@ -70,6 +70,38 @@ No row of the new tables is deleted (E-66).
 - G1: `session_wait` names neither the operation nor the credential, so the audit row of a session's wait names the session and its task but no operation, identity or resource; carrying them needs a runner change and the runner version rule of E-89.
 - G2: No page of the web client shows the capacity yet; a calm page (E-70) with an overview per credential and the hours on a sub-page is a change of its own, and until then the agent tool and the route show it.
 
+## Addendum 2026-12-21: the consumption by endpoint, caller and task
+
+The owner's addition of the same day: the capacity view also shows the consumption by endpoint, by caller and by task, per hour and identity, the share of background work and what the response cache already saved.
+
+### What the executors report
+
+- The client counts every request on the budget of its identity and resource (`quota.Budget.tally`), besides the daemon's meter: by type of work (`quota.CALLER`: an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`), endpoint (`quota.endpoint_of`, a fixed set without names) and outcome (`quota.OUTCOMES`), and the counted ones per session.
+- The report (`POST /v1/device/github-budgets`) carries them per budget as `calls` (at most 500, the largest first) and `session_calls` (at most 200), once the hub's answer named `breakdown: true`.
+- A hub that does not name it gets reports without them, because its contract refuses unknown fields; so the hub is released first and no runner version is raised.
+- The CI controller sends its own the same way, all of the type `ci`.
+- The executors only count and report (E-76); the hub keeps, maps and shows (E-88).
+
+### What the hub keeps
+
+- `hub.github_call_hour` adds the requests up per identity, resource, hour, type, endpoint and outcome; `hub.github_task_hour` the counted ones per identity, resource, hour and task, each session mapped to its task by the hub (migration `20261221151500_github_breakdown`).
+- Granularity: per hour, not per minute.
+  A row per minute and label would multiply the rows about sixtyfold (an estimated 50 million a year at today's labels against under a million per hour), all kept under E-66, and the view reads hours.
+  The minutes of the totals stay in `hub.github_budget_count`.
+- The labels are bounded: the types of work are the operation types and five fixed names, the endpoints are `endpoint_of`'s fixed set, the outcomes six; the contract and the tables check their form.
+
+### What the view shows
+
+- `GET /v1/platform/github-capacity/breakdown?identity=<id>&resource=<r>&hours=<1-24>&top=<1-25>` (platform admins; defaults `core`, 24 and 10) and the agent tool's `github capacity --identity <id>` answer per hour and over the window:
+  the requests per outcome with `saved` (everything but `counted`) and its share, the top endpoints and callers by counted requests, the top tasks, the counted requests of no task (`untasked`), and the share of the background lane among the counted requests.
+- Each statement reads one identity and resource through the primary key's prefix and ranks in the database, so the answer holds at most `top` rows per list and hour (ADR-1191).
+- The breakdown covers at most 24 hours: over 168 hours at 300 labels an hour the first, cold read took 271 ms on a work VM, so the week's trend stays with the capacity view.
+
+### Gaps of the addendum
+
+- G3: the hub's own GitHub requests (the pull reader, the merge writer, the DFX App's reads) do not reach these tables; they count on the hub's own guards and are a change of their own.
+- G4: Git fetches (`git-upload-pack`) do not count against the REST quota and are left out.
+
 ## Consequences
 
 - Every wait for a GitHub quota leaves a record that names who waited and for how long, and the operator is alarmed at once.

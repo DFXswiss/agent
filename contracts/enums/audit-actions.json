@@ -378,6 +378,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_capacity_breakdown",
+      "group": "read"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },

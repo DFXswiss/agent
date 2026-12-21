@@ -1,0 +1,82 @@
+{
+  "hours": 168,
+  "target_share": 0.6,
+  "budgets": [
+    {
+      "identity": "installation:31",
+      "resource": "core",
+      "limit": 6750,
+      "summary": {
+        "hours": 2,
+        "peak_hour": "2026-12-21T10:00:00.000Z",
+        "peak_used": 5400,
+        "peak_share": 0.8,
+        "p95_used": 5400,
+        "p95_share": 0.8,
+        "margin_at_peak": 1350,
+        "margin_at_peak_share": 0.2,
+        "person_held_hours": 1,
+        "held": {
+          "write": 0,
+          "read": 3,
+          "background": 7
+        },
+        "over_target": true
+      },
+      "hours": [
+        {
+          "hour": "2026-12-21T09:00:00.000Z",
+          "limit": 6750,
+          "used": 1350,
+          "share": 0.2,
+          "margin": 5400,
+          "margin_share": 0.8,
+          "counted": {
+            "write": 15,
+            "read": 150,
+            "background": 60
+          },
+          "held": {
+            "write": 0,
+            "read": 0,
+            "background": 0
+          },
+          "longest": {
+            "write": 0,
+            "read": 0,
+            "background": 0
+          }
+        },
+        {
+          "hour": "2026-12-21T10:00:00.000Z",
+          "limit": 6750,
+          "used": 5400,
+          "share": 0.8,
+          "margin": 1350,
+          "margin_share": 0.2,
+          "counted": {
+            "write": 0,
+            "read": 900,
+            "background": 0
+          },
+          "held": {
+            "write": 0,
+            "read": 3,
+            "background": 7
+          },
+          "longest": {
+            "write": 0,
+            "read": 40,
+            "background": 0
+          }
+        }
+      ],
+      "limits": [
+        {
+          "at": "2026-12-21T09:05:00.000Z",
+          "limit": 6750
+        }
+      ]
+    }
+  ]
+}

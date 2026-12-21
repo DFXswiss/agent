@@ -1,0 +1,8 @@
+{
+  "source": "budget",
+  "lane": "background",
+  "identity": "installation:31",
+  "resource": "core",
+  "held": 2,
+  "seconds": 12
+}

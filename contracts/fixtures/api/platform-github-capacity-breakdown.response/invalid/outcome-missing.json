@@ -1,0 +1,19 @@
+{
+  "identity": "installation:31",
+  "resource": "core",
+  "hours": 24,
+  "top": 2,
+  "total": {
+    "outcomes": {
+      "counted": 35
+    },
+    "saved": 0,
+    "saved_share": 0,
+    "background_share": 0,
+    "endpoints": [],
+    "callers": [],
+    "tasks": [],
+    "untasked": 35
+  },
+  "by_hour": []
+}

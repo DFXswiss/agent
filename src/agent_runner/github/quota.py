@@ -348,6 +348,29 @@ class Budget:
     counted: dict[str, int] = field(default_factory=dict)
     held: dict[str, int] = field(default_factory=dict)
     longest: dict[str, float] = field(default_factory=dict)
+    calls: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    """The requests of this budget by type of work, endpoint and outcome since the last report that took them
+    (`tally`, ADR-1914): the meter's labels, per identity and resource."""
+    session_calls: dict[str, int] = field(default_factory=dict)
+    """The counted requests of this budget per session since that report (at most `SESSIONS_KEPT`)."""
+
+    def tally(self, endpoint: str, outcome: str) -> None:
+        """One request of the running type of work (`CALLER`) for the next report (ADR-1914): counted by type,
+        endpoint and outcome, and a counted one for its session."""
+        kind, session = CALLER.get()
+        key = (kind, endpoint, outcome)
+        self.calls[key] = self.calls.get(key, 0) + 1
+        if outcome != "counted" or session is None:
+            return
+        if session in self.session_calls or len(self.session_calls) < SESSIONS_KEPT:
+            self.session_calls[session] = self.session_calls.get(session, 0) + 1
+
+    def drained_calls(self) -> tuple[dict[tuple[str, str, str], int], dict[str, int]]:
+        """The requests by type, endpoint and outcome and the counted ones per session since the last report; they
+        start again at 0."""
+        found = (self.calls, self.session_calls)
+        self.calls, self.session_calls = {}, {}
+        return found
 
     def view(self, now: float) -> Shared | None:
         """The hub's view while it holds (`Shared.until`) and its window has not ended; None otherwise - the daemon

@@ -40,6 +40,64 @@ class Item:
     held: dict[str, int] = field(default_factory=dict)
     longest: dict[str, int] = field(default_factory=dict)
     sessions: tuple[str, ...] = ()
+    calls: tuple[tuple[str, str, str, int], ...] = ()
+    """`(kind, endpoint, outcome, count)` since the executor's last report (ADR-1914 addendum)."""
+    session_calls: tuple[tuple[str, int], ...] = ()
+    """`(session, counted requests)` since the executor's last report."""
+
+
+CALL_UPSERT = (
+    "INSERT INTO hub.github_call_hour AS h (identity, resource, hour, kind, endpoint, outcome, calls)"
+    " SELECT %s, %s, %s, k, e, o, c FROM unnest(%s::text[], %s::text[], %s::text[], %s::bigint[]) AS t(k, e, o, c)"
+    " ON CONFLICT (identity, resource, hour, kind, endpoint, outcome) DO UPDATE SET calls = h.calls + EXCLUDED.calls"
+)
+"""A report's requests by type, endpoint and outcome added to the hour (`hub.github_call_hour`), one statement."""
+TASKS_OF = "SELECT id::text, task_id FROM hub.session WHERE id = ANY(%s::uuid[])"
+TASK_UPSERT = (
+    "INSERT INTO hub.github_task_hour AS h (identity, resource, hour, task_id, calls)"
+    " SELECT %s, %s, %s, t, c FROM unnest(%s::uuid[], %s::bigint[]) AS u(t, c)"
+    " ON CONFLICT (identity, resource, hour, task_id) DO UPDATE SET calls = h.calls + EXCLUDED.calls"
+)
+"""A report's counted requests per task added to the hour (`hub.github_task_hour`): the hub maps each session to its
+task (`TASKS_OF`, by the primary key); a session the hub does not know counts for no task."""
+
+
+def record_breakdown(connection: Any, items: Sequence[Item], hour: datetime) -> None:
+    """The breakdown of a report (ADR-1914 addendum): per budget one statement for its calls, one read of the tasks of
+    all sessions of the report and one statement per budget for its tasks; nothing for a report without one."""
+    sessions = sorted({session for item in items for session, _count in item.session_calls})
+    tasks: dict[str, Any] = {}
+    if sessions:
+        tasks = {str(sid): task for sid, task in connection.execute(TASKS_OF, (sessions,)).fetchall()}
+    for item in items:
+        calls: dict[tuple[str, str, str], int] = {}
+        for kind, endpoint, outcome, count in item.calls:
+            calls[(kind, endpoint, outcome)] = calls.get((kind, endpoint, outcome), 0) + count
+        if calls:
+            keys = sorted(calls)
+            connection.execute(
+                CALL_UPSERT,
+                (
+                    item.identity,
+                    item.resource,
+                    hour,
+                    [key[0] for key in keys],
+                    [key[1] for key in keys],
+                    [key[2] for key in keys],
+                    [calls[key] for key in keys],
+                ),
+            )
+        per_task: dict[Any, int] = {}
+        for session, count in item.session_calls:
+            task = tasks.get(session)
+            if task is not None:
+                per_task[task] = per_task.get(task, 0) + count
+        if per_task:
+            ordered = sorted(per_task, key=str)
+            connection.execute(
+                TASK_UPSERT,
+                (item.identity, item.resource, hour, ordered, [per_task[task] for task in ordered]),
+            )
 
 
 WORD_UPSERT = (
@@ -162,6 +220,7 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
                 (item.identity, item.resource, reset, sorted(set(item.sessions))),
             )
     defects.budget_holds(connection, device, held, now)
+    record_breakdown(connection, items, hour)
 
 
 def record_apps(connection: Any, device: UUID, apps: Sequence[tuple[str, tuple[str, ...]]], now: datetime) -> None:

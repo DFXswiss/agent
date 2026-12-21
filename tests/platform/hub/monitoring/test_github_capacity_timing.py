@@ -1,6 +1,8 @@
 """E-87 / ADR-1191 for the routes ADR-1914 adds or changes: every single request of
-`GET /v1/platform/github-capacity?hours=168` and of `POST /v1/device/github-budgets` with held reads (the hour row and
-the defect's counter and audit rows besides the minute row) holds the bound of 100 ms at a volume above production's.
+`GET /v1/platform/github-capacity?hours=168`, of `GET /v1/platform/github-capacity/breakdown` over 24 hours with the
+top 25 (addendum) and of `POST /v1/device/github-budgets` with held reads and a breakdown (the hour row, the defect's
+counter and audit rows and the breakdown's rows besides the minute row) holds the bound of 100 ms at a volume above
+production's.
 
 The tables the routes read and write are seeded first: `hub.github_budget_hour` with `BUDGETS` identities and
 resources of `HOURS` hours each (a year; production reports about a dozen budgets since 2026-12-12),
@@ -38,8 +40,34 @@ AUDIT_ROWS = 300_000
 RUNS = 100
 BOUND_S = 0.100
 CAPACITY = "/v1/platform/github-capacity"
-MEASURED = (("GET", CAPACITY), ("POST", PATH))
-SEEDED = ("hub.github_budget_hour", "hub.github_budget_count", "hub.audit")
+BREAKDOWN = "/v1/platform/github-capacity/breakdown"
+MEASURED = (("GET", CAPACITY), ("GET", BREAKDOWN), ("POST", PATH))
+SEEDED = (
+    "hub.github_budget_hour",
+    "hub.github_budget_count",
+    "hub.audit",
+    "hub.github_call_hour",
+    "hub.github_task_hour",
+)
+CALL_HOURS = 24 * 30
+LABELS = 300
+"""The breakdown's volume (ADR-1914 addendum): `BUDGETS` budgets with `LABELS` callers, endpoints and outcomes in
+each of `CALL_HOURS` hours (6 types x 25 endpoints x 2 outcomes; the measured budget is one of them), and `TASKS`
+tasks per budget and hour."""
+TASKS = 20
+SEED_CALLS = """
+INSERT INTO hub.github_call_hour (identity, resource, hour, kind, endpoint, outcome, calls)
+SELECT 'installation:' || b, 'core', %(end)s - make_interval(hours => h), 'kind_' || (l %% 6),
+  'GET /repos/{r}/e' || ((l / 6) %% 25), CASE WHEN l < 150 THEN 'counted' ELSE 'fresh' END, 1 + (h * l) %% 97
+FROM generate_series(1, %(budgets)s) b CROSS JOIN generate_series(0, %(hours)s - 1) h
+  CROSS JOIN generate_series(0, %(labels)s - 1) l
+"""
+SEED_TASKS = """
+INSERT INTO hub.github_task_hour (identity, resource, hour, task_id, calls)
+SELECT 'installation:' || b, 'core', %(end)s - make_interval(hours => h), md5('task-' || t)::uuid, 1 + (h + t) %% 50
+FROM generate_series(1, %(budgets)s) b CROSS JOIN generate_series(0, %(hours)s - 1) h
+  CROSS JOIN generate_series(1, %(tasks)s) t
+"""
 SEED_HOURS = """
 INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, counted_write, counted_read,
   counted_background, held_write, held_read, held_background, longest_write, longest_read, longest_background)
@@ -84,14 +112,16 @@ class HubTime:
         await self.app(scope, receive, timed_send)
 
 
-def _seed(watch: Watch) -> None:
+def _seed(watch: Watch, database: HubDatabase) -> None:
+    """The volume (module docstring), written as the test server's superuser (`HubDatabase.admin`), outside the hub's
+    pool, whose statements the suite's guard measures."""
     end = watch.now().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
-    with watch.hub.pool.connection() as connection:
-        connection.autocommit = True
+    with database.admin() as connection:
         connection.execute(SEED_HOURS, {"end": end, "budgets": BUDGETS, "hours": HOURS})
-        connection.execute(
-            SEED_MINUTES, {"end": end, "budgets": COUNT_BUDGETS, "minutes": COUNT_DAYS * 24 * 60}
-        )
+        connection.execute(SEED_MINUTES, {"end": end, "budgets": COUNT_BUDGETS, "minutes": COUNT_DAYS * 24 * 60})
+        current = end + timedelta(hours=1)  # the breakdown's rows include the current hour
+        connection.execute(SEED_CALLS, {"end": current, "budgets": BUDGETS, "hours": CALL_HOURS, "labels": LABELS})
+        connection.execute(SEED_TASKS, {"end": current, "budgets": BUDGETS, "hours": CALL_HOURS, "tasks": TASKS})
         found = connection.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         head, last, at = (0, "0" * 64, None) if found is None else (found[0], found[1], found[2])
         connection.execute(SEED_AUDIT, {"head": head, "hash": last, "at": at or datetime.now(UTC), "count": AUDIT_ROWS})
@@ -122,7 +152,7 @@ def _figures(name: str, seconds: list[float]) -> None:
 def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _seed(watch)
+    _seed(watch, migrated_db)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     assert "github_budget_hour_hour" in _plan(watch)  # the index on `hour`, never the year of every budget
     stack = watch.hub.app.middleware_stack
@@ -133,10 +163,20 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     budgets = [item(watch, 4000, identity=f"installation:{n}", counted={"read": 3}) for n in range(1, 11)]
     budgets[0] = item(watch, 300, identity="installation:1", held={"read": 2}, longest={"read": 4})
     budgets[1] = item(watch, 300, identity="installation:2", held={"write": 1, "read": 1}, longest={"write": 2})
+    sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(20)]
+    for entry in budgets:  # the breakdown of a busy executor: 50 labels and 20 sessions per budget
+        entry["calls"] = [
+            {"kind": f"kind_{n % 6}", "endpoint": f"GET /repos/{{r}}/e{n}", "outcome": "counted", "count": 1 + n}
+            for n in range(50)
+        ]
+        entry["session_calls"] = [{"session": session, "count": 2} for session in sessions]
     for _run in range(RUNS):
         answer = reader.get(CAPACITY, params={"hours": "168"})
         assert answer.status_code == 200, answer.text
         assert len(answer.json()["budgets"]) >= BUDGETS
+        day = reader.get(BREAKDOWN, params={"identity": "installation:3", "hours": "24", "top": "25"})
+        assert day.status_code == 200, day.text
+        assert len(day.json()["by_hour"]) == 24
         sent = device.post(PATH, json={"budgets": budgets})
         assert sent.status_code == 200, sent.text
     for method, path in MEASURED:

@@ -312,7 +312,8 @@ def test_every_github_quota_wait_is_a_recorded_defect(keys: Keys) -> None:
     assert [(d["source"], d["lane"], d["identity"], d["resource"], d["held"]) for d in details] == [
         ("session", "operation", None, None, 1)
     ] * 2
-    assert 1195 <= details[0]["seconds"] <= 1205 and 1795 <= details[1]["seconds"] <= 1805
+    assert 1195 <= details[0]["seconds"] <= 1205
+    assert 1795 <= details[1]["seconds"] <= 1805
     assert keys.rows("SELECT identity, resource, lane, waits FROM hub.github_quota_wait") == [
         ("any", "any", "operation", 2)
     ]

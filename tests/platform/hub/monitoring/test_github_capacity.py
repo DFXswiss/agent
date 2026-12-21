@@ -89,7 +89,8 @@ def test_a_change_of_the_limit_github_names_is_kept_and_shown(watch: Watch) -> N
     shown = {entry["identity"]: [change["limit"] for change in entry["limits"]] for entry in found}
     assert shown == {"account:7": [5000], "installation:31": [6750, 12500]}
     installation = next(entry for entry in found if entry["identity"] == "installation:31")
-    assert installation["limit"] == 12500 and installation["hours"][-1]["limit"] == 12500
+    assert installation["limit"] == 12500
+    assert installation["hours"][-1]["limit"] == 12500
 
 
 def test_only_platform_admins_read_it_and_the_hours_are_bounded(watch: Watch) -> None:
@@ -131,9 +132,30 @@ def test_every_hold_of_a_report_is_a_recorded_defect(watch: Watch, tmp_path: Pat
     device = str(watch.shared.id)
     assert [row[:4] for row in rows] == [("device", device, "github_budget", "installation:31.core")] * 3
     assert [row[4] for row in rows] == [
-        {"source": "budget", "lane": "write", "identity": "installation:31", "resource": "core", "held": 1, "seconds": 30},
-        {"source": "budget", "lane": "read", "identity": "installation:31", "resource": "core", "held": 2, "seconds": 12},
-        {"source": "budget", "lane": "read", "identity": "installation:31", "resource": "core", "held": 1, "seconds": 50},
+        {
+            "source": "budget",
+            "lane": "write",
+            "identity": "installation:31",
+            "resource": "core",
+            "held": 1,
+            "seconds": 30,
+        },
+        {
+            "source": "budget",
+            "lane": "read",
+            "identity": "installation:31",
+            "resource": "core",
+            "held": 2,
+            "seconds": 12,
+        },
+        {
+            "source": "budget",
+            "lane": "read",
+            "identity": "installation:31",
+            "resource": "core",
+            "held": 1,
+            "seconds": 50,
+        },
     ]
     with watch.hub.pool.connection() as connection:
         written = textfile.write(connection, tmp_path, watch.now().timestamp()).read_text(encoding="utf-8")

@@ -75,7 +75,7 @@ SELECT identity, resource, minute, rate_limit FROM (
 ) found WHERE before IS DISTINCT FROM rate_limit;
 
 REVOKE ALL ON hub.github_limit_change FROM PUBLIC;
-GRANT SELECT, INSERT ON hub.github_limit_change TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.github_limit_change TO {writer};
 REVOKE ALL ON hub.github_budget_hour FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.github_budget_hour TO {writer};
 REVOKE ALL ON hub.github_quota_wait FROM PUBLIC;

@@ -4,7 +4,8 @@
 |---|---|
 | `POST /v1/device/github-budgets` | `device`: platform devices only (the central executors, ADR-538) |
 | `GET /v1/platform/github-budgets` | `platform:admin`: the view of every budget with its rates, holds and alarms |
-| `GET /v1/platform/github-capacity` | `platform:admin`: each budget's consumption per hour against its limit (ADR-1914) |
+| `GET /v1/platform/github-capacity` | `platform:admin`: each budget's use per hour against its limit (ADR-1914) |
+| `GET /v1/platform/github-capacity/breakdown` | `platform:admin`: one budget by endpoint, caller and task per hour |
 
 **A report** (`POST /v1/device/github-budgets`, `contracts/api/device-github-budgets.request.json`): a central
 executor's budgets - per identity and resource GitHub's last word to it and what it counted and held per lane since
@@ -27,6 +28,13 @@ alarms").
 reported in the last `hours` hours, the summary (peak hour, 95th percentile hour, margin at the peak, hours with a hold
 of a person lane, `over_target`) and every hour with its limit, use, margin and the counted and held requests and
 longest hold per lane (`capacity` module docstring). The agent tool's `github capacity` prints it.
+
+**The breakdown** (`GET /v1/platform/github-capacity/breakdown?identity=<id>&resource=<r>&hours=<1-24>&top=<1-25>`,
+defaults `core`, 24 and 10; ADR-1914 addendum): one credential's requests per hour and over the window by outcome
+(the savings of the response cache), the `top` endpoints, callers and tasks, the counted requests of no task and the
+share of background work (`breakdown` module docstring). A report's `calls` and `session_calls` fill it
+(`store.record_breakdown`); the answer to a report names `breakdown: true`, which tells the executor to send them. The
+agent tool's `github capacity --identity <id>` prints it.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Query
@@ -44,7 +52,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.github_budgets import capacity, store, view
+from agent_hub.github_budgets import breakdown, capacity, store, view
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models.dfx import platform_device
@@ -79,8 +87,33 @@ class Lanes(BaseModel):
     background: Count
 
 
+MAX_CALLS = 500
+"""The breakdown items of one budget a report may carry (`agent_runner.github.budgets.MAX_CALLS`)."""
+Kind = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.]{0,63}$")]
+Endpoint = Annotated[str, StringConstraints(pattern=r"^(GET|POST|PATCH|PUT|DELETE|HEAD) /[A-Za-z0-9_./{}*-]{0,200}$")]
+Outcome = Literal["counted", "not_modified", "cached", "fresh", "coalesced", "batched"]
+
+
+class CallItem(BaseModel):
+    """The requests of one type of work, endpoint and outcome of a budget since the executor's last report."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Kind
+    endpoint: Endpoint
+    outcome: Outcome
+    count: Annotated[int, Field(ge=1, le=COUNT_MAX)]
+
+
+class SessionCall(BaseModel):
+    """The counted requests of one session of a budget since the executor's last report."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session: Session
+    count: Annotated[int, Field(ge=1, le=COUNT_MAX)]
+
+
 class BudgetItem(BaseModel):
-    """One budget of a report."""
+    """One budget of a report; `calls` and `session_calls` only from an executor the hub told `breakdown` (ADR-1914)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     identity: Identity
@@ -93,6 +126,8 @@ class BudgetItem(BaseModel):
     held: Lanes
     longest: Lanes
     sessions: Annotated[list[Session], Field(max_length=MAX_SESSIONS)]
+    calls: Annotated[list[CallItem], Field(max_length=MAX_CALLS)] = []
+    session_calls: Annotated[list[SessionCall], Field(max_length=MAX_SESSIONS)] = []
 
 
 Event = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
@@ -143,6 +178,8 @@ def _item(found: BudgetItem) -> store.Item:
         held=found.held.model_dump(),
         longest=found.longest.model_dump(),
         sessions=tuple(found.sessions),
+        calls=tuple((call.kind, call.endpoint, call.outcome, call.count) for call in found.calls),
+        session_calls=tuple((call.session, call.count) for call in found.session_calls),
     )
 
 
@@ -173,7 +210,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
         }
 
     found = await _in_transaction(context, work)
-    return {**found, "valid_for": view.VALID_FOR_S, "next": view.NEXT_S}
+    return {**found, "valid_for": view.VALID_FOR_S, "next": view.NEXT_S, "breakdown": True}
 
 
 def shown(found: view.View) -> dict[str, Any]:
@@ -217,7 +254,63 @@ async def get_budgets(context: Context, principal: CurrentPrincipal) -> dict[str
 
 
 HOURS_PATTERN = r"^([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])$"
-"""`hours` of `GET /v1/platform/github-capacity`: 1 to `capacity.MAX_HOURS` (168), without sign or leading zero."""
+"""`hours` of `GET /v1/platform/github-capacity` and its breakdown: 1 to `capacity.MAX_HOURS` (168), without sign or
+leading zero."""
+IDENTITY_PATTERN = r"^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+RESOURCE_PATTERN = r"^[a-z_]{1,32}$"
+DAY_PATTERN = r"^([1-9]|1[0-9]|2[0-4])$"
+"""`hours` of the breakdown: 1 to `breakdown.MAX_HOURS` (24)."""
+TOP_PATTERN = r"^([1-9]|1[0-9]|2[0-5])$"
+"""`top` of the breakdown: 1 to `breakdown.MAX_TOP` (25)."""
+
+
+def _part(found: breakdown.Part) -> dict[str, Any]:
+    return {
+        "outcomes": dict(found.outcomes),
+        "saved": found.saved,
+        "saved_share": found.saved_share,
+        "background_share": found.background_share,
+        "endpoints": [{"endpoint": r.name, "counted": r.counted, "total": r.total} for r in found.endpoints],
+        "callers": [{"kind": r.name, "counted": r.counted, "total": r.total} for r in found.callers],
+        "tasks": [{"task_id": task, "counted": calls} for task, calls in found.tasks],
+        "untasked": found.untasked,
+    }
+
+
+@router.get(
+    "/v1/platform/github-capacity/breakdown",
+    auth="browser",
+    right="platform:admin",
+    read_resource="platform.github_capacity_breakdown",
+)
+async def get_capacity_breakdown(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    identity: Annotated[str, Query(pattern=IDENTITY_PATTERN)],
+    resource: Annotated[str, Query(pattern=RESOURCE_PATTERN)] = "core",
+    hours: Annotated[str | None, Query(pattern=DAY_PATTERN)] = None,
+    top: Annotated[str | None, Query(pattern=TOP_PATTERN)] = None,
+) -> dict[str, Any]:
+    """The consumption of one GitHub credential by endpoint, caller and task per hour, its background share and its
+    savings (ADR-1914 addendum, `breakdown` module docstring)."""
+    user, now = cast(UUID, principal.principal_id), context.clock()
+    count = breakdown.DEFAULT_HOURS if hours is None else int(hours)
+    ranked = breakdown.DEFAULT_TOP if top is None else int(top)
+
+    def work(connection: Any) -> dict[str, Any]:
+        require_admin(connection, user)
+        found = breakdown.read(connection, identity, resource, now=now, hours=count, top=ranked)
+        return {
+            "identity": identity,
+            "resource": resource,
+            "hours": count,
+            "top": ranked,
+            "total": _part(found.total),
+            "by_hour": [{"hour": format_time(hour), **_part(part)} for hour, part in found.hours],
+        }
+
+    return await _in_transaction(context, work)
 
 
 def _lanes(values: dict[str, int]) -> dict[str, int]:
