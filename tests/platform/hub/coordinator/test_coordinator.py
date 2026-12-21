@@ -223,7 +223,8 @@ def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None
         "read_status": 403,
     }
     state = _state(ops, task)
-    assert (state.start_reason, state.start_code, dict(state.start_read)) == ("read_throttled", "rate_limited", throttled)
+    assert (state.start_reason, state.start_code) == ("read_throttled", "rate_limited")
+    assert dict(state.start_read) == throttled
     # the same throttle with a later reset: kept on the state, no new audit row
     ops.desk.execute("UPDATE hub.core_repo SET reader_reset_at = '2026-12-21T08:10:00Z' WHERE id = %s", repo)
     _sweep(ops, _now(ops))
@@ -251,7 +252,8 @@ def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None
     ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
     _pull(ops, task, repo=repo)
     _sweep(ops, _now(ops))
-    assert (_state(ops, task).step, _state(ops, task).start_reason, _state(ops, task).start_read) == ("observe", None, ())
+    state = _state(ops, task)
+    assert (state.step, state.start_reason, state.start_read) == ("observe", None, ())
     audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     start = {"mode": "coordinator", "step": "start"}
     assert audited == [

@@ -111,13 +111,15 @@ def test_the_coordinator_jobs_stay_below_100_ms(
 
 
 LINKS = 50_000
-"""Task links of other tasks in the repository of the measured task's link (`test_the_start_reason_stays_below_100_ms`)."""
+"""Task links of other tasks in the repository of the measured task's link (the start reason's timing test)."""
 CALLS = 200
 BOUND_S = 0.1
 
 
 @pytest.mark.timing
-def test_the_start_reason_stays_below_100_ms(ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+def test_the_start_reason_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
     """The reason of `start` (ADR-1417 section 2, E-88): its one statement (`store.start_reason_of`, `_WHY`) and the
     whole decision of a task in `start` that writes its state and its audit row (`store.step`) each stay below 100 ms
     in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait for the pool's connection), with
@@ -132,6 +134,8 @@ def test_the_start_reason_stays_below_100_ms(ops: Ops, owner: psycopg.Connection
         " FROM generate_series(1, %s) n",
         (ops.desk.org, repo, LINKS),
     )
+    [(links,)] = ops.desk.rows("SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s", repo)
+    assert links == LINKS + 1  # the volume is there before the measurement
     ops.desk.execute(
         "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now(),"
         " read_failure = 'rate_limited', read_failure_status = 403, read_failure_at = now(),"
@@ -148,12 +152,20 @@ def test_the_start_reason_stays_below_100_ms(ops: Ops, owner: psycopg.Connection
     def decision() -> None:
         with transaction(pool) as connection:
             stepped = store.step(connection, task_id, now, None)
-        assert stepped is not None and stepped.step == "start"
+        assert stepped is not None
+        assert stepped.step == "start"
 
     def cleared() -> None:
         ops.desk.execute("UPDATE hub.task_mode SET driver_state = NULL WHERE task_id = %s", task)
 
-    for name, call, reset in (("start_reason_of", reason, lambda: None), ("step (start, written)", decision, cleared)):
+    def kept() -> None:
+        return None
+
+    measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (
+        ("start_reason_of", reason, kept),
+        ("step (start, written)", decision, cleared),
+    )
+    for name, call, reset in measured:
         spent: list[float] = []
         for _ in range(CALLS):
             reset()
