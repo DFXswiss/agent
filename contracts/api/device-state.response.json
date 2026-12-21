@@ -51,6 +51,40 @@
           ],
           "description": "rule E-84 point 2 (owner decision of 2026-12-15, ADR-1085 addendum): the cores the hub gives a workvm.request, a test.run or the implicit start of workvm_exec/workvm_browse that names no size (no cpus and no resource declaration), for every guest - 1 core; null for a device without a class; absent from an older hub, and then the runner refuses such a start visibly instead of choosing a size"
         },
+        "session_vm_order": {
+          "type": "object",
+          "maxProperties": 10000,
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "order": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/vm_id"
+                },
+                "maxItems": 1000,
+                "uniqueItems": true
+              },
+              "withheld": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/vm_id"
+                },
+                "maxItems": 1000,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "order",
+              "withheld"
+            ],
+            "additionalProperties": false
+          },
+          "description": "ADR-1872: the hub's decision, by workgroup ID, which running session VMs of this device take a new session and in which order, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8192 MiB; agent_hub.placement.density). order: the runner takes these running VMs first, in this order, each only through its room check; a running VM of the workgroup named in neither list follows by VM ID. withheld: the runner passes these over in step 2 (passed_over=<vm>:withheld), so a stopped or a new VM takes the session; when none can be had, for any reason, it takes them in this order, each through its room check; while one is there it stops no VM of another workgroup for a slot unless none of them has room - so the order never refuses or evicts a session the order by VM ID would have placed - the hub withholds only a VM under memory pressure, below the placement's reserve (2048 MiB or 25 %, never the 10 % light a sample names), full of heavy sessions or without a fresh sample above the target, and only while the device reports a free VM slot or a ready pool VM; a VM crowded only by the target is named last in order instead. The preferences of a session (its own VM, a pinned VM, a parent's VM) are not affected. Empty while the device has no session; absent from an older hub, and then every workgroup keeps the order by VM ID"
+        },
         "test_rule": {
           "anyOf": [
             {
@@ -1101,7 +1135,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"

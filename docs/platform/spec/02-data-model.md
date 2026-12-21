@@ -1030,11 +1030,16 @@ board).
 - Table: `dedupe_slot`
   - Columns: (`wg_id`,`epoch`,`tag`) PK, `operation_id`, `expires_at`
   - Notes: slot taken on `accepted`, released on `failed`/`rejected`/`expired` of that operation
-- Table: `review_claim` (migration `20261214181503_review_claims`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
-  - Columns: `operation_id` uuid PK, `wg_id` uuid, `epoch` integer, `tag` text, `head` text (a commit ID of 40 or 64 hex characters), `run` text CHECK in (`first`,`second`), `defects` integer, `blocks_merge` boolean NULL (CHECK: null unless `run` is `second`), `created_at` timestamptz, `released_at` timestamptz NULL
+- Table: `review_claim` (migrations `20261214181503_review_claims` and `20261219191839_review_claim_model`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
+  - Columns: `operation_id` uuid PK, `wg_id` uuid, `epoch` integer, `tag` text, `head` text (a commit ID of 40 or 64 hex characters), `run` text CHECK in (`first`,`second`), `defects` integer, `blocks_merge` boolean NULL (CHECK: null unless `run` is `second`),
+    `model` text NULL (CHECK `review_claim_model`: null, or for `run` `second` 1 to 128 characters of `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`), `model_read` boolean not null default false (CHECK `review_claim_model_read`: `model` is null or `model_read` is true), `created_at` timestamptz, `released_at` timestamptz NULL
   - Notes: the review comment an operation the hub accepted is to post (`agent_hub.operations.reviews.claim`, check H3b of the registration); `epoch` and `tag` name the pull request as an opaque tag, as `dedupe_slot` and `milestone_pr` do (`crypto.pr_link_tag` of repository and number under the workgroup key of that epoch; the hub reads neither).
     The result of a review is its `defects` and, for Review 2, its `blocks_merge` (null when its block names none): a newer Review 2 with `blocks_merge` false clears an older blocking one of the same head, so it is no repetition.
-    The unique index `review_claim_live` (`wg_id`,`tag`,`head`,`run`,`defects`,`blocks_merge`) NULLS NOT DISTINCT WHERE `released_at` IS NULL holds at most one live row per result, so of two registrations close together the second is refused (`review_duplicate`).
+    `model` is the model of a Review 2, the `model_number` every pass lane of its block names alike (null for Review 1 and when unknown); a Review 2 of another known model is no repetition, an unknown model on either side is one (fail closed).
+    `model_read` is true when the registration named the key `model` (`limits.api` 7), so a null `model` means the lanes named none alike; it is false for every row from before the migration and for a registration without the key.
+    The unique index `review_claim_live` (`wg_id`,`tag`,`head`,`run`,`defects`,`blocks_merge`,`model`) NULLS NOT DISTINCT WHERE `released_at` IS NULL holds at most one live row per result and model, so of two registrations close together the second is refused (`review_duplicate`).
+    The hub claims under an advisory lock of pull request, head and kind, and also refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model.
+    A live row with `model_read` false holds every model while its operation is not `succeeded` and always holds a review of an unknown model; it stops holding a Review 2 of a known model once its operation succeeded at least `reviews.SETTLED` (15 minutes) ago, and the posted reviews then decide.
     A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
 
 ### 2.6 Whiteboards and notifications

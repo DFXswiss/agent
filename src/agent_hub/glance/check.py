@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -52,6 +52,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import github_access
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import TASK_GLANCE
@@ -118,6 +119,9 @@ class _State:
     """The App client and the event loop of this hub process (the client's token and lock belong to one loop)."""
 
     app: GitHubApp | None = None
+    scope: github_access.Scope | None = None
+    """The authorized scope of the organization whose installation `app` is (ADR-1778): a pass checks only the due
+    pull requests of that organization's repositories it covers; `app_of` always sets it with the client."""
     made: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
@@ -128,10 +132,12 @@ STATE = _State()
 def app_of(context: Any) -> GitHubApp | None:
     """The App client of this process, made once from the configuration as the pull reader makes its own
     (`agent_hub.pulls.reader.app_of`: the one App's role `reader` with `AGENT_HUB_DFX_APP_*`, else the reader App of
-    ADR-1137); while the one App's key has not arrived from the secrets socket there is none yet, and the next pass
+    ADR-1137), with the scope of the installation it reads with (`agent_hub.github_access`, ADR-1778; module
+    docstring); while the one App's key has not arrived from the secrets socket there is none yet, and the next pass
     asks again (ADR-1759 section 7)."""
     if not STATE.made or (STATE.app is None and getattr(context.config, "dfx_app", None) is not None):
         STATE.app = reader_app_of(context.config)
+        STATE.scope = github_access.scope_of(context)
         STATE.made = True
     return STATE.app
 
@@ -181,13 +187,23 @@ _DUE = (
 )
 
 
-def due(connection: Connection, now: datetime, found: Mapping[str, tuple[str, ...]], take: int = TAKE) -> list[Due]:
+def due(
+    connection: Connection,
+    now: datetime,
+    found: Mapping[str, tuple[str, ...]],
+    take: int = TAKE,
+    permits: Callable[[Any, str], bool] | None = None,
+) -> list[Due]:
     """The pull requests to check now (module docstring, point 2), in the order of their need: never checked (the
     newest merge first), then those whose branch head moved or whose branch got a newly stored release since the
-    check, then the oldest check first."""
+    check, then the oldest check first. `permits` (the installation's `Scope.permits`, ADR-1778) leaves out every
+    repository outside the organization's scope before the statement, so `take` counts only pull requests the pass
+    may check and none outside it holds the top of the order."""
     repos: dict[UUID, tuple[UUID, str, tuple[str, ...]]] = {}
     keys: list[str] = []
     for repo_id, org_id, full_name, alias in connection.execute(_REPOS).fetchall():
+        if permits is not None and not permits(org_id, str(full_name)):
+            continue
         flow = _flow(found, str(full_name), alias)
         repos[repo_id] = (org_id, str(full_name), flow)
         keys += [f"{repo_id}:{branch}" for branch in flow[:-1]]
@@ -382,8 +398,13 @@ def run_pass(context: Any, app: App | None) -> list[UUID]:
     with transaction(context.pool) as connection:
         changed += reverts(connection, now)
     if app is not None and _spare(app, now):
+        if STATE.scope is not None:
+            STATE.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
         with transaction(context.pool) as connection:
-            pulls = due(connection, now, flows())
+            if STATE.scope is not None:
+                STATE.scope.refresh(connection)  # one keyed statement per pass (ADR-1778)
+            # the scope before the statement's limit, never after it (ADR-1778)
+            pulls = due(connection, now, flows(), permits=None if STATE.scope is None else STATE.scope.permits)
         for pull in pulls:
             if not _spare(app, context.clock()):
                 LOG.info("glance.stages yields: the GitHub App's budget is below its slow mark")

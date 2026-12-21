@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-approvals.response.json",
+  "title": "GET /v1/workgroups/{wg}/release-approvals response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-approvals (ADR-1821): the newest 20 release requests of the pull request in the workgroup, newest first, each with its approvals and the merge request it ordered.",
+  "type": "object",
+  "properties": {
+    "requests": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/release_approval_request"
+      },
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "requests"
+  ],
+  "additionalProperties": false
+}

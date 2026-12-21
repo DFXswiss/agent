@@ -77,10 +77,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 195 | 23 | 13 | 231 |
-| low | 92 | 23 | 82 | 197 |
-| total | 429 | 56 | 99 | 584 |
+| low | 92 | 23 | 84 | 199 |
+| total | 429 | 56 | 101 | 586 |
 
-584 items in 907 modules; 428 modules decide nothing (their line in the module table names why).
+586 items in 951 modules; 461 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -491,7 +491,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: elect, local-state, choose
-  - Where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (292), `Policy.enabled` (129); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
+  - Where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (292), `Policy.enabled` (129); `src/agent_runner/hub_binding.py` `bind` (41, the rule's use by EB-08); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
   - Decides: that this device runs the gate when its operator set `APPROVAL_GATE=on` on a platform device (refused on an organization's device); that the environment is `dev` or `stg` by a `dev-` or `stg-` prefix of the hub host's first label and `prd` otherwise, an IP or `localhost` hub never running it; and that the policy's switch for that environment turns the gate on or off.
   - Package: WP-29
 - ID: EB-06
@@ -1180,8 +1180,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, rank, fallback
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134)
-  - Decides: the order preferred VM, running VM with room (smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`).
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_passed_over`, `_beyond_running`, `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134); `hub_vm_order`
+  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`).
+    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first, its `withheld` passed over), else smallest ID first; the runner judges nothing of that order.
   - Package: WP-01
 - ID: VM-10
   - Risk: high
@@ -2638,8 +2639,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: fallback
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_choose_once` (796-809)
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_beyond_running`, `_outdated_last`, `_withheld_last`
   - Decides: that after `capacity_exhausted` a VM of an older size, an older golden or a cordoned VM is taken after all.
+    `_withheld_last` and the eviction hold of `_beyond_running` carry out the meaning of the hub's `withheld` list (contract `device-state.response.json`, ADR-1872 decision 6).
+    A withheld VM is taken, through the room check, only when steps 3 and 4 gave no VM - a physical fact, not a judgement of the runner.
+    Steps 3 and 4 run once more with eviction when none of them has room, so the hub's order never refuses or evicts what the order by ID would have placed.
   - Package: WP-01
 - ID: VM-13
   - Risk: medium
@@ -3842,6 +3846,14 @@ covers that.
   - Where: `src/agent_runner/loki/window.py` `FUTURE_SECONDS` (25), `MAX_SPAN_SECONDS` (26), `MAX_AGE_DAYS` (28), `_bad` (49), `check` (75); `src/agent_runner/operations/checks.py` `window.check` (730)
   - Decides: `params_invalid` unless exactly one form is given (`since_minutes`, or `start` with `end`), `end` is at most 60 s ahead of now, `start` at most 30 days back, and the span at most 24 h.
   - Package: WP-08
+- ID: EB-08
+  - Risk: low
+  - Verdict: stays
+  - Kind: admit, local-state
+  - Where: `src/agent_runner/hub_binding.py` `HubMismatch` (28), `bind` (41), `check` (53), `_BOUND` (24); `src/agent_runner/cli.py` `hub_binding.bind` (106); `src/agent_runner/github/client.py` the request hook (228); `src/agent_runner/central/external.py` the source check (635)
+  - Decides: that the device sends nothing to GitHub - the requests of every `GitHubClient` and the `git ls-remote` and `git fetch` of an external build (`source_not_allowed`) - while the hub its identity is enrolled to and the hub its configuration names are of different environments by the rule of EB-02 (`hub_mismatch`, ADR-1778, merged in 18ef23f before this item).
+    It stays as a last-line interlock that refuses a misconfiguration of the device itself loudly (ADR-820 §3; ADR-1778 decision 4, "misconfiguration fails closed"): the hub it would ask may be the wrong one.
+  - Package: -
 - ID: GB-03
   - Risk: low
   - Verdict: removed
@@ -4217,7 +4229,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold, policy-check, local-state
-  - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `PROBE_TIMEOUT_S`, `DIAL_FRESH_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`
+  - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `PROBE_TIMEOUT_S`, `DIAL_FRESH_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`, `MAX_DIALED`, `MAX_BRIDGE_WAITING`
   - Decides: only the central executor's own Linux aarch64 host runs the runner outside macOS, and only with `LOGIN_SANDBOX=container`; there it runs no VM, reports no VM capacity and refuses the VM and operator secret settings, and each login's browser runs in a container of its own.
     A physical necessity of ADR-820 section 3: only the host knows its own system and engine, and a nested login VM cannot run inside a VM.
     The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
@@ -5463,6 +5475,8 @@ covers that.
   - Items: none - carries out `host.exec`, `host.file`, `host.applescript` and `host.browser.*` (`TYPES`): relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound)
 - Module: `src/agent_runner/httpshare.py`
   - Items: none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
+- Module: `src/agent_runner/hub_binding.py`
+  - Items: EB-02, EB-08
 - Module: `src/agent_runner/identity.py`
   - Items: CR-54
 - Module: `src/agent_runner/inbox/__init__.py`

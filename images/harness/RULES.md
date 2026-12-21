@@ -749,9 +749,12 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   Never run them in a work VM instead.
   A heavy suite of
   DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1").
-- Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
-  re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
-  logs and the re-run need a sign-in at GitHub, so never ask a person for them.
+- Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).
+  Never ask a person for logs.
+  In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).
+  Fix the cause or report an unrelated failure and leave the retry to a person.
+  In other repositories re-run a run of your pull request with `github.rerun` when the change did not cause the
+  failure and the repository permits a retry.
   Never re-run a run held for Review 1:
   the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
   In
