@@ -60,11 +60,16 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.device import runner_version
 from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 
 LOG = logging.getLogger("agent_hub.subscriptions")
+RELAY_RUNNER = "model.relay"
+"""The runner's capability of the central model relay (`agent_hub.central.relay.RUNNER_FEATURE`)."""
+RELAY_EXECUTOR = "central.relay"
+"""A central executor's capability of the relay (`agent_hub.central.relay.FEATURE`)."""
 Connection = psycopg.Connection[Any]
 OPERATOR = "operator"
 SHARED_ANSWER = 5000
@@ -184,25 +189,43 @@ reading below filters these pairs and adds no condition of its own; each is read
 `hub.org_member` and its index `org_member_principal`."""
 ADMIN_ORGS = "SELECT a.org_id::text" + PAIRS + " AND o.id = %(org)s AND p.principal_id = %(owner)s"
 """`admin_orgs`: the organizations of the pairs of one private organization and its owner."""
+RELAY_ADMITS = (
+    " AND (dv.kind <> 'platform' OR NOT (%(relay_runner)s = ANY(dv.features)) OR NOT EXISTS (SELECT 1 FROM hub.device e"
+    " WHERE %(relay)s = ANY(e.features) AND NOT (%(feature)s = ANY(e.features)) AND "
+    + runner_version.meets_sql("e")
+    + "))"
+)
+"""Over a device `dv`: the central model relay admits such an order for its sessions as well. A platform device whose
+runner announced `model.relay` has its sessions' model traffic served by the central executors of the relay - any of
+them, a session goes to another one when its executor fails (ADR-538 section 1, `agent_hub.central.relay`) -, and an
+older executor checks the sealed use against the session's own organization only (`sealed_use`, kept as a
+`runner_refused` limit of the record). So such a device counts only while no central executor that announces
+`central.relay` and meets the minimum runner version (`agent_hub.central.store.serving`) lacks `model.admin_private`;
+an executor that is offline counts as well, since it takes sessions again once it is back. Every other device needs
+nothing of the relay."""
 ON_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member d JOIN hub.device dv ON dv.id = d.principal_id"
     " AND %(feature)s = ANY(dv.features) WHERE d.org_id = a.org_id AND d.principal_id = %(device)s"
-    " AND d.removed_seq IS NULL)"
+    " AND d.removed_seq IS NULL" + RELAY_ADMITS + ")"
 )
 """With a device (the decision of a session's access): only the organizations the device acts in, and only while its
-runner announced that it admits such an order (`agent_hub.device.features.ADMIN_PRIVATE`) - the runner's check admits
-no other organization (`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section
-2 h), and an older runner would refuse the order (ADR-1907 section 4)."""
+runner announced that it admits such an order (`agent_hub.device.features.ADMIN_PRIVATE`), and for a device of the
+relay while every central executor of the relay did (`RELAY_ADMITS`) - the runner's check admits no other organization
+(`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section 2 h), and an older
+runner or executor would refuse the order (ADR-1907 section 4)."""
 ON_ORG_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
     " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
     " JOIN hub.device dv ON dv.id = pd.principal_id AND %(feature)s = ANY(dv.features)"
-    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL)"
+    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL" + RELAY_ADMITS + ")"
 )
 """Without a device (the views of the private organization, its figure and the occasions): only the organizations at
-least one device of the private organization acts in while its runner announced the feature - `ON_DEVICE` for some
+least one device of the private organization acts in while its runner (and the relay, `RELAY_ADMITS`) admits such an
+order - `ON_DEVICE` for some
 device of it, so no view counts an organization no decision of a session of it could place it on (ADR-1907 section
 2)."""
+FEATURE_NAMES = {"feature": ADMIN_PRIVATE, "relay_runner": RELAY_RUNNER, "relay": RELAY_EXECUTOR}
+"""The capabilities the readings above ask for (`ON_DEVICE`, `ON_ORG_DEVICE`, `RELAY_ADMITS`)."""
 ADMIN_PRIVATE_OF = (
     "SELECT DISTINCT o.id::text" + PAIRS + " AND a.org_id = ANY(%(orgs)s::uuid[])" + ON_ORG_DEVICE + " ORDER BY 1"
 )
@@ -224,7 +247,7 @@ def admin_orgs(
         return []
     query = ADMIN_ORGS + (ON_DEVICE if device is not None else ON_ORG_DEVICE) + " ORDER BY 1"
     names = {"org": str(org), "owner": str(owner), "device": None if device is None else str(device)}
-    return [str(row[0]) for row in connection.execute(query, {**names, "feature": ADMIN_PRIVATE})]
+    return [str(row[0]) for row in connection.execute(query, {**names, **FEATURE_NAMES})]
 
 
 def serving(connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool) -> list[str]:
@@ -238,7 +261,7 @@ def admin_private_of(connection: Connection, orgs: Sequence[str], *, on: bool) -
     `on` is false or without `orgs`."""
     if not on or not orgs:
         return []
-    names = {"orgs": sorted(set(orgs)), "feature": ADMIN_PRIVATE}
+    names = {"orgs": sorted(set(orgs)), **FEATURE_NAMES}
     return [str(row[0]) for row in connection.execute(ADMIN_PRIVATE_OF, names)]
 
 
@@ -247,5 +270,5 @@ def admin_orgs_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> l
     docstring), sorted, in one statement; empty while `on` is false or without `orgs`."""
     if not on or not orgs:
         return []
-    names = {"orgs": sorted(set(orgs)), "feature": ADMIN_PRIVATE}
+    names = {"orgs": sorted(set(orgs)), **FEATURE_NAMES}
     return [str(row[0]) for row in connection.execute(ADMIN_ORGS_OF, names)]

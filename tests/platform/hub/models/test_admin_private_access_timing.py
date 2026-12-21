@@ -42,8 +42,9 @@ RELEASED = 60
 organization's session has three times the candidates of a session of one of them. The decision costs about 0.1 ms
 per candidate in the hub's own code, more right after a restart (the verdict of each record,
 `agent_hub.subscriptions.verdict`), for a session of any organization alike: with 5 x 200 the private organization's
-decision took 289 to 456 ms on develop's release statement and 97 to 203 ms with the one of pull request #1930 on a
-work VM with one core (`docs/platform/hub-call-inventory.md`, M65), which this test therefore does not assert."""
+decision took 257.5 ms on develop's release statement and 125.9 ms with the one of pull request #1930 on a work VM with
+one core (earlier runs 289 to 456 and 97 to 203 ms), recorded as violations of the calls that run the decision
+(`docs/platform/hub-call-inventory.md`, V6, V7 and V33); this test therefore does not assert that volume."""
 NOISE = 20_000
 """Other organizations with three members each, and as many private organizations of one user each."""
 SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
@@ -148,7 +149,7 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
 ) -> None:
     private, orgs, session, theirs = estate
     writer = keys.bill.scene.writer
-    names = {"org": private, "owner": writer.id, "device": keys.device.id, "feature": ADMIN_PRIVATE}
+    names = {"org": private, "owner": writer.id, "device": keys.device.id, **shared.FEATURE_NAMES}
     for condition in (shared.ON_DEVICE, shared.ON_ORG_DEVICE):
         plan = _plan(keys, shared.ADMIN_ORGS + condition, names)
         assert "Seq Scan on org_member" not in plan, plan

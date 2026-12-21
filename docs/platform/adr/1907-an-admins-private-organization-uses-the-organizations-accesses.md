@@ -67,7 +67,10 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - The runner of this change announces `model.admin_private` in `Agent-Features` (`agent_runner.sync.ws.FEATURES`, the existing capability report of ADR-060 decision 6).
   The hub orders an access of X to a session of P only on a device that announced it (section 2): an older runner would refuse such an order (`not_released` or `sealed_use`).
   The hub keeps a runner's refusal as a limit of the record on that device for every session (`runner_refused`, `agent_hub.models.limits`), so X's own sessions there would lose the record for five minutes with every new decision of the waiting session of P.
-  A device without the feature gets exactly the orders it got before; the minimum runner version (E-89) is not raised, because the hub needs nothing of an older runner.
+  The central relay is a runner as well: the sessions of a platform device whose runner announced `model.relay` reach their model through any central executor that announces `central.relay` (ADR-538 section 1), and an older executor checks the sealed use against the session's own organization only, answers `sealed_use` and reports `access_refused`, which the hub keeps the same way.
+  So for such a device the hub orders an access of X only while every executor that announces `central.relay` and meets the minimum runner version announced `model.admin_private` too (`shared.RELAY_ADMITS`, part of `ON_DEVICE` and `ON_ORG_DEVICE`); an offline executor counts, since it takes sessions again once it is back.
+  A device without the feature, and a device of the relay while an older executor takes the relay, get exactly the orders they got before.
+  The minimum runner version (E-89) is not raised: ADR-1299 asks for that when the hub needs something of the runner of its release, and here it needs nothing of an older runner or executor - raising it would instead stop all work on every older device, whatever the switch.
 - A session of P runs only on a device that can open the record (`eligible_owners`): a member's record on a device eligible for that member's `CK`, an organization's record on a device that holds the organization's key.
   No key wrap changes.
 

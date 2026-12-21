@@ -2063,9 +2063,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M65
 
 - Calls of an admin's private organization (ADR-1907, behind `admin_private_accesses`), slowest of 20 each: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` of the private organization.
-- Volume: the owner an active admin of 3 organizations with 60 released subscriptions each, among 40,000 other organizations of three members and 40,000 private ones.
+- Volume: the owner an active admin of 3 organizations with 60 released subscriptions each, among 40,000 other organizations: 20,000 of three members and 20,000 private ones.
 - The test: `tests/platform/hub/models/test_admin_private_access_timing.py`.
-- `GET /v1/orgs/{org}/models` 18.9 ms, `GET /v1/orgs/{org}/quotas` 8.6 ms; every statement of the rule at most 0.6 ms (`ADMIN_ORGS` with `ON_DEVICE` and with `ON_ORG_DEVICE`, `ADMIN_ORGS_OF`, `ADMIN_PRIVATE_OF`).
+- `GET /v1/orgs/{org}/models` 18.2 ms, `GET /v1/orgs/{org}/quotas` 7.8 ms (with the condition of the relay's executors, `shared.RELAY_ADMITS`; 18.9 and 8.6 ms before it); every statement of the rule at most 0.6 ms (`ADMIN_ORGS` with `ON_DEVICE` and with `ON_ORG_DEVICE`, `ADMIN_ORGS_OF`, `ADMIN_PRIVATE_OF`).
 - At 5 organizations of 200 released records each: `GET /v1/orgs/{org}/models` 29.7 ms (28.6 ms with #1930's release statement) and `GET /v1/orgs/{org}/quotas` 10.0 ms (8.8 ms).
 - The decision of a session's access runs inside other calls, not these two; its figures are violations of the calls that run it, [V6](#v6), [V7](#v7) and [V33](#v33).
 - Measured: 2026-12-21 by #1907 (after the fixes of its first review) on a work VM with 1 core and PostgreSQL 16.

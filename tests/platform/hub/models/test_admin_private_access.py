@@ -32,6 +32,7 @@ from agent_hub.health.subscriptions import StateStore
 from agent_hub.models import access, explain, occasions
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.scheduler import settings
+from agent_hub.subscriptions import shared
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
 from tests.platform.hub.conftest import HubDatabase, hub_environ
@@ -248,6 +249,40 @@ def test_an_older_runner_gets_no_such_order_and_the_organizations_sessions_keep_
     _admits(keys, keys.device)
     assert _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
     assert _served(_decide(keys, ours, T0 + timedelta(seconds=1)), record)
+
+
+def test_an_older_central_executor_of_the_relay_gets_no_such_order_either(keys: Keys, bound: None) -> None:
+    """The sessions of a platform device whose runner announced `model.relay` reach their model through a central
+    executor of the relay, any of them (ADR-538 section 1). An executor whose runner did not announce
+    `model.admin_private` checks the sealed use against the session's own organization only (`sealed_use`), and the
+    hub would keep its refusal as a limit of the record (`runner_refused`): while any executor of the relay is older,
+    the private organization's session on such a device gets no access of the admin's organization, the view promises
+    none, and the organization's own session keeps the record; once the executor announces it, the session is placed
+    on the record. A device outside the relay needs nothing of the executors."""
+    private, record, session = _scene(keys)
+    ours = _session(keys)
+    executor = keys.issuer
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [shared.RELAY_EXECUTOR, MODEL_ACCESS_ORDER], executor.id
+    )
+    # the executor is older, but the session's device is no device of the relay: nothing of the executor counts
+    assert _served(_decide(keys, session, T0), record)
+    keys.bill.platform(keys.device)
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [shared.RELAY_RUNNER], keys.device.id
+    )
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    assert not _offered(keys, private)
+    assert _served(_decide(keys, ours, T0 + timedelta(seconds=1)), record)
+    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE kind = 'runner_refused'") == [(0,)]
+    # the executor of the relay is updated: its runner admits such orders as well
+    _admits(keys, executor)
+    assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
+    assert _offered(keys, private)
+    # an executor below the minimum runner version takes nothing of the relay (`central.store.serving`): it counts not
+    _admits(keys, executor, admits=False)
+    keys.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", executor.id)
+    assert _served(_decide(keys, session, T0 + timedelta(seconds=3)), record)
 
 
 def test_with_the_switch_off_nothing_changes(keys: Keys, bound: None) -> None:

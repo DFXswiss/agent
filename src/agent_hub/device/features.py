@@ -231,9 +231,11 @@ ADMIN_PRIVATE = "model.admin_private"
 """The runner admits an access order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, by its own verified logs, while the device state names
 `subscriptions.admin_private` (ADR-1907, `agent_runner.model.hosted.admin_orgs`). The hub counts such an organization
-for a session only on a device that announced it, and for the views of the private organization only while one of its
-devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an older runner would refuse the order, and
-its refusal would bar the record on that device for every session (`runner_refused`, `agent_hub.models.limits`)."""
+for a session only on a device that announced it - for a device of the central relay only while every central executor
+of the relay announced it as well (`agent_hub.subscriptions.shared.RELAY_ADMITS`) -, and for the views of the private
+organization only while one of its devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an
+older runner or executor would refuse the order, and its refusal would bar the record for every session
+(`runner_refused`, `agent_hub.models.limits`)."""
 MAX_FEATURES = 48
 """Room for every token a runner announces (at most 45 since `model.admin_private`, ADR-1907, one more of
 `agent_runner.sync.ws.FEATURES` than counted below; at most 44 since `central.revocation`, ADR-538 step P4,
