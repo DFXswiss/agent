@@ -107,8 +107,9 @@ every device is offline.
 
 **What does not change.**
 Sessions that run there go on, take prompts and resume on their own VM; a closed parent device counts as offline and
-so has no room for a new subagent: it goes to another device with room, and with none it still starts on its parent's
-device (ADR-631 §7, always since ADR-1284); work VMs, test runs and browsers of running sessions stay.
+so has no room for a new subagent: it goes to another device with room, and with none it waits without a device until
+one has room, or its request is denied `workvm_unavailable` where no other device could ever start it, never on its
+parent's closed device (ADR-631 §7, rule E-92); work VMs, test runs and browsers of running sessions stay.
 The switch
 is no drain and stops nothing.
 
