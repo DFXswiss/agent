@@ -758,7 +758,19 @@ def test_platform_figures(tmp_path: Path) -> None:
     }
     assert m.audit_steps(found.audit, {"item2_carry_over": "hub.carry_over", "item1": "none.yet"}) == {
         "mode_driver_steps": {"checks": 1, "orphan": 1, "review_1": 1},
+        "mode_driver_reasons": {},
         "hooks": {"item1": 0, "item2_carry_over": 1},
+    }
+    reasons = [
+        {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "start", "reason": "not_read_yet"}},
+        {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "start", "reason": "read_failed"}},
+        {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "start", "reason": "not_read_yet"}},
+        {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "observe"}},
+    ]
+    assert m.audit_steps(reasons, {}) == {  # a reason of `start` is no step of its own (ADR-1417 section 2)
+        "mode_driver_steps": {"observe": 1},
+        "mode_driver_reasons": {"not_read_yet": 2, "read_failed": 1},
+        "hooks": {},
     }
 
 
@@ -790,7 +802,11 @@ def test_measure_with_the_split(tmp_path: Path) -> None:
     assert result["all"]["merge_queue"]["base_repairs"] == 1
     assert result["mode"]["merge_base_operations"]["operations"] == 1
     assert result["no_mode"]["merge_base_operations"]["operations"] == 2
-    assert result["after_mode"]["coordinator_records"] == {"mode_driver_steps": {"review_1": 1}, "hooks": {"item2": 1}}
+    assert result["after_mode"]["coordinator_records"] == {
+        "mode_driver_steps": {"review_1": 1},
+        "mode_driver_reasons": {},
+        "hooks": {"item2": 1},
+    }
     assert result["all"]["coordinator_records"]["mode_driver_steps"] == {"checks": 1, "orphan": 1, "review_1": 1}
     text = m.table(result)
     assert text.splitlines()[0].split() == ["figure", *result]

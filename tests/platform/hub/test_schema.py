@@ -1527,7 +1527,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_background", INT),
     ],
     "github_budget_window": [("identity", T), ("resource", T), ("reset_at", TS), ("sessions", A)],
-    # the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221141500_github_capacity)
+    # the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221151506_github_capacity)
     "github_budget_hour": [
         ("identity", T),
         ("resource", T),
@@ -1545,7 +1545,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_background", INT),
     ],
     "github_limit_change": [("identity", T), ("resource", T), ("at", TS), ("rate_limit", INT)],
-    # the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151500_github_breakdown)
+    # the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151507_github_breakdown)
     "github_call_hour": [
         ("identity", T),
         ("resource", T),
@@ -4399,11 +4399,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_budget_word",
             "github_budget_count",
             "github_budget_window",
-            "github_budget_hour",  # only added to (E-66, ADR-1914, 20261221141500_github_capacity)
-            "github_quota_wait",  # only added to (E-66, ADR-1914, 20261221141500_github_capacity)
-            "github_limit_change",  # only appended (E-66, ADR-1914, 20261221141500_github_capacity)
-            "github_call_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151500_github_breakdown)
-            "github_task_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151500_github_breakdown)
+            "github_budget_hour",  # only added to (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_quota_wait",  # only added to (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_limit_change",  # only appended (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_call_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)
+            "github_task_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)
             "github_app_word",
             "github_owner_word",
             "direct_message",

@@ -138,7 +138,7 @@ HOUR_UPSERT = (
     " longest_read = GREATEST(h.longest_read, EXCLUDED.longest_read),"
     " longest_background = GREATEST(h.longest_background, EXCLUDED.longest_background)"
 )
-"""The report added to the hour of its receipt (`hub.github_budget_hour`, migration `20261221141500_github_capacity`):
+"""The report added to the hour of its receipt (`hub.github_budget_hour`, migration `20261221151506_github_capacity`):
 as the minute row, but the higher limit of the hour wins, so the capacity view measures against the largest budget
 GitHub named in it (`capacity`)."""
 

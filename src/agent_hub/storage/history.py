@@ -978,17 +978,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_hour": (
             "additive",
             "an update only adds counts and holds and takes the longer hold, the lower remaining or the higher limit"
-            " (20261221141500_github_capacity)",
+            " (20261221151506_github_capacity)",
         ),
-        "github_call_hour": ("additive", "an update only adds requests (20261221151500_github_breakdown)"),
-        "github_task_hour": ("additive", "an update only adds requests (20261221151500_github_breakdown)"),
+        "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "github_limit_change": (
             "kept",
-            "a change of a GitHub limit is appended and never changed (20261221141500_github_capacity)",
+            "a change of a GitHub limit is appended and never changed (20261221151506_github_capacity)",
         ),
         "github_quota_wait": (
             "additive",
-            "an update only adds waits and takes the longer wait (20261221141500_github_capacity)",
+            "an update only adds waits and takes the longer wait (20261221151506_github_capacity)",
         ),
         "github_app_word": (
             "cursor",

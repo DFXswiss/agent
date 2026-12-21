@@ -1,5 +1,5 @@
--- 20261221151500_github_breakdown: the GitHub requests per credential and hour by caller, endpoint, outcome and task (ADR-1914 addendum)
--- requires: 20261221141500_github_capacity
+-- 20261221151507_github_breakdown: the GitHub requests per credential and hour by caller, endpoint, outcome and task (ADR-1914 addendum)
+-- requires: 20261221151506_github_capacity
 --
 -- The owner's addition of 2026-12-21: the capacity view also shows the consumption by endpoint, by caller and by task,
 -- per hour and identity, and what the response cache already saved. The executors count every request of a budget by

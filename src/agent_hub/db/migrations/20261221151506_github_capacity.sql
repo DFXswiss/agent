@@ -1,4 +1,4 @@
--- 20261221141500_github_capacity: the GitHub consumption per credential and hour, and the count of every GitHub quota wait (ADR-1914)
+-- 20261221151506_github_capacity: the GitHub consumption per credential and hour, and the count of every GitHub quota wait (ADR-1914)
 -- requires: 20261212160512_github_budgets
 --
 -- The owner's rule of 2026-12-21: no task may ever be slowed by a GitHub quota; every wait for one is a defect. The

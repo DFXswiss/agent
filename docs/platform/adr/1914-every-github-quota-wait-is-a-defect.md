@@ -33,7 +33,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 
 ### 2. The measurement
 
-- The hub adds every budget report up per identity, resource and hour (`hub.github_budget_hour`, migration `20261221141500_github_capacity`), as it does per minute; the migration fills the table once from the minute rows kept since 2026-12-12.
+- The hub adds every budget report up per identity, resource and hour (`hub.github_budget_hour`, migration `20261221151506_github_capacity`), as it does per minute; the migration fills the table once from the minute rows kept since 2026-12-12.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
 - An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the lowest remaining.
   It counts every consumer of the credential, also requests no executor counted, and it holds for a window of any length.
@@ -84,7 +84,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 ### What the hub keeps
 
-- `hub.github_call_hour` adds the requests up per identity, resource, hour, type, endpoint and outcome; `hub.github_task_hour` the counted ones per identity, resource, hour and task, each session mapped to its task by the hub (migration `20261221151500_github_breakdown`).
+- `hub.github_call_hour` adds the requests up per identity, resource, hour, type, endpoint and outcome; `hub.github_task_hour` the counted ones per identity, resource, hour and task, each session mapped to its task by the hub (migration `20261221151507_github_breakdown`).
 - Granularity: per hour, not per minute.
   A row per minute and label would multiply the rows about sixtyfold (an estimated 50 million a year at today's labels against under a million per hour), all kept under E-66, and the view reads hours.
   The minutes of the totals stay in `hub.github_budget_count`.

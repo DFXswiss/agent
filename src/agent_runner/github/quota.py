@@ -49,8 +49,10 @@ than of the hour), a session that spent more than its even part of the window (`
 write reserve, split between the sessions of every daemon that spent a request of their own in it - background work
 done for a session is not counted) waits, so one busy session cannot use up what the others need, and nobody waits
 while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair
-share: until the budget is on pace again), counts as a hold of its lane (`Budget.waited`) and writes them into the
-step's note: the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
+share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that named the floor
+runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with the time left),
+counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the
+step and goes on by itself at that time - the scheduler admits it then or holds it again -, the keeper skips its round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
@@ -74,8 +76,9 @@ waits for its answer instead of asking again; the meter counts it as `coalesced`
 callers that joined it: each asks itself.
 
 **Notes** (`NOTE`): the pipeline sets a fresh `Note` around a pre-check and an executor; the client writes into it how
-long the account's quota stays used up whenever it refuses or GitHub refuses a request for the rate limit (`noted`).
-The pipeline then holds the operation until the reset instead of failing it (`operations.pipeline`). A request that
+long a request waits whenever it refuses or GitHub refuses a request for the rate limit (`noted`): until the reset, or
+below a floor of the hub until its view runs out (`Budget.recheck`). The pipeline then holds the operation for that
+long instead of failing it and checks it again (`operations.pipeline`). A request that
 found GitHub unreachable or answering with a server error marks the note `transient` (`unavailable`): a pre-check that
 failed on it is held and checked again shortly instead of being rejected.
 """
@@ -465,11 +468,27 @@ class Budget:
         sessions = max(len(self.spent), 0 if found is None else found.sessions)
         return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)
 
+    def recheck(self, wait: float, now: float) -> float:
+        """The wait of a request held below a floor (`hold`): the time to the reset while the floors are this daemon's
+        own, but at most until the hub's view that named them runs out (`Shared.until`) while they are the hub's -
+        the same condition as `floors`: a view that has not run out, and either its window has not ended or it names
+        the floors of the following one. The hub's floors fall with the time left in the window (the margin from 15 %
+        to 5 % of the limit, the write lane's need until the reset), and the hub decides them anew every `NEXT_S`
+        (ADR-1051 section 2), so a hold to the reset on one view of them could outlast them (incident of
+        2026-12-21). The daemon's own floors are fixed shares of the limit while the remaining only falls in a
+        window, so their hold ends at the reset. A view about to run out makes no busy loop: the pipeline adds its own
+        margin before it checks a held operation again (`operations.pipeline.QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S`)."""
+        found = self.shared
+        if found is None or found.until <= now or (found.reset <= now and not found.following):
+            return wait
+        return min(wait, found.until - now)
+
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
         scheduler"): a write never; background work below its floor; a read below its floor (`floors`), and below
         `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
-        The wait ends at the reset; the fair share's wait ends earlier, once the window has passed as far as the
+        A floor's wait ends at the reset, or once the hub's view that named the floor runs out (`recheck`): then the
+        next view decides again. The fair share's wait ends earlier as well, once the window has passed as far as the
         budget (it is no longer `behind` then, whatever the session spent). A budget that is used up is the rate
         gate's (`blocked_until`: it waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
@@ -478,7 +497,7 @@ class Budget:
         if found is None:
             return None
         limit, remaining, reset = found
-        wait = DEFAULT_WAIT_S if reset is None else reset - now
+        wait = self.recheck(DEFAULT_WAIT_S if reset is None else reset - now, now)
         floors = self.floors(limit, now)
         if lane == "background":
             return wait if remaining < floors["background"] else None
