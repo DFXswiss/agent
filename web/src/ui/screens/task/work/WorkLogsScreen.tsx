@@ -2,10 +2,12 @@
 // `/o/:org/t/:task/worklogs`, the sub-page of the task page, whose detail column shows the newest logs and "Show all
 // work logs" to here (`TimeField.tsx`). Every log the hub holds - live, voided and replaced alike, nothing is ever
 // removed - newest first, read in pages of 200 ("Load more" on request), each as the row of the task page with its
-// sealed note and, where allowed, "Correct" and "Void". A void or a correction is applied in place (`useLogPages`):
-// the pages read stay and the changed row keeps the focus. A failed read of a further page is said above the list with
-// "Read again"; a failed first read is said instead of the list. The route belongs to work management (`WORK_ROUTE`).
-import { createContext, useContext } from 'react';
+// sealed note and, where allowed, "Correct" and "Void". The notes are read for the rows the windowed list renders, as
+// they come into view (`useNotes`: the newest page of notes once, an older note by its log's ID), so an older log never
+// reads "no note" while one is stored. A void or a correction is applied in place (`useLogPages`): the pages read stay
+// and the changed row keeps the focus. A failed read of a further page is said above the list with "Read again"; a
+// failed first read is said instead of the list. The route belongs to work management (`WORK_ROUTE`).
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { formatDuration, mayCorrect, type WorkLog, WORKLOGS_PAGE_MAX } from '../../../../core/work/worklogs';
 import { FullListPage } from '../../../calm/FullListPage';
@@ -15,7 +17,7 @@ import { personName } from '../../../names/names';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useTaskWords } from './parts';
 import { FailedRead, TaskOfPage } from './TaskOfPage';
-import { LogRow, useLogPages, useNotes } from './TimeField';
+import { LogRow, type NoteStatus, useLogPages, useNotes } from './TimeField';
 import '../../../../core/i18n/lazy/watching';
 
 /** What every row of the page shares: the task, the logs read, their notes and the rights of the reader. */
@@ -23,7 +25,9 @@ interface Shared {
   readonly row: TaskRow;
   readonly logs: readonly WorkLog[];
   readonly notes: ReadonlyMap<string, string | null | 'locked'>;
-  readonly status: 'loading' | 'ready' | 'error';
+  readonly statusOf: (id: string) => NoteStatus;
+  /** A row the list renders asks for the note of its log. */
+  readonly want: (id: string) => void;
   readonly correct: (log: WorkLog) => boolean;
   readonly changed: (log: WorkLog) => void;
 }
@@ -34,6 +38,8 @@ function Row({ item }: RowProps<WorkLog>) {
   const shared = useContext(SharedContext)!;
   const { state } = useOrgView(shared.row.org_id);
   const directory = useDirectory(shared.row.org_id, state !== null);
+  const { want } = shared;
+  useEffect(() => want(item.worklog_id), [want, item.worklog_id]);
   return (
     <ul className="flex flex-col">
       <LogRow
@@ -41,7 +47,7 @@ function Row({ item }: RowProps<WorkLog>) {
         log={item}
         logs={shared.logs}
         note={shared.notes.get(item.worklog_id) ?? null}
-        notesStatus={shared.status}
+        notesStatus={shared.statusOf(item.worklog_id)}
         directory={directory}
         correctable={shared.correct(item)}
         onChanged={shared.changed}
@@ -56,7 +62,10 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
   const { pages, readOn, apply } = useLogPages(row.task_id, WORKLOGS_PAGE_MAX);
-  const { notes, status } = useNotes(row, pages.logs);
+  // the logs whose rows the windowed list rendered, in the order they came into view: only their notes are read
+  const [wanted, setWanted] = useState<readonly string[]>([]);
+  const want = useCallback((id: string) => setWanted((was) => [...new Set([...was, id])]), []);
+  const { notes, statusOf } = useNotes(row, wanted);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   const failedFirst = pages.status === 'error' && pages.logs.length === 0;
@@ -64,7 +73,8 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
     row,
     logs: pages.logs,
     notes,
-    status,
+    statusOf,
+    want,
     correct: (log) => mayCorrect(log, userId, writer, admin),
     changed: apply,
   };

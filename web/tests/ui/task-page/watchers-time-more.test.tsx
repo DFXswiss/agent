@@ -726,35 +726,86 @@ describe('logs, corrections and notes', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
-  it('says truthfully when a resend with another remaining estimate met the log stored before', async () => {
+  it.each([
+    ['set', (form: string) => fireEvent.change(screen.getByTestId(`${form}.remaining`), { target: { value: '1h' } })],
+    ['auto', (form: string) => fireEvent.click(screen.getByTestId(`${form}.adjust.auto`))],
+    ['leave', (form: string) => fireEvent.click(screen.getByTestId(`${form}.adjust.leave`))],
+  ] as const)(
+    'says truthfully when a resend with "%s" met the log stored with "set 3h" before',
+    async (_choice, choose) => {
+      const { t, row } = await world({ time });
+      t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+      // the first send is stored with "set 3h", its answer lost; the resend gets the stored log and the remaining
+      // estimate of the first send, whatever it chose itself
+      let lose = true;
+      t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+        const sent = body as { worklog_id: string };
+        if (lose) {
+          lose = false;
+          throw new HubError('unavailable', 503);
+        }
+        return { worklog: { ...log(t, 3), worklog_id: sent.worklog_id }, time: { ...time, remaining: 10800 } };
+      });
+      mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+      fireEvent.click(await screen.findByTestId('task.time.log.open'));
+      fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+      fireEvent.click(screen.getByTestId('task.time.log.form.adjust.set'));
+      fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '3h' } });
+      fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+      await screen.findByTestId('task.time.log.form.refused');
+      choose('task.time.log.form');
+      fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+      await waitFor(() =>
+        expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
+          'The log of 1h on #9 Fix the login was already stored by an earlier send; the remaining estimate is as that send left it: 3h.',
+        ),
+      );
+      expect(screen.getByTestId('task.time.log.live')).not.toHaveTextContent('logged on');
+      // the same log both times
+      const sent = t.client
+        .of(`POST /v1/tasks/${TASK}/worklogs`)
+        .map((call) => (call.body as { worklog_id: string }).worklog_id);
+      expect(new Set(sent).size).toBe(1);
+    },
+  );
+
+  it('says "logged" when the resend was the send the hub took, and reads no page of notes again', async () => {
     const { t, row } = await world({ time });
-    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
-    // the first send is stored with "set 3h", its answer lost; the resend with "set 1h" gets the stored log and the
-    // remaining estimate of the first send
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
+    // more notes than the newest page: a new log's note is read by its ID, the page itself never again
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 900, head: 1200 }));
+    // the first send never reached the hub; the resend with "auto" is stored: 6h - 1h
     let lose = true;
     t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
-      const sent = body as { worklog_id: string };
       if (lose) {
         lose = false;
         throw new HubError('unavailable', 503);
       }
-      return { worklog: { ...log(t, 3), worklog_id: sent.worklog_id }, time: { ...time, remaining: 10800 } };
+      return {
+        worklog: { ...log(t, 4), worklog_id: (body as { worklog_id: string }).worklog_id },
+        time: { ...time, remaining: 18000 },
+      };
     });
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(2));
     fireEvent.click(await screen.findByTestId('task.time.log.open'));
     fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
     fireEvent.click(screen.getByTestId('task.time.log.form.adjust.set'));
     fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '3h' } });
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
     await screen.findByTestId('task.time.log.form.refused');
-    fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.adjust.auto'));
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
     await waitFor(() =>
-      expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
-        'The log of 1h on #9 Fix the login was already stored by an earlier send; the remaining estimate was not changed.',
-      ),
+      expect(screen.getByTestId('task.time.log.live')).toHaveTextContent('1h logged on #9 Fix the login'),
     );
-    expect(screen.getByTestId('task.time.log.live')).not.toHaveTextContent('logged on');
+    expect(screen.getByTestId('task.time.log.live')).not.toHaveTextContent('already stored');
+    // the new log's note is read by its ID; the newest page of notes is not read again
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(3));
+    const reads = t.client
+      .of(`GET /v1/scopes/${t.wg}/events`)
+      .map((call) => new URLSearchParams(call.target.split('?')[1]).get('ref'));
+    expect(reads).toEqual([null, id(1), expect.stringMatching(/^[0-9a-f-]{36}$/)]);
   });
 
   it('fills a correction opened before the note arrived with the note, unless the person typed there', async () => {

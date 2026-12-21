@@ -203,7 +203,8 @@ describe('the time of the task', () => {
       const sent = body as { worklog_id: string; seconds: number };
       return {
         worklog: log(sent.worklog_id, t.me.id, { seconds: sent.seconds }),
-        time: { ...time, spent: time.spent + sent.seconds },
+        // "auto", as the hub takes it: the remaining estimate lowered by the logged time
+        time: { ...time, remaining: time.remaining - sent.seconds, spent: time.spent + sent.seconds },
       };
     });
     mountWork(t, <TimeSection row={row} writer directory={EMPTY_DIRECTORY} />);

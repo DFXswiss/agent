@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ESTIMATE_MAX,
   formatDuration,
   isWorkLog,
   type LogInput,
@@ -16,9 +17,32 @@ import {
   parseSums,
   parseTaskTime,
   parseWorkLogPage,
+  remainingAfter,
   type WorkLog,
 } from '../../../src/core/work/worklogs';
 import type { ScopeEvents } from '../../../src/core/store/slices/events';
+
+describe('the remaining estimate a new log leaves (the hub rule)', () => {
+  const input = (over: Partial<LogInput>): LogInput => ({
+    startedAt: 0,
+    seconds: 3600,
+    note: '',
+    adjust: 'auto',
+    ...over,
+  });
+  it('sets, leaves, and lowers it by the logged time within 0 and the bound, from the original without a remaining one', () => {
+    const before = { original: 28800, remaining: 21600, spent: 0 };
+    expect(remainingAfter(before, input({ adjust: 'set', remaining: 600 }), 0)).toBe(600);
+    expect(remainingAfter(before, input({ adjust: 'leave' }), 0)).toBe(21600);
+    expect(remainingAfter(before, input({}), 0)).toBe(18000);
+    expect(remainingAfter({ ...before, remaining: null }, input({}), 0)).toBe(25200);
+    expect(remainingAfter({ ...before, remaining: 1800 }, input({}), 0)).toBe(0);
+    expect(remainingAfter({ original: null, remaining: null, spent: 0 }, input({}), 0)).toBeNull();
+    // a correction counts the difference to the replaced log: shorter raises it again, never above the bound
+    expect(remainingAfter(before, input({ seconds: 1800 }), 3600)).toBe(23400);
+    expect(remainingAfter({ ...before, remaining: ESTIMATE_MAX }, input({ seconds: 60 }), 3600)).toBe(ESTIMATE_MAX);
+  });
+});
 
 const FIXTURES = join(import.meta.dirname, '../../../../contracts/fixtures/api');
 const fixture = (path: string): unknown => JSON.parse(readFileSync(join(FIXTURES, path), 'utf8'));

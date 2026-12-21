@@ -164,43 +164,69 @@ describe('the log of work and its sealed note', () => {
 });
 
 describe('the notes of the shown logs', () => {
-  it('reads the newest page, then each shown log without a note by its ID, at most NOTE_REFS_MAX', async () => {
+  const queriesOf = (t: TaskWorld) =>
+    t.client
+      .of(`GET /v1/scopes/${t.wg}/events`)
+      .map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1])));
+
+  it('reads the newest page once, then every shown log without a note by its ID, NOTE_REFS_MAX side by side', async () => {
     const { t } = await world();
-    // the newest page of notes (the hub's bound) holds the note of the first log only, and older notes exist; 24 more
-    // logs are shown
+    // more than 1000 note events: the newest page (the hub's bound) holds the note of the first log only, and older
+    // notes exist; 44 more logs are shown, all of them older than that page
     t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
       target.includes('ref=')
         ? { events: [], next_before: null, head: 0 }
-        : { events: [], next_before: 500, head: 900 },
+        : { events: [], next_before: 500, head: 1200 },
     );
     putSealed(t.store, t.wg, [{ ...sealed(t.wg, 1, 'task.worklog', id(100), { note: 'newest' }) }]);
-    const shown = Array.from({ length: 25 }, (_, n) => id(100 + n));
-    await loadNotes(t.context, t.org, t.wg, TASK, shown);
-    const queries = t.client
-      .of(`GET /v1/scopes/${t.wg}/events`)
-      .map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1])));
+    const shown = Array.from({ length: 45 }, (_, n) => id(100 + n));
+    let inFlight = 0;
+    let most = 0;
+    const read = t.client.routes.get(`GET /v1/scopes/${t.wg}/events`)!;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, async (body, target) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return read(body, target);
+    });
+    const known = await loadNotes(t.context, t.org, t.wg, TASK, shown, null);
+    const queries = queriesOf(t);
     expect(queries[0]).toMatchObject({ kinds: 'task.worklog', task: TASK, limit: String(PAGE_MAX) });
     expect(queries[0]!.ref).toBeUndefined();
-    expect(queries.slice(1).map((query) => [query.ref, query.limit])).toEqual(
-      shown.slice(1, 1 + NOTE_REFS_MAX).map((ref) => [ref, '1']),
-    );
+    // every shown log without a note is read by its ID - none left out - in batches of NOTE_REFS_MAX
+    expect(queries.slice(1).map((query) => [query.ref, query.limit])).toEqual(shown.slice(1).map((ref) => [ref, '1']));
+    expect(most).toBe(NOTE_REFS_MAX);
+    expect(known).toEqual({ complete: false, ids: new Set(shown) });
     expect(NEWEST).toBeGreaterThan(0);
+    // a change later (a new log, a row that came into view): only the logs not known are read, never the newest page
+    const later = await loadNotes(t.context, t.org, t.wg, TASK, [id(99), ...shown, id(200)], known);
+    expect(
+      queriesOf(t)
+        .slice(1 + 44)
+        .map((query) => query.ref),
+    ).toEqual([id(99), id(200)]);
+    expect(later!.ids.has(id(200))).toBe(true);
   });
 
-  it('reads nothing by ID where the first page held every note of the task', async () => {
+  it('reads nothing by ID where the first page held every note of the task, also for logs known later', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 3 }));
-    await loadNotes(t.context, t.org, t.wg, TASK, [id(1), id(2), id(3)]);
+    const known = await loadNotes(t.context, t.org, t.wg, TASK, [id(1), id(2), id(3)], null);
+    expect(known).toEqual({ complete: true, ids: new Set([id(1), id(2), id(3)]) });
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
+    const later = await loadNotes(t.context, t.org, t.wg, TASK, [id(4), id(1)], known);
+    expect(later).toEqual({ complete: true, ids: new Set([id(1), id(2), id(3), id(4)]) });
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
   });
 
-  it('stops after a sign-out, also between the reads by ID', async () => {
+  it('stops after a sign-out, also between the reads by ID, and answers what was known before', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
       t.store.reset();
       return { events: [], next_before: null, head: 0 };
     });
-    await loadNotes(t.context, t.org, t.wg, TASK, [id(1), id(2)]);
+    expect(await loadNotes(t.context, t.org, t.wg, TASK, [id(1), id(2)], null)).toBeNull();
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
     const second = await world();
     second.t.client.on(`GET /v1/scopes/${second.t.wg}/events`, (_body, target) => {
@@ -209,8 +235,9 @@ describe('the notes of the shown logs', () => {
       return { events: [], next_before: null, head: 0 };
     });
     // the reads by ID go side by side: each answer after the sign-out writes nothing
-    await loadNotes(second.t.context, second.t.org, second.t.wg, TASK, [id(1), id(2)]);
-    expect(second.t.client.of(`GET /v1/scopes/${second.t.wg}/events`)).toHaveLength(3);
+    const before = { complete: false, ids: new Set([id(9)]) };
+    expect(await loadNotes(second.t.context, second.t.org, second.t.wg, TASK, [id(1), id(2)], before)).toBe(before);
+    expect(second.t.client.of(`GET /v1/scopes/${second.t.wg}/events`)).toHaveLength(2);
   });
 });
 

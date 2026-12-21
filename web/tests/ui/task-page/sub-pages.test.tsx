@@ -203,6 +203,95 @@ describe('the full list of the work logs', () => {
     expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(1));
   });
 
+  it('reads the notes of the rows in view by their ID where more than 1000 notes exist, never "no note" for an older log', async () => {
+    const { t } = await world();
+    // 250 logs; the task holds more than 1000 note events, so the newest page of notes holds none of these older logs
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, (_body, target) =>
+      target.includes('before=')
+        ? { worklogs: logs(t, 200, 50), next_before: null, time }
+        : { worklogs: logs(t, 0, 200), next_before: 'c1', time },
+    );
+    let seq = 2000;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      const ref = new URLSearchParams(target.split('?')[1]).get('ref');
+      if (ref === null) return { events: [], next_before: 900, head: 1200 };
+      // the hub's answer by the log's ID: its note (the store takes it as the ingest of that answer would)
+      putSealed(t.store, t.wg, [sealed(t.wg, (seq += 1), 'task.worklog', ref, { note: `note of ${ref.slice(-3)}` })]);
+      return { events: [], next_before: null, head: 1200 };
+    });
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs/${id(0)}/void`, () => ({
+      worklog: { ...logs(t, 0, 1)[0], voided_at: '2026-12-14T11:00:00.000Z', voided_by: t.me.id },
+      time,
+    }));
+    mountPage(t, 'worklogs');
+    const rows = await screen.findAllByTestId('task.time.log.item');
+    // every rendered row says its note; nothing is read for the logs the window does not render
+    await waitFor(() => {
+      for (const row of screen.getAllByTestId('task.time.log.item')) {
+        expect(within(row).getByTestId('task.time.log.note')).toHaveTextContent(/^note of /);
+      }
+    });
+    const refs = () =>
+      t.client
+        .of(`GET /v1/scopes/${t.wg}/events`)
+        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('ref'))
+        .filter((ref) => ref !== null);
+    expect(refs()).toHaveLength(rows.length);
+    expect(rows.length).toBeLessThan(200);
+    // the newest page of notes is read once
+    const pagesOfNotes = () =>
+      t.client.of(`GET /v1/scopes/${t.wg}/events`).filter((call) => !call.target.includes('ref=')).length;
+    expect(pagesOfNotes()).toBe(1);
+    // rows that come into view read their notes as they come
+    toEnd();
+    fireEvent.click(screen.getByTestId(/load-more$/));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2));
+    toEnd();
+    const last = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`[data-worklog="${id(249)}"]`);
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await waitFor(() => expect(within(last).getByTestId('task.time.log.note')).toHaveTextContent('note of 249'));
+    expect(new Set(refs()).size).toBe(refs().length);
+    // a void reads no page of notes again, and no note it knows
+    const before = t.client.of(`GET /v1/scopes/${t.wg}/events`).length;
+    // jsdom has no `scrollIntoView`, which "Jump to the newest" calls
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    try {
+      fireEvent.click(screen.getByTestId(/\.newest$/));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+    const first = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`[data-worklog="${id(0)}"]`);
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    chooseLogAction(first, 'void');
+    fireEvent.click(screen.getByTestId('task.time.void.confirm'));
+    await waitFor(() =>
+      expect(document.querySelector(`[data-worklog="${id(0)}"]`)).toHaveAttribute('data-state', 'voided'),
+    );
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(before);
+    expect(pagesOfNotes()).toBe(1);
+  });
+
+  it('says a note that could not be read as a failure, distinct from no note', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 2), next_before: null, time }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountPage(t, 'worklogs');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.time.log.note').map((note) => note.textContent)).toEqual([
+        'The note could not be read.',
+        'The note could not be read.',
+      ]),
+    );
+  });
+
   it('shows the empty list in words', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));

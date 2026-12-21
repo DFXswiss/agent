@@ -40,7 +40,9 @@ import {
   newLogId,
   NOTE_MAX,
   notesOf,
+  type NotesKnown,
   parseDuration,
+  remainingAfter,
   rowTime,
   startedAt,
   type TaskTime,
@@ -126,28 +128,50 @@ export function useLogPages(task: string, limit: number, enabled = true) {
   return { pages, readOn, apply };
 }
 
-/** The notes of `logs` from the store, and whether they were read (`loadNotes`). */
-export function useNotes(row: DetailSectionProps['row'], logs: readonly WorkLog[]) {
+/** Whether the note of a log was read: `loading` until it was, `error` when its read failed. */
+export type NoteStatus = 'loading' | 'ready' | 'error';
+
+/**
+ * The notes of the logs `ids` a list shows, from the store, and per log whether its note was read (`loadNotes`). Only
+ * what is new is read: the newest page of notes once, then the notes of logs not asked for before - a log logged,
+ * corrected or voided here, a row that came into view -, never the newest page again and never a note twice. The reads
+ * go one after the other, so a list that changes while one runs never starts it again. A log whose read failed is said
+ * as a failure; it is asked for again when the list changes. The hook belongs to one task: its page is rendered anew
+ * for another task (`TaskScreen`, `WorkLogsScreen`).
+ */
+export function useNotes(row: DetailSectionProps['row'], ids: readonly string[]) {
   const { app } = useAppEnv();
-  const ids = useMemo(() => logs.map((log) => log.worklog_id), [logs]);
   const key = ids.join(',');
-  // the answer of the read of one list of IDs: a new list reads the notes again and is loading until it answers
-  const [answered, setAnswered] = useState<{ readonly key: string; readonly status: 'ready' | 'error' } | null>(null);
+  const [known, setKnown] = useState<NotesKnown | null>(null);
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  // what was asked for (read or on its way), the last answer, and the reads one after the other
+  // (an answer after the list is gone sets the state of nothing: React drops it)
+  const reads = useRef<{ asked: Set<string>; known: NotesKnown | null; queue: Promise<void> }>({
+    asked: new Set(),
+    known: null,
+    queue: Promise.resolve(),
+  });
   useEffect(() => {
-    if (key === '') return;
-    let live = true;
-    loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id, key.split(',')).then(
-      () => live && setAnswered({ key, status: 'ready' }),
-      () => live && setAnswered({ key, status: 'error' }),
-    );
-    return () => {
-      live = false;
-    };
+    const own = reads.current;
+    const todo = (key === '' ? [] : key.split(',')).filter((id) => !own.asked.has(id));
+    if (todo.length === 0) return;
+    for (const id of todo) own.asked.add(id);
+    own.queue = own.queue.then(async () => {
+      try {
+        own.known = await loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id, todo, own.known);
+        setKnown(own.known);
+      } catch {
+        // said as a failure, and asked for again with the next change of the list
+        for (const id of todo) own.asked.delete(id);
+        setFailed((was) => new Set([...was, ...todo]));
+      }
+    });
   }, [app, row.org_id, row.wg_id, row.task_id, key]);
-  const status: 'loading' | 'ready' | 'error' = answered !== null && answered.key === key ? answered.status : 'loading';
-  const select = useMemo(() => notesOf(row.wg_id, ids), [row.wg_id, ids]);
+  const statusOf = (id: string): NoteStatus =>
+    known !== null && known.ids.has(id) ? 'ready' : failed.has(id) ? 'error' : 'loading';
+  const select = useMemo(() => notesOf(row.wg_id, key === '' ? [] : key.split(',')), [row.wg_id, key]);
   const notes = useStore(select, app.store);
-  return { notes, status };
+  return { notes, statusOf };
 }
 
 export function TimeSection({ row, writer, directory }: DetailSectionProps) {
@@ -445,21 +469,26 @@ export function LogForm({
   // replaces (the task and the person are the form's): a send after a lost answer with the same of them is the same log,
   // which the hub takes once and answers again, also with another note or another change of the remaining estimate;
   // another start or length is another log with an ID of its own
-  const id = useRef<{ readonly id: string; readonly key: string } | null>(null);
+  // with the time of the task before the ID's first send, and whether the ID went out before (a send after a lost answer)
+  const id = useRef<{ readonly id: string; readonly key: string; readonly before: TaskTime; sent: boolean } | null>(
+    null,
+  );
   const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
   useEffect(() => first.current?.focus(), []);
-  // the hub answered a repetition with the log it stored before and left the remaining estimate as that send had it:
-  // the form says so instead of "logged"
-  const repeated = useRef(false);
+  // the hub answered a repetition with the log it stored before and left the remaining estimate as that send had it
+  // (whatever this send chose - "set", "auto" or "leave"): the form says so, with the estimate, instead of "logged"
+  const repeated = useRef<{ readonly remaining: number | null } | null>(null);
   const words = (log: WorkLog) =>
-    t(
-      repeated.current
-        ? 'watching.log.stored-before'
-        : replaces === null
-          ? 'watching.log.accepted'
-          : 'watching.log.corrected',
-      { task, duration: formatDuration(log.seconds) },
-    );
+    repeated.current !== null
+      ? t('watching.log.stored-before', {
+          task,
+          duration: formatDuration(log.seconds),
+          remaining: estimateText(t, repeated.current.remaining),
+        })
+      : t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
+          task,
+          duration: formatDuration(log.seconds),
+        });
   const saveNote = async (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
@@ -549,12 +578,17 @@ export function LogForm({
     setPending(true);
     say(t('watching.log.pending', { task }));
     const key = JSON.stringify([input.startedAt, input.seconds, input.replaces ?? null]);
-    if (id.current?.key !== key) id.current = { id: newLogId(app.tasks), key };
+    if (id.current?.key !== key) id.current = { id: newLogId(app.tasks), key, before: rowTime(row)!, sent: false };
+    const sent = id.current;
+    const resend = sent.sent;
+    sent.sent = true;
     try {
-      const answer = await logWork(app.tasks, row, input, id.current.id);
+      const answer = await logWork(app.tasks, row, input, sent.id);
       const log = answer.log!;
-      // a "set" the hub did not take: the log was stored by an earlier send whose answer was lost
-      repeated.current = input.adjust === 'set' && answer.time.remaining !== input.remaining;
+      // a resend whose choice for the remaining estimate the hub did not take: the log was stored by an earlier send
+      // whose answer was lost, and the estimate stands as that send left it
+      const expected = remainingAfter(sent.before, input, replaces?.seconds ?? 0);
+      repeated.current = resend && answer.time.remaining !== expected ? { remaining: answer.time.remaining } : null;
       if (answer.noted) {
         onDone(words(log), log);
         return;
@@ -774,7 +808,8 @@ function RecentLogs({
     const replaced = log.replaces_id;
     if (replaced !== null) focusAfter(() => row$(replaced) ?? row$(log.worklog_id));
   };
-  const { notes, status } = useNotes(row, shown);
+  const shownIds = useMemo(() => shown.map((log) => log.worklog_id), [shown]);
+  const { notes, statusOf } = useNotes(row, shownIds);
   if (pages.logs.length === 0 && pages.status === 'loading') {
     return (
       <p className="min-h-6 text-sm text-theme-text-muted" data-testid="task.time.logs.loading">
@@ -814,7 +849,7 @@ function RecentLogs({
             log={log}
             logs={pages.logs}
             note={notes.get(log.worklog_id) ?? null}
-            notesStatus={status}
+            notesStatus={statusOf(log.worklog_id)}
             directory={directory}
             correctable={mayCorrect(log, me, writer, admin)}
             onChanged={changed}
@@ -849,7 +884,7 @@ export function LogRow({
   readonly log: WorkLog;
   readonly logs: readonly WorkLog[];
   readonly note: string | null | 'locked';
-  readonly notesStatus: 'loading' | 'ready' | 'error';
+  readonly notesStatus: NoteStatus;
   readonly directory: DetailSectionProps['directory'];
   readonly correctable: boolean;
   /** The hub answered a change of this log: the voided log, or the log that corrects it. */

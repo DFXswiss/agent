@@ -159,6 +159,20 @@ export function logProblem(input: LogInput): LogProblem | null {
   return null;
 }
 
+/**
+ * The remaining estimate a new log `input` leaves on a task whose time was `before` - the hub's rule (`_remaining` of
+ * `worklogs/store.py`): `set` its value; `leave` the one before; `auto` the remaining estimate (else the original one)
+ * lowered by the logged seconds - by the difference to `replaced`, the seconds of the log a correction replaces -,
+ * within 0 and `ESTIMATE_MAX`, none while the task has neither estimate. A repetition of a stored log changes nothing,
+ * so where the hub's answer differs, the log was stored by an earlier send (`LogForm`).
+ */
+export function remainingAfter(before: TaskTime, input: LogInput, replaced: number): number | null {
+  if (input.adjust === 'set') return input.remaining!;
+  if (input.adjust === 'leave') return before.remaining;
+  const start = before.remaining ?? before.original;
+  return start === null ? null : Math.min(ESTIMATE_MAX, Math.max(0, start - (input.seconds - replaced)));
+}
+
 /** What a write of the time answered: the log (absent for a change of the estimates) and the task's time. */
 export interface TimeAnswer {
   readonly log: WorkLog | null;
@@ -276,15 +290,24 @@ export function notesOf(
   };
 }
 
-/** The most logs whose notes one read asks for by their ID (one request each): bounded by what a list shows at once. */
+/** The most notes read by their log's ID side by side (one request each); more go batch after batch. */
 export const NOTE_REFS_MAX = 20;
 
+/** What is known of the notes of a task's logs: whether the newest page of notes held every note of the task, and the
+ *  logs whose notes were read - in the store, or known to have none. */
+export interface NotesKnown {
+  readonly complete: boolean;
+  readonly ids: ReadonlySet<string>;
+}
+
 /**
- * Reads the notes of the logs `ids` a list shows from the hub into the store: one page of the newest notes of `task`
- * (`task.worklog` of the workgroup's scope with the task's header, the hub's bound of a page), then, for a shown log
- * whose note that page did not hold - a note older than the newest `PAGE_MAX` - its newest note by the log's ID
- * (`ref`), at most `NOTE_REFS_MAX` of them, side by side. Where the first page held every note of the task (the hub
- * names no older page) a log without a note there has none, and nothing more is read.
+ * Reads the notes of the logs `ids` a list shows from the hub into the store, only what `known` does not hold yet
+ * (null: nothing read): once the newest page of notes of `task` (`task.worklog` of the workgroup's scope with the task's
+ * header, the hub's bound of a page); then, for a shown log not known before whose note the store does not hold - a note
+ * older than that page -, its newest note by the log's ID (`ref`), `NOTE_REFS_MAX` side by side, batch after batch, so
+ * a shown log never stands without its stored note. Where the newest page held every note of the task (the hub names no
+ * older page), a log without a note in the store has none, and nothing is read by ID. Answers what is known then; after
+ * a sign-out, when nothing was written, `known` as it was.
  */
 export async function loadNotes(
   context: TasksContext,
@@ -292,7 +315,8 @@ export async function loadNotes(
   wg: string,
   task: string,
   ids: readonly string[],
-): Promise<void> {
+  known: NotesKnown | null,
+): Promise<NotesKnown | null> {
   const generation = context.store.generation;
   const read = async (query: { kinds: string[]; task: string; ref?: string }, limit: number) => {
     const page = await readEvents(context, wg, query, NEWEST, limit);
@@ -301,11 +325,25 @@ export async function loadNotes(
     await context.ingest(org, wg, page.events);
     return page;
   };
-  const first = await read({ kinds: [TASK_WORKLOG], task }, PAGE_MAX);
-  if (first === null || first.nextBefore === null) return;
-  const scope = context.store.getState().events[wg];
-  const missing = ids.filter((id) => noteOf(scope, id) === null).slice(0, NOTE_REFS_MAX);
-  await Promise.all(missing.map((ref) => read({ kinds: [TASK_WORKLOG], task, ref }, 1)));
+  let complete: boolean;
+  if (known === null) {
+    const first = await read({ kinds: [TASK_WORKLOG], task }, PAGE_MAX);
+    if (first === null) return known;
+    complete = first.nextBefore === null;
+  } else {
+    complete = known.complete;
+  }
+  const fresh = ids.filter((id) => known === null || !known.ids.has(id));
+  if (!complete) {
+    const scope = context.store.getState().events[wg];
+    const missing = fresh.filter((id) => noteOf(scope, id) === null);
+    for (let start = 0; start < missing.length; start += NOTE_REFS_MAX) {
+      const batch = missing.slice(start, start + NOTE_REFS_MAX);
+      const pages = await Promise.all(batch.map((ref) => read({ kinds: [TASK_WORKLOG], task, ref }, 1)));
+      if (pages.includes(null)) return known;
+    }
+  }
+  return { complete, ids: new Set([...(known?.ids ?? []), ...fresh]) };
 }
 
 /**
