@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import metrics, store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.operations import readying
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.support import hub_key, kept_facts, sha_of, translate
@@ -2013,23 +2014,35 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
     ]
 
 
-def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merges(checkpoints: Checkpoints) -> None:
+def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merges(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Owner decision of 2026-12-14 ("Ready", #1195): a draft whose only missing condition is that it is a draft - no
     person's hold, both reviews clean, no red check, its light checks not run and GitHub not reporting a draft mergeable
-    - is ordered marked ready once per head, and the task is told; the pull request no longer a draft gets its light
-    checks started, and is merged once they pass."""
+    - is marked ready once per head, and the task is told; the pull request no longer a draft gets its light checks
+    started, and is merged once they pass. Since WP-29b of ADR-1932 the hub writes the Ready itself (its `ready` intent,
+    `readying.ordered`, the writer's own tests) and orders no device: the answer's `ready` stays null."""
     desk = checkpoints.outbox.desk
     by_default(checkpoints)
+    recorded: list[tuple[Any, ...]] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> bool:
+        recorded.append((number, head_key))
+        return True
+
+    monkeypatch.setattr(readying, "ordered", ordered)
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
     [first] = full(checkpoints, merge_item(draft))
     assert (first["state"], first["reason"], first["attempt"], first["dispatch"]) == ("waiting", "draft", None, None)
-    assert first["ready"] == {"head_key": HEAD}
+    assert first["ready"] is None
+    assert len(recorded) == 1  # the hub's own intent of exactly the head, once
     assert first["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
     # the same head again, still a draft (a lost answer): never a second order
     [again] = full(checkpoints, merge_item(draft))
     assert (again["ready"], again["tell"]) == (None, None)
+    assert len(recorded) == 1
     # marked ready: the light checks of the head are started next, then it merges once they pass
     ready = {**draft, "draft": False, "facts_key": OTHER_FACTS}
     [started] = full(checkpoints, merge_item(ready))
@@ -2045,6 +2058,32 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         ("ordered", None),
     ]
     assert desk.rows("SELECT readied FROM hub.auto_merge_state") == [(hub_key(HEAD),)]
+
+
+def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-29b of ADR-1932: when the hub cannot record its own Ready (no open draft at that head in the reader's row, no
+    writer for the organization), no device is ordered, nothing is audited or told as `readied`, and the next report
+    wants it again."""
+    by_default(checkpoints)
+    asked: list[int] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> bool:
+        asked.append(number)
+        return False
+
+    monkeypatch.setattr(readying, "ordered", ordered)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert (first["reason"], first["ready"]) == ("draft", None)
+    assert first["tell"] is None or first["tell"]["event"] != "readied"
+    assert ("readied", "draft", None) not in events(checkpoints)
+    [again] = full(checkpoints, merge_item(draft))
+    assert again["ready"] is None
+    assert len(asked) == 2
 
 
 @pytest.mark.parametrize(
