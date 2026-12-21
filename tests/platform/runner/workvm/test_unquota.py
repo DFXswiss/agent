@@ -6,7 +6,10 @@ against a fake library. The real copy path on APFS is `scripts/probes/probe_unqu
 
 The review of 028c032: the source is identified by UUID at its canonical mount point (never a name alone, never an
 empty directory after a reboot), pgrep errors are no idle, the copy is checked entry by entry, a failure at any step of
-the swap (also of the `fstab` repair) restores the source, and a rollback works from every step in between. Review 1
+the swap (also of the `fstab` repair) restores the source, and a rollback works from every step in between. The first
+plan on a device (dfx256, 2026-12-21): macOS's per-user services stay on every idle slot account, so `pgrep -u` made
+every slot `busy`; the busy test now counts a VM, Lima or any unknown process of a slot and any process with a file
+open below the homes, and a probe that failed - also one the runner could not start - is never idle. Review 1
 of #1855: the space is planned by allocated bytes. The production rollout of #1855: `ditto` wrote every hole of a
 sparse VM disk as zeros before anything could make it sparse again, so a disk larger than the container's free space
 took the container down; the copy now writes only data ranges from the start, checks the space before each file and
@@ -39,6 +42,14 @@ D = accounts.DISKUTIL
 DITTO = "/usr/bin/ditto"
 """The copy before this change: it must never run again."""
 SLOTS = ["wvm00", "wvm01"]
+SERVICES = [
+    "301 distnoted",
+    "302 cfprefsd",
+    "303 lsd",
+    "304 secd",
+    *(f"{310 + i} mdworker_shared" for i in range(8)),
+]
+"""What `pgrep -l -u` found on every slot account of dfx256 after its VM stopped (2026-12-21)."""
 TREE = {"wvm00/lima/vm/disk": ("file", 100, 0o600, 602, 601, "aa"), "wvm00": ("dir", 0o700, 602, 601)}
 DISK = "wvm00/lima/vm/disk"
 SPARSE = {DISK: 6 * GIB}
@@ -70,8 +81,17 @@ class Fake:
     free: int
     volumes: list[Vol] = field(default_factory=list)
     running: set[str] = field(default_factory=set)
+    """Slot accounts that run a VM (Lima beside the per-user services)."""
+    services: set[str] = field(default_factory=lambda: set(SLOTS))
+    """Slot accounts whose user domain still holds macOS's per-user services (dfx256, 2026-12-21: every slot)."""
+    processes: dict[str, str] = field(default_factory=dict)
+    """The output of `pgrep -l -u <slot>` for a slot, instead of the simulation."""
     pgrep_code: int | None = None
     """An answer of pgrep other than 0 or 1 (an error)."""
+    lsof: tuple[int, str, str] = (1, "", "")
+    """Exit code, stdout and stderr of lsof: by default no open file below the homes."""
+    unrunnable: set[str] = field(default_factory=set)
+    """Programs the runner could not start or that ran out of time (`run_command`: exit 1, no output)."""
     fail: set[tuple[str, ...]] = field(default_factory=set)
     """Command prefixes that fail (exit 1)."""
     copy_alters: bool = False
@@ -109,7 +129,27 @@ class Fake:
     def at(self, path: str) -> Vol | None:
         return next((v for v in self.volumes if v.mount == path), None)
 
-    def run(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:  # noqa: PLR0912
+    def probe(self, args: tuple[str, ...]) -> tuple[int, str, str]:
+        """pgrep and lsof as `unquota._probe` runs them, before the shell appends the exit code."""
+        if args[0] == unquota.PGREP:
+            assert args[1:3] == ("-l", "-u")
+            slot = args[3]
+            if self.pgrep_code is not None:
+                return self.pgrep_code, "", "pgrep: error"
+            if slot in self.processes:
+                out = self.processes[slot]
+            else:
+                lines = ["4242 limactl", "4243 com.apple.Virtualization.VirtualMachine"] if slot in self.running else []
+                if slot in self.services or slot in self.running:
+                    lines += SERVICES
+                out = "".join(line + "\n" for line in lines)
+            return (0 if out.strip() else 1), out, ""
+        if args[0] == unquota.LSOF:
+            assert args[-2:] == ("--", accounts.HOME_ROOT)  # the mount point diskutil names
+            return self.lsof
+        raise AssertionError(args)
+
+    def run(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:  # noqa: PLR0911, PLR0912
         args = tuple(argv)
         self.calls.append(args)
         if any(args[: len(prefix)] == prefix for prefix in self.fail):
@@ -117,6 +157,13 @@ class Fake:
         for prefix, (code_, out_) in self.replies.items():
             if args[: len(prefix)] == prefix:
                 return subprocess.CompletedProcess(list(argv), code_, out_, "")
+        if args[:4] == (unquota.SH, "-c", unquota.PROBE_SCRIPT, "sh"):
+            inner = args[4:]
+            self.calls.append(inner)
+            if inner[0] in self.unrunnable:
+                return subprocess.CompletedProcess(list(argv), 1, "", "")
+            code_, out_, err_ = self.probe(inner)
+            return subprocess.CompletedProcess(list(argv), 0, f"{out_}\n{unquota.EXIT_MARK}{code_}\n", err_)
         out, code = "", 0
         if args[:3] == (D, "apfs", "list"):
             vols = [
@@ -148,8 +195,6 @@ class Fake:
             assert args[3] in CONTROLLED, args  # never where macOS would choose
             assert self.at(args[3]) is None, "two volumes on one mount point"
             self.by_uuid(args[4]).mount = "/Volumes/elsewhere" if args[3] in self.misplace else args[3]
-        elif args[0] == unquota.PGREP:
-            code = self.pgrep_code if self.pgrep_code is not None else (0 if args[2] in self.running else 1)
         elif args[0] == unquota.DU:
             found = self.at(args[-1])
             out = f"{0 if found is None else found.bytes_ // 1024}\t{args[-1]}\n"
@@ -317,6 +362,142 @@ def test_a_pgrep_error_is_never_taken_for_idle() -> None:
     with pytest.raises(RunnerError) as caught:
         unquota.plan(fake.host(), SLOTS)
     assert (caught.value.code, caught.value.name) == ("workvm_unquota", "pgrep")
+
+
+def test_an_idle_slot_with_only_its_per_user_services_is_not_busy() -> None:
+    """dfx256, 2026-12-21: distnoted, cfprefsd, lsd, secd and eight mdworker_shared stayed on all 56 slot accounts
+    for days after their VMs stopped, so every plan said `busy` for every slot. They are no use of the homes: the plan
+    is `ready`, and the run moves the homes."""
+    fake = device()
+    assert fake.services == set(SLOTS)
+    assert unquota.plan(fake.host(), SLOTS).action == "ready"
+    assert (unquota.PGREP, "-l", "-u", "wvm00") in fake.calls  # the kernel's names, never the argument list (`-f`)
+    _, uuid = unquota.migrate(fake.host(), SLOTS)
+    assert serving(fake).uuid == uuid
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        "4242 limactl\n301 distnoted\n",  # Lima beside the services
+        "4243 com.apple.Virtualization.VirtualMachine\n",  # the VM itself
+        "4244 qemu-system-aarch64\n",
+        "4245 ssh\n302 cfprefsd\n",  # anything the list does not name
+        "4246 Some Tool\n",  # a name with a space
+    ],
+)
+def test_a_slot_with_a_vm_lima_or_any_unknown_process_is_busy(out: str) -> None:
+    fake = device()
+    fake.processes["wvm01"] = out
+    found = unquota.plan(fake.host(), SLOTS)
+    assert (found.action, found.reasons) == ("blocked", ("busy:wvm01",))
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "busy"
+    assert not any(call[:3] == (D, "apfs", "addVolume") for call in fake.calls)
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        lambda f: f.unrunnable.add(unquota.PGREP),  # timed out or could not start: exit 1 without output, like "none"
+        lambda f: f.processes.update({"wvm00": "not a process\n"}),
+        lambda f: f.processes.update({"wvm00": "4242\n"}),  # a pid without a name
+        lambda f: setattr(f, "pgrep_code", 3),
+        lambda f: f.replies.update({(unquota.SH,): (0, "4242 limactl\n")}),  # no exit code: the shell was cut off
+        lambda f: f.replies.update({(unquota.SH,): (1, "")}),
+    ],
+)
+def test_a_pgrep_that_failed_in_any_way_is_never_taken_for_idle(setup: object) -> None:
+    fake = device()
+    setup(fake)  # type: ignore[operator]
+    with pytest.raises(RunnerError) as caught:
+        unquota.plan(fake.host(), SLOTS)
+    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "pgrep")
+
+
+def _lsof(*processes: tuple[str, Sequence[str]]) -> tuple[int, str, str]:
+    """lsof's `-F pcn` output for processes, each with the names of its open files."""
+    out = ""
+    for index, (command, names) in enumerate(processes):
+        out += f"p{900 + index}\nc{command}\n"
+        out += "".join(f"f{fd}\nn{name}\n" for fd, name in enumerate(names, start=3))
+    return 0, out, ""
+
+
+HOMES = "/private" + accounts.HOME_ROOT
+
+
+@pytest.mark.parametrize(
+    ("lsof", "reason"),
+    [
+        (_lsof(("python3.12", [f"{accounts.HOME_ROOT}/wvm00/lima/vm/serial.log"])), "open:python3.12"),
+        (_lsof(("rsync", [f"{HOMES}/wvm01/lima/vm/disk"])), "open:rsync"),  # by root, under the /private name
+        (_lsof(("zsh", [f"{HOMES}/wvm00"])), "open:zsh"),  # a working directory in a home
+        (_lsof(("Some Tool", [f"{HOMES}/x"])), "open:Some_Tool"),
+        (_lsof(("", [f"{HOMES}/x"])), "open:_"),
+        (_lsof(("tool", ["/dev/disk3s7"])), "open:tool"),  # a name outside the homes' paths: counted, not guessed
+    ],
+)
+def test_any_process_with_a_file_open_below_the_homes_blocks_the_plan(lsof: tuple[int, str, str], reason: str) -> None:
+    """Whatever account it runs as: a process that holds a file of a home open may write into what is copied."""
+    fake = device()
+    fake.lsof = lsof
+    found = unquota.plan(fake.host(), SLOTS)
+    assert (found.action, found.reasons) == ("blocked", (reason,))
+    with pytest.raises(RunnerError):
+        unquota.migrate(fake.host(), SLOTS)
+    assert not any(call[:3] == (D, "apfs", "addVolume") for call in fake.calls)
+
+
+def test_the_per_user_services_and_macos_own_root_entries_hold_files_without_blocking() -> None:
+    """secd keeps the slot's keychain open and Spotlight reads the homes; mds and fseventsd keep their own entries at
+    the volume root, which the copy skips. None of them is a use of what is copied."""
+    fake = device()
+    fake.lsof = _lsof(
+        ("secd", [f"{HOMES}/wvm00/Library/Keychains/k/keychain-2.db"]),
+        ("mdworker_shared", [f"{HOMES}/wvm01/lima/vm/config.yaml"]),
+        ("mds", [HOMES, f"{HOMES}/.Spotlight-V100/Store-V2/x"]),
+        ("fseventsd", [f"{accounts.HOME_ROOT}/.fseventsd/0000"]),
+    )
+    assert unquota.plan(fake.host(), SLOTS).action == "ready"
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        lambda f: setattr(f, "lsof", (1, "", "lsof: status error on /var/agent-workvm: No such file or directory")),
+        lambda f: setattr(f, "lsof", (2, "", "")),
+        lambda f: f.unrunnable.add(unquota.LSOF),
+    ],
+)
+def test_an_lsof_that_failed_is_never_taken_for_no_open_file(setup: object) -> None:
+    fake = device()
+    setup(fake)  # type: ignore[operator]
+    with pytest.raises(RunnerError) as caught:
+        unquota.plan(fake.host(), SLOTS)
+    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "lsof")
+
+
+def test_a_file_opened_below_the_homes_during_the_copy_stops_the_swap() -> None:
+    fake = device()
+    fake.during_copy.append(lambda: setattr(fake, "lsof", _lsof(("rsync", [f"{HOMES}/wvm00/x"]))))
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "busy"
+    assert serving(fake).uuid == "OLD"
+    assert unquota.JOURNAL not in fake.files
+
+
+def test_the_probe_runs_its_program_through_the_shell_that_appends_the_exit_code() -> None:
+    """`PROBE_SCRIPT` with a real shell: the program's output, then its exit code as the last line."""
+    sh = shutil.which("sh")
+    assert sh is not None
+    script = [sh, "-c", unquota.PROBE_SCRIPT, "sh"]
+    found = subprocess.run([*script, "sh", "-c", "echo 1 a; exit 1"], capture_output=True, text=True, check=True)
+    assert found.stdout == f"1 a\n\n{unquota.EXIT_MARK}1\n"
+    found = subprocess.run([*script, "true"], capture_output=True, text=True, check=True)
+    assert found.stdout == f"\n{unquota.EXIT_MARK}0\n"
 
 
 def test_the_homes_move_and_the_source_is_kept_untouched() -> None:

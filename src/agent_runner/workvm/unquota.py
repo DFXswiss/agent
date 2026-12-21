@@ -9,14 +9,25 @@ removes or changes the quota of an existing volume. So its content moves, and th
    or mounted elsewhere - after a reboot `HOME_ROOT` may be the empty directory beneath it - refuses, so an empty
    directory is never copied and taken for the data). It names what the homes hold (allocated bytes, `du -sk -x`: per
    file, so a block a clone shares with another file counts for each, as a copy writes it; never the apparent size,
-   which counts the holes of a sparse VM disk), the container's free space, the slot accounts that run a process
-   (`pgrep -u`: exit 0 runs, 1 idle, anything else an error, never idle), a volume or journal left by an earlier run,
+   which counts the holes of a sparse VM disk), the container's free space, what still uses the homes - `busy`: the
+   slot accounts that run a process other than macOS's per-user services (`running`, `pgrep -l -u`), and `open`: the
+   processes of any account that hold a file open below the homes (`holders`, `lsof` of the volume's mount point) -,
+   a volume or journal left by an earlier run,
    what the copy cannot carry (`scan`: a socket, FIFO or device is `special`, a volume mounted inside the homes is
    `mount`, a name of `SYSTEM_ENTRIES` at the volume root that is no directory of root is `system_entry`; an entry it
    cannot read refuses as `scan`, never skipped), and says
    `none` (no quota: nothing to do), `blocked` with every reason, or `ready`. It names the entries of `SYSTEM_ENTRIES`
    the volume root holds (`skipped`): the operating system keeps them per volume, so they are neither copied nor
    compared, and nothing else is left out.
+   The busy test counts what really uses the slots' files, not the account: the per-user services of macOS
+   (`PER_USER_SERVICES`: distnoted, cfprefsd, lsd, secd, mdworker_shared) stay in an idle slot's user domain for days
+   after its VM stopped (dfx256, 2026-12-21: on all 56 slots, so the plan could never be `ready`). A slot that runs
+   anything else - a VM, Lima, an unknown program - is `busy`, and any other process with a file open below the homes
+   is `open`. Ending the slot's user domain instead (`launchctl bootout user/<uid>`) was not chosen: the plan must stay
+   read-only, and macOS starts such services again on demand (Spotlight's importer), so a check for an empty domain
+   after a bootout could fail at random. An error of either probe is never read as idle: both run through `/bin/sh`,
+   which appends their exit code (`_probe`), because the runner answers a program that could not start or ran out of
+   time with exit 1 and no output - the same answer as pgrep's and lsof's "none".
 2. `run` (root, only when `ready`): it adds the volume `NEW_NAME` without a quota at `STAGE`, checks that exactly that
    new volume hangs there without a quota and holds nothing but directories of root named in `SYSTEM_ENTRIES` (any other
    entry, and any finding of its scan, is `stage`), and copies the homes entry
@@ -35,7 +46,8 @@ removes or changes the quota of an existing volume. So its content moves, and th
    Then it checks the whole copy against the allocated bytes of the source file by file (`sparse_lost`), compares a
    manifest of both trees entry by entry - each path with its kind, size, mode, owner, group, flags, modification time,
    link target, extended attributes, ACL, hard-link group and, for a regular file, its SHA-256 (`manifest`) -, and
-   checks again that no slot account runs a process. Any failure stops before the swap (an `OSError` of the copy as
+   checks again that the source still serves at `HOME_ROOT` and that nothing uses the homes (`running`, `holders`;
+   else `busy`). Any failure stops before the swap (an `OSError` of the copy as
    `copy`): the source still serves, untouched, and the copy stays at `STAGE`.
    Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID (`_place`, which renames a volume only while it
    is mounted, as diskutil requires): the source is renamed `OLD_NAME` where it serves and then moved to `KEPT`, the
@@ -47,7 +59,8 @@ removes or changes the quota of an existing volume. So its content moves, and th
    `STAGE` first when it hangs nowhere) and moved to `STAGE`; then the source renamed `accounts.VOLUME_NAME` where it
    hangs (mounted at `HOME_ROOT` first when it hangs nowhere) and moved to `HOME_ROOT`; the `fstab` entry names it
    again. Every mount names its mount point (`-mountPoint`), so nothing is ever mounted where macOS would choose. It
-   refuses while a slot account runs a process. Data a work VM wrote after the swap stays on the copy.
+   refuses while a slot account runs a process other than its per-user services (`running`). Data a work VM wrote
+   after the swap stays on the copy.
 
 Nothing here deletes, erases or reformats a volume. The source stays as `OLD_NAME` until a person removes it with
 `diskutil apfs deleteVolume` after checking the copy (runbook work-vms.md). After `run` and `rollback`, `workvm install`
@@ -63,9 +76,18 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
   at 32 KiB with its bytes, mode and extended attribute. copyfile.h defines `COPYFILE_DATA_SPARSE` as `1 << 27`, and
   copyfile(3) says that only together with `COPYFILE_DATA` it may fall back to a full copy.
 - verified (du(1)): without `-A` du reports the allocated blocks, `-x` stays on one volume; verified (pgrep(1)): exit
-  0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_HOLE` finds the first hole
-  of a file (its end when it has none); run on macOS 27.3: at offset 0 of an empty file it fails with `ENXIO`, so an
-  empty file is never asked.
+  0 when a process matched, 1 when none, 2 and 3 for an error. Assumed from the BSD pgrep(1) and lsof(8) macOS ships
+  (documented there, not read on macOS 27 and not run on a device): `pgrep -l` prints `<pid> <name>` per process, the
+  name being the kernel's name of the process (not its argument list, which `-f` would print); a path given to lsof
+  that is a mount point lists every open file of that file system, as diskutil names it (`MountPoint`, the name of the
+  mount table both read); `-F pcn` prints the fields `p`, `c` and `n` one per line, `+c 0` the whole process name, `-w`
+  drops warnings, and the exit code is 1 both for an error and for no open file. Another output format refuses
+  (`pgrep`, `lsof`) or counts the process as busy; an lsof that took the mount point for a plain directory would find
+  only the root itself, so `open` would find nothing - as before it existed - while `busy` and the manifest still
+  hold. Measured on dfx256 (2026-12-21, read-only): the per-user services of `PER_USER_SERVICES` on every slot
+  account, after the drain, the daemon stop and the stop of the VMs. Verified (lseek(2)): `SEEK_HOLE` finds the first
+  hole of a file (its end when it has none); run on macOS 27.3: at offset 0 of an empty file it fails with `ENXIO`, so
+  an empty file is never asked.
 - run in isolated checks on macOS 27.3 on disposable APFS volumes of disk images only (2026-12-21, never on a device,
   never with a real `fstab` or slot): the copy of a whole tree by `copy`, `scan` and `manifest`
   (`scripts/probes/probe_unquota_copy.py`, all checks held); and `plan`, `migrate` and `rollback` with the real
@@ -117,6 +139,17 @@ COPY_TIMEOUT = 12 * 3600.0
 """The longest `du` over the homes may take (hundreds of GiB of VM disks)."""
 DU = "/usr/bin/du"
 PGREP = "/usr/bin/pgrep"
+LSOF = "/usr/sbin/lsof"
+SH = "/bin/sh"
+EXIT_MARK = "unquota-exit="
+PROBE_SCRIPT = "\"$@\"; printf '\\n%s%s\\n' " + EXIT_MARK + ' "$?"'
+"""Runs its arguments and appends their exit code as the last line (`_probe`)."""
+PER_USER_SERVICES = frozenset({"cfprefsd", "distnoted", "lsd", "mdworker_shared", "secd"})
+"""The macOS per-user services that stay in an idle slot account's user domain for days, after the drain, the daemon
+stop and the stop of every VM (measured on dfx256, 2026-12-21: on all 56 slots, with 11 VMs running): the preferences,
+notification, Launch Services and keychain daemons and Spotlight's importer. Their programs lie on the sealed system
+volume, and they act only for a client of the same account, which an idle slot no longer runs. The copy's manifest
+and the check after it still catch any write they make."""
 CHUNK = 1 << 20
 SLACK_BYTES = CHUNK
 """How many more allocated bytes a copied file may hold than its source (block size, metadata): far below a hole of a
@@ -422,16 +455,92 @@ def allocated_bytes(host: Host, path: str) -> int:
     return int(first) * 1024
 
 
-def busy(host: Host, slot_accounts: Sequence[str]) -> list[str]:
-    """The slot accounts that run a process (`pgrep -u`: 0 runs, 1 none; any other answer is an error)."""
+def _probe(host: Host, argv: Sequence[str]) -> tuple[int, str, str]:
+    """Exit code, stdout and stderr of `argv`, run through `/bin/sh`, which writes the exit code as the last line
+    (`PROBE_SCRIPT`). pgrep and lsof answer "none" with exit 1 and no output, and so does the runner's `run_command` for
+    a program that could not start or ran out of time: without the last line the answer is an error, never "none"."""
+    result = host.run([SH, "-c", PROBE_SCRIPT, "sh", *argv], accounts.COMMAND_TIMEOUT)
+    code, text = _out(result)
+    lines = text.rstrip("\n").split("\n")
+    last = lines[-1]
+    if code != 0 or not last.startswith(EXIT_MARK) or not last[len(EXIT_MARK) :].isdigit():
+        raise RunnerError("workvm_unquota", argv[0].rsplit("/", 1)[-1])
+    return int(last[len(EXIT_MARK) :]), "\n".join(lines[:-1]), str(getattr(result, "stderr", "") or "")
+
+
+def _label(command: str) -> str:
+    """A process name as one word of a reason (a name may hold spaces)."""
+    return "".join(char if char.isalnum() or char in "._-" else "_" for char in command) or "_"
+
+
+def running(host: Host, slot_accounts: Sequence[str]) -> list[str]:
+    """The slot accounts that run a process other than macOS's per-user services (`PER_USER_SERVICES`), by the kernel's
+    process name (`pgrep -l -u`: 0 with a line `<pid> <name>` per process, 1 with none; any other answer, a line that is
+    no such pair and a probe without its exit code are errors, never idle). A slot that runs a VM, Lima or anything
+    else unknown is running; a slot whose only processes are those services is not (module docstring, 1)."""
     found: list[str] = []
     for name in slot_accounts:
-        code = _out(host.run([PGREP, "-u", name], accounts.COMMAND_TIMEOUT))[0]
-        if code == 0:
-            found.append(name)
-        elif code != 1:
+        code, text, _ = _probe(host, [PGREP, "-l", "-u", name])
+        if code == 1 and not text.strip():
+            continue
+        if code != 0:
             raise RunnerError("workvm_unquota", "pgrep")
+        commands: set[str] = set()
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            pid, _, command = line.strip().partition(" ")
+            if not pid.isdigit() or not command.strip():
+                raise RunnerError("workvm_unquota", "pgrep")
+            commands.add(command.strip())
+        if not commands:
+            raise RunnerError("workvm_unquota", "pgrep")  # exit 0 names at least one process
+        if not commands <= PER_USER_SERVICES:
+            found.append(name)
     return found
+
+
+def _own(name: str, mount: str) -> bool:
+    """`name` is the volume root itself or lies below one of macOS's own entries at it (`SYSTEM_ENTRIES`)."""
+    for root in {mount, accounts.HOME_ROOT, "/private" + accounts.HOME_ROOT}:
+        if name == root:
+            return True
+        if name.startswith(root + "/"):
+            return name[len(root) + 1 :].split("/", 1)[0] in SYSTEM_ENTRIES
+    return False
+
+
+def holders(host: Host, mount: str) -> list[str]:
+    """The names of the processes, of any account, that hold a file open below the homes (module docstring, 1):
+    `lsof` of the volume's mount point lists every open file of that file system - a file, a working directory, a
+    mapped program. Not counted: the per-user services (`PER_USER_SERVICES`), and an open volume root or an entry of
+    `SYSTEM_ENTRIES` at it (Spotlight and fseventsd keep theirs open; the copy skips them). lsof answers 1 both for no
+    open file and for an error, and an error writes to stderr: 1 counts as none only without output on either stream."""
+    code, text, error = _probe(host, [LSOF, "-nP", "-w", "+c", "0", "-F", "pcn", "--", mount])
+    if code == 1 and not text.strip() and not error.strip():
+        return []
+    if code != 0:
+        raise RunnerError("workvm_unquota", "lsof")
+    found: set[str] = set()
+    command = ""
+    for line in text.splitlines():
+        tag, value = line[:1], line[1:]
+        if tag == "p":
+            command = ""
+        elif tag == "c":
+            command = value
+        elif tag == "n" and command not in PER_USER_SERVICES and not _own(value, mount):
+            found.add(_label(command))
+    return sorted(found)
+
+
+def _home_mount(host: Host, uuid: str) -> str:
+    """Where the volume `uuid` serves the homes, as diskutil names it (the name lsof's mount table has); else
+    `not_mounted`."""
+    mount = info(host, uuid)[1]
+    if mount is None or not volume.same_place(mount, accounts.HOME_ROOT):
+        raise RunnerError("workvm_unquota", "not_mounted")
+    return mount
 
 
 def _flags(info: os.stat_result) -> int:
@@ -600,9 +709,12 @@ def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
     reasons: list[str] = []
     if state.named(NEW_NAME) or state.named(OLD_NAME) or host.read_file(JOURNAL) is not None:
         reasons.append("leftover")
-    running = busy(host, slot_accounts)
-    if running:
-        reasons.append("busy:" + ",".join(running))
+    slots = running(host, slot_accounts)
+    if slots:
+        reasons.append("busy:" + ",".join(slots))
+    held = holders(host, _home_mount(host, serving.uuid))
+    if held:
+        reasons.append("open:" + ",".join(held))
     needed = allocated_bytes(host, accounts.HOME_ROOT)
     if state.free < needed + MARGIN_BYTES:
         reasons.append("space")
@@ -697,7 +809,13 @@ def migrate(host: Host, slot_accounts: Sequence[str]) -> tuple[Plan, str]:
     sparse(host)
     if host.manifest(STAGE) != host.manifest(accounts.HOME_ROOT):
         raise RunnerError("workvm_unquota", "verify")  # the source still serves, untouched
-    if busy(host, slot_accounts) or not at(host, old_uuid, accounts.HOME_ROOT):
+    mount = info(host, old_uuid)[1]
+    if (
+        mount is None
+        or not volume.same_place(mount, accounts.HOME_ROOT)
+        or running(host, slot_accounts)
+        or holders(host, mount)
+    ):
         raise RunnerError("workvm_unquota", "busy")  # something changed during the copy: no swap
     host.write_file(JOURNAL, json.dumps({"old": old_uuid, "new": new_uuid}) + "\n", 0o600)
     try:
@@ -728,7 +846,7 @@ def journal(host: Host) -> tuple[str, str]:
 def rollback(host: Host, slot_accounts: Sequence[str]) -> str:
     """`rollback` (module docstring, 3); returns the serving volume's UUID."""
     old_uuid, new_uuid = journal(host)
-    if busy(host, slot_accounts):
+    if running(host, slot_accounts):
         raise RunnerError("workvm_unquota", "busy")
     restore(host, old_uuid, new_uuid)
     return old_uuid

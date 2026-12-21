@@ -212,8 +212,12 @@ its content moves to a volume without one, with supported commands only (`agent_
 1. Plan (read-only): `sudo env <runner settings> agent-runner workvm unquota`.
    It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold
    (`allocated_bytes`: the blocks the VM disks really hold, as the sparse copy writes them) and the container's free
-   space; `blocked` names every reason (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the
-   copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   space; `blocked` names every reason (`busy:<accounts>`: slot accounts that still run a VM, Lima or any other
+   program; `open:<processes>`: processes of any account that hold a file open below the homes; `space`: the container
+   cannot hold the copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   macOS's per-user services, which stay in an idle slot account for days after its VM stopped (`distnoted`,
+   `cfprefsd`, `lsd`, `secd`, `mdworker_shared`), count for neither `busy` nor `open`.
+   Nothing needs to end them.
    The copy writes only those allocated bytes, never the apparent size of a disk.
    The plan also names the entries macOS keeps itself at the volume root (`skipped`, for example `.fseventsd`).
    They are neither copied nor compared, since the new volume has its own.
@@ -224,8 +228,11 @@ its content moves to a volume without one, with supported commands only (`agent_
    A directory or entry below the homes that cannot be read stops the command with `scan` instead of being skipped.
    The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
    without it the command refuses (`not_mounted`) and copies nothing.
-2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`
-   error counts as running).
+2. Stop the work VMs: a running VM would change its disk during the copy.
+   No slot account may run anything but its per-user services, and no process may hold a file open below the homes.
+   A `pgrep` or `lsof` that fails, also one that cannot start or runs out of time, counts as busy, never as idle.
+   The sockets of a running VM (`ha.sock`, `ssh.sock`, `default_ep`/`fd.sock`) block the plan as `special`.
+   Lima removes them when it stops the VM; a stale one is removed by a person (step 1).
 3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
    `/var/agent-workvm.open`, and the homes copied entry by entry with `copyfile(3)`.
    The new volume must hold nothing but macOS's own root directories owned by root.
