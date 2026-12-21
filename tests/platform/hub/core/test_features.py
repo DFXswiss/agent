@@ -115,7 +115,7 @@ def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
             assert features.parse(data).switches[name][environment] is switch[environment]
 
 
-def test_the_features_the_hub_knows() -> None:
+def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and one kind check per known feature
     """ADR-1006 C1, ADR-1027, ADR-1049, ADR-1050 and ADR-1148: the known features in their order; device retirement,
     direct messages and the pause by urgency name no sealed event kind."""
     assert features.DEVICE_RETIREMENT == "device_retirement"
