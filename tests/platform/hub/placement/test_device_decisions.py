@@ -85,8 +85,21 @@ def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, 
         {"field": "vm_size.memory_mib", "value": None, "scope": "kind", "kind": "org"},  # computed, never stored
     ):
         assert _put(operator, refused, contract=False).status_code == 400, refused
+    # rule E-84 (Review 1 of #1966): a size leaf takes only a size of the class table, never 3 cores
+    for size in (
+        {"field": "vm_size.cpus", "value": 3, "scope": "platform"},
+        {"field": "workvm.max_size", "value": 3, "scope": "kind", "kind": "org"},
+        {"field": "vm_size.cpus", "value": 3, "scope": "device", "device_id": device.id},
+        {"field": "workvm.max_size", "value": 12, "scope": "platform"},  # not offered by every class
+    ):
+        answer = _put(operator, size, contract=False)
+        assert (answer.status_code, answer.json()) == (
+            400,
+            {"error": "vm_size_invalid", "detail": {"pointers": ["/value"], "reason": "cores_not_offered"}},
+        ), size
+    assert _put(operator, {"field": "workvm.max_size", "value": 4, "scope": "platform"}).status_code == 200
     assert _put(operator, {**body, "device_id": new_id()}).status_code == 404
-    assert len(audit_rows(desk, "device.decision")) == 5
+    assert len(audit_rows(desk, "device.decision")) == 6
 
 
 def test_an_admin_of_the_organisation_sets_operator_root_of_its_device(world: World, fleet: Fleet) -> None:
@@ -131,16 +144,26 @@ def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
     desk = Desk(org_device_scene(world))
     scene = desk.scene
     grant_operator(desk, fleet, scene.writer)
-    worst = 0.0
-    for value in (600, 700, 800, 900, 1000):
+    decision: list[float] = []
+    root: list[float] = []
+    size: list[float] = []
+    for value in range(600, 2600, 100):  # 20 changes each, every one with its audit row
         started = time.perf_counter()
         response = _put(
             scene.writer, {"field": "idle.vm_s", "value": value, "scope": "device", "device_id": scene.device.id}
         )
-        worst = max(worst, time.perf_counter() - started)
+        decision.append(time.perf_counter() - started)
         assert response.status_code == 200
         started = time.perf_counter()
         response = _root(scene.admin, scene.draft.id, scene.device.id, value % 200 == 0)
-        worst = max(worst, time.perf_counter() - started)
+        root.append(time.perf_counter() - started)
         assert response.status_code == 200
-    assert worst < BUDGET_S, worst
+        started = time.perf_counter()  # a size leaf reads the device's class (Review 1 of #1966): 3 refused, 4 set
+        cores = 3 + value % 200 // 100
+        body = {"field": "vm_size.cpus", "value": cores, "scope": "device", "device_id": scene.device.id}
+        response = _put(scene.writer, body, contract=cores == 4)
+        size.append(time.perf_counter() - started)
+        assert response.status_code in (200, 400)
+    for name, found in (("decisions", decision), ("operator-root", root), ("decisions size", size)):
+        print(f"timing {name} slowest/median ms {max(found) * 1000:.1f}/{sorted(found)[len(found) // 2] * 1000:.1f}")
+    assert max(decision + root + size) < BUDGET_S

@@ -33,6 +33,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
+- Since #1966: `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root` are new and hold as [M65](#m65) (two rows and two held more than the counts above say).
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -265,6 +266,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1504 gives both an index (hub migration `20261217172331_quota_push_indexes`) and the election of one owner a statement of its own; 20 pushes each on one 4-core work VM with PostgreSQL 16, base 250e7d1: slowest 35.3 → 18.1 ms, median about 25 → 11 ms; a push that shows the subscription used up slowest 43.0 → 24.8 ms.
 - Changed by #1384 (open on 2026-12-16): the new item `central_channel {url, at}` of a central executor, appended to `hub.central_channel` after the role check `agent_hub.central.store.is_executor`; no other item changes.
 - Its figures with #1384, from the timing test named in V1 (200 pushes of the item `central_channel` per run, 10,000 addresses seeded, three runs): median 7.5 to 10.7 ms, p99 15.8 to 19.4 ms, slowest 40.8 ms, 0 over 100 ms; measured as in V1.
+- Changed by #1966 (ADR-820, WP-00, open on 2026-12-22): an `audit` item `runner.alert guest_operator_root_on` (a runner's former `GUEST_OPERATOR_ROOT=on`, once per daemon start) adds one statement to the push, a primary-key insert into `hub.device_decision_carry` with `ON CONFLICT DO NOTHING` (`agent_hub.device.decisions.ask_carry`); the carry itself - the device's row `FOR UPDATE`, the lookup and upsert of its override and the audit row under the chain lock - runs in the job `device.decision_carry` outside every request (`carry_pass`, slowest run 2.4 to 3.1 ms, median 1.4 to 1.7 ms). Every other item is unchanged.
+- Its figures, a push of that one item with each round's override and carry withdrawn first (so every push asks again and, on the head before, carried over again), 20 pushes per run, three runs, slowest / median in ms, beside 8,000 decisions and 2,000 closed carries of 2,000 other devices: the head before the move 7bcba243 (the carry after the commit, inside the request) 17.3 / 8.1, 19.0 / 9.2, 14.8 / 7.9; #1966 after the move 13.1 / 6.5, 13.7 / 7.9, 13.6 / 6.8; 0 of 120 over 100 ms (`tests/platform/hub/outbox/test_operator_root_carry_timing.py`, which asserts every push and every run of the job; 2026-12-22, a work VM with 1 core and PostgreSQL 16 in Docker).
 
 ### V3
 
@@ -2044,6 +2047,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
+### M65
+
+- Calls: the two routes of the decisions of the devices (ADR-820, work package WP-00, #1966): `PUT /v1/platform/decisions` (a platform operator sets a platform default, a kind default or a device override) and `PUT /v1/orgs/{org}/devices/{device}/operator-root` (an organisation's admin sets operator root of its device); each a few index lookups, at most one upsert of `hub.device_decision` and, on a change, its audit row.
+- 20 changes per route and run, each with its audit row, after the role checks; three runs, slowest / median in ms: `PUT /v1/platform/decisions` 48.2 / 5.4 (the first request of the run, cold), 12.0 / 6.0, 12.2 / 5.7; `PUT .../operator-root` 10.7 / 5.3, 13.0 / 5.7, 11.6 / 5.4; a size leaf of a device override (`vm_size.cpus`, which also reads the device's class; 3 cores refused `vm_size_invalid`, 4 set) 5.4 / 3.8, 6.1 / 4.1, 7.0 / 3.8; 0 of 180 over 100 ms, which the test asserts for every request.
+- The device state's read of the decisions (`decisions.STORED_SQL`, one statement in `GET /v1/device/state`) beside 8,000 decisions of 2,000 other devices: 0.2 ms on the first head of #1966, no sequential scan of `hub.device_decision` (asserted by the plan, `tests/platform/hub/device/test_decisions.py`).
+- Measured: 2026-12-22 by #1966 at the hub, from the request handed to the application to the last byte, in `test_both_routes_answer_within_100_ms` of `tests/platform/hub/placement/test_device_decisions.py` on a work VM with 1 core and PostgreSQL 16 in Docker; CI has not reported a figure of them.
+- The carry of a former operator root these routes share their write with runs outside every request since Review 1 of #1966: the job `device.decision_carry`, see [V2](#v2).
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2594,6 +2605,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/credentials/rotate` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/devices` | browser | plain | violation [V43](#v43) |
+| PUT | `/v1/orgs/{org}/devices/{device}/operator-root` | browser | plain | holds [M65](#m65) |
 | GET | `/v1/orgs/{org}/invites` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/invites` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/invites/{id}/revoke` | browser | plain | not measured |
@@ -2694,6 +2706,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/platform/build-rules` | root | plain | violation [V45](#v45) |
 | GET | `/v1/platform/central-secrets` | root | plain | not measured |
 | POST | `/v1/platform/central-secrets` | root | plain | violation [V46](#v46) |
+| PUT | `/v1/platform/decisions` | browser | plain | holds [M65](#m65) |
 | PUT | `/v1/platform/devices/{device}/pause` | browser | plain | not measured |
 | POST | `/v1/platform/devices/{device}/retire` | browser | plain | not measured |
 | PUT | `/v1/platform/devices/{device}/vm-class` | browser | plain | not measured |

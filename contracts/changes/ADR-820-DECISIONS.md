@@ -21,8 +21,10 @@ Additive.
   `decisions.vm_health` (WP-16), and further fields of `decisions` (open object); in `sessions[]` `vm` (WP-01), `profile`
   (WP-09), `restore` (WP-11), `credit` (WP-14), `model` (WP-21), `turn_retry` (WP-22). Each package sets the form of its
   fields.
-- A runner that does not know the field reads past it and keeps its own settings; the hub's minimum runner version does not
-  rise for it (ADR-1932).
+- A runner that does not know the field reads past it and keeps its own settings, so it would size and end its VMs
+  against an operator's decision: the hub's minimum runner version rises to 8 with it (a raise of the kind `vm`,
+  ADR-1932; `agent_hub.device.runner_version.RAISES`), and the release puts its runners before its hub
+  (`docs/platform/runbooks/platform-release.md` section 1.2).
 
 ## The registration answer of an operation
 
@@ -49,8 +51,12 @@ Additive.
 - `audit/runner.alert.json` (and its copy in `outbox/objects.json`): the optional `names` (upper-case setting names
   joined by commas, at most 256 characters, absent for every other alert); an older hub refuses the item, and a runner
   of this release needs the hub of this release anyway (`docs/platform/runbooks/platform-release.md` section 0.2).
-- `runner.alert {alert: "guest_operator_root_on", value: 1}`: a former `GUEST_OPERATOR_ROOT=on`; the hub writes the
-  device override `guest_operator_root` true once for an organisation's device without an override row
+- `PUT /v1/platform/decisions` refuses a size leaf (`vm_size.cpus`, `workvm.max_size`) that is no size of the class
+  table with `400 vm_size_invalid` (pointer `/value`): for a device override a size of the device's class, for a
+  platform or kind default a size every class offers.
+- `runner.alert {alert: "guest_operator_root_on", value: 1}`: a former `GUEST_OPERATOR_ROOT=on`; the push leaves one
+  row of `hub.device_decision_carry`, and the job `device.decision_carry` writes the device override
+  `guest_operator_root` true once for an organisation's device without an override row and hints the device
   (`agent_hub.device.decisions.carry_operator_root`, audit row `device.decision` with the device as actor and its
   organisation); every change of a decision of an organisation's device carries `org_id`, so the organisation's audit
   shows it.

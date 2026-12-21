@@ -398,6 +398,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("updated_by", U),
     ],
+    # the carries of a former operator root the devices asked for (ADR-820, migration 20261221211500_device_decision)
+    "device_decision_carry": [("device_id", U), ("requested_at", TS), ("decided_at", TS)],
     # receipts of the device outbox (ADR-030, migration 0002)
     "outbox_receipt": [
         ("device_id", U),
@@ -4403,6 +4405,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "subscription_transfer",  # never deleted (E-66, ADR-1892, migration 20261221110000_subscription_transfer)
             "subscription_transfer_item",  # never deleted (E-66, ADR-1892)
             "device_decision",  # overwritten, never deleted (E-66, ADR-820, migration 20261221211500_device_decision)
+            "device_decision_carry",  # closed once, never deleted (ADR-820, migration 20261221211500_device_decision)
             "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "deploy_target",  # retired, never deleted (E-66, migration 20261219165955_deploy_mailbox)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)

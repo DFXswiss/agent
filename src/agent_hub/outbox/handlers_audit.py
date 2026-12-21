@@ -38,8 +38,8 @@ from agent_hub.outbox.bodies import AuditBody
 
 PING_DELIVERED = "ping.delivered"
 RUNNER_ALERT = "runner.alert"
-"""A device's alert: the decisions of the devices take the one about a former operator root after the commit (ADR-820,
-`agent_hub.device.decisions.carry_after_push`)."""
+"""A device's alert: the one about a former operator root leaves one row for the job that carries it over (ADR-820,
+`agent_hub.device.decisions.ask_carry`)."""
 READ_PREFIX = "read."
 """The reads of a session (`read.session.<tool>`): counted in the read windows of `agent_hub.http.readlog`."""
 RUNNER_PING_KINDS = frozenset({"subagent.finished", "operation.finished"})
@@ -107,9 +107,8 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     if log is None or not body.action.startswith(READ_PREFIX):
         append_audit(item.connection, row)
         if body.action == RUNNER_ALERT and decisions.carries(body.detail):
-            # after the commit, in a transaction of its own: the push may hold the audit lock (`process`)
-            device, now = item.device, item.now
-            item.later.append(lambda context: decisions.carry_after_push(context, device, now=now))
+            # one primary-key insert; the job `device.decision_carry` writes the override (ADR-1191 section 4)
+            decisions.ask_carry(item.connection, item.device, now=item.now)
         return
     window, key = log.repeat_window(row), read_key(row)
     if window is not None or key in item.push.reads:

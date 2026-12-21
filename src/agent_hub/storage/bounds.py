@@ -276,6 +276,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per decision field and scope (the platform, a device kind, a device): its newest value (ADR-820)",
         ),
+        "device_decision_carry": (
+            "latest",
+            "one row per device that reported a former operator root: whether the job carried it over (ADR-820)",
+        ),
         "metric_latest": (
             "latest",
             "one row per sampled device, VM, session and work VM: the key of its newest sample",

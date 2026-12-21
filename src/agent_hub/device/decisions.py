@@ -25,13 +25,21 @@ statement, together with the device's kind and class, and builds `decisions` fro
 
 `LEAVES` holds the form of every stored leaf (the bounds the runner held for its settings), which `check` applies to
 every value before it is written (`write`) and `compose` before it is sent, so a value outside them never reaches a
-device. An older runner reads past the field and keeps its own settings, so the hub's minimum runner version does not
-rise for it (ADR-1932). One statement per device state (ADR-1191): an index lookup of at most a few dozen rows.
+device. A size leaf (`SIZE_LEAVES`) takes only a size of the class table (`validate`, `400 vm_size_invalid`). An older
+runner reads past the field and keeps its own settings; such a runner would run its VMs with sizes and idle orders the
+hub did not decide, so the hub's minimum runner version rises to the runner version of this package (kind `VM`,
+ADR-1932; `agent_hub.device.runner_version.RAISES`). One statement per device state (ADR-1191): an index lookup of at
+most a few dozen rows.
+
+The carry of a former operator root (`carry_operator_root`) is left by the device's outbox push as one row of
+`hub.device_decision_carry` (`ask_carry`) and written by the job `device.decision_carry` (`carry_pass`), so the open
+call `POST /v1/device/outbox` takes no lock of the device or of the audit chain for it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,6 +55,7 @@ from agent_hub import vm_size
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -56,11 +65,13 @@ from agent_hub.registry import (
     RegistryError,
     discover,
 )
+from agent_hub.stream.publish import hint
 
 if TYPE_CHECKING:
     from agent_hub.device.state import StateRequest
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.device")
 FIELD = "decisions"
 """The field of the device state."""
 OMIT: Any = object()
@@ -108,6 +119,10 @@ LEAVES: Mapping[str, Leaf] = {
     "guest_operator_root": Leaf("boolean"),
 }
 """Every stored leaf of WP-00 with its form (module docstring)."""
+SIZE_LEAVES = ("vm_size.cpus", "workvm.max_size")
+"""The leaves that are a VM size in cores (rule E-84, ADR-1085): `validate` takes only a size of the class table
+(`agent_hub.vm_size.CLASSES`) - for a device override one its class offers, for a platform or kind default one every
+class offers -, so a size no device can run (3 cores) is never stored; `check` holds only their outer bound."""
 GROUPS = ("idle", "queue", "pool", "workvm", "context", "browser")
 """The fields of WP-00 that are objects of leaves (besides `vm_size`, which the class completes)."""
 SCALARS = ("log_max_mib", "guest_operator_root")
@@ -116,6 +131,37 @@ SCALARS = ("log_max_mib", "guest_operator_root")
 
 class DecisionInvalid(ValueError):
     """A value outside the form of its leaf, or a field no leaf names."""
+
+
+class DecisionSizeInvalid(DecisionInvalid):
+    """A value of a size leaf (`SIZE_LEAVES`) that is no size the scope's classes offer; `error` is the refusal of
+    `agent_hub.vm_size` (`400 vm_size_invalid`, `vm_size.invalid`)."""
+
+    def __init__(self, field: str, error: vm_size.VmSizeInvalid) -> None:
+        super().__init__(f"{field}: {error}")
+        self.error = error
+
+
+def _offered_everywhere() -> tuple[int, ...]:
+    """The sizes every class of the catalogue offers: what a platform or kind default may name, so every device of the
+    scope whose class is known can run it."""
+    found = [set(entry.cpus) for entry in vm_size.CLASSES.values()]
+    return tuple(sorted(set.intersection(*found))) if found else ()
+
+
+def _check_size(connection: Connection, field: str, value: object, device_id: UUID | None) -> None:
+    """`DecisionSizeInvalid` unless `value` is a size of the device's class (a device override; a device without a
+    class or of a class the catalogue does not hold takes a size every class offers) or a size every class offers (a
+    platform or kind default). One primary-key lookup of the device for an override."""
+    found = None
+    if device_id is not None:
+        row = connection.execute("SELECT vm_class FROM hub.device WHERE id = %s", (device_id,)).fetchone()
+        found = None if row is None or row[0] is None else vm_size.CLASSES.get(str(row[0]))
+    allowed = _offered_everywhere() if found is None else found.cpus
+    try:
+        vm_size.check_cpus(value, allowed)
+    except vm_size.VmSizeInvalid as error:
+        raise DecisionSizeInvalid(field, error) from None
 
 
 def check(field: str, value: object) -> object:
@@ -348,8 +394,9 @@ def validate(
     connection: Connection, field: str, value: object, *, device_id: UUID | None = None, kind: str | None = None
 ) -> None:
     """`DecisionInvalid` unless `value` may be stored for `field` in that scope: a field `LEAVES` names (a computed
-    leaf such as `vm_size.memory_mib` is never stored), a value of its form, null only for an override or a kind
-    default that a platform default stands behind."""
+    leaf such as `vm_size.memory_mib` is never stored), a value of its form, a size of the scope's classes for a size
+    leaf (`SIZE_LEAVES`, `DecisionSizeInvalid`), null only for an override or a kind default that a platform default
+    stands behind."""
     if field not in LEAVES:
         raise DecisionInvalid(f"{field} is no stored decision")
     if value is not None:
@@ -358,6 +405,8 @@ def validate(
         raise DecisionInvalid("a decision is for one device or one kind")
     if kind is not None and kind not in KINDS:
         raise DecisionInvalid(f"{kind} is no device kind")
+    if value is not None and field in SIZE_LEAVES:
+        _check_size(connection, field, value, device_id)
     if value is None and device_id is None and kind is None:
         raise DecisionInvalid("the platform default is never withdrawn")
     if value is None and kind is not None and not _platform_default(connection, field):
@@ -484,7 +533,8 @@ def set_value(
     """`PUT /v1/platform/decisions` (03-api.md section 4.11): a platform operator sets the value of `field` for the
     platform (`scope` platform), one device kind or one device; null withdraws a kind default or a device override
     (`write`). `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
-    `400 request_invalid` for a field, value or scope outside the form."""
+    `400 vm_size_invalid` (pointer `/value`) for a size the scope's classes do not offer (`SIZE_LEAVES`),
+    `400 request_invalid` for any other field, value or scope outside the form."""
     from agent_hub.platform.fleet import is_admin  # noqa: PLC0415 - the platform area imports the device area
     from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415
 
@@ -502,6 +552,8 @@ def set_value(
         org = found[0]  # an organization's device: the row shows in that organization's audit
     try:
         return _change(connection, user, field, value, scope=scope, kind=kind, device_id=device_id, now=now, org=org)
+    except DecisionSizeInvalid as error:
+        raise vm_size.invalid(error.error, "/value") from None
     except DecisionInvalid:
         raise HubError("request_invalid", detail={"pointers": ["/value"]}) from None
 
@@ -516,7 +568,8 @@ def carry_operator_root(connection: Connection, device: UUID, *, now: datetime) 
     has no override row of `guest_operator_root` yet, the hub writes the override true with the audit row
     `device.decision` (actor the device, `org_id` its organization); for any other device, or once a row exists (also
     one an admin withdrew), it writes nothing, so afterwards only the hub decides. Whether it wrote. Two index
-    lookups and at most one upsert (ADR-1191)."""
+    lookups and at most one upsert (ADR-1191); run by the job `device.decision_carry` (`carry_pass`), never inside the
+    device's push (`ask_carry`)."""
     found = connection.execute(
         "SELECT owner_org FROM hub.device WHERE id = %s AND kind = 'org' AND state <> 'removed' FOR UPDATE", (device,)
     ).fetchone()
@@ -547,11 +600,52 @@ def carries(detail: Mapping[str, object]) -> bool:
     return detail.get("alert") == OPERATOR_ROOT_ALERT
 
 
-def carry_after_push(context: Any, device: UUID, *, now: datetime) -> None:
-    """`carry_operator_root` after the device's outbox push committed (`agent_hub.outbox.handlers_audit`), in a
-    transaction of its own: the push may hold the audit lock while a route holds the device's row and waits for it."""
-    with context.pool.connection() as connection, connection.transaction():
-        carry_operator_root(connection, device, now=now)
+CARRY_JOB_SECONDS = 30.0
+"""The period of the job `device.decision_carry` (`agent_hub.device.jobs`)."""
+CARRY_BATCH = 100
+"""The open carries one run of the job takes; the next run takes the rest."""
+_ASK_CARRY = (
+    "INSERT INTO hub.device_decision_carry (device_id, requested_at) VALUES (%s, %s) ON CONFLICT (device_id) DO NOTHING"
+)
+"""The one statement inside the device's outbox push (`ask_carry`): a primary-key insert that waits for no lock of
+another device and takes neither the device's row nor the audit chain."""
+_OPEN_CARRIES = (
+    "SELECT device_id FROM hub.device_decision_carry WHERE decided_at IS NULL ORDER BY requested_at LIMIT %s"
+)
+"""The open carries in the order they were asked for (`device_decision_carry_open`)."""
+_CARRIED = "UPDATE hub.device_decision_carry SET decided_at = %s WHERE device_id = %s AND decided_at IS NULL"
+
+
+def ask_carry(connection: Connection, device: UUID, *, now: datetime) -> None:
+    """Leave the carry of a former operator root for the job (ADR-1191 section 4, "accept and return"; the pattern of
+    `agent_hub.models.pending`): the device's outbox push (`POST /v1/device/outbox`, `agent_hub.outbox.handlers_audit`)
+    writes one row of `hub.device_decision_carry` in its own transaction and nothing else, so the open call takes no
+    lock of the device or of the audit chain for it; a device asks once - a later report finds its row and writes
+    nothing."""
+    connection.execute(_ASK_CARRY, (device, now))
+
+
+def carry_pass(context: Any) -> list[UUID]:
+    """The job `device.decision_carry`: `carry_operator_root` for each open carry, each device in a transaction of its
+    own that also closes its row, and after the commit the hint `reconcile` to a device whose override was written, so
+    it takes it at once. A failing device is logged and stays open for the next run; the others go on. The devices it
+    wrote an override for."""
+    with transaction(context.pool) as connection:
+        devices = [row[0] for row in connection.execute(_OPEN_CARRIES, (CARRY_BATCH,)).fetchall()]
+    carried: list[UUID] = []
+    for device in devices:
+        try:
+            with transaction(context.pool) as connection:
+                now = context.clock()
+                wrote = carry_operator_root(connection, device, now=now)
+                connection.execute(_CARRIED, (now, device))
+        except Exception:
+            LOG.error("the carry of a former operator root failed", exc_info=True)
+            continue
+        if wrote:
+            carried.append(device)
+            hint(device, "reconcile")
+    return carried
 
 
 def set_operator_root(

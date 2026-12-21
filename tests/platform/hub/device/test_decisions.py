@@ -67,9 +67,39 @@ def test_vm_size_follows_the_class_of_the_device(fleet: Fleet) -> None:
     fleet.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_size.SOLD, device)
     expected = {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_size.SOLD), "disk_gib": vm_size.disk_gib(4)}
     assert _whole(fleet, device)["decisions"]["vm_size"] == expected
+    # a stored size the class does not offer (the device's class changed after the override) is left out
     missing = next(cpus for cpus in range(1, 17) if cpus not in vm_size.CLASSES[vm_size.SOLD].cpus)
-    _write(fleet, "vm_size.cpus", missing, device_id=UUID(device))
+    fleet.execute(
+        "INSERT INTO hub.device_decision (id, device_id, field, value, updated_at)"
+        " VALUES (gen_random_uuid(), %s, 'vm_size.cpus', to_jsonb(%s::int), now())",
+        device,
+        missing,
+    )
     assert "vm_size" not in _state(fleet, device)
+
+
+def test_a_size_leaf_takes_only_a_size_of_the_class_table(fleet: Fleet) -> None:
+    """Rule E-84 (Review 1 of #1966): `vm_size.cpus` and `workvm.max_size` take a size the device's class offers for a
+    device override and a size every class offers for a platform or kind default; 3 cores are never stored."""
+    device = UUID(_platform(fleet))
+    everywhere = sorted(set.intersection(*(set(entry.cpus) for entry in vm_size.CLASSES.values())))
+    only_some = sorted({cpus for entry in vm_size.CLASSES.values() for cpus in entry.cpus} - set(everywhere))
+    scopes: list[dict[str, Any]] = [{}, {"kind": "org"}, {"device_id": device}]  # the device has no class yet
+    for field in decisions.SIZE_LEAVES:
+        for scope in scopes:
+            with pytest.raises(decisions.DecisionSizeInvalid, match="cores not offered"):
+                _write(fleet, field, 3, **scope)
+            for cpus in only_some:
+                with pytest.raises(decisions.DecisionSizeInvalid):
+                    _write(fleet, field, cpus, **scope)
+        _write(fleet, field, everywhere[-1], kind="org")
+    fleet.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_size.SOLD, str(device))
+    sold = vm_size.CLASSES[vm_size.SOLD].cpus
+    _write(fleet, "vm_size.cpus", sold[-1], device_id=device)  # the class's largest size, offered by it alone
+    assert _state(fleet, str(device))["vm_size"]["cpus"] == sold[-1]
+    beyond = next(cpus for entry in vm_size.CLASSES.values() for cpus in entry.cpus if cpus not in sold)
+    with pytest.raises(decisions.DecisionSizeInvalid):
+        _write(fleet, "workvm.max_size", beyond, device_id=device)
 
 
 def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world: World, fleet: Fleet) -> None:

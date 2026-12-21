@@ -57,3 +57,17 @@ CREATE TRIGGER device_decision_history AFTER UPDATE OR DELETE ON hub.device_deci
 
 REVOKE ALL ON hub.device_decision FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.device_decision TO {writer};
+
+-- The carry of a former `GUEST_OPERATOR_ROOT=on` (`agent_hub.device.decisions.ask_carry`, `carry_pass`; ADR-1191
+-- section 4, "accept and return"): the device's outbox push writes one row per device and nothing else, the job
+-- `device.decision_carry` writes the override with its audit row outside the request and closes the row. One row per
+-- device, never deleted: a device asks once, a later report finds its row.
+CREATE TABLE hub.device_decision_carry (
+  device_id    uuid        PRIMARY KEY REFERENCES hub.device (id),
+  requested_at timestamptz NOT NULL,
+  decided_at   timestamptz NULL
+);
+CREATE INDEX device_decision_carry_open ON hub.device_decision_carry (requested_at) WHERE decided_at IS NULL;
+
+REVOKE ALL ON hub.device_decision_carry FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.device_decision_carry TO {writer};

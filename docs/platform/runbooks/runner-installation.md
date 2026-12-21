@@ -241,7 +241,8 @@ starting: the value is not read, the daemon names it once at its start (`runner.
 name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub. An organisation's device
 that had `on` keeps operator root: its runner also reports `runner.alert guest_operator_root_on` once per start, and the
 hub writes the device's override `guest_operator_root` true once, while the device has no override of its own yet (an
-audit row `device.decision` with the device as actor, in the organisation's audit). From then on only the hub decides:
+audit row `device.decision` with the device as actor, in the organisation's audit; the hub's job `device.decision_carry`
+writes it within about 30 s and the device takes it at once). From then on only the hub decides:
 the admin switches it off with the route above, and a later report changes nothing. Remove the variable from the
 device's service environment at the next `service install`; the installation no longer writes it.
 

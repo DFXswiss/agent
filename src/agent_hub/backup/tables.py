@@ -710,6 +710,11 @@ EXCLUDED: Mapping[str, str] = {
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
     ),
+    "device_decision_carry": (
+        "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"
+        " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"
+        " restored hub's devices ask again at their next start"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"

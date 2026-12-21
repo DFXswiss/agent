@@ -3378,8 +3378,11 @@ row a reader does not see.
     (`agent_hub.device.decisions.LEAVES`); `vm_size.memory_mib` and `vm_size.disk_gib` follow from the cores and the
     class and are never stored. The same value again writes nothing (`changed: false`); a change writes the audit row
     `device.decision {field,scope,kind,value,value_sha256}` (a text by its SHA-256) and, for a device, sends it a
-    `reconcile` hint. `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed
-    device, `400 request_invalid` for anything else.
+    `reconcile` hint. A size leaf (`vm_size.cpus`, `workvm.max_size`) takes only a size of the class table (rule E-84):
+    for a device override one its class offers (a device without a class: one every class offers), for a platform or
+    kind default one every class offers; any other number is `400 vm_size_invalid` with the pointer `/value`.
+    `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device,
+    `400 request_invalid` for anything else.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
   - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
