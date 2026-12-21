@@ -16,6 +16,12 @@ make a switch change a second line. Nothing of the hub's facts reads it.
 `own_verdicts` give the device's answers for the same GitHub answers. A change of the runner's file outside
 `environments` therefore fails that test until `SHIPPED` follows.
 
+The preferred Review 2 model of a base (`review2_model_preferred`, ADR-1882) is decided here as the device decides it
+(`approval_policy.effective`): `BaseRule.review2_model` is the preferred model only while its program is ready
+(`program_pending`: the hub's copy of the release's attack-suite gate record, `agent_hub.agents.acceptance`, and the
+programs a first-program task's review subagent may run, `agent_hub.agents.combinations.REVIEW_CHILD_PROGRAMS`), else
+the base's `review2_model`. Both inputs are facts of the release; the parity tests keep them equal to the device's.
+
 Failures of a read: `guard_of` turns a failed read into `failure` exactly where the device's `automerge.guard_of` did,
 except the codes of `read.HOLDING`, which it re-raises (`read.is_holding`).
 """
@@ -25,7 +31,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +49,11 @@ GUARD_CHECK = "A38 / report ({base})"
 """The guard's status in `required_checks`; its base is `BASE_TOKEN`."""
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 MODEL_KEY = "review2_model"
+PREFERRED_KEY = "review2_model_preferred"
+PREFERRED_FIELDS = frozenset({"model", "program"})
+PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
+ACCEPTANCE, REVIEW_SUBAGENT = "acceptance", "review_subagent"
+"""Why a preferred Review 2 model is pending (`approval_policy.ACCEPTANCE`, `REVIEW_SUBAGENT` of the device)."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -82,7 +93,13 @@ SHIPPED: Mapping[str, Any] = {
         "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"],
     },
     "bases": {
-        "develop": {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": "claude-fable-5-2"},
+        "develop": {
+            "heads": "feature",
+            "reviews": "a38",
+            "merge": "agent",
+            "review2_model": "claude-fable-5-2",
+            "review2_model_preferred": {"model": "gpt-6.3-astra", "program": "codex-app-server"},
+        },
         "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},
         "main": {"heads": ["staging"], "reviews": "none", "merge": "human"},
     },
@@ -104,6 +121,38 @@ class BaseRule:
     reviews: str
     merge: str
     review2_model: str | None = None
+    """The model Review 2 must name now (`effective`, ADR-1882): the preferred one while its program is ready, else the
+    base's `review2_model`."""
+    review2_preferred: str | None = None
+    review2_program: str | None = None
+    review2_pending: str | None = None
+    review2_fallback: str | None = None
+
+
+Readiness = Callable[[str], "str | None"]
+
+
+def program_pending(program: str) -> str | None:
+    """The readiness of `program` for Review 2 (`approval_policy.program_pending` of the device, ADR-1882 section 2):
+    `ACCEPTANCE` unless the release's attack-suite gate record passed for its pinned binary
+    (`agent_hub.agents.acceptance.passed`), then `REVIEW_SUBAGENT` unless a subagent of a first-program task may run it
+    (`agent_hub.agents.combinations.REVIEW_CHILD_PROGRAMS`); None when both hold."""
+    from agent_hub.agents import acceptance, combinations  # noqa: PLC0415 - kept out of the module's import graph
+
+    if not acceptance.passed(program):
+        return ACCEPTANCE
+    return None if program in combinations.REVIEW_CHILD_PROGRAMS else REVIEW_SUBAGENT
+
+
+def effective(
+    fallback: str | None, preferred: str | None, program: str | None, readiness: Readiness
+) -> tuple[str | None, str | None]:
+    """`(model, pending)` (`approval_policy.effective` of the device): the preferred model only while its program is
+    ready, else the fallback; never both."""
+    if preferred is None or program is None:
+        return fallback, None
+    pending = readiness(program)
+    return (fallback, pending) if pending is not None else (preferred, None)
 
 
 @dataclass(frozen=True)
@@ -188,14 +237,33 @@ def _strings(value: Any, pattern: re.Pattern[str], where: str, *, empty: bool) -
     return tuple(value)
 
 
-def _bases(value: Any) -> dict[str, BaseRule]:
+def _preferred(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
+    if raw is None:
+        return None, None
+    entry = _object(raw, PREFERRED_FIELDS, f"bases.{name}.{PREFERRED_KEY}")
+    model, program = entry["model"], entry["program"]
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY}.model must be a model number")
+    if program not in PREFERRED_PROGRAMS:
+        raise PolicyInvalid(
+            f"bases.{name}.{PREFERRED_KEY}.program must be one of {', '.join(sorted(PREFERRED_PROGRAMS))}"
+        )
+    if fallback is None:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} needs {MODEL_KEY}, the model while its program is pending")
+    if model == fallback:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} must name another model than {MODEL_KEY}")
+    return model, program
+
+
+def _bases(value: Any, readiness: Readiness | None = None) -> dict[str, BaseRule]:
     if not isinstance(value, dict) or not value or len(value) > MAX_ITEMS:
         raise PolicyInvalid("bases must be a non-empty object")
+    ready = program_pending if readiness is None else readiness
     found: dict[str, BaseRule] = {}
     for name, raw in value.items():
         if not BRANCH_RE.fullmatch(name):
             raise PolicyInvalid(f"bases: {name!r} is no branch name")
-        entry = _object(raw, BASE_KEYS | {MODEL_KEY}, f"bases.{name}", required=BASE_KEYS)
+        entry = _object(raw, BASE_KEYS | {MODEL_KEY, PREFERRED_KEY}, f"bases.{name}", required=BASE_KEYS)
         heads = entry["heads"]
         allowed = None if heads == FEATURE else _strings(heads, BRANCH_RE, f"bases.{name}.heads", empty=False)
         if entry["reviews"] not in REVIEWS:
@@ -207,7 +275,9 @@ def _bases(value: Any) -> dict[str, BaseRule]:
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
         if model is not None and entry["reviews"] != "a38":
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
-        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model)
+        preferred, program = _preferred(entry.get(PREFERRED_KEY), name, model)
+        now, pending = effective(model, preferred, program, ready)
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], now, preferred, program, pending, model)
     return found
 
 
@@ -230,16 +300,17 @@ def _waiver(value: Any) -> tuple[str, frozenset[int]]:
     return prefix.lower(), frozenset(accounts)
 
 
-def _rule(data: Mapping[str, Any]) -> Rule:
+def _rule(data: Mapping[str, Any], readiness: Readiness | None = None) -> Rule:
     held, never = _held(data["release_held_runs"])
     prefix, accounts = _waiver(data["review2_waiver"])
     checks = _strings(data["required_checks"], CHECK_RE, "required_checks", empty=True)
-    bases = _bases(data["bases"])
+    bases = _bases(data["bases"], readiness)
     return Rule(bases, checks, held, never, prefix, accounts, frozenset(bases))
 
 
-def parse(data: Any) -> Policy:
-    """The policy of `data` (the runner's file without `environments`); `PolicyInvalid` for anything out of form."""
+def parse(data: Any, *, readiness: Readiness | None = None) -> Policy:
+    """The policy of `data` (the runner's file without `environments`); `PolicyInvalid` for anything out of form.
+    `readiness` decides whether a preferred Review 2 model applies (`program_pending` when None, ADR-1882)."""
     entry = _object(data, TOP_KEYS, "policy")
     if entry["schema"] != SCHEMA:
         raise PolicyInvalid(f"schema must be {SCHEMA}")
@@ -256,13 +327,13 @@ def parse(data: Any) -> Policy:
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    return Policy(check, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
+    return Policy(check, repositories, _rule(entry, readiness), inline, removed, frozenset(accounts), app_id)
 
 
-def load(data: Any = None) -> Policy:
+def load(data: Any = None, *, readiness: Readiness | None = None) -> Policy:
     """The shipped policy (`SHIPPED`, or `data` in its place); `PolicyInvalid` (a `ValueError`) when it does not
     parse."""
-    return parse(SHIPPED if data is None else data)
+    return parse(SHIPPED if data is None else data, readiness=readiness)
 
 
 def own_verdicts(base_ref: str) -> frozenset[str]:

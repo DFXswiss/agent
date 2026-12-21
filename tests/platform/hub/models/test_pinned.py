@@ -377,7 +377,15 @@ def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(ke
     assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
     assert _programs(keys)[child] == "claude-code"
     # a subagent may name a model of the pinned combination, never one of another family (H4b)
-    for model, answer in ((DEEPSEEK, ("rejected", "params_invalid")), (SUBSCRIPTION_MODEL, ("accepted", None))):
+    # ADR-1882: the Review 2 subagent of this first-program task runs the fallback model; the preferred model of the
+    # second program's family is refused until a first-program task may start such a subagent (REVIEW_CHILD_PROGRAMS)
+    assert frozenset() == combinations.REVIEW_CHILD_PROGRAMS
+    for model, answer in (
+        (DEEPSEEK, ("rejected", "params_invalid")),
+        ("gpt-6.3-astra", ("rejected", "params_invalid")),
+        ("claude-fable-5-2", ("accepted", None)),
+        (SUBSCRIPTION_MODEL, ("accepted", None)),
+    ):
         body = {**ops.request(session, "subagent.request"), "child_model": model}
         registered = ops.register(body)
         assert registered.status_code == 200, registered.text

@@ -273,6 +273,21 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
     return ", ".join(calls)
 
 
+def review2_model(repo: str, base: str | None) -> str | None:
+    """The model Review 2 of a pull request into `base` must name now (ADR-1882: the preferred model of the base while
+    its program is ready, else its `review2_model`, `agent_hub.automerge.rules.policy`); None where the policy names
+    none for the base, does not serve the repository, the base is unknown or the policy does not load - the job then
+    asks for an explicit model as before."""
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    if base is None:
+        return None
+    try:
+        return policy.load().review2_model(repo, base)
+    except ValueError:
+        return None
+
+
 def _review(order: Order, repo: str, number: int) -> list[str]:
     run = cast(int, order.run)
     prompt = review_prompt(order, repo, number)
@@ -309,9 +324,11 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
                 " a clone of github.bundle)."
             )
+    model = review2_model(repo, order.base) if run == 2 else None
+    chosen = "an explicit model_id" if model is None else f'the model_id "{model}" (the Review 2 model of the base now)'
     steps.extend(
         (
-            f'1. Request subagent.request with an explicit model_id, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
+            f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
             f' at {_short(order.head)}" and, as its prompt, the text between the two lines below, unchanged.',
             "---",
             prompt,

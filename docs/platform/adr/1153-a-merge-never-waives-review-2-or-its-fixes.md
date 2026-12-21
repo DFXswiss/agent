@@ -52,6 +52,7 @@ Why they passed:
 3. **The model.**
    The approval policy names the model per base (`bases.<base>.review2_model`, only beside `reviews: a38`); a repository's override may not change it.
    The shipped policy names `claude-fable-5-2` for `develop`.
+   Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md): a base may also name a preferred model with its agent program, which Review 2 must name instead only while the release's facts say that program is ready; the shipped policy prefers `gpt-6.3-astra` for `develop`, pending today.
 4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reports every merged one with its review facts at the merged head, two words (`review1`, `review2`), never a comment.
    The hub decides which facts the device reads: its answer asks for them (`read_reviews`) while none were read for the link, and again while the link's obligation waits for its reviews or its instruction, at most `FACTS_PER_ANSWER` links per answer.
