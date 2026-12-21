@@ -42,25 +42,30 @@ Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-revie
    It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table and the branch rule of `develop` (`docs/platform/runbooks/ci-rules/develop.json`), and runs the light jobs' steps with stubbed commands for a push and a dispatch.
    No heavy suite is part of the develop requirement, by the owner's decision above.
 5. The branch rule of `develop` (`docs/platform/runbooks/ci-rules/develop.json`) requires `check` and `static` from GitHub Actions (app 15368) with `strict_required_status_checks_policy` true, so GitHub merges only a head that is up to date with `develop` and has both green.
+   Strict is the owner's decision, in the owner's words: "the develop ruleset must get required status checks for those exact check names (strict / up to date with develop, no bypass)".
    A person applies it as a ruleset of its own after this change is merged; it has no bypass actor, so no account, also not an owner's, merges past it.
    The same rule is advisable for `staging` and `main`; their files stay as they are until the owner decides.
    The up-to-date part lives only in this ruleset: the hub's merge rules get no rule of their own for it.
 6. `tests/platform/test_staging_ci_parity.py`, a light consistency test, enforces the owner's rule for `staging`.
-   It reads the triggers of every workflow (`push`, `pull_request`, `pull_request_target` and `merge_group` with their branch filters, `workflow_run` with its branch filter, every other automatic event as not tied to a branch) and fails for a workflow that starts automatically for `staging` and neither for `develop` nor as a light workflow the gate dispatches after Review 1.
-   Allowed by name are the release-process workflows that judge but run no test: `platform-release-gate.yml`, `platform-release-source.yml` and `auto-release-pr.yaml`.
+   It reads the triggers of every workflow (`push`, `pull_request`, `pull_request_target` and `merge_group` with their branch filters in GitHub's pattern syntax, `workflow_run` with its branch filter, every other automatic event as not tied to a branch) and compares them trigger by trigger: every automatic event that starts a workflow for `staging` must start it for `develop` too.
+   For the light workflows the gate dispatches after Review 1, that dispatch counts as their pull-request start for `develop`; a pattern the test cannot read fails it loudly.
+   Allowed by name is only `platform-release-source.yml`, which fails a pull request into `staging` that the release bot did not open and runs no test; the test asserts that it really starts for `staging` alone, so the list holds no dead entry.
+   `auto-release-pr.yaml` and `platform-release-gate.yml` need no entry, since every trigger of theirs that reaches `staging` reaches `develop` too.
    Today only `platform-static.yml` and `platform-pr-check.yml` run tests automatically for `staging`, and both run on `develop` as well; the heavy suites start only by hand or as called workflows.
 
 ## Consequences
 
 - A pull request into `develop` costs one more run of `static` (at most two minutes) when its change is outside the former paths of `platform-static`, for example a change of Markdown or of `web/` alone.
-- With the strict rule, a pull request whose base moved must take `develop` in before its merge, which gives a new head that needs a new Review 1 comment and new light runs.
+- With the strict rule a head behind `develop` cannot merge.
+  The task's session takes `develop` in (`github.merge_base`), which gives a new head: it gets the reduced review of [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) for a merge-only head, and its light checks run again after its Review 1 comment.
+  The hub does not bring a branch up to date itself; the task's session does.
+  The default CI budget counts per push or update, so each new head stays within its 10 runner-minutes.
 - A merge queue on `develop` (ADR-1471), switched on later, needs `static` on the event `merge_group` as well, or its ruleset must leave `static` out.
 - The platform check `static` of `.agent/ci.json` keeps its paths (`STATIC_PATHS` of `scripts/agent_ci_check.py`); it is no check of the develop merge gate.
 
 ## Alternatives considered
 
 - **Require the heavy suites before `develop`**: they would exceed the default CI budget of CONTRIBUTING.md and break the manual start of [ADR-863](863-heavy-suites-only-by-manual-start.md); the owner decided against it.
-
 - **Require `static` only in the branch rule**: the hub's merges would still pass a head without `static`, and the rule and the hub would judge differently.
 - **Keep the path prefixes and require `static` only for its paths**: a required check that a path filter skips can never pass, so every other pull request would wait forever.
 - **An up-to-date rule in the hub**: the ruleset already decides it at GitHub for every merge, the hub's included, and a second rule could only diverge from it.

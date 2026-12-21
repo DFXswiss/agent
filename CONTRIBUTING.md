@@ -538,7 +538,8 @@ Both light jobs, `check` and `static`, are required before every merge into `dev
 By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before `develop`; the heavy suites run by hand and are judged on `staging` by the release gate, and they are no check of a pull request into `develop`.
 **No automatic CI on staging that is not automatic on develop** (owner rule of 2026-12-21, ADR-1921), in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.
 In English: no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
-`tests/platform/test_staging_ci_parity.py` reads the triggers of every workflow and fails on a workflow that starts automatically for `staging` alone; only the release-process workflows `platform-release-gate.yml`, `platform-release-source.yml` and `auto-release-pr.yaml`, which judge but run no test, are allowed by name.
+`tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
+Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
 Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in the required job `check` of `platform-pr-check` before a merge into develop, so a pull request that breaks one cannot be merged.
@@ -623,7 +624,10 @@ The manual `release suites` workflow on `staging` remains the entry point for th
 The repository owner can require these results on direct merges with the additive branch rules for [develop](docs/platform/runbooks/ci-rules/develop.json), [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
 After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
 Retain existing approval rules and check that a missing result blocks a merge.
-The file of develop requires `check` and `static` on a head that is up to date with develop (ADR-1921); the files of staging and main require no base update, and none enables a merge queue.
+The file of develop requires `check` and `static` on a head that is up to date with develop, the owner's decision (ADR-1921); the files of staging and main require no base update, and none enables a merge queue.
+So a head behind develop cannot merge: the task's session takes develop in (`github.merge_base`), and the hub does not bring a branch up to date itself.
+That gives a new head, which gets the reduced review of a merge-only head ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) and whose light checks run again.
+The default CI budget counts per push or update, so each new head stays within its 10 runner-minutes.
 A ruleset that requires checks has no bypass actor, so no account merges a head without them.
 
 ## Local CI report (A38)

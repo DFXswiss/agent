@@ -949,8 +949,8 @@ The one narrow exception to the next paragraph is [ADR-1478](../adr/1478-coordin
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
-(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)) (a draft
-only with the label `ci`, set before the comment), and a dispatched job whose head moved fails in its first step.
+(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches (a draft
+only with the label `ci`, set before the comment; [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), and a dispatched job whose head moved fails in its first step.
 Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
