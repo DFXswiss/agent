@@ -339,7 +339,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   A session of one of those organizations took 50.7 and 36.0 ms.
   At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
-  The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
+  The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is #1942, merged before #1907.
 - Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
@@ -380,11 +380,21 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   A session of one of those organizations took 50.7 and 36.0 ms.
   At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
-  The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
-- While the switch is on, the call also reads the default access kind of the new task through the rule (`agent_hub.agents.defaults._pooled`, `shared.serving`: one statement more) and a wider `released_in` over the private organization and its admin organizations, besides the decision of its session.
-  Measured by `test_a_new_task_of_the_private_organization_is_measured` in `tests/platform/hub/models/test_admin_private_access_timing.py` (the scene's organization as the private organization, 3 admin organizations of 60 released subscriptions each among 40,000 other organizations, the slowest of 20 single requests per run).
-  On a work VM with 1 core and PostgreSQL 16, on the head after d17eb5d: with the switch on 96.3, 92.4 and 99.1 ms in three runs, the new task on `subscription` and its session placed on one of the 180 released subscriptions.
-  With the switch read as off for the route and the decision (the former path, the new task on DFX access): 39.9, 41.4 and 42.3 ms in three runs; the difference is mostly the decision over 180 candidates (about 0.1 ms each, above), which the repair of the decision addresses.
+  The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is #1942, merged before #1907.
+- While the switch is on, the call also reads the default access kind of the new task through the rule (`agent_hub.agents.defaults._pooled`, `shared.serving`: one statement more) and a wider `released_in` over the private organization and its admin organizations, besides the decision of its session over their released subscriptions.
+  That task holds 100 ms only with the repair of the decision's cost per candidate, #1942, which is merged before #1907; nothing of it is granted to this call.
+  `test_a_new_task_of_the_private_organization_is_measured` in `tests/platform/hub/models/test_admin_private_access_timing.py` asserts the bound on each of its 20 requests (the scene's organization as the private organization, 3 admin organizations of 60 released subscriptions each among 40,000 other organizations).
+  At V7's volume, measured on 2026-12-21 on a work VM with 1 core, 2 GiB and PostgreSQL 16, with a measurement that is not committed: that test's scene in the workgroup of the volume scene (`tests/platform/hub/volume/scene.py`).
+  That is the 40 further devices of `fleet` and a template of 14 main sessions built through the hub and copied by `clone` to 1,625 tasks in the scene's workgroup: 22,750 sessions on its 42 devices, every device online before each request.
+  Unlike the volume scene, the template's sessions have 5 turns instead of 115 and the audit is not padded (its 12 million rows do not fit that VM's disk); every device of the workgroup is also assigned in the admin organizations and announced `model.admin_private`, so each new session is placed where the decision runs over the 180 released subscriptions.
+  20 single requests per run, each timed around the test client's call (`POST /v1/tasks`), with the access decision (`decide_placed`) and the default (`_pooled`) timed inside it; slowest per run.
+  Before, develop b426e32 (the new task on DFX access, no rule): 60.2, 52.2 and 61.9 ms in three runs, 0 of 60 at 100 ms or more.
+  #1907 alone (head 6bd3cd5, develop merged): 80.4, 87.3 and 102.4 ms in three runs, 1 of 60 at 100 ms or more; in the slowest request the decision took 38.5 ms, `_pooled` 2.7 ms, the rest 61.2 ms.
+  After, #1907 at 6bd3cd5 merged locally with #1942 at 7dc4bd0 (never pushed), the signature checks made once before the requests by #1942's job `subscriptions.warm_signatures` as at a start: 71.1, 81.8, 63.9 and 66.8 ms in four runs, 0 of 80 at 100 ms or more.
+  Each new task was on `subscription` and its session on one of the 180 released subscriptions; in the slowest request the decision took 21.3 ms, `_pooled` 2.2 ms, the rest 58.3 ms.
+  The same combination without that job's pass (the checks made by the decision itself, as right after a start): 77.6 ms (decision 27.9 ms).
+  The committed test on the combination (3 x 60, the workgroup of the test's scene): 66.2, 66.5 and 70.3 ms in three runs; on #1907 alone, on the same VM, 72.7, 74.5 and 72.6 ms (a review of 59ed9d7 measured 129.2 to 156.9 ms without #1942 on another VM of the same kind).
+  The earlier figures of the committed test on the head after d17eb5d, without #1942 and before #1930 was merged (switch on 96.3, 92.4 and 99.1 ms; read as off 39.9, 41.4 and 42.3 ms), are superseded by these.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
@@ -1100,7 +1110,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   A session of one of those organizations took 50.7 and 36.0 ms.
   At 3 organizations of 60 the private organization's decision took 38.2 ms and a session of one of them 16.9 ms, measured on the fixes of the fourth review of #1907 (parent 33625e3).
   The test: `tests/platform/hub/models/test_admin_private_access_timing.py` (its volume raised for these figures), a work VM with 1 core and PostgreSQL 16.
-  The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is a pull request of its own, which the task of #1907 opens.
+  The rest is the decision's own cost of about 0.1 ms per candidate (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization with that many candidates; its repair is #1942, merged before #1907.
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
 - Repair: none yet.
 - Measured: by #1384, #1478 and #1842; until #1734 held as M31.

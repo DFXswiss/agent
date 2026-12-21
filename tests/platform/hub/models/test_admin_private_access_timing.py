@@ -252,10 +252,11 @@ def private_estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> str:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_estate: str) -> None:
-    """`POST /v1/tasks` in the private organization's workgroup: while the switch is on its default access kind
-    (`agents.defaults._pooled` through `shared.serving`) reads the rule and a wider `released_in`, and its placement
-    decides the session's access over the admin organizations' subscriptions. The route is the violation V7 of
-    `docs/platform/hub-call-inventory.md` already; its figure is printed for that entry, not asserted."""
+    """`POST /v1/tasks` in the private organization's workgroup answers within 100 ms for every single request: while
+    the switch is on its default access kind (`agents.defaults._pooled` through `shared.serving`) reads the rule and a
+    wider `released_in`, and its placement decides the session's access over the admin organizations' subscriptions.
+    The route is no open call (ADR-1191 section 5), so it carries the whole bound; the decision's cost per candidate is
+    repaired by pull request #1942, merged before this test's (`docs/platform/hub-call-inventory.md`, V7)."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     kinds: list[str] = []
 
@@ -267,3 +268,4 @@ def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_
     figure = _slowest(created)
     print(f"\nE-87 POST /v1/tasks (private organization): {figure * 1000:.1f} ms; access kinds {sorted(set(kinds))}")
     assert set(kinds) == {"subscription"}
+    assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms"

@@ -656,37 +656,105 @@ def test_a_token_file_of_the_admins_organization_holds_by_that_organizations_fig
     assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 
+def _admin_org(keys: Keys, *, first: bool = False) -> str:
+    """Another organization the writer is an active admin of, with write access to its default workgroup, in which the
+    scene's device acts (a member, assigned to that workgroup). `first`: an ID that sorts before every ID `new_id`
+    makes, so `Release.orgs()` (sorted) names it before the private organization."""
+    org, wg, device, writer = new_id(), new_id(), keys.device.id, keys.bill.scene.writer.id
+    if first:
+        org = "00000000-0000-7000-8000-" + org[-12:]
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+        org,
+        wg,
+        writer,
+        T0,
+    )
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
+    member = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+    keys.execute(member, org, device, "device", "device")
+    keys.execute(member, org, writer, "user", "admin")
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device)
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, writer
+    )
+    return org
+
+
+def _released(keys: Keys, orgs: list[str], used: float) -> str:
+    """A further subscription of the writer released for `orgs`, `used` percent of its five hours used (its figure
+    `100 - used`)."""
+    record = _further(keys, keys.bill.scene.writer.id, orgs=orgs)
+    _used(keys, record, used)
+    return record
+
+
+def _figure(keys: Keys, org: str) -> float | None:
+    """The general figure of `org` as the job `urgency.sweep` computes it now (`kept_as_computed`)."""
+    with keys.hub.pool.connection() as connection:
+        found, _fable = rule.org_figures(connection, UUID(org), _now(keys), None)
+    return None if found is None else found.free_percent
+
+
+def _private_session(keys: Keys) -> tuple[str, str]:
+    """The writer's private organization (the scene's device acts in it) and a main session of a new task in its
+    workgroup on that device, whose runner admits the orders of an admin's private organization."""
+    private = _private_org(keys, keys.device)
+    wg = _private_wg(keys, private)
+    session = _obeying_on(keys, org_id=private, wg_id=wg)
+    _task(keys, session, org_id=private, wg_id=wg)
+    return private, session
+
+
 def test_a_record_released_for_the_private_organization_itself_holds_by_its_own_figure(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`figure_org`: a record whose use names the private organization itself as well (and the admin's organization)
-    stays the private organization's - its hold is judged by its own figure, which counts that record."""
+    """`figure_org`: a record whose use names the private organization itself as well as the admin's organization
+    stays the private organization's, so the private organization's figure judges the session. Here the two figures
+    lie on either side of the threshold of `normal` (6 %): the admin's organization has only the ordered record, 10 %
+    free, while the private organization has two more records released for it alone, 1 % free each (4 % in all) - the
+    session is held, which only the private organization's figure does. The admin's organization sorts first among the
+    record's organizations, so taking the first of them would judge the session by 10 % and hold nothing."""
     kept_as_computed(keys, monkeypatch)
-    writer = keys.bill.scene.writer.id
-    _role(keys, keys.org, writer, "admin")
-    private = _private_org(keys, keys.device)
-    wg = _private_wg(keys, private)
-    record = _further(keys, writer, orgs=[private, keys.org])
-    _used(keys, record, 95.0)
-    session = _obeying_on(keys, org_id=private, wg_id=wg)
-    _task(keys, session, org_id=private, wg_id=wg)
-    assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
+    admin_org = _admin_org(keys, first=True)
+    private, session = _private_session(keys)
+    record = _released(keys, [admin_org, private], 90.0)
+    for _ in range(2):
+        _released(keys, [private], 99.0)
+    assert _figure(keys, admin_org) == pytest.approx(10.0)
+    assert _figure(keys, private) == pytest.approx(4.0)
     with keys.hub.pool.connection() as connection:
-        released = {release.id: release.orgs() for release in shared.released_in(connection, [private, keys.org], None)}
-    assert sorted(released[UUID(record)]) == sorted([private, keys.org])  # both name it; the session's own wins
+        releases = shared.released_in(connection, [private, admin_org], None)
+    released = {release.id: release.orgs() for release in releases}
+    assert released[UUID(record)] == [admin_org, private]  # both name it, the admin's organization first
+    assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
     assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 
-def test_the_figure_of_the_ordered_record_is_found_among_several_releases(keys: Keys, bound: None) -> None:
+def test_the_figure_of_the_ordered_record_is_found_among_several_releases(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`figure_org` walks the releases of the organizations the session is served for, newest change first, and
-    passes those that are not the ordered record: an older record with more free quota is ordered while a newer one
-    with less is released as well; the decision names the ordered one."""
-    private, chosen, session = _scene(keys)
-    newer = _further(keys, keys.bill.scene.reader.id, 80)
+    passes those that are not the ordered record. The ordered record (10 % free) is released for one admin's
+    organization, whose figure is low (two more records of 1 % free: 4 %); a newer record with less free quota (8 %)
+    is released for another admin's organization only, whose figure is 8 %. The newer record is read first, so
+    judging by the first release would take 8 % and hold nothing; the session is held by 4 %, the figure of the
+    organization that releases the ordered record."""
+    kept_as_computed(keys, monkeypatch)
+    ordering, other = _admin_org(keys), _admin_org(keys)
+    private, session = _private_session(keys)
+    ordered = _released(keys, [ordering], 90.0)
+    for _ in range(2):
+        _released(keys, [ordering], 99.0)
+    newer = _released(keys, [other], 92.0)
+    assert _figure(keys, ordering) == pytest.approx(4.0)
+    assert _figure(keys, other) == pytest.approx(8.0)
     with keys.hub.pool.connection() as connection:
-        first = shared.released_in(connection, [private, keys.org], None)[0]
-    assert str(first.id) == newer  # the newer record is read before the ordered one
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, chosen)
+        first = shared.released_in(connection, [private, ordering, other], None)[0]
+    assert (str(first.id), first.orgs()) == (newer, [other])  # the newer record is read before the ordered one
+    assert _placed(keys, session) == Order("subscription", SHARED, ordered, _now(keys) + NEXT, False, rule.REASON)
+    assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 
 def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions_own(
@@ -694,20 +762,22 @@ def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions
 ) -> None:
     """`figure_org` reads the releases after the walk in a statement of its own (read committed): when the owner
     withdraws the release and commits in between, no organization releases the ordered record any more, and the
-    session is judged by its own organization's figure - here none, so it is not held - while the same scene without
-    the withdrawal holds it by the admin organization's low figure."""
+    session is judged by its own organization's figure - here none, so it is not held. The admin's organization keeps
+    a low figure without the withdrawn record (three more records released only for it, 1 % free each), so judging the
+    session by that organization instead would hold it, as its figure with the ordered record (10 % free, 3.25 % in
+    all) would without the withdrawal."""
     kept_as_computed(keys, monkeypatch)
     writer = keys.bill.scene.writer.id
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
     wg = _private_wg(keys, private)
-    record = _low(keys)
-    held_session = _obeying_on(keys, org_id=private, wg_id=wg)
-    _task(keys, held_session, org_id=private, wg_id=wg)
+    record = _released(keys, [keys.org], 90.0)
+    for _ in range(3):
+        _released(keys, [keys.org], 99.0)
+    assert _figure(keys, keys.org) == pytest.approx(3.25)  # with the ordered record it would hold the session as well
+    assert _figure(keys, private) is None
     raced = _obeying_on(keys, org_id=private, wg_id=wg)
     _task(keys, raced, org_id=private, wg_id=wg)
-    now = _now(keys)
-    assert _placed(keys, held_session) == Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
     walked = access._walked
 
     def withdrawn_after_the_walk(*args: Any, **kwargs: Any) -> Any:
@@ -722,6 +792,7 @@ def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions
     monkeypatch.setattr(access, "_walked", withdrawn_after_the_walk)
     assert _placed(keys, raced) == Order("subscription", SHARED, record)
     assert keys.rows("SELECT count(*) FROM hub.urgency_hold WHERE session_id = %s", raced) == [(0,)]
+    assert _figure(keys, keys.org) == pytest.approx(1.0)  # the admin's organization would still hold it
 
 
 # --- the jobs read the switch of their configuration ---
