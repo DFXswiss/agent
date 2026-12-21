@@ -229,6 +229,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
+    "guard_owns_ready": False,
 }
 
 
@@ -649,3 +650,25 @@ def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
 def test_the_rule_modules_are_the_interfaces_names() -> None:
     """`_rules` imports exactly the modules of the interface (`rules.__init__`), each by its name."""
     assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")
+
+
+@pytest.mark.parametrize(
+    ("lifecycle", "owned"),
+    [
+        ({"enabled": True, "auto_ready": True}, True),
+        ({"enabled": True, "auto_ready": False}, False),
+        ({"enabled": False, "auto_ready": True}, False),
+        (None, False),
+    ],
+)
+def test_the_kept_fact_of_the_guard_s_ownership_of_ready(rules: Rules, lifecycle: Any, owned: bool) -> None:
+    """WP-29b (Review 1 of #1939): the hub keeps whether the trusted guard file gives Ready to the A38 guard, as the
+    device's Ready rule read it; a file that does not read builds no facts at all (`config_invalid`), so the Ready rule
+    has none to pass on."""
+    config = dict(CONFIG)
+    if lifecycle is None:
+        config.pop("lifecycle")
+    else:
+        config["lifecycle"] = {**CONFIG["lifecycle"], **lifecycle}
+    rules.config = config
+    assert build(world()).facts[hubfacts.GUARD_OWNS_READY] is owned

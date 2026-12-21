@@ -297,8 +297,11 @@ def same(found: World) -> None:
     # ever read): the hub names no reason for a text that declares nothing, as in these worlds
     assert hub.get("class_check") is None
     # `fork_approval` is the hub's own as well (ADR-1661 step 5): the facts the approval of a fork's held runs needs,
-    # which auto-merge's decision does not read and no device ever built
-    assert set(hub) - {"class_check", hubfacts.FORK_APPROVAL} <= set(device), sorted(set(hub) - set(device))
+    # which auto-merge's decision does not read and no device ever built; so is `guard_owns_ready` (WP-29b, ADR-1939):
+    # the Ready rule's fact, which the device judged in its own Ready rule, never in its facts of auto-merge
+    own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.GUARD_OWNS_READY}
+    assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
+    assert isinstance(hub[hubfacts.GUARD_OWNS_READY], bool)
 
 
 @pytest.fixture(autouse=True)
