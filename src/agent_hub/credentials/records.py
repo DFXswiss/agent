@@ -596,23 +596,35 @@ def load_identity(connection: Connection, record_id: UUID, kind: str = GITHUB) -
 
 
 def _new_org_epoch(
-    connection: Connection, org: UUID, key: OrgKey, *, author: Author, now: datetime, root_key: bytes
+    connection: Connection,
+    org: UUID,
+    key: OrgKey,
+    *,
+    author: Author,
+    now: datetime,
+    root_key: bytes,
+    org_admins: bool = False,
+    pointer: str = "/key/wraps",
 ) -> frozenset[str]:
-    """Store the next epoch of the org's credential key and its wraps (module docstring); their recipients."""
+    """Store the next epoch of the org's credential key and its wraps (module docstring); their recipients. The wraps
+    must reach every reader device; with `org_admins` (the switch `org_subscriptions`, ADR-1892) wraps for active
+    admins and their agents are stored as well (else ignored), and an admin without one gets it by catch-up."""
     current = cred_epoch(connection, str(org)) or 0
     if key.epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
     for index, wrap in enumerate(key.wraps):
         if (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch")) != (CRED, str(org), key.epoch):
-            raise HubError("request_invalid", detail={"pointers": [f"/key/wraps/{index}"]})
+            raise HubError("request_invalid", detail={"pointers": [f"{pointer}/{index}"]})
     readers = org_cred_readers(connection, org, root_key)
     if not readers <= {wrap.get("recipient_id") for wrap in key.wraps}:
-        raise HubError("request_invalid", detail={"pointers": ["/key/wraps"]})
+        raise HubError("request_invalid", detail={"pointers": [pointer]})
     connection.execute(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
         (org, key.epoch, now),
     )
-    stored = store_wraps(connection, list(key.wraps), wrapper=str(author.id), now=now, root_key=root_key)
+    stored = store_wraps(
+        connection, list(key.wraps), wrapper=str(author.id), now=now, root_key=root_key, org_admins=org_admins
+    )
     return stored.recipients
 
 
@@ -631,6 +643,7 @@ def put_identity(
     wg: UUID | None = None,
     app: GithubApp | None = None,
     login: bool = True,
+    org_admins: bool = False,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -642,9 +655,17 @@ def put_identity(
     of the record. A repeat of the stored bytes with another App is `request_invalid` (pointer `/app`). `login` False
     (a `mailbox` with the provider's own sign-in, ADR-904 stage S2c): a new record never becomes primary - the mailbox
     of the automatic login signs in with a password -, and the primary record is never stored so (`request_invalid`,
-    pointer `/login`)."""
+    pointer `/login`). An organization's subscription (`org_admins`: the switch `org_subscriptions` on, ADR-1892) is
+    sealed under the organization's current epoch like a user's further subscription; `key` is optional for it (the
+    first epoch, made by an admin when the organization has none yet); a new epoch's wraps must reach every reader
+    device, its wraps for admins and their agents are stored as well, and an admin without one gets it by catch-up
+    (`_new_org_epoch`). While the switch is off an organization's subscription is `request_invalid` (pointer
+    `/owner`)."""
     lock_owner(connection, owner.id, owner.kind)
-    if (key is not None) != (owner.kind == ORG):
+    org_subscription = owner.kind == ORG and kind == SUBSCRIPTION
+    if org_subscription and not org_admins:
+        raise HubError("request_invalid", detail={"pointers": ["/owner"]})
+    if (key is not None and owner.kind != ORG) or (key is None and owner.kind == ORG and not org_subscription):
         raise HubError("request_invalid", detail={"pointers": ["/key"]})
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
     header = verify_record(record, owner=owner.id, kind=kind, author=author, epoch=epoch)
@@ -667,7 +688,9 @@ def put_identity(
         raise HubError("version_conflict", detail={"expected": current})
     recipients: frozenset[str] = frozenset()
     if key is not None:
-        recipients = _new_org_epoch(connection, owner.id, key, author=author, now=now, root_key=root_key)
+        recipients = _new_org_epoch(
+            connection, owner.id, key, author=author, now=now, root_key=root_key, org_admins=org_admins
+        )
     if row is None:
         primary = login and _new_primary(connection, owner, kind)
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)

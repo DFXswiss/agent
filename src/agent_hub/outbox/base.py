@@ -65,6 +65,9 @@ class PushContext:
     read_log: ReadLog | None = None
     """The hub's read log (`agent_hub.http.readlog`): the read rows of `audit` items go through its windows
     (`agent_hub.outbox.handlers_audit`); without it (a push processed outside the route) every read is appended."""
+    org_admins: bool = False
+    """The switch `org_subscriptions` (ADR-1892): whether a `wrap` item of an organization's `cred` scope for a person
+    is stored (`agent_hub.wraps.rules.store_wraps`)."""
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
     in the same push is counted in that row's window after the commit, not appended again."""

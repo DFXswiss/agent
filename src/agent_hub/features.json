@@ -289,6 +289,14 @@
         "local": false
       }
     },
+    "org_subscriptions": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "head_read_installation": {
       "environments": {
         "dev": false,

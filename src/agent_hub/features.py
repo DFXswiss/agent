@@ -216,6 +216,13 @@ addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as
 `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
 back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
 without the field (an older hub) counts as off. No route is behind it."""
+ORG_SUBSCRIPTIONS = "org_subscriptions"
+"""Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
+(the hub stores wraps of it for admins and their agents, `agent_hub.wraps.rules.store_wraps`), writes, logs in again,
+changes and removes the organization's subscriptions, sees their cases waiting for a login or check, and moves its own
+subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
+an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
+routes do not exist; records stored while it was on stay stored."""
 HEAD_READ_INSTALLATION = "head_read_installation"
 """An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
 read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
@@ -260,6 +267,7 @@ FEATURES = (
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
     WARM_VM_POOL,
+    ORG_SUBSCRIPTIONS,
     HEAD_READ_INSTALLATION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

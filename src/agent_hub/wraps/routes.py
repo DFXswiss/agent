@@ -21,6 +21,7 @@ from agent_hub import signals
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.device.wraps import WRAPS_SIGNAL
 from agent_hub.errors import HubError
+from agent_hub.features import ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.wraps import CRED
@@ -75,7 +76,8 @@ def _store(context: HubContext, wrapper: Appender, wraps: list[dict[str, Any]]) 
     with context.pool.connection() as connection, connection.transaction():
         now = context.clock()
         root = context.config.platform_root_key
-        stored = store_wraps(connection, wraps, wrapper=wrapper.id, now=now, root_key=root)
+        org_admins = context.config.features.enabled(ORG_SUBSCRIPTIONS)
+        stored = store_wraps(connection, wraps, wrapper=wrapper.id, now=now, root_key=root, org_admins=org_admins)
         audit_wraps(connection, stored, actor_kind="user", actor_id=UUID(wrapper.actor_id), now=now)
         kinds = {
             str(row[0]): str(row[1])
