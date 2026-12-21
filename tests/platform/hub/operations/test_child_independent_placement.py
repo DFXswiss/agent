@@ -22,7 +22,6 @@ from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
 
-
 RUNTIME = "agent.codex-app-server"
 """The runtime feature of a second program a review subagent runs (ADR-1882)."""
 
@@ -33,8 +32,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     found: list[Candidate] = []
     older: set[str] = set()
     old: set[str] = set()
-    running: set[str] = set()
-    """The devices that announced the child's own program (`runtime`, ADR-1882)."""
+    running: set[str] = set()  # the devices that announced the child's own program (`runtime`, ADR-1882)
 
     def announced(_connection: Any, device_id: Any, feature: str) -> bool:
         if feature == RUNTIME:
