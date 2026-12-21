@@ -102,14 +102,15 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 1. Plan; this changes nothing:
    ```sh
    sudo env <runner settings> \
-     agent-runner workvm install --runner-account <runner> --quota-gib <q> --plan
+     agent-runner workvm install --runner-account <runner> --plan
    ```
    Expected: `main_ruleset=untouched pf_conf=untouched … hook=ok`, exit 0.
    With `hook=missing` (the running main
    ruleset has no `anchor "com.apple/*"` as its first anchor line) stop here: the installation is refused.
 2. The same command without `--plan`.
    It creates:
-   - the APFS volume of the slot homes (quota `q`) and its `/etc/fstab` entry by volume UUID, so it hangs at
+   - the APFS volume of the slot homes, without a quota (#1855: it shares the container's free space, the hub
+     allocates by what the device measures), and its `/etc/fstab` entry by volume UUID, so it hangs at
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
    - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 4 cores as the device's admission could
      admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
@@ -123,10 +124,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    - `sudo pfctl -a com.apple -sA` lists `com.apple/000.agent.workvm` first;
    - `cat /var/run/agent.workvm.state` shows `ok utunN`;
    - `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
-4. Enable: set `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB=<q>` (the quota of step 2) in the runner's environment, then run
-   `agent-runner service install` and restart the runner.
-   The runner serves work VMs also without it, but the release command then cannot run `workvm install`: it builds
-   the work image and ends red `workvm_quota_missing` until the setting is there.
+4. Enable: run `agent-runner service install` and restart the runner.
+   No disk setting is needed: `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB` is retired (#1855; a device that still has it
+   starts and ignores it), and `--quota-gib` of an older call is accepted and ignored (`step=quota action=ignored`).
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
@@ -140,8 +140,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 
    **Update of an existing installation:** after updating the runner run the same command once more (without
    `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
-   since the release it last ran with - and once on the device's first release -, with the quota of
-   `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
+   since the release it last ran with - and once on the device's first release -, without any quota,
+   [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
    keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`).
    `agent-runner doctor` warns
@@ -202,8 +202,46 @@ about 1–2 cores and 1 core for a session's start (`AGENT_RUNNER_CPU_LOAD_MAX_P
 replaces `WORKVM_CPU_LOAD_MAX_PERCENT`); the host
 reserve is the host's base need of 4 GiB plus about 0.2 GiB per VM (05-runner.md §1.3.1), unless
 `AGENT_RUNNER_MEMORY_RESERVE_MIB` replaces the base need.
-The disk quota is a physical bound of the volume: choose it
-for the disk the device can give work VMs (about 100 GiB each, stopped ones included).
+There is no disk quota of the work VMs (#1855): the device reports what its disk really has free, and the hub alone
+decides whether a VM's disk fits.
+
+### Moving the slot homes off a volume with a quota (#1855)
+
+diskutil has no command that removes the quota of an existing volume, so a volume made before #1855 keeps it until
+its content moves to a volume without one, with supported commands only (`agent_runner.workvm.unquota`):
+1. Plan (read-only): `sudo env <runner settings> agent-runner workvm unquota`.
+   It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold
+   (`allocated_bytes`: the blocks the VM disks really hold, as the sparse copy writes them) and the container's free
+   space; `blocked` names every reason (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the
+   copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
+   without it the command refuses (`not_mounted`) and copies nothing.
+2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`
+   error counts as running).
+3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
+   `/var/agent-workvm.open`, the homes copied with `ditto`, every VM disk kept as sparse as its source (a copied file
+   that holds more blocks than its source is written again with its source's data ranges alone; one that stays larger
+   stops with `sparse_lost`), the copy checked against a manifest of the source - every path with its kind, size,
+   mode, owner, group, link target and, for a file, its SHA-256 (`verify`) - and the slot accounts checked idle again.
+   Each of these stops before the swap: the old volume still serves, untouched, and the copy stays as
+   `AgentWorkVMOpen` for a person to look at or remove.
+   Then the journal `/var/db/agent-workvm-unquota.json` takes both volumes' UUIDs, and the swap runs by UUID: the new
+   volume serves at `/var/agent-workvm`, the old one is kept as `AgentWorkVMQuota` at `/var/agent-workvm.quota`, and
+   the `fstab` entry names the new one.
+   A failure of any step of the swap, also of the `fstab` entry, restores the old volume at once and answers
+   `restored`; when that restore fails too it answers `restore_failed` and keeps the journal: run step 5.
+4. `sudo env <runner settings> agent-runner workvm install --runner-account <runner>`: the sudoers rule names the new
+   volume's UUID; then start the runner.
+5. Back, while the old volume is kept, and after `restore_failed`: `agent-runner workvm unquota --rollback` (no work VM
+   running).
+   It reads the journal and takes each step only where the volumes differ from the state before the swap, so it works
+   from any step in between: the copy as `AgentWorkVMOpen` at `/var/agent-workvm.open`, the old volume as
+   `AgentWorkVM` at `/var/agent-workvm`, the `fstab` entry naming it.
+   Data a work VM wrote after the swap stays on the copy.
+   Then `workvm install` again.
+6. Only after checking the new volume, a person removes the kept one: `sudo diskutil apfs deleteVolume
+   AgentWorkVMQuota`.
+   Nothing in the runner deletes a volume.
 
 ## 4. Operation
 - `agent-runner workvm status` shows the slots, the accounts, where the volume hangs (`runner.workvm.volume

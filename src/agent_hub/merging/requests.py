@@ -5,7 +5,9 @@ to the organization and workgroup of the route, the repository, number, base and
 covering grant (`grant_id`) and the trusted policy version the hub held then (`policy_version`). It is accepted only
 when the hub's own records (ADR-1137, no GitHub read) show:
 
-- the repository is one of `MERGE_REPOS` and belongs to the workgroup's organization; the pull request is linked to a
+- the repository is in the organization's scope - the hub keeps it for the organization, listed and coordinated
+  (`PULL`; no list of repositories in the merge path decides, the reader of ADR-1137 keeps the set); the pull request
+  is linked to a
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
@@ -42,7 +44,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
 from agent_hub.release import text as release_text
 
@@ -371,9 +373,7 @@ def create(
     if session:
         raise HubError("mode_needs_instruction")
     org = cast(UUID, rights.wg_org(connection, wg))
-    name = repo.lower()
-    if name not in MERGE_REPOS:
-        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
     _lock(connection, org, name, number)
     again = connection.execute(
@@ -430,7 +430,7 @@ def enqueue_automatic(
     if origin not in AUTOMATIC:
         raise ValueError("origin")
     name = repo.lower()
-    if name not in MERGE_REPOS:
+    if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     if is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/base"]})

@@ -57,8 +57,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command
   calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
   (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
-  (`workvm_host`) changed since the release it last ran with - red
-  `workvm_quota_missing` (exit 4, after the other host parts) when the settings lack the quota -, and Claude Code
+  (`workvm_host`) changed since the release it last ran with - without any quota: the work volume has none any more
+  (#1855), and an existing volume with one is moved to a volume without it by `workvm unquota` -, and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
   device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
   E-62, a device stripped per ADR-538 has none); and the login program of the second agent program (`program_login`,
@@ -127,12 +127,11 @@ TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 """The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
 release's own `images/`, so a build is the one `BUILT` records."""
 WORKVM_QUOTA = "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"
-"""Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install` with
-it."""
+"""The retired setting of the work volume's quota (#1855): still set on devices installed before, it only says that
+the device has work VMs (`Device.workvms`); `host` runs `workvm install` without any quota."""
 WORKVM_HOME = Path("/var/agent-workvm")
 """Where the volume of the slot homes hangs (`workvm.accounts.HOME_ROOT`): a device where it is mounted has work VMs
-also when its daemon's settings lack `WORKVM_QUOTA` (the daemon serves them without a quota), so its work image is
-built and its installation kept current; without the quota `workvm install` is red `workvm_quota_missing`."""
+also when its daemon's settings lack `WORKVM_QUOTA`, so its work image is built and its installation kept current."""
 WORKVM_SOURCES = ("images/workvm.yaml", "images/workvm", "images/no-auto-updates-check.sh", "images/versions.json")
 """The runner's tree files (`components.py` `RUNNER_TREE_FILES` and `RUNNER_PINS_FILE`), read by its work VM service
 alone: on a device without work VMs a change of them alone is no runner change (`plan`)."""
@@ -441,7 +440,7 @@ class Device:
 
     @property
     def quota(self) -> str | None:
-        """`WORKVM_QUOTA` of the daemon's settings (work-vms.md §3 step 4); None when it is not set or 0."""
+        """`WORKVM_QUOTA` of the daemon's settings (retired, #1855: only a sign of work VMs); None when not set or 0."""
         found = self.env.get(WORKVM_QUOTA, "")
         return None if found in ("", "0") else found
 
@@ -1214,7 +1213,7 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`Device.workvms`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current` and the quota of `WORKVM_QUOTA` - without it red `workvm_quota_missing` after the other parts -, and
+    `current` and without any quota (#1855: the work volume has none; `workvm unquota` moves an older one), and
     Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release or,
     on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
     gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
@@ -1231,16 +1230,13 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     if wanted.runner and active(device) != sha:
         raise Red("not_switched")  # the host follows the runner the release switches to
     running = active(device)
-    quota = device.quota
     if not device.workvms:
         workvm = "not_installed"
     elif not wanted.workvm_host:
         workvm = "current"
-    elif quota is None:
-        workvm = "quota_missing"  # installed without the setting: no quota is guessed (work-vms.md §3 step 4)
     else:
         argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        argv += ["--runner-account", device.user, "--quota-gib", quota]
+        argv += ["--runner-account", device.user]
         assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
         device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
         record(device, WORKVM_INSTALLED, running)
@@ -1248,8 +1244,6 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     claude = claude_code(device, sha)
     program = program_login(device, sha)
     device.say("host", started, workvm=workvm, claude=claude, program=program)
-    if workvm == "quota_missing":
-        raise Red("workvm_quota_missing", EXIT_IMAGES)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:

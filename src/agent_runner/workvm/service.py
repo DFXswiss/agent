@@ -7,7 +7,7 @@ VMs of 4 cores, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
 (`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
 reserve that every
-VM and every admitted workgroup VM in flight leave) and the disk quota. The boundary check (`boundary_ok`) renders the
+VM and every admitted workgroup VM in flight leave) and the disk room. The boundary check (`boundary_ok`) renders the
 pf anchor for the slot accounts and compares it with the live filter (`firewall.check`, read through `sudo -n` with the
 exact read commands sudoers allows), cached for `BOUNDARY_TTL` seconds. The boundary holds whether or not the device's
 Cloudflare client is up; without it the work VMs have no internet (`internet` false). Self mode needs no filter (refused
@@ -37,10 +37,14 @@ from __future__ import annotations
 import asyncio
 import functools
 import math
+import os
 import pwd
+import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -55,18 +59,16 @@ from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
+from agent_runner.vm import diskfit
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
-    HOST_DISK_RESERVE_GIB,
     Usage,
-    allocated_gib,
+    allocated_bytes,
     compute,
-    disk_room_gib,
-    disk_total_gib,
     measured_used_mib,
     physical_memory_mib,
 )
-from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
 from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume, work_cap
@@ -749,31 +751,195 @@ class VolumeCheck:
             self.log("runner.workvm volume_restored")
 
 
-def disk_room_of(
-    vm_class: str, db: Any, home: Callable[[], str], in_flight: Callable[[], int] = lambda: 0
-) -> Callable[[int], Awaitable[int | None]]:
-    """`Deps.disk_room_gib` of the device: the disk a new VM may still be promised (ADR-1085 D3,
-    `vm.capacity.disk_room_gib`) - the volume of the workgroup VMs `home()` (its APFS container, which the volume of the
-    slot homes shares) less the host reserve, less the disks of every workgroup VM, work VM and pool entry that is not
-    deleted, also of a stopped one (a stopped workgroup VM with what it really allocated, `capacity.booked_disk_gib`, as
-    `Pool.disk_room_gib` counts it); each pool entry with `pool_gib`, the disk a pool clone holds (`WorkVms.pool_gib`);
-    less the workgroup VMs' disk in flight that no row shows yet (`in_flight`, the device's `Admission.disk_in_flight`:
-    the growth of a restarting VM whose row is still `stopped`, a clone before its row). None (no bound) on a device of
-    a class that is not sold (M5): only the sold class never overbooks the disk, so such a device holds as many VMs as
-    before the packages."""
+GIB_BYTES = 1024**3
 
-    async def disk_room_gib_now(pool_gib: int) -> int | None:
-        if vm_size.overcommit(vm_class):
-            return None
-        total = await asyncio.to_thread(disk_total_gib, home())
 
-        async def allocated(lima_name: str) -> int | None:
-            return await asyncio.to_thread(allocated_gib, home(), lima_name)
+def volume_bytes(path: str, usage: Callable[[str], Any] = shutil.disk_usage) -> tuple[int, int] | None:
+    """`(total, free)` bytes of the volume holding `path`, None when it cannot be read."""
+    try:
+        found = usage(path)
+    except OSError:
+        return None
+    return int(found.total), int(found.free)
 
-        promised = await vm_records.disk_promised(db, allocated) + await records.disk_in_use(db, pool_gib)
-        return disk_room_gib(total, promised + in_flight())
 
-    return disk_room_gib_now
+def work_volume_limited(container: tuple[int, int] | None, work: tuple[int, int] | None) -> bool:
+    """The work volume has a limit of its own (a legacy APFS quota, #1855): it is a volume whose size is below that of
+    the container the VMs share. An APFS volume without a quota reports the container's size."""
+    return container is not None and work is not None and work[0] < container[0]
+
+
+def disk_measured_of(
+    db: Any,
+    home: Callable[[], str],
+    work_home: Callable[[int], str | None],
+    *,
+    work_root: str = accounts.HOME_ROOT,
+    allocated: Callable[[str, str], int | None] | None = None,
+    usage: Callable[[str], Any] = shutil.disk_usage,
+    mounted: Callable[[str], bool] = os.path.ismount,
+    in_flight: Callable[[], int] = lambda: 0,
+    slot_allocated: Callable[[int, Sequence[str]], Mapping[str, int | None]] | None = None,
+    base_of: Callable[[str], str | None] = lambda _image: None,
+) -> Callable[[int], Awaitable[diskfit.Figures | None]]:
+    """`Deps.disk_measured` of the device (`agent_runner.vm.diskfit`, #1855): the free bytes of the container of the
+    session VMs' Lima home `home()` and, while it has a limit of its own, of the work volume at `work_root`; and every
+    VM disk that is not deleted with its nominal size and its allocated blocks - the session VMs in the container, the
+    work VMs and the pool entries (each with the disk its clone really got, `Pooled.disk_gib`, else `pool_gib`) in
+    their slot's Lima home `work_home(slot)` (None: the
+    runner's own home in self mode), on the work volume when that is where their homes lie; and the session VMs' disk
+    in flight without a row (`in_flight`, `Admission.disk_in_flight`). Measured only; the hub computes the room (rule
+    E-76).
+
+    Each disk counts its nominal size less what it provably wrote on its own - its allocated blocks less those of the
+    base it was cloned from, which bound what it shares (`diskfit.Disk.shared_bytes`) - so a written block counts once
+    (review 1 of #1855): a session VM beside its golden, a work VM or pool entry beside its slot's clone base of its
+    image (`base_of`, the base's Lima name). A slot home is the slot account's (0700): `slot_allocated(slot, names)`
+    answers the allocated bytes of those instance directories as the slot's wrapper last reported them
+    (`SlotAllocations`: a read of what the daemon task `workvm_disk` measured, never a process, since this runs also
+    under the device's lock); without it (self mode) they are measured in `work_home(slot)`. Whatever is unknown counts
+    in full."""
+    measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
+
+    def read(
+        pool_gib: int,
+        vms: list[dict[str, Any]],
+        goldens: dict[str, str],
+        works: list[dict[str, Any]],
+        pool: list[Any],
+    ) -> diskfit.Figures | None:
+        container = volume_bytes(home(), usage)
+        work = volume_bytes(work_root, usage) if mounted(work_root) else None
+        limited = work_volume_limited(container, work)
+        # the session VMs that are not stopped (a stopped one cannot grow; its restart books its disk as in flight),
+        # each less what it provably wrote on its own beside its golden: a written block counts once
+        disks = diskfit.session_disks(vms, goldens, lambda name: measure(home(), name), GIB_BYTES)
+        # the session VMs' disk in flight that no row shows yet (a clone, a restart): a transient reservation
+        disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
+        # the work VMs - also a stopped one, whose resume is judged by nobody else (`_resume_queued`), so what it
+        # may still take stays reserved for it - and the pool entries, each beside its slot's base of its image
+        by_slot: dict[int, list[tuple[str, int, str | None]]] = {}
+        for slot, name, gib, of_image in [
+            *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image")) for w in works),
+            # a pool entry with the disk its clone really got (#1858: one of an older, larger base keeps it), as
+            # `records.disk_in_use` books it; `pool_gib` only for an entry made before the runner recorded it
+            *(
+                (entry.slot, entry.lima_name, pool_gib if entry.disk_gib is None else int(entry.disk_gib), entry.image)
+                for entry in pool
+            ),
+        ]:
+            by_slot.setdefault(slot, []).append((name, gib, None if of_image is None else base_of(str(of_image))))
+        for slot, entries in by_slot.items():
+            where = work_home(slot)
+            on_work = where is not None and where.startswith(work_root + "/")
+            # each instance and base once, in the order the rows came (a slot's call names them all at once)
+            names = list(
+                dict.fromkeys([*(name for name, _, _ in entries), *(b for _, _, b in entries if b is not None)])
+            )
+            if slot_allocated is not None:
+                found = dict(slot_allocated(slot, names))
+            else:
+                found = {name: None if where is None else measure(where, name) for name in names}
+            for name, gib, base in entries:
+                shared = None if base is None else found.get(base)
+                disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
+        return diskfit.figures(
+            None if container is None else container[1], work[1] if limited and work is not None else None, disks
+        )
+
+    async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:
+        vms = await vm_records.disks(db)
+        goldens = await vm_records.golden_names(db)
+        works = await records.disks(db)
+        pool = await records.pool(db)
+        return await asyncio.to_thread(read, pool_gib, vms, goldens, works, pool)
+
+    return disk_measured_now
+
+
+ALLOCATED_TTL_S = 30.0
+"""How old an answer of a slot's wrapper may be before `SlotAllocations.refresh` asks again. A running disk only grows,
+so an older answer deducts less and counts more growth - the safe side; a disk that gave blocks back (a trim in the
+guest) is read again within this time and one refresh interval (`tasks.DISK_INTERVAL`)."""
+
+
+@dataclass
+class SlotAllocations:
+    """`slot_allocated` of `disk_measured_of` with slot accounts (review 1 of #1855): the allocated bytes of instance
+    directories as the slot's wrapper last answered them (`SlotCommand.allocated`).
+
+    Reading (`__call__`) never starts a process: the figures are asked also under the device's one admission lock
+    (`WorkVms._disk_fits`, `Pool.disk_room_gib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
+    `du` per slot would hold every start of the device. It answers the last known value - None for a name never
+    answered, which counts in full - and notes the name as wanted. `refresh` asks the wrappers for the wanted names
+    whose answer is older than `ttl`, outside every lock: the daemon task `workvm_disk` runs it every
+    `tasks.DISK_INTERVAL` seconds, each slot's call in a thread of its own pool. A name nobody asked for in ten times
+    `ttl` is forgotten. Both run in threads (`asyncio.to_thread`): `lock` guards the two dictionaries, never a
+    process."""
+
+    command: SlotCommand
+    ttl: float = ALLOCATED_TTL_S
+    clock: Callable[[], float] = time.monotonic
+    seen: dict[tuple[int, str], tuple[float, int | None]] = field(default_factory=dict)
+    wanted: dict[tuple[int, str], float] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __call__(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+        now = self.clock()
+        with self.lock:
+            for name in names:
+                self.wanted[(slot, name)] = now
+            return {name: self.seen.get((slot, name), (0.0, None))[1] for name in names}
+
+    def refresh(self) -> int:
+        """Ask the wrappers for every wanted name whose answer is older than `ttl` (class docstring); the number of
+        slots asked."""
+        now = self.clock()
+        with self.lock:
+            for key in [key for key, at in self.wanted.items() if now - at > 10 * self.ttl]:
+                del self.wanted[key]
+                self.seen.pop(key, None)  # a VM that is gone
+            due: dict[int, list[str]] = {}
+            for slot, name in self.wanted:
+                answered = self.seen.get((slot, name))
+                if answered is None or now - answered[0] >= self.ttl:
+                    due.setdefault(slot, []).append(name)
+        for slot, names in due.items():
+            answers = self.command.allocated(slot, names)  # no lock held: a slow wrapper holds nobody
+            with self.lock:
+                at = self.clock()
+                for name, value in answers.items():
+                    self.seen[(slot, name)] = (at, value)
+        return len(due)
+
+
+def slot_lima_homes(slots: Sequence[Any], home: Callable[[], str], *, self_mode: bool) -> Callable[[int], str | None]:
+    """The Lima home of a slot's work VMs: `<HOME_ROOT>/<account>/lima` of the slot account on the work volume
+    (`accounts.slot_home`), the runner's own Lima home `home()` in self mode; None for a slot that is not installed."""
+    accounts_of = {int(slot[0]): str(slot[1]) for slot in slots}
+
+    def lima_home_of(slot: int) -> str | None:
+        if self_mode:
+            return home()
+        account = accounts_of.get(slot)
+        return None if account is None else f"{accounts.HOME_ROOT}/{account}/lima"
+
+    return lima_home_of
+
+
+def base_names(prefix: str, *, self_mode: bool) -> Callable[[str], str]:
+    """The Lima name of a slot's clone base of an image (`Bases`): `<prefix>wbase-<hash>` in a slot account's home,
+    the image instance itself in self mode."""
+
+    def base_of(image: str) -> str:
+        return image if self_mode else prefix + base_suffix(image)
+
+    return base_of
+
+
+def allocated_bytes_of(path: Path) -> int | None:
+    """The allocated bytes below an instance directory (`vm.capacity.allocated_bytes`), None when unreadable."""
+    return allocated_bytes(path)
 
 
 async def agent_pool_gib(context: Any) -> int:
@@ -789,20 +955,6 @@ async def claim_agent_pool(context: Any) -> Callable[[], Awaitable[None]] | None
     from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
 
     return await manager_for(context).pool.claim_ready()
-
-
-def disk_max_of(vm_class: str, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
-    """`Deps.disk_max_gib` of the device: the most disk one VM can ever be promised there - the volume of `home()` less
-    the host reserve (`vm.capacity.HOST_DISK_RESERVE_GIB`, ADR-1085 D3), measured, never judged here; None on a device
-    of a class that is not sold (M5, not held to the sum) or with a volume of unknown size."""
-
-    async def disk_max_gib_now() -> int | None:
-        if vm_size.overcommit(vm_class):
-            return None
-        total = await asyncio.to_thread(disk_total_gib, home())
-        return None if total is None else total - HOST_DISK_RESERVE_GIB
-
-    return disk_max_gib_now
 
 
 async def room_mib(db: Any, config: Any, device_admission: admission.Admission, *, settled: bool) -> int:
@@ -864,12 +1016,6 @@ def workvms_for(context: Any) -> WorkVms | None:
     free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=False)
     real_free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=True)
 
-    # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the VM
-    # manager sets later, at each call)
-    device_disk_room_gib = disk_room_of(
-        config.vm_class, db, lambda: str(lima_home(context.host.env)), device_admission.disk_in_flight
-    )
-
     shell_log = _logger(context)
 
     def shell_for(vm: WorkVm) -> VmShell:
@@ -883,7 +1029,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         ssh_port_base=config.workvm_ssh_port_base,
         test_mode=config.test_mode,
         pool_size=config.workvm_pool_size,
-        disk_quota_gib=config.workvm_disk_quota_gib,
         keep_stopped_seconds=config.workvm_keep_stopped_seconds,
         vm_class=config.vm_class,
         retired=frozenset()
@@ -928,6 +1073,12 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
+    # the slots' allocated bytes: read under the device's lock from what the daemon task `workvm_disk` measured
+    allocations = None if config.workvm_slots_self else SlotAllocations(command)
+
+    async def refresh_disk() -> int:
+        return 0 if allocations is None else await asyncio.to_thread(allocations.refresh)
+
     bases = Bases(
         command,
         config.vm_prefix,
@@ -949,8 +1100,17 @@ def workvms_for(context: Any) -> WorkVms | None:
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
         real_free_memory_mib=real_free_memory_mib,
-        disk_room_gib=device_disk_room_gib,
-        disk_max_gib=disk_max_of(config.vm_class, lambda: str(lima_home(context.host.env))),
+        # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the
+        # VM manager sets later, at each call)
+        disk_measured=disk_measured_of(
+            db,
+            lambda: str(lima_home(context.host.env)),
+            slot_lima_homes(slots, lambda: str(lima_home(context.host.env)), self_mode=config.workvm_slots_self),
+            in_flight=device_admission.disk_in_flight,
+            slot_allocated=allocations,
+            base_of=base_names(config.vm_prefix, self_mode=config.workvm_slots_self),
+        ),
+        refresh_disk=refresh_disk,
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),
         admission=device_admission,

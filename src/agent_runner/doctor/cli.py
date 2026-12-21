@@ -19,7 +19,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
         `warm_vm_pool` is on, else 0, ADR-1824; 0 as well under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
-        load_pct=… load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
+        load_pct=… load_max_pct=… disk_used_gib=…   (with a store)
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
@@ -321,7 +321,6 @@ def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: in
             "load_pct": round(capacity_module.cpu_load_per_core() * 100),
             "load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
             "disk_used_gib": disk_gib,
-            "disk_quota_gib": config.workvm_disk_quota_gib or "none",
         },
     )
 

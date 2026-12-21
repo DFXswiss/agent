@@ -32,6 +32,7 @@ import json
 import os
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import admission, registry
@@ -46,9 +47,8 @@ from agent_runner.vm import device_class, lima, records, room
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
-    allocated_gib,
+    allocated_bytes,
     disk_free_mib,
-    disk_total_gib,
     fresh_used_mib,
     measured_used_mib,
     physical_memory_mib,
@@ -168,8 +168,6 @@ def build_manager(context: Any) -> VmManager:
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
-        disk_total_gib=functools.partial(disk_total_gib, home),
-        allocated_gib=functools.partial(allocated_gib, home),
         measured_used_mib=measured_used_mib,
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
@@ -177,6 +175,7 @@ def build_manager(context: Any) -> VmManager:
         central=central,
         warm_pool=functools.partial(warm_pool_of, context),
         warm_pool_unreadable=functools.partial(warm_pool_unreadable_of, context),
+        allocated_of=lambda name: allocated_bytes(Path(home) / name),
     )
     env.session_room = room.checker(
         env,

@@ -107,10 +107,11 @@ def test_each_class_offers_its_own_sizes() -> None:
     assert vm_size.requested({"cpus": 16}, vm_class=vm_size.M5) == 16
 
 
-def test_the_former_disks_for_a_class_handed_out_several_times() -> None:
-    """A device of a class that is handed out several times over (M5) counts the former disks in today's checks: 50
-    GiB up to 4 cores, 100 up to 8, 200 above (the former standard, large and xlarge)."""
-    assert [vm_size.former_disk_gib(n) for n in (1, 4, 5, 8, 9, 12, 16)] == [50, 50, 100, 100, 200, 200, 200]
+def test_no_former_disk_quota_is_left_on_the_device() -> None:
+    """#1855: the work VMs' own disk quota of a class handed out several times over, which counted the former disks
+    (50, 100, 200 GiB), is gone with every other disk model of the device's own: the measured disk decides."""
+    assert not hasattr(vm_size, "former_disk_gib")
+    assert not hasattr(vm_size, "FORMER_DISK_GIB")
 
 
 def test_the_largest_size_of_m6_takes_the_device_budget() -> None:
