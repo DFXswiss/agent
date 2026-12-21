@@ -18,6 +18,7 @@ Marked `timing` like the other volume tests of the hub: it runs without the cove
 
 from __future__ import annotations
 
+import gc
 import json
 import statistics
 import time
@@ -165,6 +166,7 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     reader, device = admin(watch).browser, watch.fleet.client(watch.shared)
     sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(routes.MAX_SESSIONS)]
     reports = _largest_reports(watch, sessions)
+    gc.collect()  # the garbage of the seeding, noise the routes do not cause (as `autofix/test_autofix_timing.py`)
     for _run in range(RUNS):
         answer = reader.get(CAPACITY, params={"hours": "168"})
         assert answer.status_code == 200, answer.text
@@ -179,7 +181,7 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
         seconds = hub_time.seconds[(method, path)]
         _figures(f"{method} {path}", seconds)
         assert len(seconds) == RUNS * (len(reports) if path == PATH else 1)
-        over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
+        over = [f"#{index} {value * 1000:.1f} ms" for index, value in enumerate(seconds) if value > BOUND_S]
         assert not over, f"{method} {path}: {len(over)} requests over 100 ms: {over}"
     passes = _hub_meter_passes(watch)
     _figures("job github_budgets.hub_meter", passes)

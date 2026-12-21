@@ -314,15 +314,9 @@ session matches the contract's UUID pattern), so the database neither groups nor
 
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
     """Store one report of `device` (module docstring). The minutes, hours, windows, changes of the limit and wait
-    counters of all budgets are one statement each, and the statements go out in pipeline mode, as
-    `agent_hub.tasks.completion.report` sends its own: a statement whose answer the report does not read costs no
-    wait of its own, so a report at the contract's maximum (`routes.MAX_BUDGETS` budgets) stays within 100 ms
-    (ADR-1191)."""
-    with connection.pipeline():
-        _record(connection, device, items, now)
-
-
-def _record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
+    counters of all budgets are one statement each, so a report at the contract's maximum (`routes.MAX_BUDGETS`
+    budgets) stays within 100 ms (ADR-1191; one statement per budget took up to 107.9 ms). Pipeline mode was measured
+    too and left out: with these large statements it stalled single reports to 139 ms."""
     hour = now.replace(minute=0, second=0, microsecond=0)
     held: list[defects.Held] = []
     words: list[_Word] = []
