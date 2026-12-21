@@ -1829,7 +1829,6 @@
    "RUN_COMMAND_LIMIT": "page",
    "RUN_OUTPUT_LIMIT": "size",
    "SYNC_LIMIT": "page",
-   "disk_max_gib": "external",
    "max_cpus": "setting",
    "work_max_cpus": "setting"
   },

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from collections.abc import Callable
@@ -131,8 +132,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 def test_every_name_is_listed_once() -> None:
     # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
+    # WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable disk
     # (the sizes in cores, ADR-1085)
-    assert len(NAMES) == len(set(NAMES)) == 75
+    assert len(NAMES) == len(set(NAMES)) == 74
     assert "LOGIN_CONTAINER_IMAGE" in NAMES  # the login containers of the central executor's host (ADR-538 section 2)
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert "ARCHIVE_URL" in NAMES  # the address of a central executor's archive channel (ADR-538 section 4b)
@@ -963,7 +965,7 @@ def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
     assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
     assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
-    assert cfg.workvm_disk_quota_gib == 0
+    assert not hasattr(cfg, "workvm_disk_quota_gib")  # retired (#1855): the hub allocates the whole disk
     assert (cfg.workvm_ssh_port_base, cfg.workvm_template) == (47200, None)
     assert not any(name.startswith("AGENT_RUNNER_WORKVM_") for name in environment(cfg))
 
@@ -987,13 +989,15 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
     cfg = load(base)
     assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (True, 12)
     assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (900, template, 0)
-    assert (cfg.workvm_disk_quota_gib, cfg.workvm_keep_stopped_seconds) == (500, 3600)
+    # retired (#1855): an older setting is ignored and named once at the start, never a cap of the work VMs' disk
+    assert (cfg.retired, cfg.workvm_keep_stopped_seconds) == (("WORKVM_DISK_QUOTA_GIB",), 3600)
+    assert "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB" not in environment(cfg)
     assert cfg.cpu_load_max_percent == 70
     env = environment(cfg)
     assert env["AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS"] == "3600"
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
     assert env["AGENT_RUNNER_CPU_LOAD_MAX_PERCENT"] == "70"
-    assert load(env) == cfg
+    assert load(env) == dataclasses.replace(cfg, retired=())  # the retired setting is not written back
     assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in env  # empty: the rule of every device
 
 
