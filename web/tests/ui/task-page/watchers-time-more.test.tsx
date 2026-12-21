@@ -259,6 +259,38 @@ describe('adding a watcher', () => {
 });
 
 describe('the edges of the forms and the logs', () => {
+  it('clears a refusal of the estimates when the form closes, in either order, and never leaves the focus on the body', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const refuse = async () => {
+      fireEvent.click(await screen.findByTestId('task.time.estimate.open'));
+      fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '2h' } });
+      fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+      return screen.findByTestId('task.time.estimate.refused');
+    };
+    // save -> refused -> Cancel: the refusal goes with the form, the opener takes the focus
+    await refuse();
+    fireEvent.click(screen.getByTestId('task.time.estimate.cancel'));
+    expect(screen.queryByTestId('task.time.estimate.refused')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+    // save -> refused -> Escape: the same
+    await refuse();
+    fireEvent.keyDown(screen.getByTestId('task.time.estimate.form'), { key: 'Escape' });
+    expect(screen.queryByTestId('task.time.estimate.refused')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+    // refused -> Dismiss -> Cancel: the form's first field, then the opener; never the body
+    const refused = await refuse();
+    fireEvent.click(within(refused).getByTestId('task.time.estimate.refused.dismiss'));
+    expect(screen.getByTestId('task.time.estimate.original')).toHaveFocus();
+    fireEvent.click(screen.getByTestId('task.time.estimate.cancel'));
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('opens the estimates empty where the hub holds none, and sends a change only once while it waits', async () => {
     const { t, row } = await world({ time: { original: null, remaining: null, spent: 0 } });
     putReaders(t.store, [{ task_id: TASK, time_total: { original: null, remaining: null, spent: 0 } }]);

@@ -269,6 +269,8 @@ function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']
   const close = () => {
     setOpen(false);
     setProblem(null);
+    // a refusal belongs to the form: it goes with it, so its "Dismiss" never aims at the form's gone field
+    setRefused(null);
     // after the form is gone its opener takes the focus, never the body
     focusAfter(() => opener.current);
   };
