@@ -1849,6 +1849,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - capacity: 22.52 / 25.08 / 26.38, 23.13 / 25.48 / 28.06, 23.34 / 30.13 / 31.78, 22.45 / 25.39 / 27.18;
   - breakdown: 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75;
   - pass of `github_budgets.hub_meter`: 1.96 / 2.48 / 2.55, 2.31 / 2.73 / 2.79, 2.47 / 3.16 / 3.18, 2.09 / 2.76 / 2.85.
+- Four runs on #1914's head c8a239f, whose request keeps a budget with the device's merged word of its window (the heads after it change only documents), median / p99 / slowest in ms, none over 100 ms:
+  - report: 21.55 / 28.64 / 34.78, 22.29 / 26.55 / 35.32, 21.43 / 25.78 / 30.36, 22.00 / 29.42 / 34.09;
+  - fold pass: 31.52 / 36.52 / 45.06, 31.90 / 41.66 / 52.33, 31.49 / 37.87 / 39.27, 31.68 / 38.56 / 54.31;
+  - audit lock held: 8.69 / 10.34 / 11.70, 9.00 / 12.73 / 18.29, 8.83 / 11.28 / 11.85, 8.83 / 11.14 / 15.85.
 - A fold pass writes all its reports in one statement per kind, keys sorted, the audit rows last (`store._Pass`); on fffb43a, which appended the audit rows of each report before folding the next, the report took 22.02 to 23.10 ms median and 33.57 to 49.45 ms slowest and the pass 30.15 to 31.18 ms median and 41.11 to 62.26 ms slowest in four runs.
 - A kept report row takes 1,853 bytes stored at production's shape (12 budgets, 36 labels, 12 session counts), 8,116 bytes with 360 labels and 16,882 bytes at the contract's maximum (`pg_column_size` of the row, jsonb compressed).
 - Before the fold, the report wrote the hours, the changes of the limit, the breakdown and the defects in its request: on 2ea9666 its slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (median about 52 ms), one request of 800 over the bound, so that work left the request.
