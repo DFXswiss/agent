@@ -272,6 +272,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (fix: wg:write)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
+  - One page: while the feature `pulls_one_page` is on, these addresses and the four routes of `/o/:org/w/:wg/pulls` above lead to `/o/:org/pulls?wg=<wg>` instead, query kept, with the fragment of their section (`#list`, `#people`, `#obligations`; the landing page none), ADR-1516 section 9
   - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
@@ -285,7 +286,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-  - Right: org:member
+  - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
+    - top to bottom: the heading, the chart, the filter "Responsible person"; the chosen workgroup (`?wg=`, the default without it) with its tabs, "Link a pull request", the hub's five figures, each filtering the list in place; every person with old pull requests
+    - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"; the whole list (`#list`) with search, filters, orders, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?" and the production release
+    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md); `/o/:org/pulls/repos` leads to `#repos`, query kept
+  - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
@@ -3351,6 +3356,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   commits.
   Read from the same operation events as the feedback, no further hub request.
 - **Where.**
+  While the feature `pulls_one_page` is on, every view named here stands on the one page `/o/:org/pulls` with its workgroup tabs (ADR-1516 section 9), and the workgroup's addresses lead there.
   The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who

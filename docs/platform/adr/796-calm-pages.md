@@ -6,6 +6,7 @@ Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (section 9): while the feature `start_device_capacity` is on, that start page also shows the device capacity, open (C6), and may be higher (C2).
 The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (section 4), which let the page `/o/:org/open-pulls` go without a summary (C14) and without "Show all" (C3) and be higher (C2), is withdrawn by the owner's decision of 2026-12-18: that page keeps every criterion like every other page.
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
+Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -574,6 +575,13 @@ The owner ordered on 2026-12-19 a "line chart at the very top of the unified Pul
 The landing page of the open pull request overview (`/o/:org/open-pulls`, the unified `/o/:org/pulls` once it carries that page) therefore shows the chart "Open pull requests over time" open, directly below its heading and above its summary.
 That is an exception to C6 (the chart is not behind a closed disclosure) and to C14 (the summary follows the chart instead of opening the page), for this one chart on this one page.
 Every other criterion of the page stays: its summary of two figures stands directly below the chart, at most ten rows with "Show all {n}" (C3), the height of C2 at both sizes, and the explanation of the chart behind an (i).
+
+### 11. Amendment 2026-12-21: one complete page "Pull Requests"
+
+The owner ordered on 2026-12-21 one page that shows everything about the pull requests completely ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9, quoted there).
+While the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the compact overview of this ADR: it is the page that shows everything and says so (`data-calm-page="full-list"`), so C2 and C3 are not checked there, as on a full-list sub-page.
+Its long lists stay windowed with "Load more" (C4), its filters follow C5, and every other criterion stays.
+The workgroup pages `/o/:org/w/:wg/pulls` and their sub-pages lead there, so no reduced view of the pull requests remains.
 
 ## Consequences
 

@@ -127,6 +127,7 @@ For a change of the web client each of these is a defect:
   landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  While the feature `pulls_one_page` is on, the owner's order of 2026-12-21 makes `/o/:org/pulls` the one complete page of the pull requests, a page that shows everything with `data-calm-page="full-list"` and its long lists windowed (ADR-796 section 11, ADR-1516 section 9); that is no defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"

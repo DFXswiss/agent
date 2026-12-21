@@ -50,9 +50,6 @@ export const LIST_IDS = [
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
-  // the merged pull requests with reviews or fixes pending of a workgroup on the one page "Pull Requests" (ADR-1153,
-  // ADR-1516 section 9)
-  'pulls.obligations',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',

@@ -8,6 +8,9 @@
 // first repository (the core repository, whose read the seed keeps current: its open pull requests in two pages), the
 // former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
 // devices at volume.
+// The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one complete page of ADR-1516
+// section 9 (the feature `pulls_one_page`): the page that shows everything, its table holding every repository of the
+// setting (`list:open-pulls.all`); `/o/:org/pulls/repos` and `/o/:org/open-pulls/all` lead to that table (`#repos`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -30,8 +33,8 @@ const landing: Pick<ViewSpec, 'primary' | 'ready'> = {
 };
 
 const all: Pick<ViewSpec, 'primary' | 'ready'> = {
-  primary: (page) => page.getByTestId('open-pulls.all.back'),
-  ready: (page) => page.getByTestId('open-pulls.empty').or(page.getByTestId('open-pulls.all.row').first()),
+  primary: (page) => page.getByTestId('open-pulls.title'),
+  ready: (page) => page.getByTestId('open-pulls.empty').or(page.getByTestId('open-pulls.table.row').first()),
 };
 
 test('route:/o/:org/pulls', async ({ volume }, info) => {

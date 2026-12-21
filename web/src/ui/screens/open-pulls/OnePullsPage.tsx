@@ -464,7 +464,8 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
         </>
       }
       bar={false}
-      listId="pulls.obligations"
+      // the shared list of the pull requests, as the obligations sub-page of before
+      listId="pulls"
       items={entries}
       getKey={linkKey}
       Row={LinkRow}
