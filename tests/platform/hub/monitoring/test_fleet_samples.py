@@ -1,0 +1,227 @@
+"""U-HUB-fleet (samples, rule E-87): the platform overview carries each newest sample as JSON text the database writes
+(`fleet.fragment_sql`), byte for byte what `json.dumps` of `agent_hub.monitoring.read.sample_json` writes; where the
+database writes none (`fleet.FLOAT_SQL`), the hub writes the sample itself; the whole answer is the same bytes either
+way, and a new column of the sample fails here until the database writes it as well."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.monitoring import read
+from agent_hub.platform import fleet
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
+from tests.platform.hub.monitoring.test_stream import MEMORY
+
+ENTITY = "vm-5a5a5a5a"
+"""A workgroup VM's samples (a work VM's need its session); the database writes both kinds by the same SQL."""
+FULL: dict[str, Any] = {
+    "cpu_ratio": 0.37,
+    "mem_used_bytes": 3 * 2**30,
+    "mem_limit_bytes": 8 * 2**30,
+    "disk_used_bytes": 2**30,
+    "disk_limit_bytes": 20 * 2**30,
+    "net_rx_bytes": 5_000_000,
+    "net_tx_bytes": 7_000_001,
+    "uptime_seconds": 3600,
+    "reachable": True,
+    "state": "running",
+    "free_vm_slots": 2,
+    "free_mem_bytes": 2**30,
+    "cpu_busy_ratio": 0.25,
+    "cpu_job_busy_ratio": 0.5,
+    "cpu_psi_some_avg10": 1.5,
+    "cpu_psi_some_total_usec": 123_456,
+    "load1": 2.0,
+    "cpu_probe": "ok",
+}
+"""A value for every column of `read.SAMPLE_COLUMNS` (an integral float among them, `load1`)."""
+FULL_MEMORY = {**MEMORY, "mem_psi_full_avg10": 0.75, "mem_psi_full_avg60": 3.0}
+"""A value for every column of `read.MEMORY_COLUMNS`, alarms set."""
+
+VARIANTS: dict[str, dict[str, Any]] = {
+    "every column": {},
+    "no memory inside": {"memory": None},
+    "no cpus": {"cpus": None},
+    "nulls": {"cpu_busy_ratio": None, "load1": None, "net_rx_bytes": None, "mem_limit_bytes": None},
+    "integral and zero": {"cpu_ratio": 3.0, "cpu_psi_some_avg10": 0.0, "mem_used_bytes": 0},
+    "counter reset": {"net_rx_bytes": 1},
+    "used above present": {"disk_used_bytes": 21 * 2**30},
+    "text with escapes": {"state": 'ru"n\\n\ning'},
+}
+"""Samples the database writes; each is compared with `sample_json`."""
+FALLBACKS: dict[str, dict[str, Any]] = {
+    "a ratio below 1e-4": {"cpu_busy_ratio": 0.00005},
+    "negative zero": {"cpu_psi_some_avg10": -0.0},
+    "a figure from 1e15 on": {"load1": 3e15},
+}
+"""Samples whose floats `FLOAT_SQL` leaves to the hub."""
+
+
+def _insert(watch: Watch, variant: dict[str, Any], *, age: float) -> None:
+    overrides = {**FULL, **{key: value for key, value in variant.items() if key not in ("memory", "cpus")}}
+    memory = variant.get("memory", FULL_MEMORY)
+    cpus = variant.get("cpus", 4)
+    watch.sample("vm", ENTITY, watch.own, age=age, cpus=cpus, memory=memory, **overrides)
+
+
+def _newest(watch: Watch) -> tuple[Any, ...]:
+    """The columns of `fleet.sample_select` for `ENTITY`, as the fleet's reads take them."""
+    joined = fleet.newest_sample("vm", "e.id")
+    with watch.hub.pool.connection() as connection:
+        row = connection.execute(
+            f"SELECT {fleet.sample_select('s')} FROM (SELECT %s::text AS id) e{joined}", (ENTITY,)
+        ).fetchone()
+    assert row is not None
+    return tuple(row)
+
+
+def _written(columns: tuple[Any, ...]) -> str:
+    """What `json.dumps` of `read.sample_json` writes for the columns, as the route encoded every sample before."""
+    width = len(read.LATEST_COLUMNS)
+    sample = read.sample_json(columns[0], columns[1 : 1 + width], columns[1 + width : 4 + width])
+    return json.dumps(sample, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def test_every_column_of_the_sample_has_a_value_here() -> None:
+    """The guard against a new column: the samples below set every column `sample_json` can show, so a column added
+    to `read.LATEST_COLUMNS` fails here until it has a value and `fleet.fragment_sql` writes it."""
+    assert {*FULL, *FULL_MEMORY, "cpus"} == set(read.LATEST_COLUMNS)
+
+
+@pytest.mark.parametrize("name", sorted(VARIANTS))
+def test_the_database_writes_the_sample_as_the_hub_writes_it(watch: Watch, name: str) -> None:
+    _insert(watch, {**VARIANTS[name], "net_rx_bytes": 1_000_000, "net_tx_bytes": 2_000_000}, age=20)
+    _insert(watch, VARIANTS[name], age=4.5)
+    columns = _newest(watch)
+    found = fleet.sample_of(columns)
+    assert isinstance(found, fleet.Latest), "the database wrote no text for this sample"
+    assert found.text == _written(columns)
+    assert json.loads(fleet.encode({"devices": [], "vms": [{"latest": found}]}))["vms"][0]["latest"] == json.loads(
+        _written(columns)
+    )
+
+
+def test_a_sample_without_one_before_has_no_rates(watch: Watch) -> None:
+    _insert(watch, {}, age=4.5)
+    columns = _newest(watch)
+    found = fleet.sample_of(columns)
+    assert isinstance(found, fleet.Latest)
+    assert found.text == _written(columns)
+    assert '"net_rx_rate":null,"net_tx_rate":null' in found.text
+
+
+@pytest.mark.parametrize("name", sorted(FALLBACKS))
+def test_the_hub_writes_what_the_database_cannot_write_exactly(watch: Watch, name: str) -> None:
+    _insert(watch, {"net_rx_bytes": 1}, age=20)
+    _insert(watch, FALLBACKS[name], age=4.5)
+    columns = _newest(watch)
+    found = fleet.sample_of(columns)
+    assert isinstance(found, dict)
+    assert json.dumps(found, ensure_ascii=False, separators=(",", ":")) == _written(columns)
+
+
+def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
+    """`Latest.values` holds what `sample_json` gives for the values the fleet's rules read (stale, broken, shares,
+    alarms); the alarms only with the memory inside."""
+    _insert(watch, {}, age=4.5)
+    columns = _newest(watch)
+    found = fleet.sample_of(columns)
+    assert isinstance(found, fleet.Latest)
+    expected = json.loads(_written(columns))
+    assert found.values == {key: expected[key] for key in ("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms")}
+    _insert(watch, {"memory": None}, age=2)
+    bare = fleet.sample_of(_newest(watch))
+    assert isinstance(bare, fleet.Latest)
+    assert "mem_alarms" not in bare.values
+    assert bare.get("mem_alarms") is None
+
+
+def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole answer with the samples the database wrote is byte for byte the answer with every sample written by
+    the hub (`fragment_sql` giving no text): devices, agent, pool, stopped, broken, work and CI VMs, memory alarms,
+    rates, and one sample left to the hub."""
+    reader = admin(watch)
+    ids = scene(watch)
+    session = ids["session"]
+    watch.sample("vm", ids["agent"], watch.own, age=30, memory=MEMORY, cpus=4, net_rx_bytes=10)
+    watch.sample("vm", ids["agent"], watch.own, age=3, memory=MEMORY, cpus=4, net_rx_bytes=90_000)
+    watch.sample("workvm", CI_WVM, watch.own, age=2, session=session, cpus=4, cpu_busy_ratio=0.00005)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", CI_WVM, session)
+    computed: list[dict[str, Any]] = []
+
+    def counted(*args: Any) -> dict[str, Any]:
+        found = read.sample_json(*args)
+        computed.append(found)
+        return found
+
+    monkeypatch.setattr(fleet, "sample_json", counted)
+    fast = reader.browser.get("/v1/platform/fleet")
+    assert fast.status_code == 200
+    by_database = list(computed)
+    monkeypatch.setattr(fleet, "fragment_sql", lambda sample: "NULL::text")
+    computed.clear()
+    slow = reader.browser.get("/v1/platform/fleet")
+    assert slow.status_code == 200
+    answer = slow.json()
+    samples = sum(1 for item in (*answer["devices"], *answer["vms"]) if item["latest"] is not None)
+    assert len(computed) == samples
+    # only the samples with a figure below 1e-4 were left to the hub: the work VM's memory share, the CI VM's ratio
+    assert [(found["mem_share"], found["cpu_busy_ratio"]) for found in by_database] == [
+        (1000 / (8 * 2**30), None),
+        (0.25, 0.00005),
+    ]
+    assert fast.content == slow.content
+    assert {vm["vm_id"] for vm in answer["vms"]} >= {CI_WVM, WVM}
+
+
+def test_the_vm_reads_select_the_listed_devices_themselves(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The route's VM reads do not wait for the device read (`fleet.of_devices` with None): they read the VMs of the
+    devices `_devices` lists, also when that list is cut, and `assemble` leaves out a VM of a device it does not
+    list (one enrolled or removed between the statements)."""
+    ids = scene(watch)
+    session = ids["session"]
+    watch.sample("workvm", CI_WVM, watch.own, age=2, session=session, cpus=4)
+    now = watch.now()
+    with watch.hub.pool.connection() as connection:
+        devices, _ = fleet._devices(connection, now, 60)
+        listed = [device["device_id"] for device in devices]
+        for by_ids, by_query in (
+            (fleet.agent_vms(connection, listed), fleet.agent_vms(connection, None)),
+            (fleet.work_vms(connection, listed, now), fleet.work_vms(connection, None, now)),
+        ):
+            assert [vm["vm_id"] for vm in by_query[0]] == [vm["vm_id"] for vm in by_ids[0]]
+            assert by_query[1] == by_ids[1]
+        monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+        first, cut = fleet._devices(connection, now, 60)
+        assert cut
+        named = {
+            vm["device_id"] for vm in [*fleet.agent_vms(connection, None)[0], *fleet.work_vms(connection, None, now)[0]]
+        }
+        assert named <= {first[0]["device_id"]}
+        monkeypatch.setattr(fleet, "DEVICES_MAX", 10_000)
+        stray = {**fleet.agent_vms(connection, listed)[0][0], "vm_id": "vm-0f0f0f0f", "device_id": ids["removed"]}
+        answer = fleet.assemble(connection, now, 60, listed_devices=(devices, False), listed_vms=([stray], False))
+    assert answer["vms"] == []
+    assert answer["summary"]["vms"] == 0
+
+
+def test_the_marks_of_the_answer_must_match_its_samples() -> None:
+    """A text of the answer that held the process's mark would move the samples: the hub refuses to answer then."""
+    latest = fleet.Latest('{"ts":"x"}', {})
+    with pytest.raises(RuntimeError):
+        fleet.encode({"devices": [{"latest": latest, "name_hint": fleet._MARK}], "vms": []})
+    assert fleet.encode({"devices": [{"latest": latest}], "vms": []}) == b'{"devices":[{"latest":{"ts":"x"}}],"vms":[]}'
+
+
+def test_a_sample_older_than_the_window_is_stale(watch: Watch) -> None:
+    """`stale` reads the time of a `Latest` as it reads the time of a sample the hub wrote."""
+    _insert(watch, {}, age=read.STALE_SECONDS + 1)
+    found = fleet.sample_of(_newest(watch))
+    assert isinstance(found, fleet.Latest)
+    assert read.is_stale(fleet.view(found), watch.now())
+    assert not read.is_stale(fleet.view(found), watch.now() - timedelta(seconds=2))

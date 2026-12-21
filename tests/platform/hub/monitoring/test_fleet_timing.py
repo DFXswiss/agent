@@ -10,7 +10,9 @@ CI VMs of the past in `hub.ci_vm` and `COUNTERS` other rows of `hub.reservation_
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request handed to the application to the last
 byte handed to the transport): the first request after the estate was written and analysed (`cold`), `TRIES`
-requests one after another (`warm`) and `PARALLEL` clients at once, `ROUNDS` requests each (`concurrent`). Each
+requests one after another (`warm`), `PARALLEL` clients at once, `ROUNDS` requests each (`concurrent`), and the same
+clients again while the devices' metrics items arrive at `LOAD_FACTOR` times the runners' rate (`mutation`, `Mutation`):
+the read after it shows the newest sample of every device and VM written, with the statements of a warm request. Each
 statement of the route is measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and
 owner); the statement budget of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any one over
 100 ms as well. Printed: per phase the slowest request and the number over the bound, per statement shape its count
@@ -20,11 +22,13 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
@@ -123,6 +127,26 @@ ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts, device_id =
   session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE hub.metric_latest.ts < EXCLUDED.ts
 """
 """The newest sample of every entity of the estate, as the outbox handler keeps it (`handlers_metrics.LATEST`)."""
+LOAD_FACTOR = 4
+"""The mutation phase replays the runners' metrics at this multiple of their real rate: each device's runner sends one
+`metrics` item every `STEP` seconds with the samples of the device and of every VM on it, which the outbox handler
+stores in one transaction; here the items of the estate's devices arrive one after another, round-robin, every
+`STEP / devices / LOAD_FACTOR` seconds (80 items and about 680 samples a second at 302 devices)."""
+_MUTATE = """
+INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
+  mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state,
+  cpus)
+SELECT l.entity_kind, l.entity_id, %(ts)s, l.device_id, l.session_id, 0.75, 3 * 2^30, 8 * 2^30, 2^30, 20 * 2^30,
+  %(counter)s, %(counter)s, 3600, true, l.state, CASE WHEN l.entity_kind = 'device' THEN NULL ELSE 2 END
+FROM hub.metric_latest l
+WHERE l.device_id = %(device)s AND l.entity_kind IN ('device', 'vm', 'workvm') AND l.ts > %(window)s
+"""
+_MUTATE_LATEST = """
+UPDATE hub.metric_latest SET ts = %(ts)s
+WHERE device_id = %(device)s AND entity_kind IN ('device', 'vm', 'workvm') AND ts > %(window)s AND ts < %(ts)s
+"""
+"""The newest sample of each entity of the item, as the outbox handler keeps it in the samples' transaction
+(`handlers_metrics.LATEST`)."""
 WORK_FIRST = 0x10000000
 CI_FIRST = 0x20000000
 OLD_FIRST = 0x30000000
@@ -173,10 +197,95 @@ def _route_statements() -> dict[str, tuple[int, float]]:
     return found
 
 
+def _statement_count() -> int:
+    """The statements the route ran so far (the hub's own timing)."""
+    return sum(count for count, _ in _route_statements().values())
+
+
 def _get(browser: Any) -> dict[str, Any]:
     response = browser.get(ROUTE)
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+def _clients(browser: Any) -> float:
+    """`PARALLEL` clients at once, `ROUNDS` requests each; the wall time of all of them."""
+    failures: list[BaseException] = []
+
+    def client() -> None:
+        try:
+            for _ in range(ROUNDS):
+                _get(browser)
+        except BaseException as exc:  # reported below
+            failures.append(exc)
+
+    threads = [threading.Thread(target=client, name=f"fleet-client-{n}") for n in range(PARALLEL)]
+    began = time.perf_counter()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert not failures, failures
+    return time.perf_counter() - began
+
+
+class Mutation:
+    """The mutation load (`LOAD_FACTOR`): while it is entered, a writer of its own stores the devices' metrics items
+    one after another, each a new newest sample of the device and of every VM on it sampled within the window, in one
+    transaction, as the outbox handler stores them."""
+
+    def __init__(self, owner: psycopg.Connection[Any], url: str, now: datetime) -> None:
+        self.url, self.now = url, now
+        self.window = now - timedelta(minutes=15)
+        self.entities: dict[str, list[tuple[str, str]]] = {}
+        for device, kind, entity in owner.execute(
+            "SELECT device_id::text, entity_kind, entity_id FROM hub.metric_latest"
+            " WHERE entity_kind IN ('device', 'vm', 'workvm') AND ts > %s ORDER BY device_id, entity_kind, entity_id",
+            (self.window,),
+        ).fetchall():
+            self.entities.setdefault(str(device), []).append((str(kind), str(entity)))
+        self.pause = STEP / len(self.entities) / LOAD_FACTOR
+        self.written: dict[str, datetime] = {}
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.write, name="fleet-writer")
+
+    def write(self) -> None:
+        devices = list(self.entities)
+        with psycopg.connect(self.url, autocommit=True) as connection:
+            for item in range(10 * len(devices)):
+                if self.stop.is_set():
+                    return
+                began = time.perf_counter()
+                device = devices[item % len(devices)]
+                # newer than every sample of the estate (the newest is 1 s old) and in the order written
+                ts = self.now - timedelta(microseconds=900_000 - 100 * item)
+                values = {"device": device, "window": self.window, "ts": ts, "counter": 10**9 + item}
+                with connection.transaction():
+                    connection.execute(_MUTATE, values)
+                    connection.execute(_MUTATE_LATEST, values)
+                self.written[device] = ts
+                time.sleep(max(self.pause - (time.perf_counter() - began), 0))
+
+    def __enter__(self) -> Mutation:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stop.set()
+        self.thread.join(60)
+        assert self.written, "the writer stored no item while the clients read"
+
+    def samples(self) -> int:
+        return sum(len(self.entities[device]) for device in self.written)
+
+    def shown(self, answer: dict[str, Any]) -> None:
+        """No stale answer: every device and VM of a device written shows the sample of its last item."""
+        shown = {("device", item["device_id"]): item["latest"]["ts"] for item in answer["devices"]}
+        for item in answer["vms"]:
+            kind = "vm" if item["vm_id"].startswith("vm-") else "workvm"
+            shown[kind, item["vm_id"]] = item["latest"]["ts"]
+        expected = {key: format_time(ts) for device, ts in self.written.items() for key in self.entities[device]}
+        assert {key: shown[key] for key in expected} == expected
 
 
 @pytest.mark.timing
@@ -208,34 +317,36 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
         return hub_time.seconds[start:]
 
     cold = timed(1)
-    after_one = _route_statements()
-    per_request = sum(count for count, _ in after_one.values()) - sum(count for count, _ in before.values())
+    after_cold = _statement_count()
+    per_request = after_cold - sum(count for count, _ in before.values())
     warm = timed(TRIES)
+    # every warm request runs the same statements (the first one also stores its first read in the read log)
+    per_warm, rest = divmod(_statement_count() - after_cold, TRIES)
+    assert rest == 0
     start = len(hub_time.seconds)
-    failures: list[BaseException] = []
-
-    def client() -> None:
-        try:
-            for _ in range(ROUNDS):
-                _get(browser)
-        except BaseException as exc:  # reported below
-            failures.append(exc)
-
-    threads = [threading.Thread(target=client, name=f"fleet-client-{n}") for n in range(PARALLEL)]
-    began = time.perf_counter()
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(120)
-    wall = time.perf_counter() - began
-    assert not failures, failures
+    wall = _clients(browser)
     concurrent = hub_time.seconds[start:]
-    assert len(concurrent) == PARALLEL * ROUNDS
+    # mutation load: new newest samples land while the clients read
+    mutation = Mutation(owner, migrated_db.owner_url, hub.clock())
+    start = len(hub_time.seconds)
+    with mutation:
+        _clients(browser)
+    loaded = hub_time.seconds[start:]
+    # one read after the load: every mutated entity shows its newest sample, with the statements of the first request
+    counted = _statement_count()
     answer = _get(browser)
+    after = _statement_count() - counted
+    mutation.shown(answer)
     statements = _route_statements()
-    phases = {"cold": cold, "warm": warm, "concurrent": concurrent}
+    phases = {"cold": cold, "warm": warm, "concurrent": concurrent, "mutation": loaded}
     lines = _figures(phases, statements, wall, per_request)
+    lines.append(
+        f"fleet mutation: {len(mutation.written)} devices' items written, {mutation.samples()} newest samples,"
+        f" one item every {mutation.pause * 1000:.1f} ms"
+    )
+    lines.append(f"fleet statements of a warm request: {per_warm}; of the read after the mutation: {after}")
     print("\n".join(lines))
+    assert (len(concurrent), len(loaded), after) == (PARALLEL * ROUNDS, PARALLEL * ROUNDS, per_warm), lines
     _complete(answer)
     slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
     over = sum(value > BOUND for found in phases.values() for value in found)

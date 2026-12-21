@@ -29,9 +29,9 @@ The request bodies are closed (`extra="forbid"`, strict types): an unknown field
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -284,17 +284,33 @@ def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> 
         del _FLEET_RUNNING[loop]
 
 
+async def _fleet_overview(context: HubContext, now: datetime, online: int) -> bytes:
+    """The answer of `agent_hub.platform.fleet.overview`, encoded (`fleet.encode`, as FastAPI would write it), read in
+    two steps (rule E-87): the listed devices, their agent VMs and their work VMs side by side, each in a transaction
+    of its own on its own pooled connection, so the database reads them at the same time while the hub turns the rows
+    of each into the answer (the VM reads select the listed devices themselves, `fleet.of_devices`); then, in one
+    worker step, `fleet.assemble` (the waiting work starts, the orgs, a cut list's summary) and the encoding. Every
+    statement sees the data committed when it starts (READ COMMITTED), as in one transaction, so the answer is the one
+    `overview` gives."""
+    listed, agent, work = await asyncio.gather(
+        in_transaction(context, lambda c: fleet.devices_of(c, now, online)),
+        in_transaction(context, lambda c: fleet.agent_vms(c, None)),
+        in_transaction(context, lambda c: fleet.work_vms(c, None, now)),
+    )
+    vms = ([*agent[0], *work[0]], agent[1] or work[1])
+
+    def answer() -> bytes:
+        with transaction(context.pool) as connection:
+            body = fleet.assemble(connection, now, online, listed_devices=listed, listed_vms=vms)
+        # after the commit: the connection is back in the pool while the answer is encoded
+        return fleet.encode(body)
+
+    return await asyncio.to_thread(answer)
+
+
 async def _fleet_answer(context: HubContext) -> bytes:
-    """The fleet's answer (`agent_hub.platform.fleet.overview`) read in one transaction and encoded off the event loop,
-    as FastAPI would write it."""
-    now = context.clock()
-    online = context.config.device_online_seconds
-    body = await in_transaction(context, lambda c: fleet.overview(c, now, online))
-
-    def encode() -> bytes:
-        return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
-
-    return await asyncio.to_thread(encode)
+    """The fleet's answer (`_fleet_overview`)."""
+    return await _fleet_overview(context, context.clock(), context.config.device_online_seconds)
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")

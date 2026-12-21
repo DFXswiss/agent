@@ -190,6 +190,9 @@ PREVIOUS = (
 )
 """The sample before the newest one of an entity (`net_rates`), joined as `prev`."""
 _FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
+FLOAT_COLUMNS = _FLOATS
+"""The sample columns `sample_json` answers as JSON numbers with a fraction (`agent_hub.platform.fleet` writes the same
+numbers in SQL)."""
 _SHOWN_INSIDE = (*SAMPLE_COLUMNS, *MEMORY_COLUMNS)
 """The columns `sample_json` shows of a sample with the memory inside the VM, in their order."""
 _FLOATS_SAMPLE = tuple(name for name in SAMPLE_COLUMNS if name in _FLOATS)
