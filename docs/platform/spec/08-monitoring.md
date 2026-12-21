@@ -28,7 +28,7 @@ All values historised (§4, §5).
   - VM (Lima): physical footprint (`phys_footprint`, `top -l 1 -stats pid,mem -pid <pid>`, what `footprint` reports) of the VZ process + that of the hostagent, never the RSS (below); guest `mem_used/mem_total`
   - Session (sandbox unit): cgroup `memory.current`, `memory.max`, `memory.events oom_kill`
 - Metric (logical): Disk
-  - Device (physical Mac): `df -k` of the volume holding `$LIMA_HOME`
+  - Device (physical Mac): `df -k` of the volume holding `$LIMA_HOME`, used as its total less its available space
   - VM (Lima): allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total
   - Session (sandbox unit): workspace bytes (scanner), cgroup `io.stat` read/write bytes
 - Metric (logical): Network
@@ -177,6 +177,9 @@ Only values of the physical host belong to device monitoring, each with its sour
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
 - Free storage: the volume that holds `$LIMA_HOME` (`df -k`, `disk_used_bytes` against `disk_limit_bytes` of the device sample); reported.
+  `disk_used_bytes` of a device is the volume's total less its available space, never df's column `Used`, which on APFS counts the one volume and not the other volumes of the shared container (`agent_runner.metrics.parsers.parse_df`).
+  Stored samples and their rollups keep df's column `Used`, so the disk chart of a device steps up at the update of its runner.
+  A runner not yet updated still reports the old formula, which overstates the free space of its device until it is updated (contracts/changes/FLEET-HARDWARE.md); there is no runner version raise for it.
 - Host VM capacity: the RAM really free for VMs, the RAM promised to VMs and the VMs waiting in the device's queue, with the hub's verdicts `capacity_low`, `capacity_reasons`, `memory_use` and the load score `load` (`03-api.md` §4.6.2, ADR-819); reported, judged by the hub.
 - The device's own state: presence, reachability, runner version, certification, pause and a stopped synchronisation; reported.
 
@@ -373,7 +376,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only;
-  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`)
+  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (the nominal disk of work VMs and their pool, shown only: no quota bounds it
+  since #1855, the hub allocates by the measured disk)
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs)
@@ -410,7 +414,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task;
-  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10)
+  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `withheld` - the hub withheld it from new sessions of the workgroup by its soft target of open sessions, `session_vm_order`, 05-runner.md §3.3.3, ADR-1872)
   - Type: counter
   - Labels: `result`
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
@@ -531,6 +535,10 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
+- **The release of freed memory** (`agent_hub.health.memory`, the job `health.memory_release` every 30 s): one INFO line per pass on the logger `agent_hub.memory`, not passed on to the root logger.
+  - `hub.memory resident_mib= released_mib= malloc_in_use_mib= malloc_free_mib= ms=`
+  - `resident_mib` is the process's resident memory after the pass (`/proc/self/statm`), `released_mib` what the pass gave back to the system with glibc's `malloc_trim(0)`, `malloc_in_use_mib` and `malloc_free_mib` what glibc then holds in use and free (`mallinfo2`), and `ms` the time of the pass; a figure the process cannot read is `-`.
+  - The line carries only these figures; where the C library is no glibc the job writes none.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
@@ -1056,7 +1064,9 @@ read in the audit, `read.platform.fleet`):
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
-  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
+  org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); a work VM whose newest
+  sample is the one `deleted` sample its runner sends once it confirmed the deletion is listed no more at once, while
+  a work VM that only went silent stays until its 15 min end; VMs set aside after a
   failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; CI VMs (`ci`,
   `16-ci-runners.md` section 17) are the work VMs the hub knows as CI VMs (`hub.ci_vm`, or a `runtime` item of
   `vm_kind` `ci` that arrived before the next rollup pass recorded it), never listed or counted as `work` as well.

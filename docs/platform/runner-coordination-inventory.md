@@ -47,6 +47,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `vm-class` | `vm/tasks.py` | execution:VM |
 | `workvm` | `workvm/tasks.py` | execution:VM |
 | `workvm_health` | `workvm/tasks.py` | execution:VM |
+| `workvm_disk` | `workvm/tasks.py` | execution:VM |
 | `mac` | `mac/tasks.py` | execution:VM |
 | `inbox` | `inbox/tasks.py` | execution:support |
 | `sync` | `sync/tasks.py` | execution:support |
@@ -96,6 +97,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `central_channel` | `central/reconcile.py` (a central executor reports its archive channel's address, ADR-538 step P4) | credential |
 | `central_device_builds` | `central/reconcile.py` (a runner device's builds the hub placed on it, ADR-538 section 4c) | execution:CI |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |
+| `central_operations` | `central/reconcile.py` (a central executor's operation protocol and execution, ADR-538 step P4 part 6) | credential |
 | `credentials` | `credentials/reconcile.py` | credential |
 | `dfx_keys` | `dfxkeys/reconcile.py` | credential |
 | `github_revoke` | `github/reconcile.py` | credential |

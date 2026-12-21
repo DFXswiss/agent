@@ -14,6 +14,9 @@
   `GET /v1/health/subscriptions`. Nothing runs while the setting is not set, and nothing is stored while the hub holds
   no such organization (a mistyped ID is `503`, never a green). A failed run stores nothing, so the
   route answers `503 unavailable` once the last state is older than `subscriptions.CACHE_SECONDS`.
+- `health.memory_release` (every `memory.RELEASE_SECONDS`): gives the memory glibc holds free in the arenas of the
+  hub's threads back to the system and writes the line `hub.memory` (`agent_hub.health.memory`). Nothing runs where the
+  C library is no glibc.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from agent_hub.health import backup, subscriptions
+from agent_hub.health import backup, memory, subscriptions
 from agent_hub.jobs import Job
 from agent_hub.orgs.logs import platform_state
 
@@ -54,4 +57,5 @@ def refresh_subscription_state(context: Any) -> bool:
 JOBS = (
     Job("health.backup_state", backup.REFRESH_SECONDS, refresh_backup_state),
     Job("health.subscription_state", subscriptions.REFRESH_SECONDS, refresh_subscription_state),
+    Job("health.memory_release", memory.RELEASE_SECONDS, memory.release_pass),
 )

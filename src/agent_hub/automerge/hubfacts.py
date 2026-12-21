@@ -24,6 +24,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
   release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
   read them either.
+- **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
+  `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
+  listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
+  (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
+  guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
+  head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -62,7 +68,7 @@ import hashlib
 import importlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -73,7 +79,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import declared
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.rules import checks, methods, paths, reviews
+from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
@@ -560,6 +566,49 @@ async def _gate_holds(
             facts["triage"]["checks"] = "failure"
 
 
+FORK_APPROVAL = "fork_approval"
+"""The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
+CI_PREFIXES = (".github/workflows/", ".github/actions/")
+"""The paths whose change runs other code in the repository's CI: a fork's head that changes one is never approved."""
+CI_FILES = frozenset({guard_config.CONFIG_PATH})
+"""The exact paths a fork's head may not change either: the guard's `.github/pr-guard.json`, whose change the guard
+refuses without a maintainer's approval (`check_pr_guard_config_migration`), so it approves no run of such a head."""
+
+
+def _ci_changed(path: str) -> bool:
+    return path.startswith(CI_PREFIXES) or path in CI_FILES
+
+
+def _enforced(config: Mapping[str, Any], base_ref: str, default: str) -> bool:
+    """The guard enforces A38 on the base (`guard_config.evaluate_a38_scope`, a repository without the trusted file,
+    `{}`, as the guard's missing file); false for a scope the configuration cannot decide."""
+    try:
+        return guard_config.evaluate_a38_scope(config or None, base_ref, default)[0] == "enforce"
+    except ValueError:
+        return False
+
+
+def fork_approval(
+    config: Mapping[str, Any], pull: Mapping[str, Any], changed: Sequence[str] | None, *, base_ref: str, default: str
+) -> dict[str, bool]:
+    """The fact `FORK_APPROVAL` of a fork's head (module docstring, "Fork approval"), every flag fail closed: the
+    trusted configuration enables `workflow_approval`; the opener is listed in its `one_review_authors`; the guard's
+    report waiver of a public repository holds (`public_ci_on_github` with an enabled lifecycle that requires workflows,
+    and the repository is public); the head changes no workflow or action and not the guard's configuration
+    (`CI_PREFIXES`, `CI_FILES`, the old path of a rename included; false when the file list may be cut or does not
+    read); the guard enforces A38 on the base (`_enforced`)."""
+    approval = config.get("workflow_approval")
+    login = _obj(pull.get("user")).get("login")
+    private = _obj(_obj(pull.get("base")).get("repo")).get("private")
+    return {
+        "workflow_approval": isinstance(approval, dict) and approval.get("enabled") is True,
+        "one_review_author": isinstance(login, str) and guard_config.one_review_for(config, login),
+        "public_ci": private is False and guard_config.public_ci_on_github(config),
+        "ci_unchanged": changed is not None and not any(_ci_changed(path) for path in changed),
+        "enforced": _enforced(config, base_ref, default),
+    }
+
+
 async def build(
     read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime, triage: bool = False
 ) -> Built:
@@ -603,6 +652,8 @@ async def build(
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
+    if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
+        facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
@@ -704,6 +755,9 @@ _DUE = (
 _DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
 """`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
 `coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
+_IN_REPOS = " AND p.repo_id = ANY(%(repos)s::uuid[]) ORDER BY"
+"""Only the pull requests of the given repositories (`due(repos=...)`): the reader's repositories in its organization's
+scope (ADR-1778), so a due pull request outside it takes no place of the pass and is neither built nor kept."""
 
 
 @dataclass(frozen=True)
@@ -722,11 +776,23 @@ class Due:
     conflicted: bool = False
 
 
-def due(connection: Connection, now: datetime, limit: int = PER_PASS, *, prepared: bool = False) -> list[Due]:
+def due(
+    connection: Connection,
+    now: datetime,
+    limit: int = PER_PASS,
+    *,
+    prepared: bool = False,
+    repos: Collection[UUID] | None = None,
+) -> list[Due]:
     """The pull requests whose facts are due, the least recently built first (module docstring, "Due"); `prepared`
-    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is."""
+    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is; `repos` limits them
+    to those repositories in the statement itself (`_IN_REPOS`), so the limit counts only them."""
     statement = _DUE_CONFLICTED if prepared else _DUE
-    rows = connection.execute(statement, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
+    params: dict[str, Any] = {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}
+    if repos is not None:
+        statement = statement.replace(" ORDER BY", _IN_REPOS, 1)
+        params["repos"] = sorted(repos, key=str)
+    rows = connection.execute(statement, params).fetchall()
     return [
         Due(
             cast(UUID, row[0]),
@@ -797,18 +863,25 @@ def keep(
 async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -> int:
     """Build the facts of the due pull requests (`due`, at most `PER_PASS`), each kept in its own transaction; a
     failure of the budget (`rules.read.HOLDING`) ends the builds of the pass and is raised to the reader, any other
-    failure of a pull request is kept as its `failure`. The number of builds kept."""
+    failure of a pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due
+    (the reader's repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes
+    no place of the pass. The number of builds kept."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
+    if not org_of:
+        return 0
     with transaction(context.pool) as connection:
-        found = due(connection, now, prepared=basemerge.enabled(context.config.features))
+        found = due(connection, now, prepared=basemerge.enabled(context.config.features), repos=org_of.keys())
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     read = AppRead(app)
     assessed = merge_inputs.enabled(context.config.features)
     kept = 0
     for pull in found:
+        org_id = org_of.get(pull.repo_id)
+        if org_id is None:  # cannot happen with `repos` above; never a KeyError that ends the reader's pass
+            continue
         built: Built | None = None
         failure: str | None = None
         try:
@@ -828,7 +901,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
         except Moved:
             failure = "moved"
         with transaction(context.pool) as connection:
-            keep(connection, org_of[pull.repo_id], pull, now, built=built, failure=failure)
+            keep(connection, org_id, pull, now, built=built, failure=failure)
         kept += 1
     return kept
 
@@ -852,16 +925,21 @@ class Kept:
     """The core repository's full name, read with the facts (`kept_many`); empty where a caller builds `Kept` itself."""
     base: str = ""
     """The pull request's base branch, read with the facts (`kept_many`), likewise."""
+    in_scope: bool = False
+    """Whether the repository is in its organization's scope for the hub's merges: kept by the hub for the organization,
+    listed and coordinated (the same scope `merging.requests` admits; the reader of ADR-1137 keeps the set), read with
+    the facts (`kept_many`); False where a caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base"
+    " k.base, k.in_scope"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope,"
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
@@ -923,6 +1001,7 @@ def kept_many(
             checks,
             str(row[17]),
             str(row[18]),
+            bool(row[19]),
         )
     return found
 

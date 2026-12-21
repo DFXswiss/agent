@@ -350,8 +350,9 @@ def test_capacity_of_an_item() -> None:
     assert capacity(body(vm_kind="work", size="tiny")) == {"vcpu": 16, "memory": 32768, "disk": 200}
     # a part the item leaves out follows from the cores and the class of the device
     assert capacity(body(cpus=4)) == {"vcpu": 4, "memory": 8192, "disk": 60}
-    assert capacity(body(cpus=4), "M5") == {"vcpu": 4, "memory": 8192, "disk": 50}  # the table of M5
-    assert capacity(body(cpus=16), "M5") == {"vcpu": 16, "memory": 49152, "disk": 200}
+    # the table of M5: 15 GiB per core (#1858)
+    assert capacity(body(cpus=4), "M5") == {"vcpu": 4, "memory": 8192, "disk": 60}
+    assert capacity(body(cpus=16), "M5") == {"vcpu": 16, "memory": 49152, "disk": 240}
     # a device without a class: 2 GiB and 15 GiB per core, never the table of a fallback class (ADR-1085 D16)
     assert capacity(body(cpus=16), None) == {"vcpu": 16, "memory": 32768, "disk": 240}
     assert capacity(body(cpus=4), "M9") == {"vcpu": 4, "memory": 8192, "disk": 60}  # a name the catalogue lacks

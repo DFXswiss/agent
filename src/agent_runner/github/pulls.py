@@ -178,6 +178,20 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
     return {"mergeable": value, "mergeable_state": ops.text(pull.get("mergeable_state", "unknown"), MERGEABLE_STATE_RE)}
 
 
+def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str | None]:
+    """`review2_model` of the answer (ADR-1882), only for the centrally governed Review 2 scope
+    (`review_rule.governed_model`): the model Review 2 of this pull request must run with now, so a session starts its
+    Review 2 subagent with it and the profile `review` before the review runs; null while the rule applies but the
+    hub's decision is not known on this device yet (wait: the merge's review rule refuses `review_unreadable` then);
+    absent where no central Review 2 model rule applies, so a review there goes on exactly as before."""
+    from agent_runner.github import review_rule  # noqa: PLC0415 - the review rule imports the guard's modules
+
+    model = review_rule.governed_model(repo, str(result["base"]["ref"]))
+    if model is None:
+        return {}
+    return {"review2_model": None if model == review_rule.GOVERNED_UNKNOWN else model}
+
+
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     if app.brief_read(ctx.params):
@@ -185,12 +199,14 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
         pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
         result, cut_title, _cut_body = _header(pull)
         result.update(mergeability(pull))
+        result.update(review2_of(repo, result))
         return await _brief(client, repo, result, cut_title, state)
     offset = int(ctx.params.get("body_offset", 0))
     # a continuation of the body reads the pull request once: no files, comments or patches, no wait for `mergeable`
     pull = await read_pull(client, repo, number, settled=offset == 0)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
+    result.update(review2_of(repo, result))
     truncated = cut_title or cut_body
     text = result["body"]
     # `body_next_offset` holds its widest value while `fit` measures (`follow` sets it)

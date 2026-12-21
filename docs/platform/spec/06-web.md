@@ -258,26 +258,40 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/workgroups`
   - Screen: workgroups (§7.2)
   - Right: org:member (edit: admin)
-- Route: `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
-  - Screen: pull requests of the default / a workgroup, a calm landing page: the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6)
+- Route: `/o/:org/w/:wg/pulls`
+  - Screen: pull requests of a workgroup, a secondary page of the one entry "Pull Requests" (owner decision of 2026-12-19): the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6); `/o/:org/pulls?people=1` of before is replaced by the default workgroup's `/o/:org/w/:wg/pulls?people=1`
   - Right: wg:read (link, fix: wg:write)
-- Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
+- Route: `/o/:org/w/:wg/pulls/all`
   - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
-- Route: `/o/:org/pulls/people` and `/o/:org/w/:wg/pulls/people`
+- Route: `/o/:org/w/:wg/pulls/people`
   - Screen: every responsible person of the open pull requests older than 24 hours of the workgroup with the hub's numbers, search and two orders (§5.6, PR-STALE-BY-PERSON)
   - Right: wg:read
-- Route: `/o/:org/pulls/obligations` and `/o/:org/w/:wg/pulls/obligations`
+- Route: `/o/:org/w/:wg/pulls/obligations`
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
+- Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
+  - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
+  - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
+- Route: `/o/:org/pulls` and `/o/:org/pulls/repos`
+  - Screen: the landing page of the one entry "Pull Requests" (ADR-1516 sections 4 and 5, owner decisions of 2026-12-18 and 2026-12-19), the open pull request overview, a calm page
+    - heading, the chart, the hub's two figures, the filter "Responsible person" above the table, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page
+    - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
+    - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
+  - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
+  - Right: org:member
+- Route: `/o/:org/pulls/repos/:owner/:name`
+  - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
+    - an order other than the newest number first reads every page before it shows a row
+  - Right: org:member
 - Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
-  - Screen: the open pull request overview, a calm page without exception (ADR-1516 section 4, owner decision of 2026-12-18): heading, the hub's two figures, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
+  - Screen: none: the former addresses of the overview are replaced by `/o/:org/pulls` and `/o/:org/pulls/repos`, query and fragment kept (ADR-1516 section 5)
   - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
@@ -1371,8 +1385,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
-  waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
-  and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
+  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
@@ -3337,7 +3351,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   commits.
   Read from the same operation events as the feedback, no further hub request.
 - **Where.**
-  The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
+  The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
   is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from one
@@ -3922,6 +3936,12 @@ all still shown, in these places:
   It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
   While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
+  While the hub has the switch `fleet_device_hardware` on (`src/agent_hub/features.json`, contracts/changes/FLEET-HARDWARE.md), the column "RAM" ("RAM") stands in place of "Capacity" ("Kapazität"), which showed the VM memory budget.
+  It shows the physical RAM of the host: the hub's `mem_share` of the newest device sample as the bar, and `mem_used_bytes` of `mem_limit_bytes` below it ("17 GiB of 32 GiB in use"), measured on the host as macOS counts it (ADR-953).
+  The column "Disk" ("Speicherplatz") after "CPU" shows the hub's `disk_share` of the volume the VMs write to as the bar and the hub's `disk_free_bytes` below it ("90 GiB free"), the size in the bar's title.
+  A device without such a share shows a dash in either column, never a full disk; both columns order the rows by the hub's share, as the sort choices "RAM" and "Disk" do.
+  The RAM and the disk of a device that is offline or whose sample is old are greyed with "(last report)", like the CPU of the table with or without the switch and the bars of the full list.
+  The total row then adds the hub's free space of the disks of their size (`disk_free_bytes` of `disk_total_bytes` of `hardware_total`), with "reported by {n} of {m} devices" from `disk_devices` while not every listed device reported it; the hub counts only online devices with a fresh sample there.
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
@@ -5712,6 +5732,7 @@ A **sub-page** is a route below it that a person opens on purpose.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1).
+    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
     Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only.
@@ -5735,6 +5756,7 @@ A **sub-page** is a route below it that a person opens on purpose.
   - Criterion: A destructive action (remove, sign out, revoke) never stands side by side with harmless ones: it is in a separated group at the end (a divider, the danger tone) and asks for confirmation as today.
 - #: C14
   - Criterion: A landing page opens with its summary: at most six figures that answer the page's main question, then the overview list.
+    Exception by the owner's order of 2026-12-19: the open pull request overview opens with its chart "Open pull requests over time", and its summary follows directly (ADR-796 §10, ADR-1516 §8).
 
 The pages are built from the shared building blocks of `web/src/ui/calm/` (ADR-796 §3): the overview, the sub-page
 shell, the filter bar, the disclosure, the time label, the state label, the name with its ID on demand, the responsive

@@ -62,10 +62,10 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    A
    repository the task never fetched through the platform, or fetched before this change, counts as not public: the
    rule never blocks a private repository by mistake.
-5. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
-   the pull request with `github.get_checks`, name that result as evidence, read the logs of failed jobs with
-   `github.get_job_logs` and re-run a run of the pull request with `github.rerun` (Consequences); A38 needs no local
-   CI report there.
+5. **The message** of both refusals names the repository and tells the session to push the head, wait for the checks with `github.get_checks`, cite the result and read failed job logs with `github.get_job_logs`.
+   The session may use `github.rerun` only where the repository permits it.
+   In DFXswiss/agent a person starts any retry on the same head under the ten-minute automatic CI budget (ADR-1467 section 2).
+   A38 needs no local CI report for a public repository.
 
 The refusal reuses the existing codes (`repo_not_allowed` for the operation, `params_invalid` for the tool), so no
 contract, hub or web change is needed: both already carry a message.

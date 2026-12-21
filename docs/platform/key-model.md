@@ -646,10 +646,13 @@ test of a rule that only one component enforces, as `path::test name`.
   - Enforced by: runner
   - Evidence: test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_a_session_reads_only_its_own_workgroup_whoever_instructs_it`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_person_captured_when_the_read_arrived_is_named_in_the_audit`
 - Rule: KM-35
-  - Statement: Credentials owned by an organization (a company identity) are readable by the devices that run its tasks, never by every member: the organization's `cred` scope has its assigned member devices as its only readers; an admin wraps each epoch without being a reader ([ADR-078](adr/078-github-identities.md)).
+  - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
+    The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
+    A member that is no admin and a removed or demoted admin are no readers.
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1.
   - Enforced by: all
-  - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
+  - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_self`; `log-wraps.json#cred_org_device_for_admin`; `log-wraps.json#cred_org_admin_for_other_admin`;
+    `log-wraps.json#cred_org_member_is_no_recipient`; `log-wraps.json#cred_org_removed_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
@@ -1398,6 +1401,17 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-94](KONZEPT.md#e-94)
+  - Bearing on the key model: The hub accepts every webhook event GitHub offers and stores every delivery completely and in the clear ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), proposed): a rule on what the hub stores, not on keys.
+    Once it is built, the texts and code excerpts a delivery carries lie in the hub's database in the clear for every repository, no longer only four routed fields sealed for the platform key.
+    The pull request that builds it rewrites the hub row of section 6 ("nothing confidential"), section 7, the row of [§5 point 2](KONZEPT.md#k-5-b2) in this section, and 04-crypto.md §4.15 (the `platform-github-delivery` seal) and §7.
+    A hook's secret stays where it is today, in the hub's database only; no workgroup key, no person's key and no platform key is involved in storing a delivery.
+    Recovering failed deliveries (ADR-1937 section 4.7) lists and redelivers per hook.
+    For the webhook of "DFX Agent" it uses a JWT of the App key the hub holds under KM-36, a new use of that key that the catalogue of [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) does not list yet.
+    For an organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to [E-62](KONZEPT.md#e-62) and KM-36, open for the owner (ADR-1937 section 7).
+    No new key and no new key holder unless the owner grants that exception.
+  - Status: decision needed
+  - Section: [§7](#7-what-the-hub-sees), KM-36
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

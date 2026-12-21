@@ -1255,6 +1255,72 @@ def test_ended_or_stale_waiting_connections_make_room_for_a_new_dial(
     assert asyncio.run(fill_and_dial(end_them=False)) == (container.MAX_DIALED, True)  # four live ones: refused
 
 
+def test_the_bridge_lets_only_a_few_connections_wait_for_their_first_line(tmp_path: Path) -> None:
+    """Another local account that opens connection after connection to the bridge's port gets each beyond
+    `MAX_BRIDGE_WAITING` closed at once; the count falls back when they end, also when the login ends meanwhile."""
+
+    async def go() -> tuple[int, int, int, int, int]:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await control.start()
+        bridge = container.Bridge(control, "f00d")
+        port = await bridge.start()
+        silent = [await asyncio.open_connection("127.0.0.1", port) for _ in range(container.MAX_BRIDGE_WAITING + 10)]
+        await asyncio.sleep(0.1)
+        waiting, links = bridge.waiting, len(bridge.links)
+        closed = 0
+        for reader, _ in silent[container.MAX_BRIDGE_WAITING :]:
+            with contextlib.suppress(TimeoutError):
+                if await asyncio.wait_for(reader.read(1), 0.5) == b"":
+                    closed += 1
+        for _, writer in silent[:2]:  # two of the waiting ones end: room for two again
+            writer.close()
+        await asyncio.sleep(0.1)
+        after_end = bridge.waiting
+        await bridge.close()  # the login ends while the others still wait: their handlers are cancelled
+        after_close = bridge.waiting
+        for _, writer in silent:
+            writer.close()
+        await control.close()
+        return waiting, links, closed, after_end, after_close
+
+    waiting, links, closed, after_end, after_close = asyncio.run(go())
+    assert (waiting, links) == (container.MAX_BRIDGE_WAITING, container.MAX_BRIDGE_WAITING)
+    assert closed == 10
+    assert after_end == container.MAX_BRIDGE_WAITING - 2
+    assert after_close == 0
+
+
+def test_the_proxy_logs_each_refusal_reason_once_and_the_counts_at_the_end(tmp_path: Path) -> None:
+    """A browser that sends refused requests in a loop writes one line per reason and one line of counts, not one line
+    per request."""
+    lines: list[str] = []
+
+    async def go() -> list[str]:
+        proxy = container.Proxy(tmp_path / container.PROXY_SOCKET, lines.append)
+        await proxy.start()
+        for request in [b"CONNECT claude.ai:80 HTTP/1.1\r\n\r\n"] * 50 + [b"GET / HTTP/1.1\r\n\r\n"] * 3:
+            reader, writer = await asyncio.open_unix_connection(str(proxy.path))
+            writer.write(request)
+            await writer.drain()
+            await asyncio.wait_for(reader.read(), 2.0)
+            writer.close()
+        during = list(lines)
+        await proxy.close()
+        return during
+
+    during = asyncio.run(go())
+    assert during == ["proxy_refused reason=port", "proxy_refused reason=not_connect"]
+    assert lines == [*during, "proxy_refused_total not_connect=3 port=50"]
+
+
+def test_a_proxy_with_single_refusals_writes_no_summary(tmp_path: Path) -> None:
+    lines: list[str] = []
+    proxy = container.Proxy(tmp_path / container.PROXY_SOCKET, lines.append)
+    answer = proxy_refusal(tmp_path, proxy, b"CONNECT claude.ai:80 HTTP/1.1\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.1 403")
+    assert lines == ["proxy_refused reason=port"]
+
+
 def test_closing_parts_that_never_started_changes_nothing(tmp_path: Path) -> None:
     async def go() -> None:
         control = container.Control(tmp_path / container.CONTROL_SOCKET)

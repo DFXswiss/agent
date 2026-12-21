@@ -234,6 +234,9 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
         user, cred_epoch, platform_epoch = str(item.get("user_id")), item.get("cred_epoch"), item.get("platform_epoch")
         if not isinstance(cred_epoch, int) or not isinstance(platform_epoch, int):
             continue
+        if user in run.book.logs:  # an organization's key is never taken through the platform key (ADR-1892)
+            _line(run.context, f"cred_wrap_refused user={user} epoch={cred_epoch} code=organization")
+            continue
         state = cast(PlatformState, run.book.platform_state)
         if device_key(state, str(item.get("wrapped_by"))) is not None:  # a row of anybody else is sealed anew
             seen.sealed.add((user, cred_epoch, platform_epoch))

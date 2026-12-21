@@ -1,6 +1,7 @@
 # ADR-1299: No work for a device whose runner is below the minimum runner version
 
 Status: Accepted (2026-12-15), the owner's rule of 2026-12-15 after a hub release ran ahead of the runners
+Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (2026-12-21): the minimum is at most the runner version of its release and rises for VM operation only (section 1).
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
@@ -23,8 +24,8 @@ The owner's rule, in the owner's words: „wenn eine Maschine nicht die erwartet
 ### 1. One runner version per release, one source
 
 `agent_runner.sync.ws.RUNNER_VERSION` is the runner version of the release, a whole number.
-`agent_hub.device.runner_version.MINIMUM` is the version the hub of the release expects; a test keeps both equal, so the number exists once per release and a hub never expects a runner its own release does not ship.
-A release raises the number when its hub needs the runner of that release: an order, a field or an answer an older runner does not carry out.
+`agent_hub.device.runner_version.MINIMUM` is the version the hub of the release expects; a test keeps it at most `RUNNER_VERSION`, so a hub never expects a runner its own release does not ship.
+A release raises `RUNNER_VERSION` when its runner carries out something an older runner does not; since ADR-1932 the minimum follows only for VM operation, never for a business rule.
 It is no setting, neither of a device nor of an environment, and no feature switch: a bug fix never sits behind a switch.
 Versions compare as numbers.
 

@@ -258,6 +258,39 @@ def test_the_work_vm_memory_alarms_are_counted_before_the_cap(watch: Watch, monk
     assert body["summary"]["memory_alarms"] == 2
 
 
+def test_a_work_vm_whose_deletion_was_confirmed_is_listed_no_more(watch: Watch) -> None:
+    """Task 01a297b9: a work VM whose newest sample is the runner's `deleted` sample leaves the org's overview at once,
+    also when an older `running` sample arrives after it; a work VM that only stopped being sampled (a runner offline)
+    stays, stale, until the grace ends."""
+    session = watch.session(watch.own, watch.mine.default_wg)[1]
+    watch.sample("workvm", "wvm-0c000001", watch.own, age=30, session=session)
+    watch.sample("workvm", "wvm-0c000001", watch.own, age=10, session=session, state="deleted")
+    watch.sample("workvm", "wvm-0c000002", watch.own, age=10, session=session, state="deleted")
+    watch.sample("workvm", "wvm-0c000002", watch.own, age=40, session=session)  # delivered late
+    watch.sample("workvm", "wvm-0c000003", watch.own, age=120, session=session)
+    body = overview(watch, watch.member)
+    listed = by(body["workvms"], "workvm_id")
+    assert set(listed) == {"wvm-0c000003"}
+    assert (listed["wvm-0c000003"]["state"], listed["wvm-0c000003"]["stale"]) == ("running", True)
+
+
+def test_a_deletion_confirmed_between_the_two_reads_is_not_shown(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #1887: the list of work VMs (`org_view`) and their newest samples (`latest_samples`) are two
+    statements; a `deleted` sample that commits between them never shows a work VM in the state `deleted`."""
+    session = watch.session(watch.own, watch.mine.default_wg)[1]
+    watch.sample("workvm", "wvm-0c000004", watch.own, age=30, session=session)
+    original = read.org_view
+
+    def racing(*args: Any, **kwargs: Any) -> Any:
+        view = original(*args, **kwargs)
+        watch.sample("workvm", "wvm-0c000004", watch.own, age=1, session=session, state="deleted")
+        return view
+
+    monkeypatch.setattr(read, "org_view", racing)
+    body = overview(watch, watch.member)
+    assert body["workvms"] == []
+
+
 def test_a_sample_carries_the_network_rates_since_the_sample_before(watch: Watch) -> None:
     """M6: the rates are computed when a sample is read (`read.net_rates`): none for the first sample, bytes per second
     since the sample before, none after a counter reset or without the counter."""

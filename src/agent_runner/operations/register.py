@@ -39,7 +39,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   these facts (`label_forbidden`), and it refuses such a type without them;
 - `review_once` (ADR-1145): for a type that can write a review comment (`github.review_once.HUB_TYPES`) that passed
   the local checks, the facts its pre-check read - whether the comment is a review, its kind, the pull request's head,
-  its number of defects, for a Review 2 its blocks_merge, and the reviews of the same kind the pull request's author
+  its number of defects, for a Review 2 its blocks_merge (and, towards a hub with `limits.api` 7, its model,
+  `review_models`, `review_once.hub_takes_models`), and the reviews of the same kind the pull request's author
   already posted for that head -
   with the pull request as its link tag (`review_field`),
   and for a `web.request` whether its body carries the review marker (`review_once.web_facts`), in plaintext, only
@@ -50,6 +51,11 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   the names the hub sends (`release_names`, `github.merge_release.release_facts`), in plaintext, only towards a hub
   that sends them (`limits.api` 5): the hub refuses on these facts (`merge_release_base`) and refuses a merge without
   them.
+- `merge_target` (ADR-1905): for a `github.merge` that passed the local checks, its repository, number and head
+  (`github.merge_release.target_of`) and the pull request's link tag (`target_field`), in plaintext, only towards a
+  hub with `limits.api` 8 or more (`merge_targets`, `merge_release.hub_takes_target`): the hub asks its own merge
+  request of the person the session acts for and answers it (`merge_request`, `Decision.merge_request`), which the
+  pipeline keeps with the checks for the executor; it refuses a merge without them.
 - `mac_booking` (ADR-1106): for a `mac.request` that passed the local checks, its duration in plaintext
   (`{duration_minutes}`), only towards a hub that decides bookings (`mac_facts`, `hub_books_macs`: its desired state
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
@@ -179,6 +185,8 @@ class Decision:
     names none (a hub before the field, or a runner that did not announce `vm.cpus`)."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
+    merge_request: dict[str, Any] | None = None
+    """`github.merge` (ADR-1905): the hub's answer - its merge request, or the refusal - which the executor returns."""
     mac_booking: dict[str, Any] | None = None
     """`mac.request` / `mac.release` (ADR-1106): the hub's booking order, which the executor carries out."""
     dispatch_pull: str | None = None
@@ -277,18 +285,22 @@ async def build(
     attribution: Mapping[str, Any] | None = None,
     label_facts: bool = False,
     review_facts: bool = False,
+    review_models: bool = False,
     mac_facts: bool = False,
     release_names: tuple[frozenset[str], frozenset[str]] | None = None,
     github_api_url: str | None = None,
     dispatch_facts: bool = False,
+    merge_targets: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
-    (`github.review_once.hub_takes_facts`); `mac_facts`: the hub decides bookings of dedicated Macs
+    (`github.review_once.hub_takes_facts`); `review_models`: the hub takes `model` in `review_once`
+    (`github.review_once.hub_takes_models`); `mac_facts`: the hub decides bookings of dedicated Macs
     (`hub_books_macs`); `release_names`: the release branches the hub sends (`github.merge_release.release_names`),
     with which a `github.merge` names `merge_release`; `github_api_url`: the runner's configured GitHub API, whose host
     the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
-    `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`)."""
+    `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
+    its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -353,7 +365,16 @@ async def build(
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
         body.update(hub_facts(op.type, params, noted, label_facts=label_facts, release_names=release_names))
-        reviews = review_field(op.type, params, noted, workgroup_key=key, epoch=epoch, github_api_url=github_api_url)
+        body.update(target_field(op.type, params, workgroup_key=key, epoch=epoch) if merge_targets else {})
+        reviews = review_field(
+            op.type,
+            params,
+            noted,
+            workgroup_key=key,
+            epoch=epoch,
+            github_api_url=github_api_url,
+            models=review_models,
+        )
         body.update(reviews if review_facts else {})
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
@@ -393,9 +414,12 @@ def review_field(
     workgroup_key: bytes,
     epoch: int,
     github_api_url: str | None = None,
+    models: bool = False,
 ) -> dict[str, Any]:
     """`review_once` of a type that can write a review comment (module docstring): the facts of the pre-check data, for
-    a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type. A review comment
+    a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type. The `model` of a
+    Review 2 and of each posted review only with `models` (a hub of `limits.api` 7, `review_once.hub_takes_models`;
+    towards an older hub exactly the fields it knows, `review_once.registration`). A review comment
     names its pull request as `pull`: the epoch and tag of `crypto.pr_link_tag` of repository and number under the
     workgroup's current key, as a link of a pull request is named (`milestone_fields`), so the hub keeps one review of
     a kind per pull request, head and result without reading either (`agent_hub.operations.reviews.claim`)."""
@@ -416,7 +440,18 @@ def review_field(
     ):
         tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), repo, number)
         pull = {"epoch": epoch, "tag": tag}
-    return {review_once.DATA: {**review_once.registration(found), "pull": pull}}
+    return {review_once.DATA: {**review_once.registration(found, models=models), "pull": pull}}
+
+
+def target_field(op_type: str, params: Mapping[str, Any], *, workgroup_key: bytes, epoch: int) -> dict[str, Any]:
+    """`merge_target` of a `github.merge` (module docstring, ADR-1905): its pull request and head, and the pull
+    request's link tag under the workgroup's current key, as a link row names it (`crypto.pr_link_tag`) - the hub reads
+    the person's opt-out of the link by it; empty for every other type."""
+    if op_type != merge_release.TYPE:
+        return {}
+    found = merge_release.target_of(params)
+    tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), found["repo"], found["number"])
+    return {merge_release.TARGET: {**found, "pull": {"epoch": epoch, "tag": tag}}}
 
 
 def mac_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -526,6 +561,7 @@ DECISION_FIELDS = frozenset(
         "child_elsewhere",
         "child_vm_cpus",
         "milestone",
+        merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
         OUTDATED,
@@ -580,6 +616,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         milestone = data.get("milestone")
         if milestone is not None and not isinstance(milestone, Mapping):
             raise ValueError("decision")
+        merged = data.get(merge_release.ANSWER)
+        if merged is not None and not isinstance(merged, Mapping):
+            raise ValueError("decision")
         booked = parse_booking(data.get(MAC_BOOKING))
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
@@ -596,6 +635,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_elsewhere=elsewhere is not None,
             child_vm_cpus=cpus,
             milestone=None if milestone is None else dict(milestone),
+            merge_request=None if merged is None else dict(merged),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
         )

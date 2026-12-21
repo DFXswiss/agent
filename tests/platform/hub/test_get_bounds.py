@@ -63,6 +63,10 @@ BOUNDS: dict[str, str] = {
     "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
+    # ADR-849 sections 3.5 and 4: the deploy targets of a workgroup and the mailbox of one, `limit` at most 50
+    "/v1/workgroups/{wg}/deploy-targets": "paged",
+    "/v1/deploy-targets/{id}": ONE,
+    "/v1/deploy-targets/{id}/entries": "paged",
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
@@ -83,6 +87,10 @@ BOUNDS: dict[str, str] = {
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
+    # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
+    "/v1/orgs/{org}/pulls/open-list": "capped:50",
+    # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
+    "/v1/orgs/{org}/pulls/open-history": "capped:1440",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
     # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
@@ -342,7 +350,16 @@ BOUNDS: dict[str, str] = {
     # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either
     "/v1/workgroups/{wg}/merge-grants": "capped:300",
     "/v1/workgroups/{wg}/merge-requests": "capped:600",
+    # ADR-1821: the newest `release.approvals.SHOWN` (20) release requests of one pull request, each with at most two
+    # approvals (`key_used` beyond one per key) and its one merge request
+    "/v1/workgroups/{wg}/release-approvals": "capped:20",
     "/v1/orgs/{org}/merge-freeze": ONE,
+    # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) records, its own and its pending
+    # items (`orgowned.start_transfer`); the newest `orgowned.MAX_JOBS` (20) transfer jobs without items; one job with
+    # at most `orgowned.MAX_ITEMS` (200) items
+    "/v1/orgs/{org}/subscriptions": "capped:200",
+    "/v1/orgs/{org}/subscription-transfers": "capped:20",
+    "/v1/orgs/{org}/subscription-transfers/{id}": "capped:200",
     # ADR-1316 D-7: the one row of the workgroup's kept merge constraints (at most 100 patterns, the settings' bound)
     "/v1/workgroups/{wg}/merge-constraints": ONE,
     # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and

@@ -389,9 +389,10 @@ def test_each_ref_move_of_a_workflow_change_needs_workflows(store_dsn: str, star
         # the push above already moved `work`: a second branch at the same commit is a new ref with the change
         copy = {"repo": REPO, "branch": "copy", "from": "work"}
         await exact(r, sid, company, "github.create_branch", copy, extra=wide)
-        head = advance(github, "feature", {WORKFLOW: "on: pull_request\n"})  # pull request #1 changes a workflow
-        await exact(r, sid, company, "github.merge", {"repo": REPO, "number": 1, "head_sha": head}, extra=wide)
-        assert repo(github).pulls[1].state == "closed"
+        # ADR-1905: the merge of a pull request that changes a workflow is the hub's (its executor's App token); the
+        # device's `github.merge` writes nothing and asks for no `workflows`
+        head = advance(github, "feature", {WORKFLOW: "on: pull_request\n"})
+        assert needed("github.merge", {"repo": REPO, "number": 1, "head_sha": head}) == ["contents", "pull_requests"]
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -451,8 +452,10 @@ def test_a_merge_needs_each_permission_its_gates_read(
             assert given.state == "succeeded", given.answer
         sid = await kit.started()
         params = {"repo": REPO, "number": 1, "head_sha": head}
-        await exact(r, sid, company, "github.merge", params, gates=reads)
-        assert repo(github).pulls[1].state == "closed"
+        result = await exact(r, sid, company, "github.merge", params, gates=reads)
+        # ADR-1905: the pre-check read what its gates need; the operation answers the hub's merge request
+        assert (result["requested"], result["head_sha"]) == (True, head)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -14,7 +14,7 @@ rights profile, approving is no operation at all.
    same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
    `false` takes a draft out of draft only through the Ready rule (`ready_rule`, ADR-1298), checked in the pre-check
    (`text_gate.ready_checked`) and once more here right before the mutation (`ready`): Review 1 and a clean Review 2
-   of exactly the current head, never on a repository whose A38 guard owns Ready; else `rights_denied` with
+   of exactly the current head, never while a person's draft hold stands (ADR-1905); else `rights_denied` with
    `ready_rule=<code>`. The mutation is sent under the rule's permit; the client refuses it without one.
 5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
    1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
@@ -99,7 +99,9 @@ async def ready(ctx: OperationContext, client: GitHubClient, repo: str, number: 
         found = await ready_rule.check(client, repo, number, pull)
     except ready_rule.Denied as denied:
         ops.ready_refused(ctx, denied.code)
-        raise OperationFailed("rights_denied", message=ready_rule.refusal_text(denied.code, denied.model)) from None
+        raise OperationFailed(
+            "rights_denied", message=ready_rule.refusal_text(denied.code, denied.model, denied.note)
+        ) from None
     with ready_rule.permit(found):
         await client.graphql(TO_READY, {"id": found.node_id})
 

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import mergerequests, prmerge, relay
+from agent_platform import mergerequests, prmerge, relay, tasks
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -70,6 +70,7 @@ class Scene:
 
     def __init__(self, hub: HubFake, account: User) -> None:
         self.hub, self.org, self.wg = hub, private_org(hub, account), default_wg(hub, account)
+        self.me = account.id
         hub.features = {"merge_requests": True}
         self.rows: dict[int, dict[str, Any]] = {}
         self.requests: list[dict[str, Any]] = []
@@ -117,6 +118,39 @@ class Scene:
             json.loads(r.raw) for r in self.hub.requests if r.method == "POST" and r.path.endswith("/merge-requests")
         ]
 
+    def merged_after_follow(self, number: int) -> None:
+        """The hub's row of `number` shows the merge once the request was followed to its end."""
+        listing = self.listing
+
+        def moved(body: Any, req: Any) -> tuple[int, Any]:
+            answer = listing(body, req)
+            if any(r["number"] == number and r["state"] == "merged" for r in self.requests):
+                self.rows[number] = {**self.rows[number], "state": "merged"}
+            return answer
+
+        self.hub.hooks[("GET", f"/v1/workgroups/{self.wg}/merge-requests")] = moved
+
+    def managers(self, people: list[str] | None, *, can_manage: bool = False, ended: list[str] | None = None) -> None:
+        """The organization's merge managers as the hub lists them (`GET /v1/orgs/{org}/merge-managers`): the live
+        `people` and the `ended` ones (the hub lists both); None: the list cannot be read."""
+        path = ("GET", f"/v1/orgs/{self.org}/merge-managers")
+        if people is None:
+            self.hub.hooks[path] = lambda body, req: (403, {"error": "forbidden"})
+            return
+        rows = [manager(person) for person in people] + [manager(person, ended=True) for person in ended or []]
+        listed = {"managers": rows, "cut": False, "can_manage": can_manage}
+        self.hub.hooks[path] = lambda body, req: (200, listed)
+
+    def no_grant(self, number: int = 42) -> None:
+        """The hub refuses the request of `number` for a missing merge grant (ADR-1660 section 2)."""
+        self.refusals[number] = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
+
+
+def manager(person: str, *, ended: bool = False) -> dict[str, Any]:
+    """A merge manager as the hub lists it; an ended one names who ended it and when (never deleted)."""
+    end = {"ended_by": uuid7(), "ended_at": TIME} if ended else {"ended_by": None, "ended_at": None}
+    return {"id": uuid7(), "person_id": person, "set_by": uuid7(), "set_at": TIME, **end}
+
 
 @pytest.fixture
 def scene(hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> Scene:
@@ -127,8 +161,11 @@ def scene(hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> Scene
 def test_the_hub_merges_and_the_answer_names_the_merge_commit(tool: Tool, scene: Scene) -> None:
     scene.keep(row())
     scene.answers[42] = [{"state": "running"}, {"state": "merged", "merge_sha": MERGED}]
+    scene.merged_after_follow(42)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], found["merge_sha"], found["blockers"]) == ("merged", MERGED, None)
+    # the hub's own synchronized row shows it merged at exactly the pinned head
+    assert (found["verified"], found["verification"]) == (True, "merged")
     assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}"]
     [sent] = scene.posted()
     # exactly the head and base the hub keeps, never a release
@@ -435,7 +472,264 @@ def test_nothing_is_asked_while_the_switch_is_off(tool: Tool, scene: Scene) -> N
     assert scene.posted() == []
 
 
+# --- provisioning after the hub's no_grant, and completion (ADR-1822 amendment of 2026-12-20) ---
+
+
+def codes(found: dict[str, Any]) -> list[str]:
+    return [item["code"] for item in found["blockers"]]
+
+
+def test_the_incident_the_hubs_no_grant_comes_with_its_supported_provisioning(tool: Tool, scene: Scene) -> None:
+    """The hub's state of the incident: it refuses `no_grant` and lists no live merge manager, the caller manages
+    none. The tool asked once, judged nothing itself, and names both supported steps, an admin's appointment first,
+    with the exact organization, workgroup, person, repository and base; it writes nothing else."""
+    scene.keep(row())
+    scene.no_grant()
+    scene.managers([], can_manage=False)
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], codes(found)) == ("blocked", ["no_grant"])
+    assert len(scene.posted()) == 1  # the hub decided the refusal
+    [remedy] = found["remediation"]
+    assert (remedy["missing"], remedy["can_manage"], remedy["managers"]) == ("merge_grant", False, [])
+    assert [step["command"] for step in remedy["steps"]] == [
+        f"agent-platform merge manager-set --org {scene.org} --person <user_id>",
+        f"agent-platform merge grant-set --wg {scene.wg} --person {scene.me} --repo dfxswiss/agent --base develop",
+    ]
+    assert found["lines"][1] == "  - no_grant: No merge grant covers you, this repository and this base."
+    assert found["lines"][2].startswith("  > an admin of the organization appoints a merge manager (never a session):")
+    writes = [r.path for r in scene.hub.requests if r.method != "GET" and "merge" in r.path]
+    assert writes == [f"/v1/workgroups/{scene.wg}/merge-requests"]  # no grant, no manager: only the request
+    assert all(r.path.startswith("/v1/") for r in scene.hub.requests)  # never GitHub
+
+
+def test_with_a_merge_manager_only_the_grant_step_is_shown(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.no_grant()
+    boss = uuid7()
+    scene.managers([boss])
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    [remedy] = found["remediation"]
+    assert remedy["managers"] == [boss]
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
+
+
+def test_an_ended_manager_is_no_manager(tool: Tool, scene: Scene) -> None:
+    """The hub lists ended managers as well: an organization whose only manager was ended needs an admin's
+    appointment first, and only a live manager makes the grant step the only one."""
+    scene.keep(row())
+    scene.no_grant()
+    scene.managers([], ended=[uuid7()])
+    [remedy] = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]["remediation"]
+    assert remedy["managers"] == []
+    assert remedy["steps"][0]["who"] == "an admin of the organization appoints a merge manager (never a session)"
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == [
+        "agent-platform merge manager-set",
+        "agent-platform merge grant-set",
+    ]
+    live = uuid7()
+    scene.managers([live], ended=[uuid7()])
+    [remedy] = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]["remediation"]
+    assert remedy["managers"] == [live]
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
+
+
+def test_an_unreadable_managers_list_shows_both_steps_conditionally(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.no_grant()
+    scene.managers(None)
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    [remedy] = found["remediation"]
+    assert (remedy["managers"], remedy["can_manage"]) == (None, None)
+    assert remedy["steps"][0]["who"].endswith(", if the organization has none")
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == [
+        "agent-platform merge manager-set",
+        "agent-platform merge grant-set",
+    ]
+
+
+def test_no_other_refusal_and_no_ask_without_a_refusal_reads_the_managers(tool: Tool, scene: Scene) -> None:
+    """The steps follow only the hub's own `no_grant`: another refusal carries none, and a request the hub took reads
+    nothing for them - the tool keeps no authorization check of its own."""
+    scene.keep(row())
+    scene.managers([])
+    scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "frozen"}})
+    frozen = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (codes(frozen), frozen.get("remediation")) == (["frozen"], None)
+    del scene.refusals[42]
+    scene.answers[42] = [{"state": "merged", "merge_sha": MERGED}]
+    asked = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert asked["outcome"] == "merged"
+    reads = [r.path for r in scene.hub.requests if "merge-managers" in r.path or "merge-grants" in r.path]
+    assert reads == []
+    assert not any("merge-constraints" in r.path for r in scene.hub.requests)
+
+
+def test_a_merge_the_hubs_row_does_not_show_yet_is_merged_but_not_verified(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.answers[42] = [{"state": "merged", "merge_sha": MERGED}]
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["verified"], found["verification"]) == ("merged", False, "not_merged")
+    assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
+
+
+@pytest.mark.parametrize("status", [404, 403])  # no row (None), and a refusal of the read (PlatformError)
+def test_a_merge_whose_hub_row_cannot_be_read_is_not_verified(tool: Tool, scene: Scene, status: int) -> None:
+    scene.keep(row())
+    scene.answers[42] = [{"state": "running"}, {"state": "merged", "merge_sha": MERGED}]
+    listing = scene.listing
+    path = ("GET", f"/v1/orgs/{scene.org}/pulls/DFXswiss/agent/42")
+
+    def gone(body: Any, req: Any) -> tuple[int, Any]:
+        answer = listing(body, req)
+        if any(r["state"] == "merged" for r in scene.requests):
+            error = "not_found" if status == 404 else "forbidden"
+            scene.hub.hooks[path] = lambda body, req: (status, {"error": error})
+        return answer
+
+    scene.hub.hooks[("GET", f"/v1/workgroups/{scene.wg}/merge-requests")] = gone
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["verified"], found["verification"]) == ("merged", False, "unreadable")
+    assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
+
+
+def test_two_refusals_of_one_command_read_the_managers_once(tool: Tool, scene: Scene) -> None:
+    for number in (1, 2):
+        scene.keep(row(number))
+        scene.no_grant(number)
+    scene.managers([])
+    found = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert [(r["pull"], codes(r)) for r in found["blocked"]] == [
+        ("dfxswiss/agent#1", ["no_grant"]),
+        ("dfxswiss/agent#2", ["no_grant"]),
+    ]
+    assert all(len(r["remediation"][0]["steps"]) == 2 for r in found["blocked"])
+    reads = [r.path for r in scene.hub.requests if r.method == "GET" and r.path.endswith("/merge-managers")]
+    assert reads == [f"/v1/orgs/{scene.org}/merge-managers"]
+
+
+def test_a_row_merged_at_another_head_is_never_verified(tool: Tool, scene: Scene) -> None:
+    """The hub's row exposes the head: a pull request the row shows merged at another head than the request pinned is
+    no confirmation of this merge."""
+    scene.keep(row())
+    scene.answers[42] = [{"state": "running"}, {"state": "merged", "merge_sha": MERGED}]
+    listing = scene.listing
+
+    def moved(body: Any, req: Any) -> tuple[int, Any]:
+        answer = listing(body, req)
+        if any(r["state"] == "merged" for r in scene.requests):
+            scene.rows[42] = {**scene.rows[42], "state": "merged", "head_sha": "d" * 40}
+        return answer
+
+    scene.hub.hooks[("GET", f"/v1/workgroups/{scene.wg}/merge-requests")] = moved
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["head_sha"]) == ("merged", HEAD)
+    assert (found["verified"], found["verification"]) == (False, "head_mismatch")
+    assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.HEAD_MISMATCH}"]
+
+
 def test_the_hosted_orchestrator_may_run_it() -> None:
     """ADR-1528, ADR-1750: `pr merge` is no step of the person; the hub decides the merge by the agent that asks."""
     assert relay.refused_in_session(["pr", "merge", f"{REPO}#42"]) is False
     assert relay.refused_in_session(["pr", "merge", "--all", "--repo", REPO]) is False
+    assert relay.refused_in_session(["pr", "ready", f"{REPO}#42"]) is False
+
+
+def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The prompts `pr ready` sends (`tasks.task_prompt`, whose sealing and route the task suites test)."""
+    sent: list[tuple[str, str]] = []
+
+    def prompt(account: Any, task: str, text: str) -> dict[str, Any]:
+        sent.append((task, text))
+        return {"task_id": task, "session_id": None, "url": f"https://agent.example/t/{task}"}
+
+    monkeypatch.setattr(tasks, "task_prompt", prompt)  # the module `prmerge` calls it through
+    return sent
+
+
+def test_a_draft_names_its_step_out_of_draft_and_is_never_asked(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of f3570ce (ADR-1905): `pr merge` of a fully reviewed draft no longer ends in a person's click - it names
+    the supported step out of draft, `pr ready`, and asks nothing; `--all` also only names it and takes no draft out
+    of draft."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", ["draft"])
+    assert found["remediation"] == [prmerge.ready_remedy(f"{REPO}#42")]
+    assert found["lines"][-1] == (
+        "  > the pull request's task takes it out of draft once both reviews name its head (ADR-1905): "
+        f"agent-platform pr ready {REPO}#42"
+    )
+    every = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert [b["code"] for b in every["blocked"][0]["blockers"]] == ["draft"]
+    assert (scene.posted(), sent) == ([], [])
+
+
+def test_pr_ready_hands_the_draft_to_its_task_s_session(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pr ready` sends the pull request's task one instruction for exactly the head the hub keeps; it asks no merge
+    and calls no GitHub (the session's Ready rule decides, ADR-1298)."""
+    sent = handed(monkeypatch)
+    task = uuid7()
+    scene.keep(row(draft=True, task={"id": task}))
+    found = tool.run("pr", "ready", f"{REPO}#42")[1]
+    assert (found["outcome"], found["task_id"], found["head_sha"]) == ("handed", task, HEAD)
+    [(to, text)] = sent
+    assert to == task
+    assert f"head {HEAD}" in text
+    assert "github.update_pull_request with repo DFXswiss/agent, number 42 and draft false" in text
+    assert "draft hold" in text
+    assert scene.posted() == []
+    assert all(r.path.startswith("/v1/") for r in scene.hub.requests)
+
+
+def test_pr_ready_is_a_ready_order_only_that_checks_the_pinned_head_first(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Operator review of 24028e9 (ADR-1905): the hand-off reads the pull request and stops when its head is no longer
+    the pinned one before it requests anything, ends at reporting Ready or the refusal, and never tells the session to
+    ask for a merge; a merge needs its own authorized instruction and the task's instructions stay binding."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    tool.run("pr", "ready", f"{REPO}#42")
+    [(_, text)] = sent
+    check = text.index("First read the pull request (github.get_pull_request)")
+    stale = text.index(f"when its head is no longer {HEAD} or it is no longer a draft, change nothing")
+    ready = text.index("request github.update_pull_request")
+    assert check < stale < ready
+    assert "if it refuses, change nothing else and answer the refusal" in text
+    assert "Then answer whether the pull request is ready, and stop." in text
+    assert "This order asks for no merge: do not request github.merge for it" in text
+    assert "a merge needs its own authorized instruction, and your task's own instructions stay binding" in text
+    assert "ask for the merge" not in text
+    assert text.count("github.merge") == 1
+
+
+def test_a_session_is_pointed_at_its_own_merge_operation() -> None:
+    """Operator review of 24028e9: `mode_needs_instruction` names the path that works for a session now
+    (`github.merge`), never a later hub."""
+    text = prmerge.LOCAL_TEXTS["mode_needs_instruction"]
+    assert "github.merge" in text
+    assert "newer hub" not in text
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"draft": False}, "not_draft"),
+        ({"base": "main"}, "release_pull"),
+        ({"state": "closed"}, "not_open"),
+        ({"task": None}, "no_task"),
+    ],
+)
+def test_pr_ready_hands_nothing_it_may_not(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: str
+) -> None:
+    sent = handed(monkeypatch)
+    scene.keep(row(**{"draft": True, "task": {"id": uuid7()}, **changes}))
+    found = tool.run("pr", "ready", f"{REPO}#42")[1]
+    assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", [code])
+    assert sent == []
+    assert [b["code"] for b in tool.run("pr", "ready", "DFXswiss/other#1")[1]["blockers"]] == ["not_kept"]

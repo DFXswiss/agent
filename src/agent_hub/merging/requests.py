@@ -5,7 +5,9 @@ to the organization and workgroup of the route, the repository, number, base and
 covering grant (`grant_id`) and the trusted policy version the hub held then (`policy_version`). It is accepted only
 when the hub's own records (ADR-1137, no GitHub read) show:
 
-- the repository is one of `MERGE_REPOS` and belongs to the workgroup's organization; the pull request is linked to a
+- the repository is in the organization's scope - the hub keeps it for the organization, listed and coordinated
+  (`PULL`; no list of repositories in the merge path decides, the reader of ADR-1137 keeps the set); the pull request
+  is linked to a
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
@@ -15,10 +17,34 @@ when the hub's own records (ADR-1137, no GitHub read) show:
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
 request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
-decides, also between two concurrent requests). A session never requests a merge (`403 mode_needs_instruction`); the
-person's hosted orchestrator does for its person (ADR-1528).
+decides, also between two concurrent requests).
+
+Who may ask (ADR-1905, the owner's decision of 2026-12-21): the person, through the web client, the agent tool, a
+locally connected agent or the person's hosted orchestrator (ADR-1528) on this route; an agent acting as a session is
+still refused here (`403 mode_needs_instruction`, also its cancel), because a session asks through its own, narrower
+path: its operation `github.merge` (`for_task`). That path pins the request to the task owner, the person the session
+acts for (KONZEPT E-72), and admits only what an authorized integration-branch merge of the session's own work is:
+
+- the pull request is the session's own task's - linked by its title or a working role, never by a read or a comment
+  alone (`OWN`) -, never another task's of the workgroup (`not_found`);
+- its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
+- the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
+  a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
+  registration); the session's rights profile allows `github.merge` (H2b);
+- the person's opt-outs hold: the pull request's link is not set `off` (`opt_out`, `hub.pr_link_auto_merge`, the
+  link the registration names by its tag) and the workgroup's auto-merge switch is not switched off (`switch_off`,
+  the emergency stop of ADR-695);
+- the organization is not frozen, the head is the hub's, no request of the pull request is live, as for every request.
+
+Its answer is pinned once (`hub.merge_operation`, `pin`): a repetition of the registration answers it (`pinned`) and
+never asks again, also after a grant arrived meanwhile.
 
 The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
+
+A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5): the one insert of every path
+(`_insert`) refuses it `403 forbidden` with the reason `release_approval_required` for every origin but `release`, and
+`create` refuses it before it looks for a grant; only the second of two release approvals orders it (`insert_release`,
+`agent_hub.release.approvals`).
 """
 
 from __future__ import annotations
@@ -29,6 +55,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
@@ -37,8 +64,9 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
+from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.merge_request"
@@ -269,6 +297,7 @@ def _insert(
     key: str,
     now: datetime,
 ) -> tuple[Any, ...]:
+    release_text.refuse_unapproved(repo, base, origin)  # ADR-1821: every path into main of dfxswiss/agent but one
     row = connection.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
         " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at)"
@@ -307,6 +336,45 @@ def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
     )
 
 
+lock_pull = _lock
+"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose second approval inserts
+the merge request of the pull request."""
+
+
+def insert_release(
+    connection: Connection,
+    *,
+    org: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    base: str,
+    head: str,
+    actor: UUID,
+    grant: UUID,
+    key: str,
+    now: datetime,
+) -> tuple[Any, ...]:
+    """The one merge request the second release approval orders (ADR-1821 section 5, origin `release`): the approving
+    person under their release grant, pinned like a person's request; the caller holds `lock_pull` and checked the
+    pull request, the release's facts and the freeze. A live request of the pull request refuses (`duplicate`)."""
+    return _insert(
+        connection,
+        org=org,
+        wg=wg,
+        repo=repo,
+        number=number,
+        base=base,
+        head=head,
+        actor=actor,
+        origin=release_text.ORIGIN,
+        grant=grant,
+        order=None,
+        key=key,
+        now=now,
+    )
+
+
 def create(
     connection: Connection,
     user: UUID,
@@ -320,14 +388,207 @@ def create(
     now: datetime,
     session: bool = False,
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring)."""
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when the
+    person's local agent or hosted orchestrator sends it; an agent acting as a session asks through `github.merge`
+    instead (`for_task`) and is refused here (`mode_needs_instruction`)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
+    return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
+
+
+TASK_REASONS = frozenset({"not_open", "base_mismatch", "stale_head", "frozen", "duplicate", "idempotency_mismatch"})
+"""The reasons of a refused request (`conflict`) that the session's operation names (`for_task`)."""
+OWNING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts", "asked")
+"""The roles by which a task works on a pull request: `agent_hub.contexts.watch.WORKING_ROLES`, kept here to import no
+module of the contexts (`tests/platform/hub/merging/test_session_merge.py` keeps both equal)."""
+_OWNING = ", ".join(f"'{role}'" for role in OWNING_ROLES)
+OWN = (
+    "SELECT p.base FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = r.id AND ct.number = p.number"
+    f" AND ct.task_id = %(task)s AND (ct.source = 'title' OR ct.role IN ({_OWNING})))"
+)
+"""The base of a pull request that is the session's task's own (`for_task`); no row otherwise. Only a link by which
+the task works on the pull request counts - its title, or a row in a working role (`OWNING_ROLES`: created, adopted,
+pushed, rebased, resolved its conflicts, or a person asked the task to work on it),
+the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
+`merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
+it the task's own (Review 2 of 1dc41ba)."""
+OPT_OUT = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r"
+    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s AND ct.task_id = %(task)s"
+    " JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.pr_link_auto_merge s ON s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag AND s.setting = 'off'"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s)"
+    " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
+    " AND setting = 'off'),"
+    " (SELECT enabled FROM hub.auto_merge_release WHERE wg_id = %(wg)s)"
+)
+"""The person's opt-outs `for_task` honours, in one statement: a link of the session's task that names the pull request
+and is set `off`, read from the hub's own links under every key epoch they were tagged with (as
+`agent_hub.automerge.hubfacts._CANDIDATE` reads them; a key rotation never re-tags a link), or the link the
+registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
+PIN = (
+    "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha, epoch, tag,"
+    " answer, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+PINNED = (
+    "SELECT task_id, actor_id, repo, number, head_sha, epoch, tag, answer FROM hub.merge_operation"
+    " WHERE operation_id = %s"
+)
+
+
+@dataclass(frozen=True)
+class Target:
+    """What a session's `github.merge` asks for (`for_task`): the pull request, the head and the pull request's link
+    tag under the workgroup's key of `epoch` (its link row, for the opt-out)."""
+
+    repo: str
+    number: int
+    head_sha: str
+    epoch: int
+    tag: str
+
+
+def for_task(
+    connection: Connection,
+    owner: UUID,
+    wg: UUID,
+    task: UUID,
+    target: Target,
+    *,
+    operation: UUID,
+    now: datetime,
+) -> dict[str, Any]:
+    """The merge request a platform session asks for with its operation `github.merge` (ADR-1905, module docstring):
+    `target`'s pull request at exactly its head, into the base the hub's reader keeps for it, as the person the session
+    acts for - the task owner `owner`, whose write rights the registration checked (H2) - under that person's grant,
+    with the operation's ID as the request's key. The answer is pinned with the operation (`PIN`); `pinned` answers a
+    repetition from it.
+
+    The answer is `{"merge_request": <request>}` or `{"error": <code>, "reason": <reason>?}` (no exception: the
+    registration that asks stays one transaction and records its own decision): `not_found` for a pull request the hub
+    keeps linked to no task but another, `rights_denied` with `release_pull`, `opt_out`, `switch_off` or `no_grant`,
+    `merge_outdated` with the reason of a refused request (`TASK_REASONS`)."""
+    answer = _for_task(connection, owner, wg, task, target, key=str(operation), now=now)
+    connection.execute(
+        PIN,
+        (
+            operation,
+            wg,
+            task,
+            owner,
+            target.repo.lower(),
+            target.number,
+            target.head_sha,
+            target.epoch,
+            target.tag,
+            Jsonb(answer),
+            now,
+        ),
+    )
+    return answer
+
+
+def pinned(connection: Connection, operation: UUID, task: UUID, target: Target) -> dict[str, Any] | None:
+    """The answer `for_task` pinned with `operation` for the person it pinned then (`actor_id`), None when it pinned
+    none. A repetition that names another pull request, head, link or task than the first is no repetition:
+    `409 id_conflict`, never a new request."""
+    row = connection.execute(PINNED, (operation,)).fetchone()
+    if row is None:
+        return None
+    first = (row[0], row[2], row[3], row[4], row[5], row[6])
+    again = (task, target.repo.lower(), target.number, target.head_sha, target.epoch, target.tag)
+    if first != again:
+        raise HubError("id_conflict")
+    return cast(dict[str, Any], row[7])
+
+
+def _for_task(
+    connection: Connection, owner: UUID, wg: UUID, task: UUID, target: Target, *, key: str, now: datetime
+) -> dict[str, Any]:
+    name = target.repo.lower()
+    if not REPO_NAME.fullmatch(name):
+        return {"error": "params_invalid", "reason": "repo"}
+    org = rights.wg_org(connection, wg)
+    if org is None:
+        return {"error": "not_found"}
+    found = connection.execute(OWN, {"org": org, "repo": name, "number": target.number, "task": task}).fetchone()
+    if found is None:
+        return {"error": "not_found"}
+    base = str(found[0])
+    refused_here = _scope_refusal(connection, wg, target, base, org=org, task=task)
+    if refused_here is not None:
+        return {"error": "rights_denied", "reason": refused_here}
+    try:
+        with connection.transaction():  # a savepoint: a refusal leaves the registration's own writes as they are
+            made = _request(
+                connection,
+                owner,
+                wg,
+                repo=name,
+                number=target.number,
+                base=base,
+                head_sha=target.head_sha,
+                key=key,
+                now=now,
+            )
+    except HubError as refused:
+        return _task_refusal(refused)
+    return {"merge_request": made}
+
+
+def _scope_refusal(connection: Connection, wg: UUID, target: Target, base: str, *, org: UUID, task: UUID) -> str | None:
+    """Why a session's request is outside its scope (module docstring), None when it is not: a release base
+    (`release_pull`), a link the person set off under any key epoch (`opt_out`, `OPT_OUT`), the workgroup's switch off
+    (`switch_off`)."""
+    if is_release(base):
+        return "release_pull"
+    params = {
+        "org": org,
+        "repo": target.repo.lower(),
+        "number": target.number,
+        "task": task,
+        "wg": wg,
+        "epoch": target.epoch,
+        "tag": target.tag,
+    }
+    off, enabled = cast(tuple[Any, Any], connection.execute(OPT_OUT, params).fetchone())
+    if off:
+        return "opt_out"
+    return "switch_off" if enabled is False else None
+
+
+def _task_refusal(refused: HubError) -> dict[str, Any]:
+    """The refusal of a person's request (`_request`) in the form the session's operation names (`for_task`)."""
+    reason = (refused.detail or {}).get("reason")
+    if refused.code == "forbidden" and reason == "no_grant":
+        return {"error": "rights_denied", "reason": "no_grant"}
+    if refused.code == "conflict" and reason in TASK_REASONS:
+        return {"error": "merge_outdated", "reason": str(reason)}
+    if refused.code == "not_found":
+        return {"error": "not_found"}
+    return {"error": "rights_denied", "reason": "refused"}
+
+
+def _request(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    repo: str,
+    number: int,
+    base: str,
+    head_sha: str,
+    key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
+    rights."""
     org = cast(UUID, rights.wg_org(connection, wg))
-    name = repo.lower()
-    if name not in MERGE_REPOS:
-        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
+    release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
     _lock(connection, org, name, number)
     again = connection.execute(
         f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'user' AND actor_id = %s"
@@ -383,7 +644,7 @@ def enqueue_automatic(
     if origin not in AUTOMATIC:
         raise ValueError("origin")
     name = repo.lower()
-    if name not in MERGE_REPOS:
+    if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     if is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/base"]})

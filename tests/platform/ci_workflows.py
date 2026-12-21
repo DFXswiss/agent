@@ -332,7 +332,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     "ci-cancel.yml": {**OFF, "digest": "2ea50043d0ce52b6"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b87fcfd2f4a93a24"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "ce00e1efb359cf56"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "a6a2301f7c9c8db2"},
     "platform-release-gate.yml": {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
         "digest": "ba0615a5522d7f25",
@@ -340,7 +340,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-release-source.yml": {**_cells("PR", "PR", NONE), "digest": "4bed79f870f699be"},
     "platform-release-suites.yml": {**SUITE, "digest": "48e73ae92d0c4cb4"},
     "platform-runner.yml": {**SUITE, "digest": "e447ff13d62041e5"},
-    "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "4b8a06ddd82500ed"},
+    "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "4dbc44c2d780180d"},
     "platform-web.yml": {**SUITE, "digest": "b0000bb735628fd5"},
     "test.yml": {**SUITE, "digest": "2be02f2d31243a24"},
@@ -350,7 +350,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
 # workflows: each has a row of its own, named by its commit status `agent/<name>` and linked to .agent/ci.json. While
 # the controller serves this repository, its start rule (docs/platform/runbooks/ci-controller.md sections 10 and 11)
 # starts a light check on a pull request into develop once its Review 1 comment exists and at once on the release pull
-# requests of the release rules develop>staging and staging>main; a heavy check starts only by hand. PLATFORM_CI says
+# requests of the release rules develop>staging and staging>main; a heavy check starts only by hand, except on the
+# head of the release pull request staging>main, where the controller starts it by itself (ADR-1929). PLATFORM_CI says
 # whether the controller serves the repository: no. Its switch is an entry in the controller's configuration, no part
 # of the repository; on 2026-12-17 no commit status agent/* stood on the current head of any of the 100 most recently
 # updated pull requests (state all), nor on f1987cbe (a head with Review 1 whose light workflows ran), develop

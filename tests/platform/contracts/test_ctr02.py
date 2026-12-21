@@ -766,7 +766,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.get_pull_request": (
         "repo number brief body_offset github_identity",
         "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks"
-        " body_offset body_next_offset",
+        " body_offset body_next_offset review2_model",
         "",
         None,
     ),
@@ -892,7 +892,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "github.merge": ("repo number head_sha method github_identity", "merged sha number", "repo number head_sha", 86400),
+    # ADR-1905: the hub's merge request; `merged sha number` is the form of a merge a device carried out before it
+    "github.merge": (
+        "repo number head_sha method github_identity",
+        "requested request_id number base head_sha state reason merge_sha merged sha",
+        "repo number head_sha",
+        86400,
+    ),
     # ADR-099 section 4 (contracts/changes/KOR-74.md)
     "mail.find": (
         "mailbox from subject since until folder limit body id wait_seconds",
