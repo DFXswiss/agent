@@ -41,11 +41,15 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 ### 2. Selection and limits
 
 - The decision of a session's access (`agent_hub.models.access`) asks `released_in` for P and its organizations X (`Scope.admin`, `admin_served`), and the operator's pool serves when P or one of them is granted; the walk, the ranking, the eligibility and the limits are unchanged.
-- Only organizations X the session's device acts in count (`shared.ON_DEVICE`): the runner admits no other (section 4), and a device of P that does not act in X carries no access of X.
+- Only organizations X the session's device acts in count, and only while the device's runner announced `model.admin_private` (`shared.ON_DEVICE`, `agent_hub.device.features.ADMIN_PRIVATE`): the runner admits no other organization (section 4), a device of P that does not act in X carries no access of X, and an older runner would refuse the order (section 4).
 - A record keeps one access key (its ID) whoever uses it, so `hub.access_limit`, the readings, the placements and the probation of X's records count a session of P exactly as one of X.
 - P stays the organization of the decision: `access_decision.org_id`, its DFX access (`platform_step`), its credit and the notices of an outage are P's.
 - The hosted orchestrator keeps its own rule (`pool_org`); a session that is the hosted orchestrator gets no organizations X on top.
 - The same rule decides the model picker of P (`GET /v1/orgs/{org}/models`, `choice.shared_with`), the default access kind of a workgroup of P (`agent_hub.agents.defaults`), the occasions on which the hub decides again (`agent_hub.models.occasions`: a release or reading of X's record also looks at the waiting sessions of P) and the names an explanation shows (`agent_hub.models.explain`).
+- These views have no device; they count an organization X only while at least one device of P acts in X and announced `model.admin_private` (`shared.ON_ORG_DEVICE`) - the device condition of the decision for some device of P.
+  So no view promises what no decision can keep: while no device of P can serve X, the picker of P does not offer X's pool, the default of a workgroup of P does not switch to `subscription` because of X, P's quotas, figure and health state count nothing of X, and no occasion of X wakes a session of P.
+  The decision itself still asks the session's own device: a device of P that does not serve X while another device of P does gets no order on X's records.
+- Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision the configuration it is bound with (`agent_hub.scheduler.settings`, `Facts.admin_on`), without which no decision is made; so right after a start the views answer by their configuration and no decision is made before the binding.
 
 ### 3. The list
 
@@ -60,6 +64,10 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
 - The field is named only while the switch is on; without it (also from an older hub) the runner and the relay check exactly as before.
+- The runner of this change announces `model.admin_private` in `Agent-Features` (`agent_runner.sync.ws.FEATURES`, the existing capability report of ADR-060 decision 6).
+  The hub orders an access of X to a session of P only on a device that announced it (section 2): an older runner would refuse such an order (`not_released` or `sealed_use`).
+  The hub keeps a runner's refusal as a limit of the record on that device for every session (`runner_refused`, `agent_hub.models.limits`), so X's own sessions there would lose the record for five minutes with every new decision of the waiting session of P.
+  A device without the feature gets exactly the orders it got before; the minimum runner version (E-89) is not raised, because the hub needs nothing of an older runner.
 - A session of P runs only on a device that can open the record (`eligible_owners`): a member's record on a device eligible for that member's `CK`, an organization's record on a device that holds the organization's key.
   No key wrap changes.
 
@@ -78,11 +86,13 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - Any other member of X (the workspace view, ADR-896): nothing of the use but the record's totals - the base of every `token_share` and the measured percentage - because the rows of P's sessions carry `org_id` P, which is no workspace organization of theirs.
 - An admin of X reading an organization's own record sees it as a member does: only the totals.
 - X's organization views (`GET /v1/orgs/{org}/usage/hours`, the costs and value of ADR-1164) count P's use under P, not under X.
+- A hold by urgency of a session of P is P's row (`hub.urgency_hold.org_id` P, section 8): X's people see nothing of it - not in `urgency_holds` of their summary, not in X's backup export (`backup/tables.py`, `ORG_ROWS`), which carries P's session and task IDs only in P's own export.
 - Events stay end-to-end encrypted for P as before.
 
 ### 7. Performance
 
-- One statement per decision reads the rule (`ADMIN_ORGS`, by the primary key of `hub.org_member` and its index `org_member_principal`); none while the switch is off.
+- One statement per decision reads the rule (`ADMIN_ORGS` with `ON_DEVICE`, by the primary keys of `hub.org_member` and `hub.device` and the index `org_member_principal`); none while the switch is off.
+- The views read it with `ON_ORG_DEVICE` (the devices of P by the primary key of `hub.org_member`, each probed in X and in `hub.device` by primary key).
 - The usage handler adds that statement only for an item that names a record.
 - No index and no migration: the plans use the existing keys.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
@@ -91,7 +101,10 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 
 ### 8. The private organization's own views and the hold by urgency
 
-- The hold by urgency (ADR-1148) judges a session of P whose order names a subscription of X by X's figure (`agent_hub.models.access.figure_org`), so it is held and released as a session of X on the same subscription; the job `urgency.sweep` keeps X's figures for that (`urgency.store.live_figures`).
+- The hold by urgency (ADR-1148) judges a session of P whose order names a subscription of X by X's figure (`agent_hub.models.access.figure_org`, `urgency.rule.Subject.figure_org`), so it is held and released as a session of X on the same subscription; the job `urgency.sweep` keeps X's figures for that (`urgency.store.live_figures`).
+- Only the figure is X's: the hold is P's like every hold of a session of P - `hub.urgency_hold.org_id` is P, the session's own organization.
+  So every reader of the row puts it under P: `urgency_holds` of P's owner's `GET /v1/me/subscriptions/summary` (P's readable workgroups), `urgency_hold` of `GET /v1/tasks/{task}`, the attention state, and P's backup export (`ORG_ROWS`); none of them puts it under X or leaves it out.
+  The live figure these readers show next to the hold is the one kept for the hold's organization, P's figure (below), which counts X's subscriptions; with no subscription of P's own and one organization X it is X's figure, otherwise it may differ from the one that begins and ends the hold, whose value at the hold stays in the row (`free_percent`, `measured_at`).
 - P's own views follow what its sessions may use, for P's owner only and never the other way: `GET /v1/orgs/{org}/quotas` (the operator's subscriptions granted through X), the figure of P (`summary.org_rows`) and the health state of a configured organization (`agent_hub.health.subscriptions.scope_waiting`).
 - X's views keep counting P's use under P (the costs and value of ADR-1164, the usage per hour).
 
@@ -102,5 +115,5 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
   A member who does not want that withdraws the release for X.
 - X's organization subscriptions, its operator's pool and its members' releases are used up faster by the admins' private work, and that use counts in X's quotas and limits like the use of X's sessions; P is billed for its own sessions as before.
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
-- Roll-out: hub first; a runner without this change refuses such an order and the hub decides again, so with the switch on and older runners nothing is used that a runner does not admit.
+- Roll-out: hub first; an older runner does not announce `model.admin_private`, so its device gets no such order and nothing changes for the sessions on it, also with the switch on (section 4); a device serves the private organization's sessions on X's subscriptions from its runner's update on.
   Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").

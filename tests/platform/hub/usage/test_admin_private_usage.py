@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.config import HubConfig, load_config
+from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase, hub_environ
@@ -32,8 +33,18 @@ def hub_config(migrated_db: HubDatabase, budget_value: str, switches: Switches |
     return config if switches is None else dataclasses.replace(config, features=switches)
 
 
-def _private(meter: Meter, owner: Actor) -> str:
-    """A private organization of `owner`, its only user member."""
+def _admits(meter: Meter, admits: bool = True) -> None:
+    """The runner of the scene's device announced (or, an older runner, did not announce) `model.admin_private`."""
+    device = meter.desk.scene.device.id
+    meter.execute("UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", ADMIN_PRIVATE, device)
+    if admits:
+        meter.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], device)
+
+
+def _private(meter: Meter, owner: Actor, *, device: bool = True) -> str:
+    """A private organization of `owner`, its only user member, in which the scene's device acts with a runner that
+    admits the orders of an admin's private organization (without `device`: no device acts in it, so the device
+    state's verified logs stay those of the scene)."""
     org, wg = new_id(), new_id()
     meter.execute(
         "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
@@ -45,6 +56,9 @@ def _private(meter: Meter, owner: Actor) -> str:
     )
     meter.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
     meter.execute(MEMBER, org, owner.id, "user", "admin")
+    if device:
+        meter.execute(MEMBER, org, meter.desk.scene.device.id, "device", "device")
+        _admits(meter)
     return org
 
 
@@ -80,6 +94,14 @@ def test_the_rule_and_its_readings(meter: Meter) -> None:
     # with a device: only the organizations it acts in
     assert admin_orgs(private, admin, at=device.id) == [org]
     assert admin_orgs(private, admin, at=new_id()) == []
+    # an older runner (no `model.admin_private`): not with that device, and the readings without a device count no
+    # organization no device of the private organization can serve
+    _admits(meter, admits=False)
+    assert admin_orgs(private, admin, at=device.id) == []
+    assert admin_orgs(private, admin) == []
+    assert _rule(meter, lambda c: shared.admin_private_of(c, [org], on=True)) == []
+    assert _rule(meter, lambda c: shared.admin_orgs_of(c, [private], on=True)) == []
+    _admits(meter)
     # a second active user member: nobody's private organization any more; gone again: it is
     meter.execute(MEMBER, private, reader.id, "user", "member")
     assert admin_orgs(private, admin) == []
@@ -153,7 +175,7 @@ def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Mete
 @pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])
 def test_with_the_switch_off_the_use_is_dropped_as_before(meter: Meter) -> None:
     admin, reader, org = meter.scene.admin, meter.scene.reader, meter.desk.org
-    private = _private(meter, admin)
+    private = _private(meter, admin, device=False)
     record = _record(meter, reader, primary=False)
     _use(meter, record, reader, orgs=[org])
     _task, session = _session_in(meter, private, admin)

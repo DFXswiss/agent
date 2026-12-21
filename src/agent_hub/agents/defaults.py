@@ -51,7 +51,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in, serving, switched_on
+from agent_hub.subscriptions.shared import released_in, serving
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -81,19 +81,20 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None
     return found, row[3]
 
 
-def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes) -> bool:
+def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, admin_on: bool) -> bool:
     """The organization's subscriptions serve its sessions now: the one rule releases one for it, or the verified
     platform log grants it the operator's (ADR-818 section 3, the candidates of `agent_hub.models.access`) - for an
     admin's private organization also through the organizations its owner `user` is an active admin of (ADR-1907,
-    `shared.serving`), as the decision places its sessions."""
+    `shared.serving`), as the decision places its sessions; `admin_on`: the switch `admin_private_accesses` of the
+    caller's configuration."""
     platform = platform_state(connection, root_key)
-    served = serving(connection, org, user, on=switched_on())
+    served = serving(connection, org, user, on=admin_on)
     if platform is not None and any(platform.operator_subscribed(found) for found in served):
         return True
     return bool(released_in(connection, served, platform))
 
 
-def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> str:
+def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes, *, admin_on: bool) -> str:
     """The access kind the walk of the creator's preference starts on now (module docstring)."""
     row = connection.execute(CREATOR, {"user": user, "org": org}).fetchone()
     assert row is not None  # a query without FROM answers one row
@@ -104,32 +105,43 @@ def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> str
         return combinations.SUBSCRIPTION
     if own_key:
         return combinations.API_KEY
-    if not _pooled(connection, org, user, root_key) and dfx_key:
+    if not _pooled(connection, org, user, root_key, admin_on=admin_on) and dfx_key:
         return combinations.PLATFORM
     return combinations.SUBSCRIPTION
 
 
-def current_access(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> Combination:
-    """The first agent program with the creator's current access (module docstring)."""
-    kind = _kind(connection, user, org, root_key)
+def current_access(
+    connection: Connection, user: UUID, org: UUID, root_key: bytes, *, admin_on: bool = False
+) -> Combination:
+    """The first agent program with the creator's current access (module docstring); `admin_on`: the switch
+    `admin_private_accesses` of the caller's configuration (ADR-1907)."""
+    kind = _kind(connection, user, org, root_key, admin_on=admin_on)
     family = combinations.OPENROUTER if kind == combinations.PLATFORM else combinations.CLAUDE
     found = combinations.find(combinations.CLAUDE_CODE, family, kind)
     assert found is not None  # each kind of the first program is a row of the table
     return found
 
 
-def for_creator(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:
+def for_creator(
+    connection: Connection, wg: UUID, user: UUID, root_key: bytes, *, admin_on: bool = False
+) -> tuple[Combination, str | None]:
     """The combination and model a new task of `user` in `wg` takes without a choice of its own (module docstring)."""
     combination, model = of(connection, wg)
     if combination is not None:
         return combination, model
     org = rights.wg_org(connection, wg)
     assert org is not None  # the caller checked the creator's write in the workgroup
-    return current_access(connection, user, org, root_key), None
+    return current_access(connection, user, org, root_key, admin_on=admin_on), None
 
 
 def within(
-    connection: Connection, wg: UUID, user: UUID, root_key: bytes, programs: frozenset[str] | None
+    connection: Connection,
+    wg: UUID,
+    user: UUID,
+    root_key: bytes,
+    programs: frozenset[str] | None,
+    *,
+    admin_on: bool = False,
 ) -> tuple[Combination, str | None]:
     """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
     admin-set default of one of them as it is, else the creator's current access with the first program's default
@@ -140,7 +152,7 @@ def within(
         return combination, model
     org = rights.wg_org(connection, wg)
     assert org is not None  # the caller checked the creator's write in the workgroup
-    return current_access(connection, user, org, root_key), None
+    return current_access(connection, user, org, root_key, admin_on=admin_on), None
 
 
 MIGRATED = {

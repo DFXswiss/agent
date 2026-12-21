@@ -134,6 +134,11 @@ that announced it; a device without it keeps the behaviour it had before.
 `subagent.retry` (the owner's order of 2026-12-15): the runner follows the hub's next attempt of a subagent a device
 refused for lack of capacity (`SUBAGENT_RETRY`, `agent_hub.sessions.child_retry`). For a parent whose device has not
 announced it a refused child ends as before.
+
+`model.admin_private` (ADR-1907): the runner admits an order of a session of an admin's private organization on a
+subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`). While the switch
+`admin_private_accesses` is on, the hub places such a session on such a subscription only on a device that announced
+it; a device without it gets the orders it got before.
 """
 
 from __future__ import annotations
@@ -222,8 +227,16 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+ADMIN_PRIVATE = "model.admin_private"
+"""The runner admits an access order of a session of an admin's private organization on a subscription released for an
+organization its owner is an active admin of, by its own verified logs, while the device state names
+`subscriptions.admin_private` (ADR-1907, `agent_runner.model.hosted.admin_orgs`). The hub counts such an organization
+for a session only on a device that announced it, and for the views of the private organization only while one of its
+devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an older runner would refuse the order, and
+its refusal would bar the record on that device for every session (`runner_refused`, `agent_hub.models.limits`)."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 44 since `central.revocation`, ADR-538 step P4,
+"""Room for every token a runner announces (at most 45 since `model.admin_private`, ADR-1907, one more of
+`agent_runner.sync.ws.FEATURES` than counted below; at most 44 since `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
 `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 to P4:

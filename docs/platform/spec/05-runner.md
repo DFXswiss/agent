@@ -3306,7 +3306,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   The ordered record is used only when its row's `orgs` names an organization the session is
   served for (its own; for every session of an admin's private organization, while the device state names
   `subscriptions.admin_private`, each organization of this device's verified logs where the private organization's
-  only user is an active admin, `model.hosted.admin_orgs`, ADR-1907; for the hosted orchestrator one of its owner,
+  only user is an active admin, `model.hosted.admin_orgs`, ADR-1907, which the runner announces as
+  `model.admin_private` so the hub sends such an order only to it; for the hosted orchestrator one of its owner,
   `model.hosted.served_for`) and the record's
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
   and the organization may use the operator's files); a record without a token or a use, one that does not verify and

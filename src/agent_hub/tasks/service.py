@@ -88,7 +88,7 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
-from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.handling import task as handling_task
@@ -723,7 +723,11 @@ def _pin_for_new_task(
             combination,
             model_id,
             context.config.model_catalog,
-            creator=pinning.Creator(user, context.config.platform_root_key),
+            creator=pinning.Creator(
+                user,
+                context.config.platform_root_key,
+                admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
+            ),
             orchestrator=orchestrator,
             limited=limited,
             window=window,

@@ -56,7 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.access import order_key
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions.shared import serving, switched_on, usable_by
+from agent_hub.subscriptions.shared import serving, usable_by
 
 Connection = psycopg.Connection[Any]
 SHARED = "shared"
@@ -85,12 +85,21 @@ class Shown:
         return {"subscription_id": key} if key in self.records else {}
 
 
-def shown(connection: Connection, reader: UUID, org: UUID, platform: PlatformState | None, records: list[str]) -> Shown:
+def shown(
+    connection: Connection,
+    reader: UUID,
+    org: UUID,
+    platform: PlatformState | None,
+    records: list[str],
+    *,
+    admin_on: bool = False,
+) -> Shown:
     """What `reader` may see by name of the subscriptions a decision for a session of `org` looked at (`records`:
     the record IDs among them). The labels of the token files for a member of an organization whose operator's pool
-    served the decision - for an admin's private organization also one it is served for (ADR-1907, `serving`)."""
+    served the decision - for an admin's private organization also one it is served for (ADR-1907, `serving`; `admin_on`
+    the switch `admin_private_accesses` of the request's configuration)."""
     mine = {str(found.id) for found in member_orgs(connection, reader)}
-    served = serving(connection, org, reader, on=switched_on()) if str(org) in mine else []
+    served = serving(connection, org, reader, on=admin_on) if str(org) in mine else []
     files = platform is not None and any(found in mine and platform.operator_subscribed(found) for found in served)
     own = {row[0] for row in connection.execute(OWN, (reader, records)).fetchall()} if records else set()
     usable = {str(item.id) for item in usable_by(connection, reader, platform)} if records else set()
@@ -143,9 +152,16 @@ def _unlisted(key: str, source: str) -> dict[str, Any]:
 
 
 def decision(
-    connection: Connection, session: UUID, org: UUID, reader: UUID, platform: PlatformState | None
+    connection: Connection,
+    session: UUID,
+    org: UUID,
+    reader: UUID,
+    platform: PlatformState | None,
+    *,
+    admin_on: bool = False,
 ) -> dict[str, Any] | None:
-    """`subscriptions.decision` of a session for `reader` (module docstring); None without a decision."""
+    """`subscriptions.decision` of a session for `reader` (module docstring); None without a decision. `admin_on`: the
+    switch `admin_private_accesses` of the request's configuration (`shown`)."""
     row = connection.execute(LATEST, (session,)).fetchone()
     if row is None:
         return None
@@ -160,7 +176,7 @@ def decision(
         chosen = _unlisted(str(key), str(source))
     looked_at = others if chosen is None else [chosen, *others]
     records = [str(item["key"]) for item in looked_at if item["source"] == SHARED]
-    names = shown(connection, reader, org, platform, records)
+    names = shown(connection, reader, org, platform, records, admin_on=admin_on)
     # the others are in the order of the choice: the chosen one had the most free quota when none of them is before it
     rival = next((item for item in others if item["eligible"]), None)
     # only of a subscription the session runs on: one it waits on is used up or refuses its model, not the freest

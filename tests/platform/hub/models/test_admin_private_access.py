@@ -1,12 +1,17 @@
 """U-HUB-models (ADR-1907, amends ADR-788 section 1): a session of an admin's private organization - private, its owner
 the only active user member - is placed on every subscription the one rule releases for an organization its owner is
-an active admin of, with the same selection and the same limits as a session of that organization; a member who is no
-admin, another person's private organization, an organization that is not private and an admin who lost the role get
-nothing new, and with the switch `admin_private_accesses` off nothing changes. The decision stays the private
-organization's (`access_decision.org_id`)."""
+an active admin of, with the same selection, the same limits and the same hold by urgency as a session of that
+organization; a member who is no admin, another person's private organization, an organization that is not private
+and an admin who lost the role get nothing new, and with the switch `admin_private_accesses` off nothing changes. The
+decision and the hold stay the private organization's (`access_decision.org_id`, `urgency_hold.org_id`). Only a device
+whose runner announced `model.admin_private` gets such an order, and the private organization's views (its model
+picker, its quotas, its default access kind, its figure, its health state) count an organization only while a device
+of the private organization can serve it. Every switch is read from the configuration of the request, the job or the
+decision's binding - also right after a start, before the first binding."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from dataclasses import replace
@@ -17,17 +22,19 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import defaults
+from agent_hub.agents import combinations, defaults
+from agent_hub.config import HubConfig, load_config
+from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
+from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health
-from agent_hub.log.platform import PlatformState
-from agent_hub.models import access, choice, explain, occasions
-from agent_hub.models import quotas as models_quotas
+from agent_hub.health.subscriptions import StateStore
+from agent_hub.models import access, explain, occasions
 from agent_hub.models.access import FILE, SHARED, Order
-from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import summary
-from agent_hub.urgency import store as urgency_store
+from agent_hub.urgency import jobs as urgency_jobs
+from agent_hub.urgency import rule
+from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
@@ -43,10 +50,37 @@ from tests.platform.hub.models.test_access import (
     _session,
     _task,
 )
+from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.urgency.support import kept_as_computed
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 """The test hub's switches with `admin_private_accesses` off."""
+without_the_switch = pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])
+"""A test hub whose configuration has the switch off (the fixture `switches` of `tests/platform/hub/conftest.py`)."""
+
+
+@pytest.fixture
+def hub_config(migrated_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
+    """The models suites' hub configuration with the feature switches of the test (`without_the_switch`), as
+    `tests/platform/hub/urgency/test_jobs.py` builds it."""
+    config = load_config(
+        hub_environ(
+            migrated_db,
+            AGENT_HUB_BILLING_START_CREDIT_USD=start_credit,
+            AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="",
+        )
+    )
+    return config if switches is None else dataclasses.replace(config, features=switches)
+
+
+@pytest.fixture
+def states(monkeypatch: pytest.MonkeyPatch) -> StateStore:
+    """The states the health job keeps, fresh for the test."""
+    store = StateStore()
+    monkeypatch.setattr(health, "STATES", store)
+    return store
 
 
 @pytest.fixture
@@ -54,20 +88,43 @@ def bound(keys: Keys) -> Iterator[None]:
     """The decision reads the hub configuration it is bound to (`agent_hub.scheduler.settings`)."""
     settings.bind(keys.hub.config)
     yield
-    settings.bind(keys.hub.config)
+    settings.unbind()
 
 
 def _role(keys: Keys, org: str, user: str, role: str) -> None:
     keys.execute("UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s", role, org, user)
 
 
+def _admits(keys: Keys, device: Actor, admits: bool = True) -> None:
+    """The runner of `device` announced (or, an older runner, did not announce) that it admits such an order
+    (`model.admin_private`); its other features stay."""
+    keys.execute("UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", ADMIN_PRIVATE, device.id)
+    if admits:
+        keys.execute(
+            "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], device.id
+        )
+
+
+def _leaves(keys: Keys, org: str, principal: str, gone: bool = True) -> None:
+    """`principal` leaves the organization (or joins it again)."""
+    keys.execute(
+        "UPDATE hub.org_member SET removed_seq = CASE WHEN %s THEN joined_seq + 1 END WHERE org_id = %s"
+        " AND principal_id = %s",
+        gone,
+        org,
+        principal,
+    )
+
+
 def _scene(keys: Keys) -> tuple[str, str, str]:
     """The writer is an active admin of the scene's organization and has a private organization the scene's device
-    acts in; a further subscription of the reader - a member, no admin - is released for the scene's organization.
-    `(private organization, the reader's record, a session of the private organization)`."""
+    acts in, whose runner admits such orders; a further subscription of the reader - a member, no admin - is released
+    for the scene's organization. `(private organization, the reader's record, a session of the private
+    organization)`."""
     writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
     record = _further(keys, reader, 20)
     session = _session(keys, keys.device, org_id=private)
     _task(keys, session, org_id=private)
@@ -76,6 +133,24 @@ def _scene(keys: Keys) -> tuple[str, str, str]:
 
 def _served(order: Order | None, record: str) -> bool:
     return order is not None and order.source == SHARED and order.key == record
+
+
+def _offered(keys: Keys, org: str) -> bool:
+    """`GET /v1/orgs/{org}/models` of the writer offers the organization's pool for some model."""
+    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/models")
+    assert response.status_code == 200, response.text
+    return any(
+        entry["kind"] == "operator" and entry["available"]
+        for model in response.json()["models"]
+        for entry in model["access"]
+    )
+
+
+def _granted(keys: Keys, org: str, actor: Actor | None = None) -> bool:
+    """`GET /v1/orgs/{org}/quotas`: the operator's subscriptions are granted for the caller."""
+    response = (actor or keys.bill.scene.writer).browser.get(f"/v1/orgs/{org}/quotas")
+    assert response.status_code == 200, response.text
+    return bool(response.json()["operator"]["granted"])
 
 
 def test_a_session_of_the_admins_private_organization_runs_on_the_organizations_subscription(
@@ -121,11 +196,7 @@ def test_the_admin_role_is_read_at_every_decision(keys: Keys, bound: None) -> No
     _role(keys, keys.org, writer, "admin")
     assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
     # removed from the organization: nothing either
-    keys.execute(
-        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
-        keys.org,
-        writer,
-    )
+    _leaves(keys, keys.org, writer)
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=3)), record)
 
 
@@ -156,12 +227,27 @@ def test_nobody_else_gains_anything(keys: Keys, bound: None) -> None:
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=4)), record)
     # a device that does not act in the admin's organization: the runner could not admit it there
     _role(keys, keys.org, writer, "admin")
-    keys.execute(
-        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
-        keys.org,
-        keys.device.id,
-    )
+    _leaves(keys, keys.org, keys.device.id)
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=5)), record)
+
+
+def test_an_older_runner_gets_no_such_order_and_the_organizations_sessions_keep_the_record(
+    keys: Keys, bound: None
+) -> None:
+    """A runner that did not announce `model.admin_private` would refuse the order (`not_released`, `sealed_use`),
+    and the hub would keep that refusal as a limit of the record on the device for every session (`runner_refused`):
+    the hub orders such an access only to a device that announced it. On the old runner's device the private
+    organization's session gets another access, the organization's own session keeps the record, and no refusal is
+    kept; once the runner announces it, the private organization's session is placed on the record."""
+    _private, record, session = _scene(keys)
+    _admits(keys, keys.device, admits=False)
+    ours = _session(keys)
+    assert not _served(_decide(keys, session, T0), record)
+    assert _served(_decide(keys, ours, T0), record)
+    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE kind = 'runner_refused'") == [(0,)]
+    _admits(keys, keys.device)
+    assert _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    assert _served(_decide(keys, ours, T0 + timedelta(seconds=1)), record)
 
 
 def test_with_the_switch_off_nothing_changes(keys: Keys, bound: None) -> None:
@@ -172,54 +258,104 @@ def test_with_the_switch_off_nothing_changes(keys: Keys, bound: None) -> None:
     assert _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
 
 
-def test_the_model_picker_offers_what_the_decision_places(keys: Keys, bound: None) -> None:
-    """`GET /v1/orgs/{org}/models` of the private organization counts the organization's subscription in its pool
-    while the switch is on, as the decision places its sessions (ADR-788: one rule for both)."""
+# --- what the views of the private organization promise (`GET /v1/orgs/{org}/models`, the default access kind) ---
+
+
+def test_the_views_promise_an_organization_only_while_a_device_of_the_private_organization_serves_it(
+    keys: Keys, bound: None
+) -> None:
+    """ADR-1907 section 2: the model picker and the default access kind of the private organization count the
+    admin's organization only while one of its devices acts in that organization and its runner admits such an order
+    - exactly when a decision of a session of it can place it there."""
+    private, record, session = _scene(keys)
+    writer, root = UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
+    # a live DFX key of the private organization: without the organization's subscriptions its default is DFX access
+    keys.execute(
+        "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
+        str(UUID(int=7)),
+        private,
+        keys.device.id,
+        T0,
+    )
+
+    def default_kind() -> str:
+        with keys.hub.pool.connection() as connection:
+            return defaults.current_access(connection, writer, UUID(private), root, admin_on=True).kind
+
+    assert _offered(keys, private)
+    assert default_kind() == combinations.SUBSCRIPTION
+    assert _served(_decide(keys, session, T0), record)
+    # the only device of the private organization does not act in the admin's organization: nothing is promised
+    _leaves(keys, keys.org, keys.device.id)
+    assert not _offered(keys, private)
+    assert default_kind() == combinations.PLATFORM
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    # it acts there again, but its runner is older: nothing either
+    _leaves(keys, keys.org, keys.device.id, gone=False)
+    _admits(keys, keys.device, admits=False)
+    assert not _offered(keys, private)
+    assert default_kind() == combinations.PLATFORM
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
+    _admits(keys, keys.device)
+    assert _offered(keys, private)
+    assert default_kind() == combinations.SUBSCRIPTION
+    # the scene's own organization is unchanged by all of it
+    assert _offered(keys, keys.org)
+
+
+@without_the_switch
+def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(keys: Keys) -> None:
+    """The routes read the switch from the request's configuration: off, the private organization's model picker
+    and quotas count nothing of the admin's organization (the device state without the field:
+    `tests/platform/hub/device/test_state.py`)."""
     private, _record, _session_id = _scene(keys)
-    writer = keys.bill.scene.writer.id
-    hub = keys.hub
-
-    def pooled(on: bool) -> bool:
-        with hub.pool.connection() as connection:
-            found = choice.org_models(
-                connection,
-                UUID(private),
-                UUID(writer),
-                now=T0,
-                window=hub.config.device_online_seconds,
-                platform=None,
-                catalog=hub.config.model_catalog,
-                admin_on=on,
-            )
-        return any(
-            entry["kind"] == "operator" and entry["available"] for model in found["models"] for entry in model["access"]
-        )
-
-    assert pooled(True)
-    assert not pooled(False)
+    _grant_operator_subscriptions(keys)
+    assert not _offered(keys, private)
+    assert not _granted(keys, private)
+    assert _granted(keys, keys.org)
 
 
-# --- the operator's pool through the admin's organization (`access._files`, `choice.org_models`) ---
+def test_right_after_a_start_the_routes_read_the_switch_of_their_configuration(keys: Keys) -> None:
+    """Before anything bound the decision's settings (`agent_hub.scheduler.settings`, as after a restart) the routes
+    answer by their own configuration: the model picker, the quotas and the explanation of a decision of
+    `GET /v1/sessions/{session}`; the decision itself is made only once bound, and then with the same switch."""
+    private, session, _platform = _pool_scene(keys)
+    settings.bind(keys.hub.config)
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    settings.unbind()
+    assert settings.access() is None
+    assert _offered(keys, private)
+    assert _granted(keys, private)
+    response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
+    assert response.status_code == 200, response.text
+    chosen = response.json()["subscriptions"]["decision"]["chosen"]
+    assert chosen["label"] == "max-01"  # the labels of the admin organization's token files, by the request's switch
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert access.decide_placed(connection, session, T0, trigger=access.START) is None  # unbound: no decision
 
 
-def _platform(keys: Keys) -> PlatformState | None:
-    with keys.hub.pool.connection() as connection:
-        return platform_state(connection, keys.hub.config.platform_root_key)
+# --- the operator's pool through the admin's organization (`access._files`, the routes) ---
 
 
 def _pool_scene(keys: Keys) -> tuple[str, str, Any]:
     """The scene's organization (the writer an active admin of it) is granted the operator's subscriptions in the
-    verified platform log, the private organization is not; the scene's device is a platform device of both and reports
-    the token file `max-01`. `(private organization, a session of it, the verified platform state)`."""
+    verified platform log, the private organization is not; the scene's device is a platform device of both, admits
+    such orders and reports the token file `max-01`. `(private organization, a session of it, the verified platform
+    state)`."""
+    from agent_hub.orgs.logs import platform_state  # noqa: PLC0415
+
     writer = keys.bill.scene.writer.id
     _role(keys, keys.org, writer, "admin")
     device = keys.bill.platform(keys.device)
     private = _private_org(keys, device)
+    _admits(keys, device)
     _grant_operator_subscriptions(keys)
     _files(keys, device, _file("max-01", 10))
     session = _session(keys, device, org_id=private)
     _task(keys, session, org_id=private)
-    return private, session, _platform(keys)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+    return private, session, platform
 
 
 def test_the_operators_pool_of_the_admins_organization_serves_the_private_organization(keys: Keys, bound: None) -> None:
@@ -228,30 +364,16 @@ def test_the_operators_pool_of_the_admins_organization_serves_the_private_organi
     assert platform.operator_subscribed(keys.org)
     assert not platform.operator_subscribed(private)
     assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
-    writer, hub = keys.bill.scene.writer.id, keys.hub
-
-    def operator(on: bool, user: str = writer) -> bool:
-        with hub.pool.connection() as connection:
-            found = choice.org_models(
-                connection,
-                UUID(private),
-                UUID(user),
-                now=T0,
-                window=hub.config.device_online_seconds,
-                platform=platform,
-                catalog=hub.config.model_catalog,
-                admin_on=on,
-            )
-        return any(
-            entry["kind"] == "operator" and entry["available"] for model in found["models"] for entry in model["access"]
-        )
-
-    assert operator(True)
-    assert not operator(False)
-    # not for a member who is no admin, and not with the switch off
+    writer = keys.bill.scene.writer.id
+    assert _offered(keys, private)
+    assert _granted(keys, private)
+    # never another person's answer: the reader's quotas of the scene's organization are its own as before
+    assert _granted(keys, keys.org, keys.bill.scene.reader)
+    # not for a member who is no admin
     _role(keys, keys.org, writer, "member")
     assert _decide(keys, session, T0 + timedelta(seconds=1)) != Order("subscription", FILE, "operator:max-01")
-    assert not operator(True)
+    assert not _offered(keys, private)
+    assert not _granted(keys, private)
     _role(keys, keys.org, writer, "admin")
     settings.bind(replace(keys.hub.config, features=WITHOUT))
     assert _decide(keys, session, T0 + timedelta(seconds=2)) != Order("subscription", FILE, "operator:max-01")
@@ -265,10 +387,11 @@ def test_a_release_of_the_admins_organization_wakes_a_waiting_session_of_the_pri
 ) -> None:
     """`occasions.unserved` and `_waiting_for` (through `_asked` and `_with_private`): a reading or a new release of a
     record of the admin's organization looks at the session of the private organization that has no access; not for
-    a member who is no admin, and not with the switch off."""
+    a member who is no admin, not on a device whose runner is older, and not with the switch off."""
     writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
     session = _session(keys, keys.device, org_id=private)
     _task(keys, session, org_id=private)
     record = _further(keys, reader, 20)
@@ -291,6 +414,9 @@ def test_a_release_of_the_admins_organization_wakes_a_waiting_session_of_the_pri
 
     assert woken() == (True, True)
     assert woken(replace(config, features=WITHOUT)) == (False, False)
+    _admits(keys, keys.device, admits=False)
+    assert woken() == (False, False)
+    _admits(keys, keys.device)
     _role(keys, keys.org, writer, "member")
     assert woken() == (False, False)
 
@@ -298,94 +424,157 @@ def test_a_release_of_the_admins_organization_wakes_a_waiting_session_of_the_pri
 def test_the_default_access_kind_and_the_explanation_follow_the_rule(keys: Keys, bound: None) -> None:
     """`agents.defaults._pooled` of the private organization (its owner's tasks start on the organization's
     subscriptions when an admin's organization releases one) and `explain.shown` (the labels of the token files of an
-    admin's organization whose pool served the decision)."""
+    admin's organization whose pool served the decision), each by the switch its caller passes."""
     private, _session_id, platform = _pool_scene(keys)
     writer, root = UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
     with keys.hub.pool.connection() as connection:
-        assert defaults._pooled(connection, UUID(private), writer, root)
-        assert explain.shown(connection, writer, UUID(private), platform, []).files
+        assert defaults._pooled(connection, UUID(private), writer, root, admin_on=True)
+        assert explain.shown(connection, writer, UUID(private), platform, [], admin_on=True).files
+        assert not defaults._pooled(connection, UUID(private), writer, root, admin_on=False)
+        assert not explain.shown(connection, writer, UUID(private), platform, [], admin_on=False).files
     _role(keys, keys.org, str(writer), "member")
     with keys.hub.pool.connection() as connection:
-        assert not defaults._pooled(connection, UUID(private), writer, root)
-        assert not explain.shown(connection, writer, UUID(private), platform, []).files
+        assert not defaults._pooled(connection, UUID(private), writer, root, admin_on=True)
+        assert not explain.shown(connection, writer, UUID(private), platform, [], admin_on=True).files
 
 
 # --- the hold by urgency (`access.figure_org`, `urgency.store.live_figures`) ---
 
 
-def test_the_hold_by_urgency_judges_by_the_figure_of_the_admins_organization(keys: Keys, bound: None) -> None:
-    private, record, session = _scene(keys)
-    order = _decide(keys, session, T0)
+def _private_wg(keys: Keys, private: str) -> str:
+    """The default workgroup of the private organization, which its owner writes in."""
+    [(wg,)] = keys.rows("SELECT default_wg::text FROM hub.org WHERE id = %s", private)
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, private)
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)",
+        wg,
+        keys.bill.scene.writer.id,
+    )
+    return str(wg)
+
+
+def _obeying_on(keys: Keys, **columns: Any) -> str:
+    """A main session of a new task on the scene's device, whose runner carries out the access orders and admits the
+    orders of an admin's private organization."""
+    session = _session(keys, keys.device, **columns)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, ADMIN_PRIVATE], keys.device.id
+    )
+    return session
+
+
+def test_a_session_of_the_private_organization_is_held_and_released_by_the_figure_of_the_admins_organization(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the decision (`decide` -> `_subject` -> `urgency.store.record`): a session of the private organization
+    on a subscription of the admin's organization is held and released by that organization's figure exactly as a
+    session of that organization on the same subscription - the private organization has no figure of its own here,
+    so it would never be held by it -, and its hold row carries the private organization: it counts there in
+    `GET /v1/me/subscriptions/summary` (and goes with that organization's backup export, `ORG_ROWS`)."""
+    kept_as_computed(keys, monkeypatch)
+    writer = keys.bill.scene.writer.id
+    _role(keys, keys.org, writer, "admin")
+    private = _private_org(keys, keys.device)
+    wg = _private_wg(keys, private)
+    record = _low(keys)  # the admin organization's only subscription: its figure is 5 %, below `normal` (6 %)
+    ours = _obeying_on(keys)
+    theirs = _obeying_on(keys, org_id=private, wg_id=wg)
+    _task(keys, theirs, org_id=private, wg_id=wg)
+    now = _now(keys)
+    held = Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
+    assert _placed(keys, ours) == held
+    assert _placed(keys, theirs) == held
+    rows = keys.rows(
+        "SELECT session_id::text, org_id::text, variant FROM hub.urgency_hold WHERE released_at IS NULL"
+        " ORDER BY session_id"
+    )
+    assert rows == sorted([(ours, keys.org, "general"), (theirs, private, "general")])
+    summary = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary")
+    assert summary.status_code == 200, summary.text
+    counted = {item["org_id"]: item["held"] for item in summary.json()["urgency_holds"]["orgs"]}
+    assert counted[private] == 1
+    # the figure of the admin's organization recovers: both holds end alike once the minimum hold has passed
+    _used(keys, record, 10.0)
+    released_at = _later(keys, rule.HOLD_MIN.total_seconds() / 60)
+    _again(keys, ours)
+    _again(keys, theirs)
+    assert _holds(keys, ours) == _holds(keys, theirs) == [("normal", released_at, rule.FIGURE)]
+
+
+def test_a_token_file_of_the_admins_organization_holds_by_that_organizations_figure(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The operator's token file granted to the admin's organization, nearly used up: its figure holds the private
+    organization's session on it (the private organization is granted nothing, so it has no figure); the hold row
+    carries the private organization. With the file's figure recovered no new hold begins."""
+    kept_as_computed(keys, monkeypatch)
+    private, session, _platform = _pool_scene(keys)
+    _files(keys, keys.device, _file("max-01", 97))
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id
+    )
+    order = _placed(keys, session)
     assert order is not None
-    assert _served(order, record)
-    facts = SimpleNamespace(platform=None)
-    reader = SimpleNamespace(org=UUID(private), admin=(UUID(keys.org),))
-    with keys.hub.pool.connection() as connection:
-        # the subscription of the admin's organization: that organization's figure
-        assert access.figure_org(connection, facts, reader, order) == UUID(keys.org)  # type: ignore[arg-type]
-        # no admin organizations (every other session, the switch off): the session's own, nothing read
-        alone = SimpleNamespace(org=UUID(private), admin=())
-        assert access.figure_org(connection, facts, alone, order) == UUID(private)  # type: ignore[arg-type]
-        # an order without a subscription of the organization's pool: the session's own
-        own = Order("subscription", access.OWN, None)
-        assert access.figure_org(connection, facts, reader, own) == UUID(private)  # type: ignore[arg-type]
-        # a record released for the private organization itself as well stays the session's own
-        mine = _further(keys, keys.bill.scene.writer.id, 20, orgs=[private, keys.org])
-        both = Order("subscription", SHARED, mine)
-        assert access.figure_org(connection, facts, reader, both) == UUID(private)  # type: ignore[arg-type]
-        # the job keeps the figures of the admin's organization for the private organization's live session
-        kept = {org for org, _general, _fable in urgency_store.live_figures(connection, T0, None, admin=True)}
-        assert {UUID(private), UUID(keys.org)} <= kept
-        apart = {org for org, _general, _fable in urgency_store.live_figures(connection, T0, None, admin=False)}
-        assert UUID(private) in apart
-        assert UUID(keys.org) not in apart  # no session of the scene's organization lives on its subscriptions
+    assert (order.source, order.key, order.reason) == (FILE, "operator:max-01", rule.REASON)
+    assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 
-def test_a_token_file_judges_by_the_first_granted_organization(keys: Keys, bound: None) -> None:
-    private, session, platform = _pool_scene(keys)
-    order = _decide(keys, session, T0)
-    assert order == Order("subscription", FILE, "operator:max-01")
-    reader = SimpleNamespace(org=UUID(private), admin=(UUID(keys.org),))
-    with keys.hub.pool.connection() as connection:
-        found = access.figure_org(connection, SimpleNamespace(platform=platform), reader, order)  # type: ignore[arg-type]
-        assert found == UUID(keys.org)
-        assert access.figure_org(connection, SimpleNamespace(platform=None), reader, order) == UUID(private)  # type: ignore[arg-type]
+# --- the jobs read the switch of their configuration ---
 
 
-# --- the private organization's own views (D2) ---
+def _job(keys: Keys, features: Switches | None = None, **settings_: Any) -> Any:
+    """The context of a job with the test hub's real configuration (`features` replaced, and further settings)."""
+    config = keys.hub.config if features is None else replace(keys.hub.config, features=features)
+    config = dataclasses.replace(config, **settings_)
+    return SimpleNamespace(config=config, pool=keys.hub.pool, clock=keys.hub.clock)
 
 
-def test_the_private_organizations_own_views_follow_its_sessions(keys: Keys, bound: None) -> None:
-    """`GET /v1/orgs/{org}/quotas` for its owner, its figure (`summary.org_rows`) and the health state of a configured
-    organization (`health.subscriptions.scope_waiting`): what its sessions may use, only while the switch is on and
-    only for its owner; never another person's answer."""
-    private, session, platform = _pool_scene(keys)
-    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
-    record = _further(keys, writer, 20)
+def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while_the_switch_is_on(
+    keys: Keys, bound: None
+) -> None:
+    """`urgency.jobs.figures` from the job's configuration: on, a live session of the private organization on a
+    subscription of the admin's organization makes the pass keep that organization's figure as well, and the private
+    organization's own figure counts that subscription; off, neither."""
+    writer = keys.bill.scene.writer.id
+    _role(keys, keys.org, writer, "admin")
+    private = _private_org(keys, keys.device)
+    record = _low(keys)
+    session = _obeying_on(keys, org_id=private)
+    _task(keys, session, org_id=private)
+    assert _placed(keys, session) is not None  # on the admin organization's subscription (no figure is kept yet)
+    assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [(SHARED, record)]
+
+    def kept() -> dict[str, Any]:
+        rows = keys.rows("SELECT org_id::text, free_percent FROM hub.urgency_figure WHERE variant = 'general'")
+        return {str(org): free for org, free in rows}
+
+    assert urgency_jobs.figures(_job(keys, WITHOUT)) == 1
+    assert kept() == {private: None}
+    keys.hub.clock.advance(60)
+    assert urgency_jobs.figures(_job(keys)) == 2
+    found = kept()
+    assert set(found) == {private, keys.org}
+    assert found[private] is not None  # the private organization's figure counts the admin organization's record
+    assert float(found[private]) == pytest.approx(float(found[keys.org]))
+
+
+def test_the_health_job_follows_the_switch_of_its_configuration(keys: Keys, states: StateStore) -> None:
+    """`health.jobs.refresh_subscription_state` for a configured private organization: on, a subscription of the
+    admin's organization that waits for its owner makes the private organization wait; off, it is ok."""
+    private, _record, _session_id = _scene(keys)
+    writer = keys.bill.scene.writer.id
+    waiting = _further(keys, writer, 20)
     keys.execute(
         "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
         " VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
-        record,
+        waiting,
         writer,
         T0,
         LATER,
         keys.device.id,
     )
-    window = keys.hub.config.device_online_seconds
-
-    def views(on: bool, user: str = writer) -> tuple[bool, int, int]:
-        with keys.hub.pool.connection() as connection:
-            granted = models_quotas.org_quotas(
-                connection, UUID(private), UUID(user), now=T0, window=window, platform=platform, admin=on
-            )["operator"]["granted"]
-            rows = summary.org_rows(connection, UUID(private), T0, platform, admin=on)
-            waiting = health.scope_waiting(connection, UUID(private), T0, platform, admin=on)
-        return bool(granted), len(rows), len(waiting)
-
-    granted, rows, waiting = views(True)
-    assert granted
-    assert rows >= 2  # the token file and the record of the admin's organization
-    assert waiting >= 1
-    assert views(False) == (False, 0, 0)
-    assert views(True, reader)[0] is False  # another person's quotas of the organization: nothing through the rule
-    del session
+    assert health_jobs.refresh_subscription_state(_job(keys, health_subscription_org=private)) is True
+    now = keys.hub.clock()
+    assert states.served(private, now).state.status == "waiting"
+    assert health_jobs.refresh_subscription_state(_job(keys, WITHOUT, health_subscription_org=private)) is True
+    assert states.served(private, now).state.status == "ok"

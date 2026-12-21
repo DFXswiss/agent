@@ -29,11 +29,15 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   owner).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 - `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
-  private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, the
-  caller's reading of it, `switched_on`), for a private organization `org` whose only active user member is `owner`:
-  every other organization `owner` is an active admin of now, sorted - read from the membership rows at every call,
-  never cached, so a lost admin role ends it for the next selection. Empty for every other organization, for an owner
-  who is no admin anywhere, and while the switch is off. `serving(connection, org, owner, on=...)` is `org` and these:
+  private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, read
+  by the caller from its own configuration - the request's, the job's, or the one the decision was bound with), for a
+  private organization `org` whose only active user member is `owner`: every other organization `owner` is an active
+  admin of now, sorted - read from the membership rows at every call, never cached, so a lost admin role ends it for
+  the next selection - and that a device can serve: for the decision of a session the session's device acts in it and
+  its runner announced `model.admin_private` (`ON_DEVICE`); for the views of `org` at least one device of `org` does
+  (`ON_ORG_DEVICE`), so no view promises an organization no decision could place a session on. Empty for every other
+  organization, for an owner who is no admin anywhere, and while the switch is off. `serving(connection, org, owner,
+  on=...)` is `org` and these:
   the organizations whose releases (`released_in`) and whose operator's pool serve a session of `org` - the placement
   (`agent_hub.models.access`), the model picker (`agent_hub.models.choice`), the default access kind
   (`agent_hub.agents.defaults`) and the usage that is kept (`agent_hub.subscriptions.outbox`) ask it, so none of them
@@ -56,6 +60,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 
@@ -180,38 +185,46 @@ reading below filters these pairs and adds no condition of its own; each is read
 ADMIN_ORGS = "SELECT a.org_id::text" + PAIRS + " AND o.id = %(org)s AND p.principal_id = %(owner)s"
 """`admin_orgs`: the organizations of the pairs of one private organization and its owner."""
 ON_DEVICE = (
-    " AND EXISTS (SELECT 1 FROM hub.org_member d WHERE d.org_id = a.org_id AND d.principal_id = %(device)s"
+    " AND EXISTS (SELECT 1 FROM hub.org_member d JOIN hub.device dv ON dv.id = d.principal_id"
+    " AND %(feature)s = ANY(dv.features) WHERE d.org_id = a.org_id AND d.principal_id = %(device)s"
     " AND d.removed_seq IS NULL)"
 )
-"""With a device: only the organizations the device acts in - the runner's check admits no other
-(`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section 2 h)."""
-ADMIN_PRIVATE_OF = "SELECT DISTINCT o.id::text" + PAIRS + " AND a.org_id = ANY(%(orgs)s::uuid[]) ORDER BY 1"
+"""With a device (the decision of a session's access): only the organizations the device acts in, and only while its
+runner announced that it admits such an order (`agent_hub.device.features.ADMIN_PRIVATE`) - the runner's check admits
+no other organization (`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section
+2 h), and an older runner would refuse the order (ADR-1907 section 4)."""
+ON_ORG_DEVICE = (
+    " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
+    " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = pd.principal_id AND %(feature)s = ANY(dv.features)"
+    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL)"
+)
+"""Without a device (the views of the private organization, its figure and the occasions): only the organizations at
+least one device of the private organization acts in while its runner announced the feature - `ON_DEVICE` for some
+device of it, so no view counts an organization no decision of a session of it could place it on (ADR-1907 section
+2)."""
+ADMIN_PRIVATE_OF = (
+    "SELECT DISTINCT o.id::text" + PAIRS + " AND a.org_id = ANY(%(orgs)s::uuid[])" + ON_ORG_DEVICE + " ORDER BY 1"
+)
 """`admin_private_of`: the private organizations of the pairs whose other organization is one of `orgs`."""
-ADMIN_ORGS_OF = "SELECT DISTINCT a.org_id::text" + PAIRS + " AND o.id = ANY(%(orgs)s::uuid[]) ORDER BY 1"
+ADMIN_ORGS_OF = (
+    "SELECT DISTINCT a.org_id::text" + PAIRS + " AND o.id = ANY(%(orgs)s::uuid[])" + ON_ORG_DEVICE + " ORDER BY 1"
+)
 """`admin_orgs_of`: the other organizations of the pairs of any of the private organizations `orgs`."""
-
-
-def switched_on() -> bool:
-    """The switch `admin_private_accesses` of the running hub as the decision of a session's access reads its
-    configuration (`agent_hub.scheduler.settings.access`); off before the first binding."""
-    from agent_hub.features import ADMIN_PRIVATE_ACCESSES  # noqa: PLC0415 - kept out of the module's imports
-    from agent_hub.scheduler import settings  # noqa: PLC0415
-
-    known = settings.access()
-    return known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES)
 
 
 def admin_orgs(
     connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool, device: UUID | str | None = None
 ) -> list[str]:
-    """The organizations the private organization `org` of `owner` is served for besides itself (module docstring),
-    with `device` only those the device acts in (`ON_DEVICE`); empty while `on` is false - then no statement is
-    made."""
+    """The organizations the private organization `org` of `owner` is served for besides itself (module docstring):
+    with `device` those the device acts in while its runner admits such an order (`ON_DEVICE`, the decision), without
+    those some device of `org` does (`ON_ORG_DEVICE`, the views); empty while `on` - the caller's configuration's
+    switch `admin_private_accesses` - is false: then no statement is made."""
     if not on:
         return []
-    query = ADMIN_ORGS + (ON_DEVICE if device is not None else "") + " ORDER BY 1"
+    query = ADMIN_ORGS + (ON_DEVICE if device is not None else ON_ORG_DEVICE) + " ORDER BY 1"
     names = {"org": str(org), "owner": str(owner), "device": None if device is None else str(device)}
-    return [str(row[0]) for row in connection.execute(query, names)]
+    return [str(row[0]) for row in connection.execute(query, {**names, "feature": ADMIN_PRIVATE})]
 
 
 def serving(connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool) -> list[str]:
@@ -225,7 +238,8 @@ def admin_private_of(connection: Connection, orgs: Sequence[str], *, on: bool) -
     `on` is false or without `orgs`."""
     if not on or not orgs:
         return []
-    return [str(row[0]) for row in connection.execute(ADMIN_PRIVATE_OF, {"orgs": sorted(set(orgs))})]
+    names = {"orgs": sorted(set(orgs)), "feature": ADMIN_PRIVATE}
+    return [str(row[0]) for row in connection.execute(ADMIN_PRIVATE_OF, names)]
 
 
 def admin_orgs_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> list[str]:
@@ -233,4 +247,5 @@ def admin_orgs_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> l
     docstring), sorted, in one statement; empty while `on` is false or without `orgs`."""
     if not on or not orgs:
         return []
-    return [str(row[0]) for row in connection.execute(ADMIN_ORGS_OF, {"orgs": sorted(set(orgs))})]
+    names = {"orgs": sorted(set(orgs)), "feature": ADMIN_PRIVATE}
+    return [str(row[0]) for row in connection.execute(ADMIN_ORGS_OF, names)]

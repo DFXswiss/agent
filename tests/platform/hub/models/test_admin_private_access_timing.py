@@ -19,6 +19,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.models import access
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared
@@ -111,6 +112,10 @@ def _estate(keys: Keys) -> tuple[str, list[str], str, str]:
         for number in range(RELEASED):
             _further(keys, owner, float(number % 90), orgs=[org])
     private = _private_org(keys, keys.device)
+    # the device's runner admits the orders of an admin's private organization (`shared.ON_DEVICE`)
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], keys.device.id
+    )
     session = _session(keys, keys.device, org_id=private)
     _task(keys, session, org_id=private)
     theirs = _session(keys)
@@ -143,9 +148,10 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
 ) -> None:
     private, orgs, session, theirs = estate
     writer = keys.bill.scene.writer
-    names = {"org": private, "owner": writer.id, "device": keys.device.id}
-    plan = _plan(keys, shared.ADMIN_ORGS + shared.ON_DEVICE, names)
-    assert "Seq Scan on org_member" not in plan, plan
+    names = {"org": private, "owner": writer.id, "device": keys.device.id, "feature": ADMIN_PRIVATE}
+    for condition in (shared.ON_DEVICE, shared.ON_ORG_DEVICE):
+        plan = _plan(keys, shared.ADMIN_ORGS + condition, names)
+        assert "Seq Scan on org_member" not in plan, plan
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id) == sorted(orgs)
         assert len(shared.released_in(connection, [private, *orgs], None)) == ADMIN_ORGS * RELEASED

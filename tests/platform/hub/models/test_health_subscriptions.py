@@ -14,6 +14,7 @@ scene of the organization's figure (`test_subscription_summary_org`):
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import timedelta
 from types import SimpleNamespace
@@ -165,7 +166,9 @@ def test_the_answer_names_no_tenant_data(keys: Keys) -> None:
 
 
 def _context(keys: Keys, org: str | None, now: Any = T0) -> Any:
-    config = SimpleNamespace(health_subscription_org=org, platform_root_key=keys.hub.config.platform_root_key)
+    """The job's context with the test hub's real configuration (its feature switches included), only the setting of
+    the organization replaced."""
+    config = dataclasses.replace(keys.hub.config, health_subscription_org=org)
     return SimpleNamespace(config=config, pool=keys.hub.pool, clock=lambda: now)
 
 

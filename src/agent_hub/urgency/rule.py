@@ -98,8 +98,10 @@ def org_figures(
     `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). `admin`: the switch `admin_private_accesses`
     (`summary.org_rows`, ADR-1907)."""
     # the admin organizations are asked only while the switch is on; off, the call is the former one
-    rows = summary.org_rows(connection, org, now, platform, admin=True) if admin else summary.org_rows(
-        connection, org, now, platform
+    rows = (
+        summary.org_rows(connection, org, now, platform, admin=True)
+        if admin
+        else summary.org_rows(connection, org, now, platform)
     )
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
@@ -177,6 +179,16 @@ class Subject:
     """The urgency before the change of the task's urgency this decision is made for, when that change raised it to
     `urgency` (`agent_hub.urgency.task_fields`, trigger `TRIGGER`); None for every other look - only then may the
     figure end an open hold before `HOLD_MIN` (module docstring)."""
+    figure_org: UUID | None = None
+    """The organization whose figure judges the session when it is not `org` (ADR-1907: a session of an admin's
+    private organization on a subscription of an organization its owner is an active admin of,
+    `agent_hub.models.access.figure_org`); None for every other session. `org` stays the organization of the session's
+    hold (`hub.urgency_hold.org_id`)."""
+
+    @property
+    def judged_by(self) -> UUID:
+        """The organization whose figure the rule reads (`figure_org`, else `org`)."""
+        return self.org if self.figure_org is None else self.figure_org
 
     @property
     def variant(self) -> str:
@@ -291,7 +303,7 @@ def judge(
     threshold = THRESHOLDS.get(subject.urgency)
     if cause is not None or threshold is None:
         return _verdict(subject, opened, cause=None if opened is None else cause)
-    found = figure(connection, subject.org, subject.now, subject.fable)
+    found = figure(connection, subject.judged_by, subject.now, subject.fable)
     if found is None:
         return _verdict(subject, opened, cause=None if opened is None else NO_FIGURE)
     read = {"free_percent": found.free_percent, "measured_at": found.measured_at}

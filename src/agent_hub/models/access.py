@@ -222,7 +222,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.features import OFF, OPEN_PULL_GUARD
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
@@ -1122,6 +1122,10 @@ class Facts:
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
+    admin_on: bool = False
+    """The switch `admin_private_accesses` of the configuration the decision runs with (`facts_of`: the settings
+    `agent_hub.scheduler.settings` bound, without which no decision is made, as for the pin and `open_pull_guard`):
+    whether `admin_served` asks the rule of an admin's private organization (ADR-1907)."""
     verified: Pass | None = field(default=None, repr=False, compare=False)
     """The pass of the decision (`Pass`): how the verified platform state is read (once per pass, for a platform device
     and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
@@ -1323,6 +1327,7 @@ def facts_of(
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
         relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
         urgency=row[23],
+        admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
         verified=read,
     )
 
@@ -1544,13 +1549,12 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
 def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
     """The organizations whose subscriptions serve a session of an admin's private organization besides its own
     (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
-    while the switch `admin_private_accesses` is on - read from the membership rows at every decision, so a lost admin
-    role ends it for the next one. Empty for every other session (one statement, none while the switch is off). The
-    session's own organization stays the one whose decision it is (`access_decision.org_id`), whose DFX access
-    (`platform_step`) and credit hold."""
-    found = shared_rule.admin_orgs(
-        connection, facts.org, facts.owner, on=shared_rule.switched_on(), device=facts.device
-    )
+    while the switch `admin_private_accesses` is on (`Facts.admin_on`) - read from the membership rows at every
+    decision, so a lost admin role ends it for the next one - and only the organizations the session's device acts in
+    while its runner announced that it admits such an order (`shared.ON_DEVICE`, ADR-1907 section 4). Empty for every
+    other session (one statement, none while the switch is off). The session's own organization stays the one whose
+    decision it is (`access_decision.org_id`), whose DFX access (`platform_step`) and credit hold."""
+    found = shared_rule.admin_orgs(connection, facts.org, facts.owner, on=facts.admin_on, device=facts.device)
     return tuple(UUID(org) for org in found)
 
 
@@ -2006,7 +2010,8 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     section 1): the organization whose subscriptions serve it (`Reader.org`) - and for a session of an admin's private
     organization (`Reader.admin`, ADR-1907) whose order names a subscription of an organization it is served for, that
     organization, so the session is held and released by the same figure as a session of that organization on the same
-    subscription. A record released for the session's own organization stays its own; else the first of the
+    subscription. A record released for the session's own organization stays its own, and so does a record none of
+    them releases now (the organizations of the release default to the session's own); else the first of the
     organizations it is served for that releases the record (by ID). A token file: the session's own organization when
     the platform log grants it the operator's subscriptions, else the first granted one. Without `Reader.admin` (every
     other session, and every session while the switch `admin_private_accesses` is off) nothing is read."""
@@ -2017,11 +2022,9 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
         platform = facts.platform
         granted = [org for org in served if platform is not None and platform.operator_subscribed(str(org))]
         return granted[0] if granted else reader.org
-    for release in released_in(connection, [str(org) for org in served], facts.platform):
-        if str(release.id) == order.key:
-            named = release.orgs()
-            return reader.org if str(reader.org) in named else UUID(named[0])
-    return reader.org
+    releases = released_in(connection, [str(org) for org in served], facts.platform)
+    named = next((release.orgs() for release in releases if str(release.id) == order.key), [str(reader.org)])
+    return reader.org if str(reader.org) in named else UUID(named[0])
 
 
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
@@ -2039,13 +2042,16 @@ def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     rule itself, only for a session it would otherwise hold (`_over`). `raised_from`: the urgency before the raise this
     decision is made for (ADR-1148 section 3 point 3), None for every other look. For a session of an admin's private
     organization the organization whose figure judges it is the one whose subscription its order names (`figure_org`,
-    ADR-1907) - the only case that reads something."""
+    `Subject.figure_org`, ADR-1907) - the only case that reads something; its hold stays the session's organization's
+    (`Subject.org`, the row of `hub.urgency_hold`), as every hold."""
     assert facts.task is not None  # `SESSION` joins the task
     model = reader.model()
+    judged = figure_org(connection, facts, reader, order)
     return urgency.Subject(
         session=facts.session,
         task=facts.task,
-        org=figure_org(connection, facts, reader, order),
+        org=reader.org,
+        figure_org=None if judged == reader.org else judged,
         depth=facts.depth,
         hosted=hosted is not None,
         obeys=facts.obeys,

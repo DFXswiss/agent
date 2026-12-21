@@ -24,7 +24,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from agent_hub.features import ADMIN_PRIVATE_ACCESSES, OFF
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.health import backup, memory, subscriptions
 from agent_hub.jobs import Job
 from agent_hub.orgs.logs import platform_state
@@ -48,7 +48,7 @@ def refresh_subscription_state(context: Any) -> bool:
     with context.pool.connection() as connection, connection.transaction():
         now = context.clock()
         platform = platform_state(connection, context.config.platform_root_key)
-        if getattr(context.config, "features", OFF).enabled(ADMIN_PRIVATE_ACCESSES):
+        if context.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
             state = subscriptions.compute(connection, UUID(org), now, platform, admin=True)
         else:
             state = subscriptions.compute(connection, UUID(org), now, platform)
