@@ -391,8 +391,8 @@ def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.Mo
     asked: list[Any] = []
     rows = [object()]
 
-    def org_rows(connection: Any, org: UUID, now: Any, platform: Any) -> list[Any]:
-        asked.append(("rows", org, now, platform))
+    def org_rows(connection: Any, org: UUID, now: Any, platform: Any, devices: Any = None) -> list[Any]:
+        asked.append(("rows", org, now, platform, devices))
         return rows
 
     def org_figure(found: list[Any], now: Any, *, fable: bool) -> OrgFigure | None:
@@ -402,7 +402,8 @@ def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.Mo
     monkeypatch.setattr(summary, "org_rows", org_rows)
     monkeypatch.setattr(summary, "org_figure", org_figure)
     org, now = UUID(keys.org), keys.hub.clock()
-    read = ("rows", org, now, None)
+    # without a live main session of the organization no device narrows the rows (ADR-1148 amendment of 2026-12-21)
+    read = ("rows", org, now, None, None)
     with keys.hub.pool.connection() as connection:
         assert rule.org_figures(connection, org, now, None) == (None, figure_at(7.0, now))
         assert asked == [read, ("figure", True, False), ("figure", True, True)]

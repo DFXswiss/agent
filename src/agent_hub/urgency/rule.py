@@ -91,15 +91,11 @@ KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE 
 
 
 DEVICES = (
-    "SELECT DISTINCT s.device_id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    "SELECT DISTINCT s.device_id FROM hub.session s"
     " WHERE s.org_id = %(org)s AND s.state <> ALL(%(ended)s) AND s.depth = 0 AND s.device_id IS NOT NULL"
-    " AND a.source = ANY(%(pooled)s)"
-    " UNION SELECT y.device_id FROM hub.urgency_hold h JOIN hub.session y ON y.id = h.session_id"
-    " WHERE h.org_id = %(org)s AND h.released_at IS NULL AND y.state <> ALL(%(ended)s) AND y.device_id IS NOT NULL"
 )
-"""The devices of the organization's sessions the rule may hold (section 2: live main sessions whose order is on the
-organization's subscriptions) and of its open holds of live sessions - the sessions `store.LIVE_ORGS` computes the
-figure for."""
+"""The devices of the organization's live main sessions: each may be held at its next decision (section 2), also a
+session whose first order is not recorded yet, and an open hold belongs to such a session."""
 
 
 def org_figures(
@@ -107,13 +103,14 @@ def org_figures(
 ) -> tuple[OrgFigure | None, OrgFigure | None]:
     """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
     `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
-    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). Only the subscriptions the sessions it may
-    hold can run on count (`DEVICES`, `summary.org_rows` with `devices`): a further subscription whose owner's records
-    none of their devices opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could
-    use raised the figure to 100 %)."""
-    params = {"org": org, "ended": ["stopped", "failed"], "pooled": sorted(POOLED)}
+    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). Only the subscriptions its sessions can run
+    on count (ADR-1148 amendment of 2026-12-21): with a live main session on a device, the further subscriptions whose
+    owner's records one of these devices opens (`DEVICES`, `summary.org_rows` with `devices`) - a subscription none of
+    them opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could use raised the
+    figure to 100 %); without one, every subscription as before, since no session is decided then."""
+    params = {"org": org, "ended": ["stopped", "failed"]}
     devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, params).fetchall()]
-    rows = summary.org_rows(connection, org, now, platform, devices)
+    rows = summary.org_rows(connection, org, now, platform, devices or None)
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
     return general, fable
