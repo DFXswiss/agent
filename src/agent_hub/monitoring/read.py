@@ -13,7 +13,9 @@ sessions) and `truncated` (ADR-086 section 2). The devices are those of the org'
 `devices_truncated` when it cut them) without the retired ones (ADR-1006: `retired` of the list).
 Work VMs (KOR-29): the work VMs of those sessions
 with a sample within `SESSION_GRACE` (the hub keeps no row per work VM; a work VM that was torn down disappears 15
-minutes after its last sample), under the device that sampled them, with the session's task and workgroup. An ended
+minutes after its last sample, and at once when its newest sample has the state `ENDED`, the one sample a runner sends
+for a work VM whose deletion it confirmed), under the device that sampled them, with the session's task and workgroup.
+An ended
 session is kept by the sample of a starting or running work VM only: a runner reports stopped work VMs too (with
 their sizes, for the platform overview `agent_hub.platform.fleet`), which would otherwise keep it for good.
 
@@ -95,6 +97,10 @@ from agent_hub.workgroups.read import device_window, org_devices
 Connection = psycopg.Connection[Any]
 STALE_SECONDS = 60
 SESSION_GRACE = timedelta(minutes=15)
+ENDED = "deleted"
+"""The state of the one sample a runner sends for a work VM whose deletion it confirmed (`agent_runner.metrics.workvm`;
+ADR-1836 for test and CI VMs, every work VM since task 01a297b9): such a VM is listed no more, here and in the platform
+overview (`agent_hub.platform.fleet`), at once instead of after `SESSION_GRACE`."""
 SESSIONS_MAX = 2000
 RAW_MIN_STEP = 15
 ROLLUP_MIN_STEP = BUCKET_SECONDS
@@ -505,6 +511,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     workvms = []
     for workvm_id, device_id, session_id in view.workvms:
         latest = workvm_latest[workvm_id]  # the work VM was found by a sample within the grace
+        if latest["state"] == ENDED:
+            continue  # its runner confirmed its deletion (module docstring): no VM any more
         task_id, wg_id = of_session[session_id]
         workvms.append(
             {
