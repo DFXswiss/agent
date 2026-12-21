@@ -2732,6 +2732,7 @@ Deltas of different subscriptions are not merged.
   meaning no agent ran (`capacity_exhausted`, `model_outdated`, `device_failed`;
   `agent_hub.sessions.derive.ran_no_agent_sql`, as for `resume_from`), so a start that failed otherwise before its
   restore may let the hub offer the checkpoint once more - two failures from it still retire it for good.
+  A session the hub ended `runner_not_updated` before it worked is skipped the same way (`derive.NO_AGENT_REASONS`).
   The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without

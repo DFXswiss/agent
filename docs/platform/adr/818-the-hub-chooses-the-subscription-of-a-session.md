@@ -173,17 +173,10 @@ Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selec
 **Among the rest the highest selection figure wins** (the owner's rule of 2026-12-16, amendment below).
 The figure is `agent_hub.models.access.product`: the share left of the subscription's 5-hour window times the share left of its week, in percent and unrounded - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %.
 A window whose reset has passed is whole again; for a record that reports both windows the figure equals the figure "net free" of "My subscriptions".
-A window a readable reading does not report is a window nobody opened, so it is whole (amendment of 2026-12-21 below): the figure of a partial reading equals the figure "net free" of "My subscriptions" as well.
+A window the reading does not report is unknown, never whole: no provider guarantees a window that does not apply, so a partial reading - a 5-hour window without a week or a week without a 5-hour window - has no figure, and a 5-hour window 10 % used alone never beats a complete 60 % x 60 %.
 A token file is ranked by its own 5-hour window and week as well, not by its fullest window alone.
 For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable; a week of Fable alone is no week.
-A subscription without a reading, or whose reading reports neither the 5-hour window nor the week, has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured.
-
-**Amendment of 2026-12-21: a missing window of a readable reading is whole.**
-Before it, a window the reading did not report counted as unknown, and a partial reading had no figure.
-The provider's usage document reports a window only while one is open: after a reset, until the subscription is used again, it names no 5-hour window, or no week.
-So a subscription that "My subscriptions" showed 100 % free after its weekly reset had no figure in the decision, ranked after every measured one, got no session and never opened the window again.
-On 2026-12-21 three subscriptions of one owner, released to the owner's organization, got no session for two days this way.
-The decision now counts such a window as whole, exactly as "My subscriptions" does (`summary.window_product`), and the two views agree for every readable reading.
+A subscription without a reading or with a partial one has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured completely.
 The log of an excluded candidate shows the figure "net free" of "My subscriptions", since nothing ranks it.
 
 Why this figure:

@@ -2,7 +2,7 @@
 
 A hub release that expects a newer runner, or a runner rollout, leaves the devices below the minimum runner version for a while although nothing failed.
 Before this change the hub ended every resting session (`idle`, `suspended`) with a new instruction on such a device `stopped` with `device_failed` within seconds and rebuilt it elsewhere (the incident of 2026-12-21).
-Now such a session stays on its device for `agent_hub.failover.outdated.GRACE` (two hours, counted from the device's current connection), and its runner takes the withheld instruction in place once it reports the minimum.
+Now such a session stays on its device for `agent_hub.failover.outdated.GRACE` (two hours, counted from the first connection the hub judged below, `device.runner_below_since`, kept across reconnects), and its runner takes the withheld instruction in place once it reports the minimum.
 Only after the grace does the hub move it, with a reason of its own.
 
 ## Enums
@@ -22,3 +22,8 @@ Only after the grace does the hub move it, with a reason of its own.
 
 - Nothing changes in `api/device-state.response.json`: the successor of a session ended `runner_not_updated` is not listed in `failovers`.
   The session it continues rested and accepted no instruction, so the runner restores it as after any end of the session before it.
+
+## Data
+
+- Hub migration `20261221172355_device_runner_below_since`: `hub.device.runner_below_since`, the first connection the hub judged the device's runner below the minimum; cleared once it meets it.
+  Additive: an older hub never reads it.

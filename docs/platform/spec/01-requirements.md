@@ -1688,7 +1688,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-73
   - Ref: [E-73](../KONZEPT.md#e-73)
   - Rule (short): The hub, not the device, chooses for every session which subscription - and in general which model access - it runs on, and decides everything that follows: the move when a subscription is used up, blocked, withdrawn or no longer released, the waits and pauses, the consequences of the quota readings and the reasons people see.
-    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16); a window a readable reading does not report counts as whole (ADR-818 amendment 2026-12-21).
+    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16); a partial reading counts as unmeasured.
     A runner device only carries the decision out and contains no choice, ranking, estimate or fallback order; every decision is logged centrally and visible on the session.
     The first built part of E-76 (a device decides nothing).
   - Status: gebaut

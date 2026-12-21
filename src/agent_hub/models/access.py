@@ -726,23 +726,17 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     """The selection figure of a subscription (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
     its 5-hour window times the share left of its week, in percent and unrounded - 80 % x 40 % = 32 %, which loses to
     60 % x 60 % = 36 %. A window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
-    (`fable`) the week is the tighter of the week and a week of Fable. None without a reading and for one that reports
-    neither window (a week of Fable alone is no week): such a subscription is not measured and ranks after every
-    measured one (`order_key`); among the unmeasured ones, and as the fallback when nothing is measured, it stays
-    eligible.
-
-    A readable reading that reports one of the two windows and not the other is measured, the missing window whole
-    (ADR-818 amendment of 2026-12-21): the provider's usage document reports a window only while one is open - after a
-    reset, until the subscription is used again, it names no 5-hour window (or no week) - so a missing window of a
-    readable reading is one nobody used, exactly as "My subscriptions" counts it (`summary.window_product`). The
-    incident of 2026-12-21: three subscriptions that "My subscriptions" showed 100 % free after their weekly reset had
-    no figure here, ranked after every measured one, got no session and so never opened the window again."""
+    (`fable`) the week is the tighter of the week and a week of Fable. None without a reading and for a partial one -
+    no 5-hour window or no week (`seven_day`): a window the reading does not report is unknown, never whole, so a
+    partial reading is not measured and ranks with the subscriptions without a reading, after every complete one
+    (`order_key`); among the unmeasured ones, and as the fallback when nothing is measured, it stays eligible. No
+    provider guarantees a window that does not apply, so no missing window counts as unlimited."""
     if windows is None:
         return None
     at = summary.ms_of(now)
     five: list[float] = []
     week: list[float] = []
-    reported_week = False
+    complete_week = False
     for item in windows:
         name, used = str(item["window"]), item.get("used_percent")
         if used is None:
@@ -752,11 +746,10 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
             five.append(left)
         elif name == SEVEN_DAY or (fable and quotas.is_fable(name)):
             week.append(left)
-            reported_week = reported_week or name == SEVEN_DAY
-    # a week of Fable alone measures nothing (ADR-818): it caps the week, it is no window of its own
-    if not five and not reported_week:
+            complete_week = complete_week or name == SEVEN_DAY
+    if not five or not complete_week:
         return None
-    return min(five, default=1.0) * min(week, default=1.0) * 100
+    return min(five) * min(week) * 100
 
 
 def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float | None, datetime | None]:

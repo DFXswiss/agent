@@ -104,16 +104,17 @@ def test_an_instruction_to_a_resting_child_on_an_old_device_ends_it_like_a_faile
     assert _route(ops, instruct, child)[0][1] == "ok"
     listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
     assert [item["operation_id"] for item in listed[child]["child_prompts"]] == [instruct]
-    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", other.id)
+    # its runner is judged below the minimum now (a runner that names no version)
+    ops.desk.execute(
+        "UPDATE hub.device SET runner_version = NULL, runner_below_since = %s WHERE id = %s", ops.hub.clock(), other.id
+    )
     listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
     assert "child_prompts" not in listed[child]
     # within the grace of a release the resting child stays on its device
     assert failover_sweep.sweep(ops.hub.app.state.hub) == 0
     assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", child) == [("idle",)]
     ops.desk.execute(
-        "UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s",
-        ops.hub.clock() - outdated.GRACE,
-        other.id,
+        "UPDATE hub.device SET runner_below_since = %s WHERE id = %s", ops.hub.clock() - outdated.GRACE, other.id
     )
     assert failover_sweep.sweep(ops.hub.app.state.hub) == 1
     assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [

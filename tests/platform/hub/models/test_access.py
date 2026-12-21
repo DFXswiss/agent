@@ -335,25 +335,18 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
     assert round(close) == round(closer)
     # a window whose reset has passed is whole again
     assert figure(("five_hour", 90), ("seven_day", 50), resets=format_time(T0 - timedelta(seconds=1))) == 100.0
-    # a partial reading is measured, its missing window whole (ADR-818 amendment of 2026-12-21): the provider reports
-    # a window only while one is open, so after a reset an unused subscription names only the other one - exactly as
-    # "My subscriptions" counts it (`summary.window_product`)
-    assert figure(("seven_day", 0)) == pytest.approx(100.0)
-    assert figure(("seven_day", 10)) == pytest.approx(90.0)
-    assert figure(("five_hour", 10)) == pytest.approx(90.0)
-    assert access.outranks(figure(("seven_day", 0)), figure(("five_hour", 40), ("seven_day", 40)))
-    rows = [summary.Window("seven_day", 10.0, summary.ms(later))]
-    assert figure(("seven_day", 10)) == pytest.approx(summary.window_product(rows, summary.ms_of(T0)))
-    # without a reading, without any reported window, or with only a week of Fable as its week, nothing is measured
+    # a partial reading is not measured, in both directions: a missing window is unknown, never whole - a 5-hour
+    # window 10 % used alone must not beat a complete 60 % x 60 %
+    assert figure(("five_hour", 10)) is None
+    assert figure(("seven_day", 10)) is None
+    assert access.outranks(figure(("five_hour", 40), ("seven_day", 40)), figure(("five_hour", 10)))
+    # without a reading, or with only a week of Fable as its week, nothing is measured
     assert access.product(None, T0) is None
-    assert access.product([], T0) is None
     assert figure(("weekly:Fable", 10)) is None
-    assert figure(("weekly:Fable", 10), fable=True) is None
+    assert figure(("five_hour", 10), ("weekly:Fable", 10), fable=True) is None
     assert access.product([{"window": "five_hour", "used_percent": None, "resets_at": later}], T0) is None
-    # a week of Fable caps the week of a Fable session also without a reported week
-    assert figure(("five_hour", 10), ("weekly:Fable", 50), fable=True) == pytest.approx(45.0)
     unread_week = [window("five_hour", 0, later), {"window": "seven_day", "used_percent": None, "resets_at": later}]
-    assert access.product(unread_week, T0) == pytest.approx(100.0)
+    assert access.product(unread_week, T0) is None
     # for a Fable model the tighter of the week and the week of Fable binds
     assert figure(("five_hour", 0), ("seven_day", 20), ("weekly:Fable", 50), fable=True) == pytest.approx(50.0)
     assert figure(("five_hour", 0), ("seven_day", 20), ("weekly:Fable", 50)) == pytest.approx(80.0)

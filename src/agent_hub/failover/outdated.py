@@ -13,14 +13,15 @@ does not speak:
 - **Resumed in place during a release** (`GRACE`): a hub release that expects a newer runner, or a runner rollout,
   leaves the devices below the minimum for a while although nothing failed (the incident of 2026-12-21: the hub
   expected version 7 for more than an hour, and eight resting sessions on four online devices ended `device_failed`
-  and were rebuilt elsewhere). So a resting session on such a device stays there while the device's current connection
-  is younger than `GRACE` (`devices` with `moving`): its new instructions wait, withheld, and its runner takes them
-  in place as soon as it reports the minimum (`agent_hub.sessions.device_state` lists them again). Nothing is stopped
-  and nothing replaced.
+  and were rebuilt elsewhere). So a resting session on such a device stays there while the device has been below the
+  minimum for less than `GRACE` (`devices` with `moving`, counted from `device.runner_below_since`, the first connection
+  judged below, so a reconnect with the same old runner does not restart it): its new instructions wait, withheld, and
+  its runner takes them in place as soon as it reports the minimum (`agent_hub.sessions.device_state` lists them again).
+  Nothing is stopped and nothing replaced.
 - **Moved after the grace** (`sweep`, after the device-failure sweep of the same job, every 15 s; the due tasks
   are found without a lock, `due`, with the hub's own prompt routing for all of them at once, and only they take the
   audit lock): each task with a
-  session on such a device whose connection is `GRACE` old or older that rests (`idle`, `suspended`) and holds a
+  session on such a device below the minimum for `GRACE` or longer that rests (`idle`, `suspended`) and holds a
   pending prompt or an open instruction, while
   none of the task's sessions there is doing something (`QUIET`; running work is never ended, the task is taken once
   it rests). Its main session there: every session of the task on that device ends `stopped` with `runner_not_updated`
@@ -67,9 +68,10 @@ Connection = psycopg.Connection[Any]
 QUIET = frozenset({IDLE, SUSPENDED})
 """Session states in which a session does nothing: only then are a task's sessions on such a device ended."""
 GRACE = timedelta(hours=2)
-"""How long a resting session stays on a device below the minimum, counted from the device's current connection (the
-one whose version was judged below): long enough for a hub release and the runner rollout that follows it, so the
-session is resumed in place (module docstring). The incident of 2026-12-21 lasted more than an hour."""
+"""How long a resting session stays on a device below the minimum, counted from the first connection judged below
+(`device.runner_below_since`, kept across reconnects, `runner_version.record`): long enough for a hub release and the
+runner rollout that follows it, so the session is resumed in place (module docstring). The incident of 2026-12-21 lasted
+more than an hour."""
 REASON = RUNNER_NOT_UPDATED
 """The end reason of the sessions moved off such a device after `GRACE` and the reason of the successor's first
 transition: the device did not fail (`device_failed` stays for a device that is gone, `agent_hub.failover.sweep`)."""
@@ -83,9 +85,10 @@ def devices(
     device that is connecting - its runner may just have been updated - is not taken in this transaction. Only a
     connection whose version the live channel of this release judged counts (`device_presence.runner_reported`): a
     presence row from before the migration names a version nobody reported yet, so its sessions are not ended for it.
-    `moving`: only those whose current connection is `GRACE` old or older, whose resting sessions the sweep moves (a
-    younger one waits for its runner's update, module docstring)."""
-    grace = " AND p.connected_at <= %s" if moving else ""
+    `moving`: only those below the minimum for `GRACE` or longer (`device.runner_below_since`, the first connection
+    judged below, kept across reconnects), whose resting sessions the sweep moves; one below for a shorter time waits
+    for its runner's update (module docstring)."""
+    grace = " AND d.runner_below_since <= %s" if moving else ""
     found = connection.execute(
         "SELECT d.id, d.kind, d.owner_org FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND p.runner_reported"
@@ -214,8 +217,8 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     task = failed._task(connection, task_id)
     if task is None:
         return False
-    # only a device below the minimum for `GRACE` on its current connection: a younger one is being updated, and its
-    # resting sessions are resumed in place (module docstring)
+    # only a device below the minimum for `GRACE` (since its first connection judged below): a device below it for a
+    # shorter time is being updated, and its resting sessions are resumed in place (module docstring)
     old = devices(connection, now, online_seconds, lock=True, moving=True)
     live = failed._live(connection, task_id) or []
     newest = failed._newest_main(connection, task_id)

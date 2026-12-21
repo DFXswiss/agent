@@ -28,19 +28,19 @@ __all__ = ["two"]
 
 
 def _old(desk: Desk, device: Actor, version: int | None = None, *, aged: bool = True) -> None:
-    """The device's runner reports `version`; `aged`: its current connection is `outdated.GRACE` old already, so the
-    sweep moves its resting sessions (without it the device is in the grace of a release and they stay)."""
-    desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, device.id)
-    if aged:
+    """The device's runner reports `version`, stored as the live channel stores it (`runner_version.record`);
+    `aged`: it has been below the minimum for `outdated.GRACE` already, so the sweep moves its resting sessions
+    (without it the device is in the grace of a release and they stay)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        runner_version.record(connection, device.id, runner_version.Reported(version), desk.hub.clock())
+    if aged and runner_version.below(version):
         _aged(desk, device)
 
 
 def _aged(desk: Desk, device: Actor) -> None:
-    """The device's current connection began `outdated.GRACE` ago."""
+    """The device has been below the minimum since `outdated.GRACE` ago."""
     desk.execute(
-        "UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s",
-        desk.hub.clock() - outdated.GRACE,
-        device.id,
+        "UPDATE hub.device SET runner_below_since = %s WHERE id = %s", desk.hub.clock() - outdated.GRACE, device.id
     )
 
 
@@ -109,9 +109,8 @@ def test_during_a_release_a_resting_session_is_resumed_in_place(
     device = two.scene.device
     task, lost = working(two)
     two.transition(lost, "suspended", "model_quota_exhausted")
-    _old(two, device, aged=False)
     # the hub's release: the device connects again and its runner is judged below the minimum
-    two.execute("UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s", two.hub.clock(), device.id)
+    _old(two, device, aged=False)
     published.clear()
     event = _prompted(two, task)
     assert state(fleet, device)["pending_prompts"] == []
@@ -130,23 +129,41 @@ def test_during_a_release_a_resting_session_is_resumed_in_place(
     assert [row[0] for row in mains(two, task)] == [lost]
 
 
-def test_the_grace_counts_from_the_current_connection(two: Desk) -> None:
-    """`outdated.devices` with `moving` takes only a device whose current connection is `GRACE` old: the same device
-    once that much time has passed on it is taken."""
+def test_the_grace_counts_from_the_first_connection_judged_below_and_survives_reconnects(two: Desk) -> None:
+    """Review 1 at 294d659, point 5: `device.runner_below_since` is the first connection judged below; a reconnect with
+    the same old runner (a hub restart, a dropped network) keeps it, so a device that is never updated is moved after
+    `GRACE` however often it reconnects. A runner that meets the minimum clears it."""
     device = two.scene.device
     task, lost = working(two)
     two.transition(lost, "idle")
     _old(two, device, aged=False)
+    since = two.hub.clock()
     _prompted(two, task)
     window = context(two).config.device_online_seconds
+
+    def moving() -> set[str]:
+        with two.hub.pool.connection() as connection:
+            return set(outdated.devices(connection, two.hub.clock(), window, moving=True))
+
+    def below_since() -> object:
+        return two.rows("SELECT runner_below_since FROM hub.device WHERE id = %s", device.id)[0][0]
+
     with two.hub.pool.connection() as connection:
         assert set(outdated.devices(connection, two.hub.clock(), window)) == {device.id}
-        assert outdated.devices(connection, two.hub.clock(), window, moving=True) == {}
-    _aged(two, device)
-    with two.hub.pool.connection() as connection:
-        assert set(outdated.devices(connection, two.hub.clock(), window, moving=True)) == {device.id}
+    assert moving() == set()
+    # reconnects with the same old runner every hour: the time stays the first one
+    for _hour in range(2):
+        two.hub.clock.advance(3600)
+        two.online(device)
+        two.online(two.scene.other_device)
+        _old(two, device, aged=False)
+        assert below_since() == since
+    assert moving() == {device.id}
     assert sweep(two) == 1
     assert mains(two, task)[0][1:3] == ("stopped", "runner_not_updated")
+    # the runner of the release clears it
+    _old(two, device, runner_version.MINIMUM)
+    assert below_since() is None
 
 
 def test_without_a_compliant_device_the_successor_waits_device_outdated(two: Desk) -> None:
