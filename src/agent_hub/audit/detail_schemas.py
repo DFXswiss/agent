@@ -4278,6 +4278,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "reason": [
+                {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
+            ],
+            "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
         },
         "required": ["mode", "step"],
     },

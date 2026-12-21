@@ -58,8 +58,9 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _pull(ops: Ops, task: str, **columns: Any) -> str:
-    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137)."""
+def _tied(ops: Ops, task: str) -> str:
+    """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
+    reader has not read yet (ADR-1137)."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -68,6 +69,22 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
         ops.desk.org,
         REPO,
     )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+    )
+    return repo
+
+
+def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> str:
+    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137); in the
+    repository `repo` of `_tied` when given."""
+    repo = repo or _tied(ops, task)
     pull = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -79,15 +96,6 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
         repo,
         NUMBER,
         HEAD,
-    )
-    ops.desk.execute(
-        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
-        " 'title', now())",
-        str(uuid7()),
-        ops.desk.org,
-        repo,
-        NUMBER,
-        task,
     )
     _set(ops, repo, **columns)
     return repo
@@ -182,7 +190,39 @@ def test_the_mode_is_offered_opt_in_and_does_nothing_without_a_pull_request(ops:
     assert (entry["version"], entry["drivers"], entry["test"], entry["needs_all"]) == (1, [], False, [])
     task, _session = _on(ops)
     assert _sweep(ops, _now(ops)) == 0
-    assert _state(ops, task) == machine.State()  # no pull request the hub keeps: start, nothing written
+    # no pull request the hub keeps: start, with why (the second live test of the mode, 2026-12-21)
+    assert _state(ops, task) == machine.State(start_reason="not_tied")
+    assert _sweep(ops, _now(ops)) == 0
+    reasons = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert reasons == [{"mode": "coordinator", "step": "start", "reason": "not_tied"}]  # once per reason
+
+
+def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None:
+    """The reasons of auto-merge's link without facts (`agent_hub.automerge.reads`), each audited once."""
+    task, session = _on(ops)
+    _session(ops, session, "working")
+    repo = _tied(ops, task)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).step, _state(ops, task).start_reason) == ("start", "not_read_yet")
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_failed", "not_configured")
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, coordinated = false WHERE id = %s", repo
+    )
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("not_core", None)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
+    _pull(ops, task, repo=repo)
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).step, _state(ops, task).start_reason) == ("observe", None)
+    audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert audited == [
+        {"mode": "coordinator", "step": "start", "reason": "not_read_yet"},
+        {"mode": "coordinator", "step": "start", "reason": "read_failed", "read_code": "not_configured"},
+        {"mode": "coordinator", "step": "start", "reason": "not_core"},
+        {"mode": "coordinator", "step": "observe"},
+    ]
 
 
 def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:

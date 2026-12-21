@@ -390,6 +390,11 @@ class State:
     running_since: datetime | None = None
     """When the wait for that review began (`_began` of its step): the wait and the freshness of an invalid record count
     from there again, as if the review step had never been left."""
+    start_reason: str | None = None
+    """Why the machine stays in `start` while the hub keeps no pull request of the task: auto-merge's reason of a link
+    without facts (`agent_hub.automerge.reads.READ_REASONS`, `store.start_reason_of`); None in every other step."""
+    start_code: str | None = None
+    """The code of `start_reason` `read_failed` (for example `not_configured`), as auto-merge names it; else None."""
 
     @property
     def waiting(self) -> bool:
@@ -420,6 +425,8 @@ class State:
             "lit": self.lit,
             "running": self.running,
             "running_since": None if self.running_since is None else format_time(self.running_since),
+            "start_reason": self.start_reason,
+            "start_code": self.start_code,
         }
 
     @staticmethod
@@ -435,6 +442,8 @@ class State:
             lit=bool(value.get("lit")),  # a state stored before ADR-1478 has none of these
             running=value.get("running"),
             running_since=None if value.get("running_since") is None else parse_time(value["running_since"]),
+            start_reason=value.get("start_reason"),  # a state stored before the reason of `start` has none
+            start_code=value.get("start_code"),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -460,10 +469,17 @@ def runs_of(value: object) -> Runs:
 MakeId = Callable[[], UUID]
 
 
-def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId) -> State:
-    """The next driver state (module docstring)."""
+Why = tuple[str | None, str | None]
+"""Why the hub keeps no pull request of the task and its code (`State.start_reason`, `State.start_code`)."""
+
+
+def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why = (None, None)) -> State:
+    """The next driver state (module docstring); without facts the start with `why`, why the hub has none."""
     if facts is None:
-        return state if state.step == START else State(rounds=state.rounds)
+        reason, code = why
+        if state.step == START and (state.start_reason, state.start_code) == (reason, code):
+            return state
+        return State(rounds=state.rounds, start_reason=reason, start_code=code)
     if not facts.open:
         return state if state.step == CLOSED else replace(state, step=CLOSED, order=None, since=now)
     if state.step == CLOSED:

@@ -62,6 +62,22 @@ def test_without_a_pull_request_the_machine_waits_in_start() -> None:
     assert step(None, rounds) == State(rounds=3)  # the pull request is gone from the hub's state: start again
 
 
+def test_without_a_pull_request_the_start_names_why() -> None:
+    """The second live test of the mode (2026-12-21): a task that stays in `start` names why the hub has no pull
+    request of it, with auto-merge's reasons; a new reason is a new state, the same one is none."""
+    tied = decide(None, State(), NOW, make_id, ("not_tied", None))
+    assert (tied.step, tied.start_reason, tied.start_code) == (machine.START, "not_tied", None)
+    assert decide(None, tied, NOW, make_id, ("not_tied", None)) == tied
+    unread = decide(None, tied, NOW, make_id, ("read_failed", "not_configured"))
+    assert (unread.step, unread.start_reason, unread.start_code) == (machine.START, "read_failed", "not_configured")
+    assert State.of(unread.json(NOW)) == unread
+    assert State.of({key: value for key, value in unread.json(NOW).items() if not key.startswith("start_")}) == State()
+    gone = decide(None, replace(State(), step=machine.CHECKS, rounds=3), NOW, make_id, ("not_read_yet", None))
+    assert gone == State(rounds=3, start_reason="not_read_yet")
+    observed = step(facts(turn_ended=False), unread)  # the pull request is read: the reason is gone
+    assert (observed.step, observed.start_reason, observed.start_code) == (machine.OBSERVE, None, None)
+
+
 def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:
     state = step(facts(turn_ended=False), State())
     assert (state.step, state.head, state.repo, state.number, state.order) == (machine.OBSERVE, HEAD, REPO, 7, None)
