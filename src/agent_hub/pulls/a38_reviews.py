@@ -91,6 +91,30 @@ class Review:
     head: str | None
     result: Result
     defects: int | None
+    model: str | None = None
+    """The model number every pass lane of a valid Review 2 names alike (`model_of`), None for Review 1, an invalid
+    record and lanes that name none or not one alike: the coordinator counts only a Review 2 of the model the approval
+    policy requires for the base (`agent_hub.coordinator.store.facts`, ADR-1153 decision 3)."""
+
+
+MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+"""A model number as `hub.core_review.model` keeps it (`agent_hub.operations.reviews.MODEL_PATTERN`)."""
+
+
+def model_of(payload: Mapping[str, Any]) -> str | None:
+    """The model number every pass lane of a review block names alike (schema `a38-review/v2`, the lanes of result
+    `pass`, as `agent_hub.automerge.rules.review.model_named` compares them); None without pass lanes, for lanes that
+    name none or different ones, and for a value out of form."""
+    if payload.get("schema") != _SCHEMA_V2:
+        return None
+    lanes = payload.get("lanes")
+    found = lanes if isinstance(lanes, list) else []
+    passes = [lane for lane in found if isinstance(lane, Mapping) and lane.get("result") == "pass"]
+    named = {lane.get("model_number") for lane in passes}
+    if len(named) != 1:
+        return None
+    [model] = named
+    return model if isinstance(model, str) and MODEL.fullmatch(model) is not None else None
 
 
 def looks_like_review(body: str | None) -> bool:
@@ -1092,7 +1116,8 @@ def read_comment(body: str | None) -> Review | None:
     if not 0 <= defects <= DEFECTS_MAX:
         # `hub.core_review.defects` is an integer: a count beyond it is no review the hub can keep.
         return Review(run, None, "invalid", None)
-    return Review(run, head, "defects" if defects > 0 else "no_defect", defects)
+    model = model_of(payload) if run == 2 else None
+    return Review(run, head, "defects" if defects > 0 else "no_defect", defects, model)
 
 
 ANSWERS_KEPT = 65_536

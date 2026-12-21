@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
+Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
@@ -162,6 +163,27 @@ The session does not decide the next step; it ends its turn after each job.
 - Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
+
+## Addendum 2026-12-21: the model of Review 2 and every verdict (second live test)
+
+The second live test of the mode (2026-12-21, #1880) found three defects of Review 2 and of the verdicts; none adds a rule.
+
+- The job `review_2` named no model: its order lacked the base branch by which the job's text finds the model of the approval policy (`texts.review2_model`, ADR-1882).
+  Every `review_2` job of a head now carries the base, so it names the model and the profile `review` wherever the policy governs Review 2 of the base.
+  `github.get_pull_request` names `review2_model` there already (`agent_runner.github.pulls.review2_of`); the live test's session ran on a runner from before it.
+- An Opus Review 2 moved the machine on, although develop's policy requires `claude-fable-5-2`: `hub.core_review` kept no model, so every Review 2 of the head counted.
+  The reader now keeps the model number every pass lane of a valid Review 2 names alike (`hub.core_review.model`, migration `20261221172108_core_review_model`).
+  Step `review_2` of section 3 counts only a Review 2 of the model the policy requires for the base, or an invalid one (`store.reviews_of`).
+  A valid Review 2 of another model is no Review 2 of the head, as ADR-1153 decision 3 counts it, so the machine orders Review 2 again with the model its job names.
+  A row written before the column has no model until the reader reads its pull request again; until then the machine orders Review 2 once more (fail closed).
+- `github.list_reviews` showed no verdict of head `bf04fbf`, although two were recorded: it read only the `review.verdict` rows of the device that ran it.
+  The review subagents ran on another device (ADR-631 section 7), so their rows were elsewhere.
+  It now also lists every verdict of the session's task that ran on another device of its workgroup, from the hub's registration of the task's operations and their signed results (`results.task_verdicts`), as `github.push` and `github.rerun` attribute commits and pull requests.
+  A verdict of another task on another device stays out of the answer, as before.
+- The hub still cannot start the review subagents itself (section 6, "Review runs"; section "Later").
+  A child session starts only from a `subagent.request` whose prompt is the parent device's sealed `operation.params` event, which the hub cannot write (end-to-end encryption).
+  The child's device (`agent_runner.subagents.remote.place`) starts only from such an event.
+  Starting the reviewers on the hub needs a start path on the runner for a child the hub orders, with a runner version that names it (E-89).
 
 ## Later
 

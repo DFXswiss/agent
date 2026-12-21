@@ -369,17 +369,19 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
 def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
     """The A38 review comments of `pull` (`hub.core_review`); True when one is new or changed."""
     rows = connection.execute(
-        "SELECT comment_id, run, head_sha, result, defects FROM hub.core_review WHERE repo_id = %s AND number = %s",
+        "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
+        " WHERE repo_id = %s AND number = %s",
         (repo.id, pull.number),
     ).fetchall()
     stored = {row[0]: tuple(row[1:]) for row in rows}
     changed = False
     for comment, review in comments:
+        # the model of a Review 2 (`a38_reviews.model_of`): a row written before the column gets it at its next read
         connection.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            " author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " model, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
-            " result = EXCLUDED.result, defects = EXCLUDED.defects, read_at = EXCLUDED.read_at",
+            " result = EXCLUDED.result, defects = EXCLUDED.defects, model = EXCLUDED.model, read_at = EXCLUDED.read_at",
             (
                 new_id(now),
                 repo.org_id,
@@ -390,12 +392,14 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 review.head,
                 review.result,
                 review.defects,
+                review.model,
                 comment.author,
                 comment.at,
                 now,
             ),
         )
-        changed = changed or stored.get(comment.comment_id) != (review.run, review.head, review.result, review.defects)
+        found = (review.run, review.head, review.result, review.defects, review.model)
+        changed = changed or stored.get(comment.comment_id) != found
     return changed
 
 

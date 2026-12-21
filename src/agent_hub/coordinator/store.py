@@ -54,7 +54,7 @@ from agent_hub.features import (
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
-from . import basemerge, light, machine
+from . import basemerge, light, machine, texts
 
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
@@ -128,9 +128,28 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
 
 
 _REVIEWS = (
-    "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
+    "SELECT run, result, comment_id, at, model FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
 )
+"""Every A38 review comment of the head, the newest of each run first (`reviews_of`)."""
+
+
+def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
+    """The review of each run the head counts (`_REVIEWS` rows): the newest comment of the run; for Review 2, where the
+    approval policy names its model for the base (`model`, `texts.review2_model`, ADR-1882), the newest one of that
+    model or an invalid one - a valid Review 2 of another model is no Review 2 of the head (ADR-1153 decision 3), so
+    the machine orders Review 2 again with the model its job names (second live test of 2026-12-21: an Opus Review 2
+    moved the machine on where develop requires `claude-fable-5-2`)."""
+    found: dict[int, machine.Review] = {}
+    for run, result, comment_id, at, named in rows:
+        if run in found:
+            continue
+        if run == 2 and model is not None and result != machine.INVALID and named != model:
+            continue
+        found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
+    return found
+
+
 _SESSION = (
     "SELECT state, device_id FROM hub.session WHERE task_id = %s AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1"
@@ -179,10 +198,10 @@ def facts(
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
     light_workflows = light_of(built, repo, switches)
-    reviews = {
-        row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
-        for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
-    }
+    rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    # the policy is read only for a head with a Review 2 comment: most decisions have none yet
+    model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
+    reviews = reviews_of(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come

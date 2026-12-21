@@ -3,7 +3,10 @@
 - `github.list_reviews`: `GET /repos/{r}/pulls/{n}` (the head) and `GET …/pulls/{n}/reviews` (GitHub's reviews, the
   newest `REVIEWS_SHOWN`; bodies cut to the contract's length), and the platform verdicts this device knows for the
   pull request (the newest `VERDICTS_SHOWN`; `truncated` when either list had more) within the session's reach (its
-  task for reach `task`, its workgroup otherwise; `reviews.store`).
+  task for reach `task`, its workgroup otherwise; `reviews.store`), and every verdict of the session's task for the pull
+  request that ran on another device of its workgroup (`results.task_verdicts`, from the hub's registration of the
+  task's operations and their signed results: a review subagent placed on another device, an earlier session of the
+  task elsewhere), each once.
 - `github.get_checks`: `GET …/commits/{ref}/check-runs` (every page, up to `CHECKS_SHOWN` runs; a commit with more is
   an `invalid_response`, so no run beyond the first page is ever missed, ADR-692) and `GET …/commits/{ref}/status` of
   the commit `ref` names: every check run `{name, status, conclusion}` and the newest status per context
@@ -93,7 +96,7 @@ from agent_runner.github import (
 )
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.github.merge_release import BRANCHES, branches_of
-from agent_runner.operations import drain
+from agent_runner.operations import drain, results
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -268,6 +271,41 @@ async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool =
     }
 
 
+async def _with_task_verdicts(
+    ctx: OperationContext, local: list[store.Verdict], repo: str, number: int
+) -> list[store.Verdict]:
+    """`local` with the verdicts of the session's task for the pull request that ran on another device of its workgroup
+    (`results.task_verdicts`: a review subagent placed elsewhere, an earlier session of the task on another device),
+    each once (by its operation), oldest first; a hub that does not answer leaves `local`."""
+    session = ctx.session
+    known = {verdict.verdict_id for verdict in local}
+    found = list(local)
+    for item in await results.task_verdicts(
+        ctx.context, ctx.context.pool, session.task_id, wg_id=session.wg_id, storage_key=ctx.env.storage_key
+    ):
+        result = item.result
+        if item.operation_id in known or str(result["repo"]).lower() != repo.lower() or result["number"] != number:
+            continue
+        try:
+            at = datetime.fromisoformat(item.at.replace("Z", "+00:00"))
+        except ValueError:
+            continue  # a signed header always names its time (`crypto.event`); none is no verdict to list
+        profile = result["profile"]
+        found.append(
+            store.Verdict(
+                verdict_id=item.operation_id,
+                session_id=item.session_id,
+                task_id=session.task_id,
+                head_sha=str(result["head_sha"]).lower(),
+                outcome=str(result["outcome"]),
+                profile=profile if isinstance(profile, str) else None,
+                created_at=at,
+            )
+        )
+        known.add(item.operation_id)
+    return sorted(found, key=lambda verdict: (verdict.created_at, verdict.verdict_id))
+
+
 async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     pull = await _pull(github, repo, number)
@@ -277,6 +315,7 @@ async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str,
         verdicts = await store.verdicts(
             conn, ctx.session.wg_id, repo, number, ctx.session.task_id if reach == "task" else None
         )
+    verdicts = await _with_task_verdicts(ctx, verdicts, repo, number)
     return {
         "number": number,
         "head_sha": pull["head_sha"],

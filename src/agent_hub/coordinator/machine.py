@@ -21,6 +21,8 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
    the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
+   Where the approval policy names the model of Review 2 for the base, the job names it and only a Review 2 record of
+   that model counts (`store.facts`: a record of another model is no Review 2 of the head, ADR-1153 decision 3).
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
    `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
@@ -645,10 +647,11 @@ def _review(
 def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
     """What the job of a review run names. Review 1: the hub's scope of a later head while the switch is on and the
     scope is `scoped` (module docstring, "Scoped Review 1"). Review 2: Review 1's comment (and the older head it was
-    carried over from), the labels with `ci` while a draft lacks it (ADR-902) and whether the head needs the local CI
-    report of a private repository (ADR-655). After a carried Review 1 no label is named: before a Review 1 comment of
-    the head only a person adds `ci` (ADR-983), and its light checks come from the head's own Review 1 after
-    `LIGHT_WAIT` (module docstring)."""
+    carried over from), the labels with `ci` while a draft lacks it (ADR-902), whether the head needs the local CI
+    report of a private repository (ADR-655) and the base branch, by which the job names the model Review 2 must run
+    with (`texts.review2_model`, ADR-1882; without it the job named no model, second live test of 2026-12-21). After a
+    carried Review 1 no label is named: before a Review 1 comment of the head only a person adds `ci` (ADR-983), and
+    its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring)."""
     if run == 1:
         scope = state.scope
         scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED
@@ -662,6 +665,7 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
         "labels": labels,
         "report": facts.private,
         "carried": (review1.carried_from, None),
+        "base": facts.base or None,
     }
 
 

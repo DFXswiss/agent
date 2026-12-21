@@ -834,6 +834,58 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
     run(rig, body)
 
 
+def verdict_result(head: str, outcome: str = "passed", *, number: int = 1) -> dict[str, Any]:
+    """A `review.verdict` result of the contract's shape (`result_review_verdict`)."""
+    return {
+        "verdict_id": uuid7(),
+        "repo": "Example-Org/Example-Repo",
+        "number": number,
+        "head_sha": head,
+        "outcome": outcome,
+        "profile": "review",
+    }
+
+
+def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second live test of the coordinator mode (2026-12-21): `github.list_reviews` listed no verdict of head `bf04fbf`
+    although two were recorded - by review subagents on another device. The task's verdicts of any device come from
+    the hub's registration and the kept signed results, with the session and time of their headers; a result of
+    another shape, of another task or a failed one counts for nothing, and a hub that answers nothing adds nothing."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        first = remote_result(kit_, 1, succeeded(verdict_result("a" * 40)))
+        second = remote_result(kit_, 2, succeeded(verdict_result("a" * 40, "rejected", number=2)))
+        other = remote_result(kit_, 3, succeeded(verdict_result("b" * 40)), task=OTHER_TASK)
+        relabelled = remote_result(kit_, 4, succeeded(commit_result("c" * 40)))
+        failed = remote_result(kit_, 5, {"status": "failed", "error": {"code": "timeout"}})
+        await pull(env)
+        attested = [
+            records.Attested(op, "review.verdict", await event_of(env, op))
+            for op in (second, first, other, relabelled, failed)
+        ]
+        asked: list[tuple[str, tuple[str, ...]]] = []
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+            asked.append((task_id, tuple(types)))
+            return attested
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        key = env.sync.storage_key
+        found = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert asked == [(TASK, ("review.verdict",))]
+        assert [item.operation_id for item in found] == [first, second]  # oldest first, by the signed time
+        assert [(item.result["head_sha"], item.result["outcome"]) for item in found] == [
+            ("a" * 40, "passed"),
+            ("a" * 40, "rejected"),
+        ]
+        assert all(item.type == "review.verdict" and item.at for item in found)
+        attested.clear()  # the hub answers nothing (unreachable, refused): no verdict of another device
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == []
+
+    run(rig, body)
+
+
 def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_tag(rig: Rig) -> None:
     """#592 for `task_pulls`: a duplicate's original names the task's pull request only when it carries the dedupe
     tag of the duplicate (local row or stored result event, in the duplicate's workgroup), as in the pipeline."""

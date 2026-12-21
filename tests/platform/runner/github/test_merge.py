@@ -19,7 +19,7 @@ from agent_runner.ci.definition import stamped, version_of
 from agent_runner.github.executors import EXECUTORS as GITHUB_EXECUTORS
 from agent_runner.github.merge import checks_state
 from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
-from agent_runner.operations import records
+from agent_runner.operations import records, results
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews import gate_facts, store
 from agent_runner.reviews.criteria import SEPARATE
@@ -73,6 +73,58 @@ def verdict(head: str, outcome: str = "passed") -> dict[str, Any]:
 
 def merge(head: str) -> dict[str, Any]:
     return {"repo": REPO, "number": 1, "head_sha": head}
+
+
+def test_list_reviews_names_the_task_s_verdicts_of_another_device(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Second live test of the coordinator mode (2026-12-21): two verdicts of head `bf04fbf` were recorded by review
+    subagents on another device and `github.list_reviews` listed none. The task's verdicts of every device of its
+    workgroup (`results.task_verdicts`) are listed beside this device's, each once, oldest first; one of another pull
+    request is not."""
+    with_reviews(monkeypatch)
+    github = start_github()
+    head = feature(github)
+    remote = "0193f000-0000-7000-8000-00000000a001"
+    other = "0193f000-0000-7000-8000-00000000a002"
+
+    async def elsewhere(_context: Any, _pool: Any, task_id: str, **_kwargs: Any) -> list[results.AttestedResult]:
+        found = {"verdict_id": remote, "repo": REPO.upper(), "number": 1, "head_sha": head.upper(), "profile": None}
+        return [
+            results.AttestedResult(
+                remote, "review.verdict", {**found, "outcome": "passed"}, "s-1", "2026-01-01T00:00:00.000Z"
+            ),
+            results.AttestedResult(
+                other, "review.verdict", {**found, "number": 2, "outcome": "passed"}, "s-1", "2026-01-01T00:00:01.000Z"
+            ),
+        ]
+
+    monkeypatch.setattr(results, "task_verdicts", elsewhere)
+
+    async def body(r: R10) -> None:
+        reviewer, reader = await r.session(1), await r.session(2)
+        await profiles(r, {reviewer: REVIEW})
+        op = await r.run(reviewer, "review.verdict", verdict(head, "rejected"))
+        assert op.state == "succeeded", op.answer
+        listed = await r.run(reader, "github.list_reviews", {"repo": REPO, "number": 1})
+        assert listed.result is not None, listed.answer
+        found = [(item["verdict_id"], item["outcome"], item["head_sha"]) for item in listed.result["verdicts"]]
+        assert found == [(remote, "passed", head), (op.id, "rejected", head)]  # the remote one is older
+
+        async def again(*_args: Any, **_kwargs: Any) -> list[results.AttestedResult]:
+            row = {"verdict_id": op.id, "repo": REPO, "number": 1, "head_sha": head, "profile": "review"}
+            return [
+                results.AttestedResult(
+                    op.id, "review.verdict", {**row, "outcome": "rejected"}, "s", "2026-01-01T00:00:00.000Z"
+                )
+            ]
+
+        monkeypatch.setattr(results, "task_verdicts", again)  # the hub names this device's verdict too: listed once
+        listed = await r.run(reader, "github.list_reviews", {"repo": REPO, "number": 1}, key="again")
+        assert listed.result is not None, listed.answer
+        assert [item["verdict_id"] for item in listed.result["verdicts"]] == [op.id]
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 def test_verdicts_reviews_and_checks(store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any) -> None:
