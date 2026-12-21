@@ -57,9 +57,17 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries the label
    `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held" below,
    ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
-   comment and no release rule starts one. A head whose checks are all heavy and that no command named stays followed
-   without a run and without a status. A light check that is still queued when its pull request becomes a draft without
-   the label again waits ("waiting for the label ci or ready for review"); one that runs then is stopped in the runner,
+   comment and no other release rule starts one. The one exception (ADR-1929, the owner's decision of 2026-12-21):
+   the head of a release pull request of the rule `staging` -> `main` (`RELEASE_HEAVY`, `Head.release_heavy`) queues
+   every heavy check of the base's definition once, as a person's command without names would, but like the light
+   checks only while the pull request is no draft or carries the label `ci` (a draft without it pauses or stops
+   them, `Head.paused`, `_pause`; a command on such a draft starts only what it names); a newer head ends
+   them (`superseded`) and queues them anew; a restarted controller restores such a run that had ended as ended and
+   starts it again only on a person's new command (`_new_run`); the log line `ci.release_heavy number=<n> sha=<head>
+   checks=<k>` names each such head once, when its heavy checks are first queued (`_log_release`). A head whose
+   checks are all heavy and that no command named stays followed without a run and without a status. A light check
+   that is still queued when its pull request becomes a draft without the label again waits ("waiting for the label
+   ci or ready for review"); one that runs then is stopped in the runner,
    so it keeps no VM, and waits the same way (`_pause`). The label `ci` set or the draft marked ready later queues the
    light checks of the current head on the next poll (they start once its Review 1 comment exists), once per head: a
    head that ran them under the label keeps those runs when it leaves draft, so the lifecycle guard's own Ready starts
@@ -159,7 +167,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A light check that ended `error` with
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
-  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a).
+  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a); also
+  one the release rule `staging` -> `main` started (ADR-1929) runs once per head.
   `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
   by themselves, and without the hub's schedule nothing does.
 
@@ -351,6 +360,11 @@ PAUSED = "waiting for the label ci or ready for review"
 """The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
 ALL_HEAVY = "*"
 """In `Head.orders`: the manual command named no check, so every heavy check of the definition starts."""
+RELEASE_HEAVY = ("staging", "main")
+"""The release rule `(head branch, base branch)` whose pull request runs every heavy check of the base's definition by
+itself, once per head (ADR-1929, the owner's decision of 2026-12-21): the release a merge into `staging` froze gets its
+full CI before production. Every other release rule (`develop` -> `staging` included) and every other pull request keep
+the manual start of ADR-889 and ADR-902."""
 ORDERS_SEEN_MAX = 10_000
 """At most this many handled manual commands are remembered (`Controller.seen`, `Controller.handled`), oldest out
 first."""
@@ -514,6 +528,10 @@ class Run:
     again: tuple[str, int] | None = None
     """The reason of the end after which the hub's schedule queued the check again, and the schedule's `attempts`: its
     status "retry N/M after REASON" (`again_status`); the ledger keeps it, so a restart shows the same status."""
+    restored: bool = False
+    """A heavy check that ended under an earlier start of the controller, restored as ended because the release rule
+    `RELEASE_HEAVY` queued it again (`_new_run`, ADR-1929): a person's new command runs it again whatever its end, as
+    after every restart (the escape hatch of #889, `_grow_runs`)."""
 
     @property
     def suffix(self) -> str:
@@ -569,6 +587,15 @@ class Head:
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
+    release_heavy: bool = False
+    """The head is the head of a release pull request of the rule `RELEASE_HEAVY` (ADR-1929): `_grow_runs` queues every
+    heavy check of the definition once for it, as a person's command without names would, but not as `Run.ordered` -
+    so a restarted controller restores such a run that had ended as ended (`_new_run`) instead of running it again. Like
+    the light checks, they are queued only while the pull request is not a draft or carries the label `ci`
+    (`Head.light`, ADR-889 rule 1): a draft without the label queues none, pauses a queued one (`paused`) and stops a
+    running one (`Controller._pause`); leaving draft queues them on the next poll."""
+    release_logged: bool = False
+    """`ci.release_heavy` was logged for the head in this start (`Controller._log_release`)."""
 
     @property
     def order(self) -> tuple[int, float]:
@@ -581,9 +608,10 @@ class Head:
         return run.state == "queued" and not self.reviewed
 
     def paused(self, run: Run) -> bool:
-        """A queued light check of a pull request that is a draft without the label `ci` again (ADR-889 rule 1); one a
-        person's manual command named is not paused."""
-        return run.state == "queued" and not run.check.heavy and not run.ordered and not self.light
+        """A queued light check - or a heavy one the release rule `RELEASE_HEAVY` queued (ADR-1929) - of a pull request
+        that is a draft without the label `ci` again (ADR-889 rule 1); one a person's manual command named is not
+        paused. (A heavy run no command ordered exists only through that release rule.)"""
+        return run.state == "queued" and not run.ordered and not self.light
 
     def facts(self) -> dict[str, Any]:
         """The head as the runner gives it to a check's command (`AGENT_CI_*`, `area.head_env`)."""
@@ -1671,12 +1699,15 @@ class Controller:
                 run.want = shown
                 waited = min(max(0.0, self.wall() - pending), UNJUDGED_KEEP_S)
                 self._await(run, self.clock() - waited, pending, shown)
-            elif not again and (state in ENDED_FOR_GOOD or (state == "error" and final)):
+            elif not again and (state in ENDED_FOR_GOOD or (state == "error" and final) or check.heavy):
+                # (a heavy check no command names is one the release rule `RELEASE_HEAVY` queued, ADR-1929: it ran
+                # once on the head, whatever its end, and only a person's new command runs it again)
                 # a check no command names that ended for good before the restart - a final `error` (Review 1 round 5),
                 # or a `failure` or `success` (a light check whose run again passed or failed): it stays ended - no
                 # start, so no runner that forgot its key (more than an hour later, or after a reboot) runs it afresh;
                 # its status stays (`status`, the description the end owes, `Run.want`)
                 run.state, run.reason, run.audited = state, reason, True
+                run.restored = check.heavy
                 if status is not None:
                     run.want = (STATUS_OF[state], status)
                 else:
@@ -2132,6 +2163,7 @@ class Controller:
             self._take_orders(key, head)
             if await self._grow(head):
                 self.pending.pop(key, None)
+                self._log_release(head)
             return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
         del self.heads[key]
@@ -2149,7 +2181,9 @@ class Controller:
         if head.light:
             return
         for run in head.runs:
-            if run.check.heavy or run.ordered or run.state != "running" or run.check_id is None:
+            # a heavy run no command ordered is one of the release rule `RELEASE_HEAVY` (ADR-1929): stopped like a
+            # light one
+            if run.ordered or run.state != "running" or run.check_id is None:
                 continue
             await self._cancel(run.check_id, "stopped")
             run.state, run.reason = "cancelled", "stopped"
@@ -2193,6 +2227,8 @@ class Controller:
             reviewed_at=self.clock() if attribution.release else None,
             accepted_at=self.clock(),
             light=light_allowed(pull),
+            # ADR-1929: the head of a release pull request `staging` -> `main` runs its heavy checks by itself
+            release_heavy=attribution.release and (pull.head_ref, pull.base_ref) == RELEASE_HEAVY,
         )
         if raw is None:
             self._store(head)  # nothing to check
@@ -2220,9 +2256,21 @@ class Controller:
             return  # the archive failed: the head is accepted again on the next poll, its command still pending
         self.pending.pop(key, None)
         self._store(head)
+        self._log_release(head)
         if not head.runs:
             heavy = sum(check.heavy for check in checks)
             self.log(f"ci.head_without_started_checks number={pull.number} heavy={heavy} light={int(head.light)}")
+
+    def _log_release(self, head: Head) -> None:
+        """`ci.release_heavy` once per head and acceptance, when the release rule `RELEASE_HEAVY` first queued its heavy
+        checks (ADR-1929): at the acceptance, or - for a head accepted as a draft without the label `ci` - on the poll
+        that finds it no draft or labelled (`_followed`). Restored ends of an earlier start (`_new_run`) do not count:
+        they run no second time."""
+        if not head.release_heavy or not head.light or head.release_logged:
+            return
+        head.release_logged = True
+        heavy = sum(run.check.heavy and run.state not in FINAL for run in head.runs)
+        self.log(f"ci.release_heavy number={head.number} sha={head.sha} checks={heavy}")
 
     async def _grow(self, head: Head) -> bool:
         """`_grow_runs`, after the head took over what the ledger holds for exactly it (`_adopt`), so no run can start
@@ -2249,7 +2297,8 @@ class Controller:
 
     async def _grow_runs(self, head: Head) -> bool:
         """Queue what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
-        the label `ci` (`Head.light`), and the checks a person's manual command ordered (`Head.orders`; a heavy check
+        the label `ci` (`Head.light`), the checks a person's manual command ordered (`Head.orders`), and every heavy
+        check of the head of a release pull request `staging` -> `main` (`Head.release_heavy`, ADR-1929; a heavy check
         has no other way in); each of them held until the head's Review 1 comment (ADR-902, `Head.held`). A check
         already in `runs` is not added again. The head's archive is fetched when a check is added, or a check queued
         again after a restart (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when
@@ -2262,7 +2311,8 @@ class Controller:
         applied again (`_orders`), so a replay does not."""
         for run in head.runs:
             named = run.check.name in head.orders or (run.check.heavy and ALL_HEAVY in head.orders)
-            if named and run.state == "error":
+            if named and (run.state == "error" or (run.restored and run.state in FINAL)):
+                # (`Run.restored`: a heavy end of an earlier start, which a new command runs again whatever it was)
                 self._order_again(head, run)
             if named and run.state not in FINAL:
                 run.ordered = True
@@ -2275,6 +2325,8 @@ class Controller:
                 (not check.heavy and head.light)
                 or check.name in head.orders
                 or (check.heavy and ALL_HEAVY in head.orders)
+                # ADR-1929: the head of a release pull request `staging` -> `main`, once per check and head
+                or (check.heavy and head.release_heavy and head.light)
                 # an `error` end whose retry decision waited at a restart: restored and judged, also on such a draft
                 or self._waits(head.repository, head.number, head.sha, head.version, check.name)
             )
@@ -2309,12 +2361,13 @@ class Controller:
 
     def _order_again(self, head: Head, run: Run) -> None:
         """A new manual command names a check of the head that ended `error` (ADR-889 manual start, module docstring
-        step 2a): the ended run is replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status
-        `pending` "queued" until it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
+        step 2a), or a heavy check whose end an earlier start left (`Run.restored`, ADR-1929): the ended run is
+        replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status `pending` "queued" until
+        it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
         comment like every check; a person's command is what starts it, never the controller by itself."""
         run.attempt += 1
         run.tries, run.not_before, run.not_before_wall, run.awaiting = 0, None, None, None
-        run.again, run.final = None, False
+        run.again, run.final, run.restored = None, False, False
         run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
         run.audited = False
         run.queued_at = self.clock()
