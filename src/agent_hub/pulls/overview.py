@@ -69,6 +69,18 @@ organization's listed row of that name (the unique index `core_repo_listed_name`
 requests of a repository)."""
 
 
+_LOCKED: LiteralString = "SELECT repos FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE"
+"""The organization's setting, locked for this save: a save of the same organization waits for this one's commit."""
+_FIRST: LiteralString = (
+    "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)"
+    " ON CONFLICT (org_id) DO NOTHING RETURNING org_id"
+)
+"""The organization's first setting. While no row exists `_LOCKED` locks nothing, so two first saves of one
+organization meet here: the second one's insert waits for the first one's commit and inserts nothing, and that save
+then reads and locks the first one's row (`put`), so its audit row counts the entries before it and an equal list is
+no change."""
+
+
 def setting(connection: Connection, org_id: UUID | str) -> list[str]:
     """The repositories of the organization's setting in its order; empty without a row."""
     row = connection.execute("SELECT repos FROM hub.core_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
@@ -103,19 +115,21 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
     lock of the organization's setting is held only by another save of it, whose transaction takes no lock that waits,
     and the audit row goes through `agent_hub.audit.readwait.record` (ADR-1191 V51)."""
     wanted = check(repos)
-    row = connection.execute(
-        "SELECT repos FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE", (org_id,)
-    ).fetchone()
-    before = None if row is None else list(row[0])
-    if before == wanted:
-        unchanged()
-        return False
-    connection.execute(
-        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, set_by = EXCLUDED.set_by,"
-        " set_at = EXCLUDED.set_at",
-        (org_id, wanted, user, now),
-    )
+    row = connection.execute(_LOCKED, (org_id,)).fetchone()
+    if row is None and connection.execute(_FIRST, (org_id, wanted, user, now)).fetchone() is not None:
+        before: list[str] | None = None  # the organization's first setting, written by this save
+    else:
+        if row is None:  # another first save of the organization committed meanwhile: its row, locked now
+            row = connection.execute(_LOCKED, (org_id,)).fetchone()
+            assert row is not None
+        before = list(row[0])
+        if before == wanted:
+            unchanged()
+            return False
+        connection.execute(
+            "UPDATE hub.core_pull_overview SET repos = %s, set_by = %s, set_at = %s WHERE org_id = %s",
+            (wanted, user, now, org_id),
+        )
     waiting = readwait.record(
         connection,
         AuditRow(

@@ -1546,6 +1546,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - The rows of one organization keep the order of their saves.
   - This is for this route only, proposed for the owner's confirmation in #1889; every other route is unchanged.
   - After, on the same work VM, all within 100 ms with every statement of the route and of the background work: audit lock held, changing 3.0 ms, unchanged in an open window 1.6 ms, unchanged first of its window 2.6 ms, refused first of its window 2.8 ms; lock of the list held 2.9 ms; beside the job and the read log's passes 6.9 ms, 0 of 120 requests over.
+- At volume, by #1889 (`tests/platform/hub/pulls/routes/test_pull_overview_timing.py`, the scene's organization as the core organization, 50 repositories with 1,000 pull requests each, 100,000 rows waiting in `hub.audit_read_wait` and 1,000 waiting overview rows of other organizations, 200 calls each, the same work VM):
+  - Slowest request: `GET` of the setting with `list_pending` 5.9 ms, an unchanged save 2.4 ms, a changing save of the core organization 3.2 ms, `open-counts` 3.5 ms.
+  - Slowest run of each statement #1889 adds or changes: `github_access.AUTHORIZED` 0.3 ms, `store.listed` 0.4 ms, `handoff.listed_repos` (the webhook delivery's hand-off) 0.2 ms, `sync.pending` 0.1 ms.
+  - The webhook delivery route `POST /v1/github/webhooks` ([V50](#v50)) was not measured whole for this change; only its changed statement was.
 - The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19); the flush of a saturated disk (above) is not repaired by #1889.
 
 ### V52

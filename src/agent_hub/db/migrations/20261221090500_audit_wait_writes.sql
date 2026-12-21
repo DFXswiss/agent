@@ -14,10 +14,8 @@
 -- for a release that knows it.
 -- The new check is added NOT VALID, the convention of a check that only widens (20261219160000_audit_read_wait_repeat):
 -- every existing row passed the narrower check and new rows are checked at once, so no scan of the table holds its lock.
---
--- `audit_read_wait_open_action` holds the waiting rows only, by action and organization: a save asks whether an
--- earlier row of its organization still waits (`readwait._EARLIER`), so that the rows of one organization reach the
--- chain in the order of their saves, and reads no other waiting row however many wait.
+-- The index the save's ordering reads is built apart, without a lock on the writers
+-- (`20261221094500_audit_wait_open_action`).
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
@@ -30,5 +28,3 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
       AND detail->>'route' = '/v1/orgs/{org}/pull-overview'
     )
   ) NOT VALID;
-
-CREATE INDEX audit_read_wait_open_action ON hub.audit_read_wait (action, org_id) WHERE chained_seq IS NULL;

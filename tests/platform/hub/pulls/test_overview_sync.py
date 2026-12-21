@@ -23,6 +23,7 @@ from agent_hub.pulls import core_repos, handoff, overview, store, sync, tasks
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.tasks import obligations
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
+from tests.platform.hub.lock_waits import until_waiting
 
 ORG = "01a2742e-0000-7000-8000-0000000000aa"
 OTHER_ORG = "01a2742e-0000-7000-8000-0000000000bb"
@@ -239,6 +240,47 @@ def test_a_removal_is_in_effect_at_the_saves_commit_while_the_list_lock_is_held(
     assert again is not None
     assert "example-org/extra" in again.relisted
     assert "example-org/extra" in _in_effect(pool)[0]
+
+
+def _second_first_save(pool: Any, names: list[str], done: dict[str, Any]) -> None:
+    with pool.connection() as connection, connection.transaction():
+        done["changed"] = overview.put(connection, UUID(ORG), UUID(USER), names, now=FIXED_NOW)
+
+
+def _overview_audits(writer: psycopg.Connection[Any]) -> list[Any]:
+    return [
+        row[0]
+        for row in writer.execute(
+            "SELECT detail FROM hub.audit WHERE action = 'org.pull_overview' AND org_id = %s ORDER BY seq", (ORG,)
+        ).fetchall()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("second", "changed", "audits"),
+    [
+        (["example-org/a", "example-org/b"], False, [{"before_count": 0, "count": 2}]),
+        (["example-org/c"], True, [{"before_count": 0, "count": 2}, {"before_count": 2, "count": 1}]),
+    ],
+)
+def test_two_first_saves_of_one_organization_are_ordered_by_the_row(
+    pool: Any, writer: psycopg.Connection[Any], second: list[str], changed: bool, audits: list[Any]
+) -> None:
+    """Review 1 of #1889 (L2): without a row the save's row lock locks nothing; two concurrent first saves meet at the
+    insert. The second waits for the first one's commit (another save of the same organization, never another
+    transaction's lock) and then reads its row: an equal list is no change and writes no audit row, another one is a
+    change whose audit row counts the first one's entries."""
+    done: dict[str, Any] = {}
+    with writer.transaction():
+        assert overview.put(writer, UUID(ORG), UUID(USER), ["example-org/a", "example-org/b"], now=FIXED_NOW)
+        save = threading.Thread(target=_second_first_save, args=(pool, second, done))
+        save.start()
+        until_waiting(pool, what="the second first save")
+    save.join(10)
+    assert not save.is_alive()
+    assert done["changed"] is changed
+    assert _overview_audits(writer) == audits
+    assert overview.setting(writer, ORG) == (second if changed else ["example-org/a", "example-org/b"])
 
 
 def test_the_list_state_is_none_for_an_organization_whose_setting_feeds_no_list(pool: Any) -> None:
