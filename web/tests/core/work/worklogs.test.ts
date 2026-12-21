@@ -170,6 +170,10 @@ describe('the sealed note of a log', () => {
     expect(
       noteOf(scope([entry(1, 'verified', ID, { note: 'first' }), entry(2, 'verified', ID, { note: 'second' })]), ID),
     ).toBe('second');
+    // the newest by its place in the scope, not by the order the store holds the events in
+    expect(
+      noteOf(scope([entry(5, 'verified', ID, { note: 'newer' }), entry(3, 'verified', ID, { note: 'older' })]), ID),
+    ).toBe('newer');
     expect(noteOf(scope([entry(1, 'verified', ID, { note: 'first' }), entry(2, 'locked', ID, null)]), ID)).toBe(
       'locked',
     );
