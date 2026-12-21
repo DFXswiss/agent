@@ -633,7 +633,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_limit_bytes of the newest samples of the disk_devices (the listed devices whose disk_free_bytes is not null); null while none is; absent from an older hub"
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_limit_bytes of the newest samples of the disk_devices (the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null); null while none is; absent from an older hub"
         },
         "disk_free_bytes": {
           "anyOf": [
@@ -648,7 +648,7 @@
         },
         "disk_devices": {
           "$ref": "../common.json#/$defs/count",
-          "description": "contracts/changes/FLEET-HARDWARE.md: the listed devices whose disk_free_bytes is not null; absent from an older hub"
+          "description": "contracts/changes/FLEET-HARDWARE.md: the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null; an offline device or an old sample is left out of the disk sums; absent from an older hub"
         }
       },
       "required": [

@@ -388,8 +388,8 @@ function HostValue(props: {
   return (
     <span
       // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
-      // words keep their contrast (06-web.md section 12.3)
-      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400' : current}`}
+      // words keep their contrast (06-web.md section 12.3); the fill of a UsageBar (role meter) and of a Meter (role img)
+      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400 [&_[role=img]>span>span]:!bg-gray-400' : current}`}
       data-testid="platform-fleet.host-value"
       data-stale={String(old)}
     >
@@ -584,7 +584,8 @@ const cpuPercent = (device: FleetDevice): number | null =>
 
 /** FLEET-HARDWARE: the physical RAM of the host - the hub's share of its newest sample (`mem_share`) as the bar, the RAM
  *  in use of the RAM installed (`mem_used_bytes` of `mem_limit_bytes`, measured on the host as macOS counts it, ADR-953)
- *  below it; a dash where the hub gives no share (no sample, no size). Never the VM budget of the scheduler. */
+ *  below it; a dash where the hub gives no share (no sample, no size). Never the VM budget of the scheduler. Greyed as
+ *  the last report while the device is offline or its sample is old (`HostValue`), never an old value as current. */
 function RamUse({ item }: { readonly item: DeviceItem }) {
   const { t } = useI18n();
   const units = useUnits();
@@ -594,23 +595,27 @@ function RamUse({ item }: { readonly item: DeviceItem }) {
   const part = latest?.mem_share ?? null;
   if (part === null || used === null || total === null) return <span data-testid="platform-fleet.device.ram">–</span>;
   return (
-    <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.ram">
-      <Meter
-        value={Math.round(part * 100)}
-        max={100}
-        label={t('platform-fleet.bar.memory', { name: item.name })}
-        testId="platform-fleet.device.ram.bar"
-      />
-      <span className="text-xs text-gray-600" data-testid="platform-fleet.device.ram.value">
-        {t('platform-fleet.ram.value', { used: units.bytes(used), total: units.bytes(total) })}
-      </span>
+    <span data-testid="platform-fleet.device.ram">
+      <HostValue device={item.device} shown>
+        <span className="flex min-w-0 flex-col">
+          <Meter
+            value={Math.round(part * 100)}
+            max={100}
+            label={t('platform-fleet.bar.memory', { name: item.name })}
+            testId="platform-fleet.device.ram.bar"
+          />
+          <span className="text-xs" data-testid="platform-fleet.device.ram.value">
+            {t('platform-fleet.ram.value', { used: units.bytes(used), total: units.bytes(total) })}
+          </span>
+        </span>
+      </HostValue>
     </span>
   );
 }
 
 /** FLEET-HARDWARE: the volume the VMs write to - the hub's share of the newest sample (`disk_share`) as the bar and the
  *  hub's free space (`disk_free_bytes`) below it, the size in the bar's title; a dash where the hub gives neither (no
- *  sample, a size of zero), never a full disk it did not measure. */
+ *  sample, a size of zero), never a full disk it did not measure. Greyed as the last report like the RAM (`RamUse`). */
 function DiskUse({ item }: { readonly item: DeviceItem }) {
   const { t } = useI18n();
   const units = useUnits();
@@ -621,20 +626,41 @@ function DiskUse({ item }: { readonly item: DeviceItem }) {
   if (part === null || free === null || total === null) return <span data-testid="platform-fleet.device.disk">–</span>;
   return (
     <span
-      className="flex min-w-0 flex-col"
       title={t('platform-fleet.total.disk', { free: units.bytes(free), total: units.bytes(total) })}
       data-testid="platform-fleet.device.disk"
     >
-      <Meter
-        value={Math.round(part * 100)}
-        max={100}
-        label={t('platform-fleet.bar.disk', { name: item.name })}
-        testId="platform-fleet.device.disk.bar"
-      />
-      <span className="text-xs text-gray-600" data-testid="platform-fleet.device.disk.free">
-        {t('platform-fleet.disk.free', { free: units.bytes(free) })}
-      </span>
+      <HostValue device={device} shown>
+        <span className="flex min-w-0 flex-col">
+          <Meter
+            value={Math.round(part * 100)}
+            max={100}
+            label={t('platform-fleet.bar.disk', { name: item.name })}
+            testId="platform-fleet.device.disk.bar"
+          />
+          <span className="text-xs" data-testid="platform-fleet.device.disk.free">
+            {t('platform-fleet.disk.free', { free: units.bytes(free) })}
+          </span>
+        </span>
+      </HostValue>
     </span>
+  );
+}
+
+/** The CPU of a device in the landing table (`cpuPercent`): a dash where the hub has none; greyed as the last report
+ *  while the device is offline or, for the share of its sample (`cpu_share`), while that sample is old (`HostValue`). */
+function CpuUse({ item }: { readonly item: DeviceItem }) {
+  const { t } = useI18n();
+  const percent = cpuPercent(item.device);
+  if (percent === null) return <span data-testid="platform-fleet.device.cpu">–</span>;
+  return (
+    <HostValue device={item.device} shown sampled={item.device.cpu_share !== null}>
+      <Meter
+        value={percent}
+        max={100}
+        label={t('platform-fleet.bar.cpu', { name: item.name })}
+        testId="platform-fleet.device.cpu"
+      />
+    </HostValue>
   );
 }
 
@@ -969,17 +995,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       id: 'cpu',
       header: t('monitoring.cpu'),
       kind: 'extra',
-      cell: (item) =>
-        cpuPercent(item.device) === null ? (
-          <span data-testid="platform-fleet.device.cpu">–</span>
-        ) : (
-          <Meter
-            value={cpuPercent(item.device)!}
-            max={100}
-            label={t('platform-fleet.bar.cpu', { name: item.name })}
-            testId="platform-fleet.device.cpu"
-          />
-        ),
+      cell: (item) => <CpuUse item={item} />,
       sortable: true,
     },
     ...(hardware

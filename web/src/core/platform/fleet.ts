@@ -175,11 +175,12 @@ export interface HardwareTotal {
   readonly cpus_devices: number;
   readonly memory_total_mib: number | null;
   readonly memory_devices: number;
-  /** FLEET-HARDWARE: the sums of the volume size and of the free space over the `disk_devices` with a free space; null
-   *  while none has one. */
+  /** FLEET-HARDWARE: the sums of the volume size and of the free space over the `disk_devices`, the online devices with
+   *  a fresh free space (the hub's); null while none has one. */
   readonly disk_total_bytes: number | null;
   readonly disk_free_bytes: number | null;
-  /** The listed devices with a free space; null from an older hub, which sends no disk sums (no disk total shown). */
+  /** The listed online devices with a fresh free space; null from an older hub, which sends no disk sums (no disk
+   *  total shown). */
   readonly disk_devices: number | null;
 }
 

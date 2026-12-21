@@ -72,8 +72,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
   (`capacity.memory_total_mib`) over the `memory_devices` that reported it, `disk_total_bytes` and `disk_free_bytes`
   the sums of the volume size (`disk_limit_bytes` of the newest sample) and of `disk_free_bytes` over the
-  `disk_devices` whose `disk_free_bytes` is not null (contracts/changes/FLEET-HARDWARE.md); a sum is null while no
-  listed device reported its figure. Never a share or a percentage.
+  `disk_devices`, the online devices whose newest sample is not stale and whose `disk_free_bytes` is not null
+  (contracts/changes/FLEET-HARDWARE.md); a sum is null while no listed device reported its figure. Never a share or a
+  percentage.
 
 Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
 newest sample, null exactly when the sample's `disk_share` is null. The web shows it, the physical RAM of the sample
@@ -409,17 +410,18 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
 def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
     only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
-    with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`)."""
+    with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
+    sample is not `stale`, so an old report is never summed as current and the count shows what is left out."""
     listed = list(devices)
 
     def reported(key: str) -> list[int]:
         return [value for device in listed if (value := int(device["capacity"].get(key) or 0)) > 0]
 
     cpus, memory = reported("cpus"), reported("memory_total_mib")
-    # the disk of the devices with a free space (`disk_free`): one pass over the values the devices already carry
+    # the disk of the online devices with a fresh free space (`disk_free`): one pass over the values they already carry
     disk_total = disk_free_sum = disk_devices = 0
     for device in listed:
-        if (free := device.get("disk_free_bytes")) is not None:
+        if (free := device.get("disk_free_bytes")) is not None and device["online"] and not device["stale"]:
             disk_total += int(device["latest"]["disk_limit_bytes"])
             disk_free_sum += free
             disk_devices += 1

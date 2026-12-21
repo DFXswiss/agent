@@ -239,14 +239,16 @@ def test_no_names_and_no_tasks(watch: Watch) -> None:
 
 def assert_disk(found: dict[str, Any], own: dict[str, Any], fixture: dict[str, Any]) -> None:
     """The free disk of the own device as the shared fixture shows it, and the disk sums of `hardware_total` over the
-    listed devices with a free space (contracts/changes/FLEET-HARDWARE.md)."""
+    online listed devices with a fresh free space (contracts/changes/FLEET-HARDWARE.md)."""
     # the free space of the device's volume: its sample's limit less its used bytes (8000 - 2000)
     assert own["disk_free_bytes"] == fixture["devices"][0]["disk_free_bytes"] == 6000
     disks = [
         (item["latest"]["disk_limit_bytes"], item["disk_free_bytes"])
         for item in found["devices"]
-        if item["disk_free_bytes"] is not None
+        if item["disk_free_bytes"] is not None and item["online"] and not item["stale"]
     ]
+    # the own device is online with a fresh sample, so it counts
+    assert (own["online"], own["stale"]) == (True, False)
     assert (8000, 6000) in disks
     disk = {key: found["hardware_total"][key] for key in ("disk_total_bytes", "disk_free_bytes", "disk_devices")}
     assert disk == {
@@ -399,6 +401,17 @@ def disk_sample(used: int | None, total: int | None) -> dict[str, Any]:
     return {"disk_used_bytes": used, "disk_limit_bytes": total}
 
 
+def disk_device(sample: dict[str, Any], *, online: bool = True, stale: bool = False) -> dict[str, Any]:
+    """A listed device of the overview as `hardware_total` reads it: its newest sample, its free space, its presence."""
+    return {
+        "capacity": {},
+        "latest": sample,
+        "disk_free_bytes": fleet.disk_free(sample),
+        "online": online,
+        "stale": stale,
+    }
+
+
 def test_the_free_disk_of_a_device_is_its_limit_less_its_used_bytes() -> None:
     """`disk_free`: the newest sample's `disk_limit_bytes` less its `disk_used_bytes`; null without a sample, without
     either value, without a positive limit or when the used value exceeds the limit - never a full disk it did not
@@ -419,14 +432,14 @@ def test_the_hardware_total_sums_the_disk_of_the_devices_that_reported_it() -> N
 
     def device(used: int | None, total: int | None) -> dict[str, Any]:
         sample = disk_sample(used, total)
-        return {"capacity": {}, "latest": sample, "disk_free_bytes": fleet.disk_free(sample)}
+        return disk_device(sample)
 
     listed = [
         device(400 * gib, 1000 * gib),
         device(100 * gib, 500 * gib),
         device(None, None),
         device(0, 0),
-        {"capacity": {}, "latest": None, "disk_free_bytes": None},
+        {"capacity": {}, "latest": None, "disk_free_bytes": None, "online": True, "stale": True},
     ]
     found = fleet.hardware_total(listed)
     assert (found["devices"], found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
@@ -439,6 +452,48 @@ def test_the_hardware_total_sums_the_disk_of_the_devices_that_reported_it() -> N
     # a full disk has a free space of zero: it counts, with its size, and its zero is a sum, not a missing one
     full = fleet.hardware_total([device(500 * gib, 500 * gib), *listed[2:]])
     assert (full["disk_total_bytes"], full["disk_free_bytes"], full["disk_devices"]) == (500 * gib, 0, 1)
+
+
+def test_the_hardware_total_leaves_out_the_disk_of_an_offline_device_or_an_old_sample() -> None:
+    """`hardware_total`: an old report is never summed as current - the disk of a device that is offline or whose newest
+    sample is stale adds nothing and is not counted, so "reported by N of M devices" shows it; the device keeps its
+    own `disk_free_bytes`, which the page greys as the last report."""
+    gib = 2**30
+    fresh = disk_device(disk_sample(400 * gib, 1000 * gib))
+    offline = disk_device(disk_sample(100 * gib, 500 * gib), online=False)
+    stale = disk_device(disk_sample(50 * gib, 250 * gib), stale=True)
+    both = disk_device(disk_sample(10 * gib, 100 * gib), online=False, stale=True)
+    found = fleet.hardware_total([fresh, offline, stale, both])
+    assert (found["devices"], found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
+        4,
+        1000 * gib,
+        600 * gib,
+        1,
+    )
+    assert (offline["disk_free_bytes"], stale["disk_free_bytes"]) == (400 * gib, 200 * gib)
+    none = fleet.hardware_total([offline, stale, both])
+    assert (none["disk_total_bytes"], none["disk_free_bytes"], none["disk_devices"]) == (None, None, 0)
+
+
+def test_the_free_disk_of_a_sample_of_an_older_runner_counts_dfs_used_column() -> None:
+    """contracts/changes/FLEET-HARDWARE.md: a runner not yet updated reports df's column `Used` as `disk_used_bytes`,
+    which on APFS counts the one volume only; the hub cannot tell such a sample apart, so its `disk_free_bytes` and the
+    disk sums overstate the free space until that runner is updated (no runner version raise). With the df answer of
+    tests/platform/runner/metrics/fixtures/df.txt: about 126.8 GiB free by the old formula, 102.3 GiB by the new."""
+    kib = 1024
+    total, used_column, available = 971298980 * kib, 838309272 * kib, 107305944 * kib
+    old = disk_device(disk_sample(used_column, total))
+    new = disk_device(disk_sample(total - available, total))
+    assert old["disk_free_bytes"] == total - used_column == 132989708 * kib  # about 126.8 GiB
+    assert new["disk_free_bytes"] == available  # about 102.3 GiB, what really limits the device
+    assert round(old["disk_free_bytes"] / 2**30, 1) == 126.8
+    assert round(new["disk_free_bytes"] / 2**30, 1) == 102.3
+    found = fleet.hardware_total([old, new])
+    assert (found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
+        2 * total,
+        total - used_column + available,
+        2,
+    )
 
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
