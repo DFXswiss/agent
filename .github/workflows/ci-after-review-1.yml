@@ -23,9 +23,10 @@
 # develop (any other base: a notice and nothing), that its head is no long-lived branch (`develop`, `staging`, `main`,
 # compared without case: a back-merge pull request gets a notice and nothing, since its dispatch would run on that
 # branch's ref, join its push group and outlive the pull request's close), and that a draft carries the label `ci`
-# (compared without case). Then it dispatches each missing light workflow on the head branch with the pull request and the head
-# (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job whose head is no longer the branch's
-# tip fails in its first step, without checkout (fail closed; seconds of a runner, only in that race).
+# (compared without case). Then it dispatches each missing light workflow - both, for every change (ADR-1921) - on
+# the head branch with the pull request and the head (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`);
+# a light job whose head is no longer the branch's tip fails in its first step, without checkout (fail closed; seconds
+# of a runner, only in that race).
 # Only in repositories that still install the example guard (this repository removed it in ADR-871 phase 3):
 # The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch
 # starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's
@@ -115,13 +116,11 @@ jobs:
           REMEDY = "take develop once, then Review 1 for the new head"
           # Heads the gate never dispatches, compared without case as GitHub compares concurrency group names.
           LONG_LIVED = {"develop", "staging", "main"}
-          # Every light workflow, with the path prefixes its pull_request trigger had (None: every change).
+          # Every light workflow, with the path prefixes a change must touch for its dispatch (None: every change).
+          # Both are required checks of the develop merge gate (ADR-1921), so both start for every change.
           LIGHT = {
               "platform-pr-check.yml": None,
-              "platform-static.yml": (
-                  "src/", "scripts/", "deploy/monitoring/", "tests/platform/", "native/", "pyproject.toml",
-                  "Makefile", ".agent/migrations.json", ".github/workflows/platform-static.yml",
-              ),
+              "platform-static.yml": None,
           }
 
 

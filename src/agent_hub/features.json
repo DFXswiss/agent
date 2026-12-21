@@ -304,6 +304,14 @@
         "prd": true,
         "local": true
       }
+    },
+    "fleet_device_hardware": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }
