@@ -2396,7 +2396,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
-    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`.
+    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`; seit dem Entscheid vom 2026-12-19 (ADR-1516 Abschnitt 5) steht sie unter `/o/:org/pulls`, die ganze Tabelle unter `/o/:org/pulls/repos`, und die alten Adressen leiten dorthin.
     Ihre Zahl der offenen Pull Requests laut GitHub ist eine eigene Kennzahl, nicht die Zahl „Offen“ der Seite „Repositories“ (die nur gezählte Pull Requests der Kern-Repositories nennt); jede steht an genau einem Ort, und keine Seite zeigt die der anderen.
   - **Umsetzung:** [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §4.
 

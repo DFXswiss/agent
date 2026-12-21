@@ -4182,7 +4182,8 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
 The state the hub keeps of the pull requests of the core repositories of `docs/a38.md`, in the clear (ADR-1137 sections 4 and 8; `agent_hub.pulls`).
 No feature switch.
 Each route is one statement over the columns written at write time, for a member of the organization; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has rows, every other one answers empty.
-Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `overview`) of the hub's textfile.
+The one exception is the filter `person` of `open-counts` and `open-list` (ADR-1516 section 6): it first reads the workgroups of the organization the caller reads by its own access (one statement, whatever their number; a support release widens nothing), then the person's tasks in them, and then the route's one statement.
+Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `open_list`, `overview`, `open_history`) of the hub's textfile.
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 
@@ -4225,6 +4226,15 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds.
   - So the first read, also after a read error before any reconciliation of it completed, counts only once every open pull request is written.
   - `total` is the sum of the counts that are not null, null while no repository has one; `uncounted` is the number of repositories whose count is null (the page's summary, owner decision of 2026-12-18, contract change `OPEN-PULLS-CALM`).
+  - Query `person` (optional, a user ID; ADR-1516 section 6): every count, `total` and `uncounted` hold only the open pull requests whose responsible task lies in a workgroup the caller reads and whose responsible person is that person; a malformed ID is `400 request_invalid` at `/person`.
+- Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
+  - Auth, right: browser, `org:member`
+  - Query: `repo` (`owner/name` of an entry of the organization's overview setting, any case; required), `after` (the number of the last pull request of the page before), `person` (optional, the filter of `open-counts`)
+  - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next}` (read resource `org.pull_open_list`; histogram label `open_list`)
+  - `pulls` is one page of at most 50 of exactly the pull requests `open-counts` counts for that entry, newest number first; `next` is the `after` of the next page while `more`.
+  - `open` is that count, null while no current read holds it (as for `open-counts`, also before the repository's first completed reconciliation), and then `pulls` is empty.
+  - A repository the setting does not name is `404 not_found`; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
+  - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` **(ADR-1516 section 8)**
   - Auth, right: browser, `org:member`
   - Query: `days` 1, 7 or 30 (default 30), else `400 request_invalid` at `/days`; `person` a person's ID or `mine` for the caller (the answer then names the caller's ID), absent for everyone, else `400 request_invalid` at `/person`.

@@ -1,0 +1,20 @@
+{
+  "repo": "example-org/app",
+  "open": 1,
+  "pulls": [
+    {
+      "number": 1,
+      "title": "One",
+      "author": "someone",
+      "draft": false,
+      "base": "develop",
+      "release": false,
+      "created_at": "2026-12-19T10:00:00.000Z",
+      "updated_at": "2026-12-19T10:00:00.000Z",
+      "ignored": false,
+      "task": null
+    }
+  ],
+  "more": false,
+  "next": null
+}

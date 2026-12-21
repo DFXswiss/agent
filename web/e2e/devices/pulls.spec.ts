@@ -40,7 +40,11 @@ test('a linked pull request takes its state from the hub, which names a reposito
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working']);
   await expect.poll(async () => (await mainSession(task)).state, { timeout: 20_000 }).toBe('working');
+  // the entry "Pull Requests" opens the organization's overview (ADR-1516 section 5); its link leads to the pull
+  // requests of the default workgroup
   await openNav(page, 'pulls');
+  await expect(page.getByTestId('open-pulls.title')).toBeVisible();
+  await page.getByTestId('open-pulls.workgroup.link').click();
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   await expect(page.getByTestId('pulls.empty')).toBeVisible();
   // "Link a pull request" is one control that opens the form in a dialog (calm pages WP-6)
@@ -111,7 +115,10 @@ test('the view lists the readable workgroups, offers the form only where the use
   const api = await PageUser.open(page, user.recoveryCode);
   const research = await api.createWorkgroup(user.org, 'Research', 'write');
   const watch = await api.createWorkgroup(user.org, 'Watch', 'read');
-  await visit(page, `/o/${user.org}/pulls`);
+  const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
+  const home = me.orgs.find((item) => item.org_id === user.org)!.default_wg;
+  // the default workgroup's page (the landing `/o/:org/pulls` is the organization's overview, ADR-1516 section 5)
+  await visit(page, `/o/${user.org}/w/${home}/pulls`);
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   const levels = page.getByTestId('pulls.level');
   await expect(levels).toHaveCount(3);
@@ -128,6 +135,6 @@ test('the view lists the readable workgroups, offers the form only where the use
   await navigateInApp(page, `/o/${user.org}/w/${'0'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/pulls`);
   await expect(page.getByTestId('pulls.not-found')).toBeVisible();
   // an organisation the user has no log of stays "loading"
-  await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/pulls`);
+  await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/w/${home}/pulls`);
   await expect(page.getByTestId('pulls.screen.loading')).toBeVisible();
 });
