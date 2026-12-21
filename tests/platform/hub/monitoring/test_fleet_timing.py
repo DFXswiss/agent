@@ -39,6 +39,7 @@ from cryptography.hazmat.primitives import serialization
 
 from agent_core.signing import format_time as signing_time
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.http import timing
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
@@ -47,7 +48,7 @@ from tests.platform.hub.monitoring import fleet_clients
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import DEVICES, SEEDED, HubTime, _estate
+from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, DEVICES, SEEDED, HubTime, _estate
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -168,7 +169,27 @@ FLEET_TABLES = (
     "hub.metric_latest",
     "hub.ci_vm",
     "hub.reservation_counter",
+    "hub.central_certificate",
 )
+
+
+def _central_hosts(owner: psycopg.Connection[Any], device: str, now: Any) -> list[str]:
+    """Two more devices like the scene's, which the answer must not list (`agent_hub.platform.fleet`, "Runner devices
+    only"): one whose runner announced `host.central_executor`, one a central certificate names; their IDs. Added after
+    the VMs, so the estate's figures stay those of `_complete`."""
+    with owner.transaction():
+        owner.execute(_DEVICES, {"device": device, "count": 2})
+        rows = owner.execute("SELECT id FROM hub.device ORDER BY id DESC LIMIT 2").fetchall()
+        first, second = (str(row[0]) for row in rows)
+        owner.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", (CENTRAL_HOST, first)
+        )
+        owner.execute(
+            "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+            (second, bytes(64), now),
+        )
+    owner.execute("ANALYZE hub.device, hub.central_certificate")
+    return [first, second]
 
 
 def _wvm(number: int) -> str:
@@ -469,6 +490,7 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     _estate(desk, owner)
     grant_operator(desk, fleet, scene.writer)
     _fleet(owner, desk.wg, hub.clock())
+    hidden = _central_hosts(owner, scene.device.id, hub.clock())
     quiet(migrated_db, *dict.fromkeys((*SEEDED, *FLEET_TABLES)))
     browser = scene.writer.browser
     stack = hub.app.middleware_stack
@@ -521,7 +543,8 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     assert all(
         len(phases.requests[name]) == PARALLEL * ROUNDS for name in phases.requests if name not in ("cold", "warm")
     )
-    assert answer["summary"]["devices"] > DEVICES
+    # `_after_mutation` checked this answer with `_complete` (the estate, every VM once, the groups)
+    assert set(hidden).isdisjoint(device["device_id"] for device in answer["devices"])
     slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
     over = sum(value > BOUND for found in phases.requests.values() for value in found)
     assert (over, slowest_statement <= BOUND) == (0, True), "\n".join(lines)
@@ -555,7 +578,7 @@ def _complete(answer: dict[str, Any]) -> None:
     assert summary["vms"] == sum(groups.values()) == len(answer["vms"])
     assert len({vm["vm_id"] for vm in answer["vms"]}) == len(answer["vms"])
     assert "idle" in OCCUPYING  # the resting sessions of the estate occupy their agent VMs
-    # ADR-1836: the CI VMs are test VMs, active apart from the agent and ordinary work VMs
-    assert summary["active_vms"] == AGENT_VMS + WORK_VMS
+    # ADR-1836: the active CI VMs count apart from the agent and ordinary work VMs (`active_test_vms`)
+    assert (summary["active_vms"], summary["active_test_vms"]["ci"]) == (AGENT_VMS + WORK_VMS, CI_VMS)
     assert summary["active_test_vms"] == {"ci": CI_VMS, "test_run": 0}
     assert summary["active_sessions"] == 2 * AGENT_VMS

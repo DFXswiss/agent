@@ -2769,6 +2769,9 @@ audit `github.enablement {workgroups,added,removed}`; hint `reconcile` to the or
 | `PUT /v1/github-identities/{id}/installation` | user | `{installation_id,account_id}` → `{app_id,installation_id,account_id}`: the organization's choice of the installation of the GitHub App its company record holds and the ID of the GitHub account it is on (ADR-1759 §1;
 both `null` clears it, one without the other `400 request_invalid`); active admins of the owning organization (`403 forbidden`); a personal record, a private organization or a record without an App `403 identity_forbidden`; an unknown record `404`;
 a version of the record that names another App clears it; the hub's provider of the one App mints a token for the organization only while the choice names its configured installation and GitHub names that installation on exactly that account, checked in the background, never in the request; audit `github.installation {app_id,installation_id,account_id}` |
+| `PUT /v1/github-identities/{id}/head-read-installation` | user | `{installation_id,account_id}` → `{app_id,installation_id,account_id}`: only while the switch `head_read_installation` is on (else `404`); the organization's authorization of one more installation of the same App, on another GitHub account, for the central builds' branch head read alone (ADR-1778 §9;
+both `null` withdraws it, one without the other or the record's own chosen installation or account `400 request_invalid`); the same rights and refusals as `.../installation`, which it does not change; a version of the record that names another App clears it;
+the hub verifies it in the background and reads through it only `heads.read` for a repository the organization's current setting lists, never in the request; audit `github.head_read_installation {app_id,installation_id,account_id}` |
 | `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
 another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
@@ -3317,6 +3320,7 @@ row a reader does not see.
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
     `ci` = such a work VM the hub knows as a CI VM of 16-ci-runners.md (`hub.ci_vm`, or a `runtime` item of `vm_kind` `ci`), never listed or counted as `work` as well;
     `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`).
+    The central executor's host, a VM on the hub host, is in no list and no total of the answer: a device whose runner announced `host.central_executor`, or that a stored central certificate names (the owner's words of 2026-12-21: "in der geräteliste hat eine vm nichts verloren").
     The inventory and the work are apart: `group_counts` and `summary.vms` count every listed VM, also pool, stopped and set-aside ones; `summary.groups` counts the VMs of the whole platform per group, each VM in exactly one group, so they add up to `summary.vms`.
     A VM is active when its newest sample is fresh (60 s), it is neither `broken` nor stopping or stopped, and it is an agent VM with an occupying session or a work or CI VM whose sample is `running` (`agent_hub.platform.fleet.is_active`).
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
@@ -4004,9 +4008,9 @@ executor for sessions on platform devices, §6.1) and, since step P2, `measureme
 election of the device that measures and renews an owner's subscriptions - `quota_poll_owners` of §6.1, the `quota`
 items and the renewal write of `PUT /v1/device/subscriptions/{id}` - runs among such executors only, for every owner
 one of them is eligible for, online or not: a platform device that is none of them is no candidate then, so while
-every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
-of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
-renewals over with the two endpoints above).
+every executor of the owner is offline nobody measures; a device of an organization is no candidate then either
+(the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes"); an owner no such executor is eligible for keeps the election of before; the runner
+devices hand their pending renewals over with the two endpoints above).
 Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
@@ -4098,11 +4102,14 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 
 - Method and path: `POST /v1/github/webhooks`
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
-  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}`
-    (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues`, `ping`);
+  - Answer: GitHub's delivery of any event (`X-GitHub-Event` matching `^[a-z][a-z0-9_]{0,63}$`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}`, `seq` the delivery's place in `hub.github_delivery_raw` **(ADR-1937 W1)**;
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
-    stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row;
-    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`):
+    stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
+    nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
+    a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
+    with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
+    every other event is stored and handed to no reader;
+    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the relay's transaction to the hub's pull reader (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
     a `push` to a listed branch sets the branch's head only while the stored head is NULL or the payload's `before` (else the queued branch read decides) and marks the merge state of its open pull requests not current,
@@ -4112,7 +4119,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the pull request for `pull_request`, a review, a review comment or a comment,
     every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
     the branch and the pull requests into it or of it for a push, the repository for `issues`;
-    any error of the hand-off rolls back the hand-off only and is counted in `hub.github_delivery_count` with the outcome `handoff_failed` by event (metric `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`), the delivery is stored all the same
+    any error of the hand-off rolls back the hand-off only and is counted in `hub.github_delivery_count` with the outcome `handoff_failed` by event (metric `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`);
+    any other error of the relay's step (the feed row, a database or hub state) rolls the whole step back, the relay's position stays and the next pass hands that delivery on again, so the feed never skips one; the delivery is stored all the same
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`

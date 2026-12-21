@@ -10,6 +10,13 @@ workgroups, members and device labels are sealed and stay with the clients (the 
 decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org;
 the only text is the reason a platform operator wrote for the `pause` of a device.
 
+**Runner devices only** (`central_hosts`, `CENTRAL_HOSTS_SQL`): the central executor is no device of this list. It is a
+VM on the hub host that provides no VM for sessions (ADR-538 sections 1 and 2; the owner's words of 2026-12-21: "in der
+geräteliste hat eine vm nichts verloren"): a device whose runner announced `host.central_executor`
+(`agent_hub.device.features.CENTRAL_HOST`, the runner's `LOGIN_SANDBOX=container`) or that a stored central certificate
+names (`hub.central_certificate`, valid or not: a host named there never provides VMs, central-executor.md §2) is left
+out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it counts in no total.
+
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
@@ -106,6 +113,7 @@ from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -180,6 +188,24 @@ KIND_SQL = (
 """The kind of the work VM `{vm}` of the session `{session}` (module docstring): `ci` when the hub knows it as a CI VM
 (`CI_SQL`), else the purpose `hub.test_vm` names for it (`ci` or `test_run`, ADR-1836, by its primary key), else
 `work`. The order of `agent_hub.monitoring.rollup._HOUR_KIND`, so a VM has one kind in the fleet and in the hours."""
+
+
+CENTRAL_HOSTS_MAX = paging.CAP_LARGE
+CENTRAL_HOSTS_SQL = (
+    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
+    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+)
+"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
+`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
+column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
+#1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
+
+
+def central_hosts(connection: Connection) -> list[str]:
+    """The IDs of `CENTRAL_HOSTS_SQL`, at most `CENTRAL_HOSTS_MAX` (there are a few at most: ADR-538 section 6)."""
+    rows = connection.execute(CENTRAL_HOSTS_SQL, (CENTRAL_HOST, CENTRAL_HOSTS_MAX)).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 def kind_sql(vm: str, session: str) -> str:
@@ -406,7 +432,12 @@ _DEVICE_SAMPLE = 19
 """The first column of the sample in the device read (`_devices`): 15 device columns, the 4 of `LOAD_COLUMNS`."""
 
 
-def _devices(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
+def _devices(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
+    which the list leaves out."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     # the IDs as text from the database (no UUID object per value); each device with its newest sample and the one
     # before it (`newest_sample`) in the same statement
     rows, more = paging.cut(
@@ -419,8 +450,9 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             f" {sample_select('s')}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f"{newest_sample('device', 'd.id::text')}"
-            " WHERE d.state <> 'removed' ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-            (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
+            " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
+            " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
+            (ORG_IDS_MAX + 1, hidden, DEVICES_MAX + 1),
         ).fetchall(),
         DEVICES_MAX,
     )
@@ -529,31 +561,38 @@ def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     }
 
 
-def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
-    """`summary` (module docstring): counted over the whole platform, before any cap."""
+def _summary(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+) -> dict[str, Any]:
+    """`summary` (module docstring): counted over the whole platform, before any cap, without the central executors'
+    hosts `hidden` (`central_hosts`, read here when the caller has not)."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     found = connection.execute(
         "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
         " count(*) FILTER (WHERE d.placement_paused_at IS NOT NULL)"
         " FROM hub.device d"
-        " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
-        (online_after(now, online_seconds),),
+        " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
+        (online_after(now, online_seconds), hidden),
     ).fetchone()
     # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
     # `open` an agent VM that is not stopping or stopped, or a running work or test VM (`is_active` before the
     # freshness and the state `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule
     # of `group_of`; a test VM (ADR-1836) counts once and apart from the ordinary work VMs, and a work VM whose newest
     # sample says it ended is no VM any more
+    # the central executors' hosts leave the count by their IDs (`hidden`), never by a predicate per VM row
     counted = connection.execute(
         "WITH listed AS (SELECT 'vm' AS entity, v.id,"
         " CASE WHEN v.wg_id IS NULL THEN 'pool' ELSE 'agent' END AS kind, v.state,"
         " v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
         f" {SESSIONS_SQL.format(vm='v.id')} AS sessions"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
-        " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
+        " WHERE v.state <> 'deleted' AND d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[]))"
+        " UNION ALL SELECT 'workvm', w.entity_id,"
         f" {kind_sql('w.entity_id', 'w.session_id')},"
         f" w.state, w.state = %(running)s, 0 FROM {RECENT_WORKVMS.replace('%s', '%(grace)s')} w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        " WHERE d.state <> 'removed' AND w.state <> %(ended)s),"
+        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[])) AND w.state <> %(ended)s),"
         " sampled AS (SELECT l.entity, l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
         " coalesce(n.ts >= %(fresh)s AND l.open AND n.state IS DISTINCT FROM %(broken)s"
         " AND (l.entity = 'workvm' OR l.sessions > 0), false) AS busy,"
@@ -576,6 +615,7 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
             "broken": BROKEN,
             "ended": ENDED,
             "tests": list(TEST_KINDS),
+            "hidden": hidden,
         },
     ).fetchone()
     # an aggregate always answers one row
@@ -672,24 +712,28 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     return [*agent, *work], agent_cut or work_cut
 
 
-def of_devices(column: str, devices: list[str] | None) -> tuple[str, list[Any]]:
+def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None = None) -> tuple[str, list[Any]]:
     """SQL and parameters: the device `column` is one of `devices`, or, for None, one of the devices `_devices` lists
-    (not removed, newest enrolment first, at most `DEVICES_MAX`), so a VM read need not wait for the device read
-    (`agent_hub.platform.routes`); `assemble` keeps only the VMs of the devices the answer lists."""
+    (not removed, not a central executor's host of `hidden`, newest enrolment first, at most `DEVICES_MAX`), so a VM
+    read need not wait for the device read (`agent_hub.platform.routes`); `assemble` keeps only the VMs of the devices
+    the answer lists."""
     if devices is not None:
         return f"{column} = ANY(%s::uuid[])", [devices]
     return (
-        f"{column} IN (SELECT x.id FROM hub.device x WHERE x.state <> 'removed'"
+        f"{column} IN (SELECT x.id FROM hub.device x WHERE x.state <> 'removed' AND NOT (x.id = ANY(%s::uuid[]))"
         f" ORDER BY x.enrolled_at DESC, x.id DESC LIMIT {int(DEVICES_MAX)})",
-        [],
+        [hidden or []],
     )
 
 
-def agent_vms(connection: Connection, devices: list[str] | None) -> tuple[list[dict[str, Any]], bool]:
-    """The workgroup and pool VMs of `devices` (`of_devices`) with their newest samples (`_vms`), and whether the read
-    was cut. One statement of its own, so the route can run it beside `devices_of` and `work_vms`."""
+def agent_vms(
+    connection: Connection, devices: list[str] | None, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The workgroup and pool VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
+    samples (`_vms`), and whether the read was cut. One statement of its own, so the route can run it beside
+    `devices_of` and `work_vms`."""
     found: list[dict[str, Any]] = []
-    listed, params = of_devices("v.device_id", devices)
+    listed, params = of_devices("v.device_id", devices, hidden)
     rows = connection.execute(
         "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
         f" {SESSIONS_SQL.format(vm='v.id')}, {sample_select('s')}"
@@ -720,11 +764,14 @@ def agent_vms(connection: Connection, devices: list[str] | None) -> tuple[list[d
     return found, cut
 
 
-def work_vms(connection: Connection, devices: list[str] | None, now: datetime) -> tuple[list[dict[str, Any]], bool]:
-    """The work, CI and test VMs of `devices` (`of_devices`) with their newest samples (`_vms`), and whether the read
-    was cut. One statement of its own, so the route can run it beside `devices_of` and `agent_vms`."""
+def work_vms(
+    connection: Connection, devices: list[str] | None, now: datetime, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The work, CI and test VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
+    samples (`_vms`), and whether the read was cut. One statement of its own, so the route can run it beside
+    `devices_of` and `agent_vms`."""
     found: list[dict[str, Any]] = []
-    listed, params = of_devices("w.device_id", devices)
+    listed, params = of_devices("w.device_id", devices, hidden)
     # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
     # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
     # else `work`; a VM whose newest sample says it ended is listed no more
@@ -829,7 +876,8 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
     checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
     runs (`agent_hub.platform.routes.get_fleet`), which reads the same parts side by side (`devices_of`, `agent_vms`
     and `work_vms` at once, with the work starts and the orgs they name) and joins them with `assemble`."""
-    devices, devices_cut = _devices(connection, now, online_seconds)
+    hidden = central_hosts(connection)  # never in the list or a total (module docstring, "Runner devices only")
+    devices, devices_cut = _devices(connection, now, online_seconds, hidden)
     found, vms_cut = _vms(connection, [device["device_id"] for device in devices], now)
     return assemble(
         lambda work: work(connection),
@@ -839,12 +887,16 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
         listed_vms=(found, vms_cut),
         waits=starts.waiting(connection, [device["device_id"] for device in devices], now),
         orgs=org_rows(connection, [*device_refs(devices), *(vm["org_id"] for vm in found)]),
+        hidden=hidden,
     )
 
 
-def devices_of(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
-    """The listed devices with their newest samples and whether the list was cut (`overview`)."""
-    return _devices(connection, now, online_seconds)
+def devices_of(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str]
+) -> tuple[list[dict[str, Any]], bool]:
+    """The listed devices with their newest samples and whether the list was cut (`overview`), without the central
+    executors' hosts `hidden` (`central_hosts`)."""
+    return _devices(connection, now, online_seconds, hidden)
 
 
 def assemble(
@@ -856,14 +908,16 @@ def assemble(
     listed_vms: tuple[list[dict[str, Any]], bool],
     waits: dict[str, dict[str, Any]],
     orgs: dict[str, dict[str, Any] | None],
+    hidden: list[str],
 ) -> dict[str, Any]:
     """The answer (`overview`) from the listed devices and their VMs with samples (`_vms`, or `agent_vms` and
     `work_vms` together), the devices' waiting work starts (`starts.waiting`) and the orgs the reads named
     (`org_rows`), read beside them. `read` runs a read on a connection, only where the answer needs one more: the
-    summary of a cut list (`_summary`), and an org of the answer's first `ORGS_MAX` the reads did not ask for (a read
-    names its orgs in its own order, which may put one beyond its cap). A VM of a device the answer does not list is
-    left out: a VM read that did not wait for the device read (`of_devices`) may name a device enrolled or removed
-    between the two statements."""
+    summary of a cut list (`_summary`, without the central executors' hosts `hidden`), and an org of the answer's
+    first `ORGS_MAX` the reads did not ask for (a read names its orgs in its own order, which may put one beyond its
+    cap). A VM of a device the answer does not list is left out: a VM read that did not wait for the device read
+    (`of_devices`) may name a device enrolled or removed between the two statements, and a central executor's host is
+    never listed."""
     devices, devices_cut = listed_devices
     order = {device["device_id"]: index for index, device in enumerate(devices)}
     found = [vm for vm in listed_vms[0] if vm["device_id"] in order]
@@ -895,7 +949,7 @@ def assemble(
     vms_cut = vms_cut or len(listed) > VMS_MAX
     # the lists hold the whole platform unless one was cut: then the database counts what they leave out
     if devices_cut or vms_cut:
-        summary = read(lambda connection: _summary(connection, now, online_seconds))
+        summary = read(lambda connection: _summary(connection, now, online_seconds, hidden))
     else:
         summary = summary_of(devices, vms)
     return {

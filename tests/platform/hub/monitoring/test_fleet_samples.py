@@ -254,6 +254,7 @@ def test_the_vm_reads_select_the_listed_devices_themselves(watch: Watch, monkeyp
             listed_vms=([stray], False),
             waits={},
             orgs=fleet.org_rows(connection, fleet.device_refs(devices)),
+            hidden=[],
         )
     assert answer["vms"] == []
     assert answer["summary"]["vms"] == 0
@@ -295,7 +296,14 @@ def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
 
         def joined(found: dict[str, Any], cut: bool) -> dict[str, Any]:
             return fleet.assemble(
-                read, now, 60, listed_devices=(devices, devices_cut), listed_vms=(vms, cut), waits=waits, orgs=found
+                read,
+                now,
+                60,
+                listed_devices=(devices, devices_cut),
+                listed_vms=(vms, cut),
+                waits=waits,
+                orgs=found,
+                hidden=[],
             )
 
         complete = joined(orgs, False)

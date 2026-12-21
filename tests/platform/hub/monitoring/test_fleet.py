@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.device.features import LOG_POLICY
+from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, routes
@@ -621,13 +621,14 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
     assert earlier["group_counts"]["work"] == own["group_counts"]["work"] + 2
     assert (earlier["group_counts"]["ci"], own["group_counts"]["ci"]) == (0, 2)
     assert own["group_counts"]["stopped"] == earlier["group_counts"]["stopped"]
-    # the two running CI VMs carry work, as they did while listed as work: moved to the test VMs (ADR-1836), not
-    # counted twice
+    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice - since ADR-1836
+    # an active CI VM counts apart from the agent and ordinary work VMs, as a test (`active_of`: `tests`)
     assert own["active"] == {**earlier["active"], "vms": earlier["active"]["vms"] - 2, "tests": 2}
     assert (found["summary"]["active_vms"], found["summary"]["vms"]) == (
         before["summary"]["active_vms"] - 2,
         before["summary"]["vms"],
     )
+    assert found["summary"]["active_test_vms"]["ci"] == before["summary"]["active_test_vms"]["ci"] + 2
     assert found["summary"]["active_test_vms"] == {"ci": 2, "test_run": 0}
     groups = found["summary"]["groups"]
     assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
@@ -1042,6 +1043,65 @@ def test_the_combined_vms_are_cut(watch: Watch, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(fleet, "VMS_MAX", 1)
     found = read(reader)
     assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_the_central_executor_is_no_device_of_the_list(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool
+) -> None:
+    """The owner's words of 2026-12-21, "in der geräteliste hat eine vm nichts verloren": the central executor's host (a
+    VM on the hub host) is in no list and no total of the answer - neither one whose runner announced
+    `host.central_executor` (paused as in production, with a VM row and a work VM sample) nor one a stored central
+    certificate names. The same when the database counts the summary of an answer that cut a list (`cut`)."""
+    assert CENTRAL_HOST == "host.central_executor"  # the runner's token (`agent_runner.sync.ws.CENTRAL_HOST`)
+    reader = admin(watch)
+    before = read(reader)
+    executor = watch.world.device("platform")
+    named = watch.world.device("platform")
+    watch.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s), placement_paused_at = now(),"
+        " placement_paused_by = %s, placement_pause_reason = 'Hub central executor only',"
+        " name_hint = 'Apple Inc. Apple Virtualization Generic Platform' WHERE id = %s",
+        CENTRAL_HOST,
+        reader.id,
+        executor.id,
+    )
+    watch.desk.set_capacity(executor, {**M6, "cpus": 8, "memory_total_mib": 16384})  # counts in no hardware total
+    watch.desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, now())",
+        named.id,
+        bytes(64),
+    )
+    session = watch.session(watch.own, watch.mine.default_wg)[1]
+    for device in (executor, named):
+        watch.vm(device, None, "pool")
+        watch.sample("device", device.id, device)
+    watch.sample("workvm", "wvm-44444444", executor, session=session)
+    if cut:
+        monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+    found = read(reader)
+    assert {executor.id, named.id}.isdisjoint(item["device_id"] for item in found["devices"])
+    assert {executor.id, named.id}.isdisjoint(item["device_id"] for item in found["vms"])
+    assert ("devices_truncated" in found) == cut
+    summary, earlier = found["summary"], before["summary"]
+    assert (summary["devices"], summary["paused"]) == (earlier["devices"], earlier["paused"])
+    assert summary["vms"] == earlier["vms"]
+    assert found["hardware_total"]["devices"] == len(found["devices"])
+    if not cut:
+        assert found["hardware_total"] == before["hardware_total"]
+    with watch.hub.pool.connection() as connection:
+        assert fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds) == summary
+        # the route's VM reads pick their devices themselves (`fleet.of_devices` with None): they leave the hosts out
+        # as the device read does, also when the list is cut, so they read the VMs of exactly the listed devices
+        hidden = fleet.central_hosts(connection)
+        assert set(hidden) == {executor.id, named.id}
+        listed = [item["device_id"] for item in found["devices"]]
+        now = watch.now()
+        for by_ids, by_query in (
+            (fleet.agent_vms(connection, listed), fleet.agent_vms(connection, None, hidden)),
+            (fleet.work_vms(connection, listed, now), fleet.work_vms(connection, None, now, hidden)),
+        ):
+            assert [vm["vm_id"] for vm in by_query[0]] == [vm["vm_id"] for vm in by_ids[0]]
 
 
 def test_a_device_named_after_its_hardware(watch: Watch) -> None:

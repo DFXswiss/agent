@@ -295,18 +295,21 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
     for the summary of a cut list or an org the sides did not ask for. Every statement sees the data committed when it
     starts (READ COMMITTED), as in one transaction, so the answer is the one `overview` gives."""
 
-    def device_side(connection: Any) -> tuple[Any, Any, Any, Any]:
-        listed = fleet.devices_of(connection, now, online)
+    # each side reads the central executors' hosts itself (`fleet.central_hosts`, one small read), so neither waits for
+    # the other; such a host is in no list or total (`fleet`, "Runner devices only")
+    def device_side(connection: Any) -> tuple[Any, Any, Any, Any, Any]:
+        hidden = fleet.central_hosts(connection)
+        listed = fleet.devices_of(connection, now, online, hidden)
         ids = [device["device_id"] for device in listed[0]]
         agent = fleet.agent_vms(connection, ids)
         refs = [*fleet.device_refs(listed[0]), *(vm["org_id"] for vm in agent[0])]
-        return listed, agent, starts.waiting(connection, ids, now), fleet.org_rows(connection, refs)
+        return hidden, listed, agent, starts.waiting(connection, ids, now), fleet.org_rows(connection, refs)
 
     def work_side(connection: Any) -> tuple[Any, Any]:
-        work = fleet.work_vms(connection, None, now)
+        work = fleet.work_vms(connection, None, now, fleet.central_hosts(connection))
         return work, fleet.org_rows(connection, (vm["org_id"] for vm in work[0]))
 
-    (listed, agent, waits, device_orgs), (work, work_orgs) = await asyncio.gather(
+    (hidden, listed, agent, waits, device_orgs), (work, work_orgs) = await asyncio.gather(
         in_transaction(context, device_side), in_transaction(context, work_side)
     )
     vms = ([*agent[0], *work[0]], agent[1] or work[1])
@@ -324,6 +327,7 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
             listed_vms=vms,
             waits=waits,
             orgs={**work_orgs, **device_orgs},
+            hidden=hidden,
         )
         return fleet.encode(body)
 

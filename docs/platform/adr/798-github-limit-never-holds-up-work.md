@@ -411,6 +411,16 @@ data change of a migration against E-66 (the hub does not delete): the owner dec
 ("the hub stores no repository, SHA, number or state in plaintext"), and
 [KONZEPT's list of such changes](../KONZEPT.md#d-offen) names it.
 
+**Changed by [ADR-1937](1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) W1** (rule
+[E-94](../KONZEPT.md#e-94), the owner's decision of 2026-12-21 "Vollständig im Klartext"): the hub now stores every
+accepted delivery of every event completely and in the clear, headers and body, in `hub.github_delivery_raw`, so its
+database knows the repositories, commits and pull requests a delivery names, and every text and code excerpt it
+carries, for every repository.
+The feed keeps the routed fields sealed as above, because that is how the platform devices read them; the seal no
+longer keeps them from the hub.
+The feed and the hand-off to the pull reader are written by the relay `webhooks.relay` after the delivery is stored,
+outside GitHub's request (ADR-1937 section 4.5).
+
 The executor (`agent_runner.github.events`) reads the feed on every hint and at least every minute (a hint may be lost:
 the hub never queues one).
 Its first read starts at the current end: what happened before is in no kept answer of the
