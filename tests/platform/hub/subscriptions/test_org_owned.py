@@ -471,7 +471,7 @@ def test_a_device_answers_an_admins_login_with_a_new_record_of_the_organization(
 
 def test_a_follow_up_keeps_the_organization_of_its_root(desk: Any) -> None:
     """A follow-up of an admin's login request for an organization's subscription names the root's organization:
-    without one it is `params_invalid` at `/header/follows`, with the root's organization it is admitted."""
+    without one it is `params_invalid` at `/envelope/header/follows`, with the root's organization it is admitted."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
     _first_key(studio)
@@ -483,7 +483,8 @@ def test_a_follow_up_keeps_the_organization_of_its_root(desk: Any) -> None:
     follows = root["header"]["id"]
     alone = desk.request(admin, device, "claude.login", follows=follows, body=body)
     refused = admin.browser.post("/v1/device-requests", json={"envelope": alone})
-    assert (refused.json()["error"], refused.json()["detail"]) == ("params_invalid", {"pointers": ["/header/follows"]})
+    pointers = {"pointers": ["/envelope/header/follows"]}
+    assert (refused.json()["error"], refused.json()["detail"]) == ("params_invalid", pointers)
     named = desk.request(admin, device, "claude.login", follows=follows, body=body)
     admitted = admin.browser.post("/v1/device-requests", json={"envelope": named, "org_id": studio.org})
     assert admitted.status_code == 200, admitted.text
