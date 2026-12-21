@@ -72,7 +72,7 @@ The review does not change files.
   generic platform operations get theirs only through the platform's existing per-task and per-job releases, and DFX's own credentials follow DFX's sole per-device process (age files for the device's attested YubiKey behind its secrets socket), which needs no vault;
   the frontend reads only the Agent API; every hub request and statement within 100 ms ([E-87](docs/platform/KONZEPT.md#e-87)).
   Moving the session, a smaller disk image or a binding to the session's device is no solution, and the rule chooses no technology.
-  Today's bindings are the gaps V1 to V9 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
+  Today's bindings are the gaps V1 to V10 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
 - **Only the central synchronizer reads GitHub; the Agent database is the sole source of GitHub data** ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): a binding rule of the owner for the whole platform, in outline.
   Only the central, independent background synchronizer reads GitHub; every other service, flow and client takes GitHub facts from the Agent database, and clients (the frontend, the CLI) only through the Agent API.
   No direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, before, during or after a check, a final authorization, an execution, a retry or a verification.

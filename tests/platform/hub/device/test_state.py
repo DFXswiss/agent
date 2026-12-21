@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import features
 from agent_hub.config import SubagentLimits
 from agent_hub.contexts import device_state as contexts_state
 from agent_hub.device import state
@@ -174,6 +175,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "session_vm_order": {},  # ADR-1872: no session, no order of its VMs
         # ADR-1594: the hub's rule of the tests that run in a test VM, whatever the device's class
         "test_rule": test_rule.rule(fleet.hub.config.features),
+        # ADR-1824: the warm reserve VMs follow the hub's switch `warm_vm_pool`
+        "warm_pool": fleet.hub.config.features.enabled(features.WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),

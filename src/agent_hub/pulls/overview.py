@@ -7,8 +7,10 @@
   list is checked (`check`: `owner/name`, each once in any case, at most `MAX_REPOS`); an unchanged list writes
   nothing; a change writes the row (the trigger keeps the old one in `hub.row_history`, E-66) and the audit row
   `org.pull_overview` with the number of entries before and after (flat metadata; the old list itself is the kept
-  row of `hub.row_history`). The caller then writes the reader's list
-  (`agent_hub.pulls.sync.sync_in`) in the same transaction and, after the commit, sends the frame `pulls`.
+  row of `hub.row_history`), in the chain at once while the global audit lock is free, else committed to wait for its
+  place (`agent_hub.audit.readwait.record`, ADR-1191 V51). The caller sends the frame `pulls` after the commit; the
+  job `pulls.sync_overview` writes the reader's list within a second (`agent_hub.pulls.sync.sync_overview`), so the
+  save waits neither for the audit lock nor for the lock of that list.
 - `counts(connection, org)`: `GET /v1/orgs/{org}/pulls/open-counts` (a member of the organization), one statement:
   per repository of the setting, in its order, the number of pull requests GitHub lists as open, from the reader's
   rows of that organization (`hub.core_pull` with `state` `open`: drafts, every author, every base, with or without a
@@ -61,8 +63,9 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
-from agent_hub.audit.recorder import unchanged
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AuditRow
+from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.pulls.ignores import IGNORED
@@ -215,6 +218,18 @@ def readable(connection: Connection, org_id: UUID, user: UUID) -> list[UUID]:
     return sorted(UUID(str(row[0])) for row in connection.execute(READABLE, (org_id, user)).fetchall())
 
 
+_LOCKED: LiteralString = "SELECT repos FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE"
+"""The organization's setting, locked for this save: a save of the same organization waits for this one's commit."""
+_FIRST: LiteralString = (
+    "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)"
+    " ON CONFLICT (org_id) DO NOTHING RETURNING org_id"
+)
+"""The organization's first setting. While no row exists `_LOCKED` locks nothing, so two first saves of one
+organization meet here: the second one's insert waits for the first one's commit and inserts nothing, and that save
+then reads and locks the first one's row (`put`), so its audit row counts the entries before it and an equal list is
+no change."""
+
+
 def setting(connection: Connection, org_id: UUID | str) -> list[str]:
     """The repositories of the organization's setting in its order; empty without a row."""
     row = connection.execute("SELECT repos FROM hub.core_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
@@ -245,23 +260,26 @@ def check(repos: Sequence[str]) -> list[str]:
 
 def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], *, now: datetime) -> bool:
     """`PUT /v1/orgs/{org}/pull-overview` in the caller's transaction, after the caller checked the admin right
-    (module docstring); True when the list changed."""
+    (module docstring); True when the list changed. It waits for no lock another transaction may hold long: the row
+    lock of the organization's setting is held only by another save of it, whose transaction takes no lock that waits,
+    and the audit row goes through `agent_hub.audit.readwait.record` (ADR-1191 V51)."""
     wanted = check(repos)
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the audit lock before the row
-    row = connection.execute(
-        "SELECT repos FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE", (org_id,)
-    ).fetchone()
-    before = None if row is None else list(row[0])
-    if before == wanted:
-        unchanged()
-        return False
-    connection.execute(
-        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, set_by = EXCLUDED.set_by,"
-        " set_at = EXCLUDED.set_at",
-        (org_id, wanted, user, now),
-    )
-    append_audit(
+    row = connection.execute(_LOCKED, (org_id,)).fetchone()
+    if row is None and connection.execute(_FIRST, (org_id, wanted, user, now)).fetchone() is not None:
+        before: list[str] | None = None  # the organization's first setting, written by this save
+    else:
+        if row is None:  # another first save of the organization committed meanwhile: its row, locked now
+            row = connection.execute(_LOCKED, (org_id,)).fetchone()
+            assert row is not None
+        before = list(row[0])
+        if before == wanted:
+            unchanged()
+            return False
+        connection.execute(
+            "UPDATE hub.core_pull_overview SET repos = %s, set_by = %s, set_at = %s WHERE org_id = %s",
+            (wanted, user, now, org_id),
+        )
+    waiting = readwait.record(
         connection,
         AuditRow(
             at=now,
@@ -275,6 +293,8 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
             detail={"before_count": len(before or []), "count": len(wanted)},
         ),
     )
+    if waiting is not None:
+        deferred()  # the row is committed with the change and waits for its place (`readwait`)
     return True
 
 

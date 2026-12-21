@@ -132,6 +132,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
    The warm pool
    fills within a minute (`runner.workvm pool_ready … start_ms=`).
+   Only while the hub's switch `warm_vm_pool` (`src/agent_hub/features.json`, ADR-1824) is on: off, the device keeps no warm work VM and logs `runner.workvm warm_pool state=off`, and the first request clones its VM.
 6. Run the egress check and keep its output (addresses only):
    ```sh
    sudo images/workvm/egress-check.sh --account <prefix>wvm00 --site-ip <site IPv4> --disconnect-test

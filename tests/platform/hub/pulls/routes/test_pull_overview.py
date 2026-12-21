@@ -1,8 +1,8 @@
 """U-HUB-pull-overview (ADR-1516): the organization's setting of the open pull request overview and the counts of its
 page - read by every member, written whole by an admin, audited, kept on change, refused for a stranger and for a
 malformed list; the counts are GitHub's open pull requests of the organization's own rows in the setting's order, null
-where no current read holds them; a change of the core organization's setting reaches the reader's list at once and
-every change sends the frame `pulls`."""
+where no current read holds them; a change of the core organization's setting reaches the reader's list within a pass
+of `pulls.sync_overview`, a removal is in effect at once, and every change sends the frame `pulls`."""
 
 from __future__ import annotations
 
@@ -15,8 +15,9 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import github_access
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import overview, tasks
+from agent_hub.pulls import overview, sync, tasks
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -73,7 +74,8 @@ def frames(published: publish.MemoryPublisher) -> list[Any]:
 
 
 def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: Desk) -> None:
-    assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None}
+    # no reader's list is fed by this organization's setting (it is not the core organization): `list_pending` null
+    assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
     assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
     assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
@@ -227,11 +229,18 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
     assert get(desk, counts_path(desk), actor=desk.scene.writer) == get(desk, counts_path(desk))
 
 
-def test_the_core_organizations_setting_reaches_the_readers_list_at_once(
+def test_the_core_organizations_setting_reaches_the_readers_list_within_a_pass(
     desk: Desk, core_org: None, published: publish.MemoryPublisher
 ) -> None:
+    """ADR-1191 V51: the save writes no list; the answer says `list_pending` until a pass of `pulls.sync_overview`
+    writes it, and a repository the save removes is out of effect at its commit (`github_access.IN_EFFECT`)."""
     del core_org
-    put(desk, ["example-org/extra", "DFXswiss/agent"])
+    hub = desk.hub.app.state.hub
+    sync.sync_repos(hub)  # the file's repositories, as at the hub's start
+    assert put(desk, ["example-org/extra", "DFXswiss/agent"])["list_pending"] is True
+    assert get(desk, setting_path(desk))["list_pending"] is True
+    assert sync.sync_overview(hub) is not None
+    assert get(desk, setting_path(desk))["list_pending"] is False
     rows = desk.fleet.rows(
         "SELECT full_name, coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE org_id = %s"
         " AND full_name IN ('example-org/extra', 'dfxswiss/agent') ORDER BY full_name",
@@ -249,8 +258,13 @@ def test_the_core_organizations_setting_reaches_the_readers_list_at_once(
     shown = [repo["repo"] for repo in summary["repos"]]
     assert "dfxswiss/agent" in shown
     assert "example-org/extra" not in shown
-    # dropped from the setting: unlisted, never deleted
-    put(desk, ["DFXswiss/agent"])
+    # dropped from the setting: out of the authorized list at the save's commit, unlisted by the pass, never deleted
+    assert put(desk, ["DFXswiss/agent"])["list_pending"] is True
+    authorized = desk.fleet.rows(github_access.AUTHORIZED, desk.scene.org)
+    assert ("example-org/extra",) not in authorized
+    assert ("dfxswiss/agent",) in authorized
+    assert sync.sync_overview(hub) is not None
+    assert get(desk, setting_path(desk))["list_pending"] is False
     assert desk.fleet.rows(
         "SELECT coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE full_name = 'example-org/extra'"
     ) == [(False, False)]
