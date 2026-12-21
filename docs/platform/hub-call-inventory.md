@@ -1530,6 +1530,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Before (develop 6be68415) and after (#1866), the hub started as `agent-hub serve`, all pull requests of a repository on one head, 2,160 requests each: 78 and 0 over 100 ms, slowest 291.2 and 97.4 ms, the 4 KiB burst at a median of 97.0 and 63.6 ms.
   After, with a head of its own per pull request: 0 of 2,160 over 100 ms, slowest 90.0 ms (2026-12-19, the same work VM).
 - The repair is measured on a work VM only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- ADR-1937 W1 (#1964) takes the hand-off out of the request: the route stores the delivery whole in one insert under its own short lock (`store.RAW_LOCK`) and answers, and the job `webhooks.relay` writes the feed row and the hand-off after the commit, one delivery per transaction, with a try lock that never waits.
+  On a work VM with 1 CPU and 2 GiB, the hub started as `agent-hub serve` with its jobs: 688 requests, slowest 65.1 ms, 0 over 100 ms, 10 statements per stored delivery; bursts of 16 × 4 KiB at most 54.8 ms and 4 × 1 MiB at most 65.1 ms; no statement of the route or the relay over 100 ms ([measurements/github-webhooks.md](measurements/github-webhooks.md), "W1 of ADR-1937").
+  Measured on a work VM only, so the entry stays as it is until a run of CI measures the call.
 
 ### V51
 
