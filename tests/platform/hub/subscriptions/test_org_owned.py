@@ -17,7 +17,10 @@ from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.ids import uuid7
+from agent_hub.requests import store as requests_store
 from agent_hub.subscriptions import store
+from agent_hub.usage import polling
+from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
@@ -273,6 +276,73 @@ def test_the_organizations_sessions_keep_using_its_subscription(desk: Any) -> No
     assert stranger == []
 
 
+def _online(studio: Studio, device: Actor) -> None:
+    """The device's live channel with a fresh heartbeat (the hub's own fact of its presence)."""
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id)"
+        " DO UPDATE SET last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL",
+        device.id,
+        now,
+        now,
+    )
+
+
+def test_the_organizations_device_measures_and_renews_its_subscription(desk: Any) -> None:
+    """The election of the measuring device takes an organization as an owner (`polling.poll_owners`): its online
+    device that holds the organization's key measures its subscriptions, and renews one without a request
+    (`renewal.may_renew`); a device that is not elected and did not write the stored version does not."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    _online(studio, scene.device)
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection:
+        assert UUID(studio.org) in polling.poll_owners(connection, scene.device.id, now, 30)
+        assert UUID(studio.org) not in polling.poll_owners(connection, scene.other_device.id, now, 30)
+        assert polling.poll_owners(connection, desk.stranger_device().id, now, 30) == []
+    refused = _org_record(studio, record_id, 2, scene.other_device, _body(token="other"))
+    body = {"owner_id": studio.org, "record": refused, "expected_version": 1}
+    other = desk.client(scene.other_device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+    assert other.status_code == 403
+    renewed = _org_record(studio, record_id, 2, scene.device, _body(token="renewed"))
+    body = {"owner_id": studio.org, "record": renewed, "expected_version": 1}
+    response = desk.client(scene.device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+
+
+def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: Any) -> None:
+    """A login request of an admin for an organization's subscription is admitted, listed, delivered and kept by one
+    rule - the device holds the organization's key while the sender is an active admin -, not by the admin's own
+    `CK`: an admin without own access to the device's workgroup is served like any other admin."""
+    studio = _studio(desk)
+    scene, device = studio.scene, studio.scene.device
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _created(studio)
+    envelope = desk.request(second, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+    sent = second.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    request_id = envelope["header"]["id"]
+    # the admin's own access to the workgroups ends: the device is no longer eligible for the admin's `CK`
+    studio.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL", second.id)
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        root = root_public()
+        listed = requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root)
+        assert {"request_id": request_id} in listed
+        assert requests_store.fail_ineligible(connection, studio.hub.clock(), root) == 0
+    assert desk.client(device).get(f"/v1/device/requests/{request_id}").status_code == 200
+    # a demoted sender's request is no longer served
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, second.id
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        root = root_public()
+        assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
+
+
 def test_a_transfer_item_the_client_cannot_move_ends_failed(desk: Any) -> None:
     studio = _studio(desk)
     admin = studio.scene.admin
@@ -321,16 +391,19 @@ def test_the_rotation_takes_every_reader_and_every_record(desk: Any) -> None:
 
 @switched_off
 def test_switched_off_nothing_of_it_exists(desk: Any) -> None:
+    """Switched off, no route of an organization's subscriptions exists; the key rule itself holds already: a catch-up
+    wrap of the organization's key for an admin is stored (never counted as one that exists while dropped, so a runner
+    that takes `ignored` for done misses none when the switch comes on)."""
     studio = _studio(desk)
     admin = studio.scene.admin
     studio.created_company()  # the organization's key exists (a company record)
-    ignored = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, admin)]})
-    assert ignored.status_code == 200
+    stored = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, admin)]})
+    assert (stored.status_code, stored.json()) == (200, {"stored": 1, "ignored": 0})
     assert studio.rows(
         "SELECT count(*) FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
         studio.org,
         admin.id,
-    ) == [(0,)]
+    ) == [(1,)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").status_code == 404
     rotate = {"epoch": 2, "wraps": [studio.wrap(admin, 2, studio.scene.device)], "records": []}
     assert admin.browser.post(f"/v1/orgs/{studio.org}/credentials/rotate", json=rotate).status_code == 404

@@ -603,12 +603,11 @@ def _new_org_epoch(
     author: Author,
     now: datetime,
     root_key: bytes,
-    org_admins: bool = False,
     pointer: str = "/key/wraps",
 ) -> frozenset[str]:
     """Store the next epoch of the org's credential key and its wraps (module docstring); their recipients. The wraps
-    must reach every reader device; with `org_admins` (the switch `org_subscriptions`, ADR-1892) wraps for active
-    admins and their agents are stored as well (else ignored), and an admin without one gets it by catch-up."""
+    must reach every reader device; wraps for active admins and their agents are stored as well (KM-35 as amended by
+    ADR-1892), and an admin without one gets it by catch-up."""
     current = cred_epoch(connection, str(org)) or 0
     if key.epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
@@ -622,9 +621,7 @@ def _new_org_epoch(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
         (org, key.epoch, now),
     )
-    stored = store_wraps(
-        connection, list(key.wraps), wrapper=str(author.id), now=now, root_key=root_key, org_admins=org_admins
-    )
+    stored = store_wraps(connection, list(key.wraps), wrapper=str(author.id), now=now, root_key=root_key)
     return stored.recipients
 
 
@@ -643,7 +640,7 @@ def put_identity(
     wg: UUID | None = None,
     app: GithubApp | None = None,
     login: bool = True,
-    org_admins: bool = False,
+    org_subscriptions: bool = False,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -655,7 +652,7 @@ def put_identity(
     of the record. A repeat of the stored bytes with another App is `request_invalid` (pointer `/app`). `login` False
     (a `mailbox` with the provider's own sign-in, ADR-904 stage S2c): a new record never becomes primary - the mailbox
     of the automatic login signs in with a password -, and the primary record is never stored so (`request_invalid`,
-    pointer `/login`). An organization's subscription (`org_admins`: the switch `org_subscriptions` on, ADR-1892) is
+    pointer `/login`). An organization's subscription (`org_subscriptions`: the switch of that name on, ADR-1892) is
     sealed under the organization's current epoch like a user's further subscription; `key` is optional for it (the
     first epoch, made by an admin when the organization has none yet); a new epoch's wraps must reach every reader
     device, its wraps for admins and their agents are stored as well, and an admin without one gets it by catch-up
@@ -663,7 +660,7 @@ def put_identity(
     `/owner`)."""
     lock_owner(connection, owner.id, owner.kind)
     org_subscription = owner.kind == ORG and kind == SUBSCRIPTION
-    if org_subscription and not org_admins:
+    if org_subscription and not org_subscriptions:
         raise HubError("request_invalid", detail={"pointers": ["/owner"]})
     if (key is not None and owner.kind != ORG) or (key is None and owner.kind == ORG and not org_subscription):
         raise HubError("request_invalid", detail={"pointers": ["/key"]})
@@ -688,9 +685,7 @@ def put_identity(
         raise HubError("version_conflict", detail={"expected": current})
     recipients: frozenset[str] = frozenset()
     if key is not None:
-        recipients = _new_org_epoch(
-            connection, owner.id, key, author=author, now=now, root_key=root_key, org_admins=org_admins
-        )
+        recipients = _new_org_epoch(connection, owner.id, key, author=author, now=now, root_key=root_key)
     if row is None:
         primary = login and _new_primary(connection, owner, kind)
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
