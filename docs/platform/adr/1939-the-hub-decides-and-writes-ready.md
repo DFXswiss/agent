@@ -92,16 +92,25 @@ When that head is another one than the intent's, the job records, in the transac
 of auto-merge watches it.
 `prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`), after the same
 revalidation (open, at that head, out of draft); the new head needs its own Review 1 and Review 2.
+While the reader is behind - its row still shows the readied head, or the answered head still a draft because the
+push's delivery came before the Ready's - the compensation waits (`deferred`, `prflow.ready._behind`), at most
+`store.LIVE_WINDOW`; it is `stale` only for a closed pull request, another head, or the cases below.
+The reader records the newer head leaving draft through the hub's own Ready at its own time, after the compensation
+was recorded; that change - the first to false between the readied Ready's claim and `readying.CLAIM_WINDOW` after its
+write - is the race's own and never cancels the compensation (`prflow.ready.DRAFT_SINCE`).
 Where a link of auto-merge watches the pull request, the task is told once (`not_ready` with the reason
-`ready_reverted`, audited `pr.auto_merge`; `automerge.store._reverted` finds the recorded compensation).
+`ready_reverted`, audited `pr.auto_merge`; `automerge.store._reverted`), and only once the compensation's own run is
+`done`: while it has no outcome auto-merge keeps looking, and one that ended without its write (`stale`,
+`refused:<code>`, `failed`) is told nothing.
 The outcome of a hub Ready is recorded at the end of its write (`ran_at`), its claim at its start.
 
 Only for an answer without the head does auto-merge's report fall back to the reader (`readying.revert`), for a link
 whose state marks an older head readied.
-Its answer has three values: `reverted` (the compensation is recorded, now or before: told once, the mark dropped),
-`settled` (nothing to compensate: the mark dropped) and `open` (the Ready still in flight, or the reader's row does
-not show the newer head out of draft yet - its delivery of the push may come before the one of the Ready): the mark
-stays and the next report looks again, at most `store.LIVE_WINDOW` after the Ready's newest run.
+Its answer has three values: `reverted` (the compensation was written, `done`: told once, the mark dropped),
+`settled` (nothing to compensate, or the compensation ended without its write: the mark dropped) and `open` (the
+Ready still in flight, the reader's row does not show the newer head out of draft yet - its delivery of the push may
+come before the one of the Ready -, or the compensation is recorded and has no outcome yet): the mark stays and the
+next report looks again, at most `store.LIVE_WINDOW` after the Ready's newest run.
 A pull request the reader saw leave draft at the readied head before the push is never set back by the fallback: the
 push came after the Ready, the session's or a person's own.
 A person's or a session's Ready of the new head is never undone either.
@@ -113,7 +122,8 @@ Remaining case of the fallback: a reader that lags more than `CLAIM_WINDOW` behi
 reconciliation of 300 s) makes the race look like a person's Ready, and the fallback records nothing; it applies only to
 a Ready whose answer named no head and to a link of auto-merge.
 The intent may wait up to `store.LIVE_WINDOW`; right before the write the job records it `stale` when the reader saw a
-draft change of the pull request at or after the intent was recorded, or when the new head got its own clean reviews
+draft change of the pull request at or after the intent was recorded other than the race's own (a change to true, or
+another change to false), or when the new head got its own clean reviews
 (`readying.refusal_of` is None, `prflow.ready._reviewed`); missing facts of the new head never keep it ready.
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
 `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -

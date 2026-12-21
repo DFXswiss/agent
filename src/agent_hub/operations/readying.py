@@ -250,9 +250,14 @@ READIED_BEFORE = (
 """The newest hub Ready run for another head of the pull request than `head_sha` (`core_pull_intent_pull`, the run's
 unique key): its head, the time of its claim (the start of the write), the time of its newest row (the end of the write
 for an outcome), whether it was written and whether it has an outcome at all (a claim alone is a write in flight)."""
-REVERT_RECORDED = "SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent WHERE org_id = %s AND key = %s)"
-"""The compensation of exactly that Ready and head is recorded already - by the job from GitHub's answer
-(`prflow.ready._reverted`) or by an earlier fallback (`core_pull_intent_key`)."""
+REVERT_RECORDED = (
+    "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
+    " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
+    " WHERE i.org_id = %s AND i.key = %s"
+)
+"""The compensation of exactly that Ready and head (`core_pull_intent_key`, the run's key): whether it is recorded - by
+the job from GitHub's answer (`prflow.ready._reverted`) or by an earlier fallback -, whether it was written (`done`) and
+whether it has an outcome at all (Review 1 of 5e62e4d: the task is told only of a compensation that happened)."""
 SEEN_READY = (
     "WITH h AS (SELECT min(c.at) AS at FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
     " AND c.number = %(number)s AND c.kind = 'head' AND c.at >= %(start)s)"
@@ -273,8 +278,8 @@ REVERT: Final[Literal["draft_hold"]] = "draft_hold"
 """The kind of the compensation intent (`revert`), which `prflow.live.GitHubWriter` writes as
 `convertPullRequestToDraft` through `pull.lifecycle`, as its own `draft_hold`."""
 REVERTED, SETTLED, OPEN = "reverted", "settled", "open"
-"""`revert`'s answer: the compensation is recorded (now, or before by the job or an earlier look: tell the task once),
-nothing is to compensate (conclusive), or the reader cannot tell yet (keep looking, bounded by `store.LIVE_WINDOW`)."""
+"""`revert`'s answer: the compensation was written (tell the task once), nothing is to compensate or the compensation
+ended without its write (conclusive), or it cannot be told yet (keep looking, bounded by `store.LIVE_WINDOW`)."""
 
 
 def revert(  # noqa: PLR0911 - one fallback, its answers in their order
@@ -286,15 +291,15 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     task (`automerge.store._reverted`) of either.
 
     - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of another head ran,
-      it ended without the write, or the reader saw someone else's Ready (`SEEN_READY`); also once the newest row of
-      that Ready is older than `store.LIVE_WINDOW` while the reader still cannot tell.
-    - `REVERTED`: the compensation of that Ready and `head_sha` is recorded (`REVERT_RECORDED`), or is recorded now -
-      one `draft_hold` intent of the mode `hub` for exactly `head_sha`, keyed by both heads
-      (`prflow.ready.compensation`, so once), which `prflow.ready` writes back to draft unless a draft change or the new
-      head's own clean reviews came meanwhile (`prflow.ready._reviewed`).
+      it ended without the write, the reader saw someone else's Ready (`SEEN_READY`), or the compensation ended without
+      its write (`stale`, `refused:<code>`, `failed`); also once the newest row of that Ready is older than
+      `store.LIVE_WINDOW` while it still cannot be told.
+    - `REVERTED`: the compensation of that Ready and `head_sha` (`REVERT_RECORDED`) was written back to draft (`done`,
+      Review 1 of 5e62e4d: the task is told only what happened).
     - `OPEN`: the Ready is still in flight (claimed without an outcome), the reader's row does not show `head_sha` yet,
-      or still shows the draft (the delivery of the push came before the one of the Ready): looked at again on the next
-      report.
+      or still shows the draft (the delivery of the push came before the one of the Ready), or the compensation is
+      recorded - by the job, or now: one `draft_hold` intent of the mode `hub` for exactly `head_sha`, keyed by both
+      heads (`prflow.ready.compensation`, so once) - and has no outcome yet: looked at again on the next report.
 
     At most five indexed statements, only for a link whose state marks another head readied than its current one."""
     from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
@@ -314,7 +319,9 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     key, detail = ready_job.compensation(pull.full_name, number, head, head_sha)
     recorded = connection.execute(REVERT_RECORDED, (pull.org_id, key)).fetchone()
     if recorded is not None and recorded[0]:
-        return REVERTED
+        if recorded[1]:
+            return REVERTED  # written back to draft: told now
+        return SETTLED if recorded[2] else waiting  # it ended without the write, or waits for its run
     if pull.view.draft:
         return waiting
     params = {"repo": repo_id, "number": number, "start": start, "until": ran + CLAIM_WINDOW}
@@ -322,7 +329,7 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     if seen is not None and seen[0]:
         return SETTLED
     pull_store.record_new(connection, pull, [plan.Intent(REVERT, key, head_sha, detail)], now, mode=MODE)
-    return REVERTED
+    return waiting  # recorded now: told once the job wrote it
 
 
 def writes_for(org: UUID) -> bool:

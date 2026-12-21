@@ -95,10 +95,23 @@ NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
 DRAFT_SINCE = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change WHERE repo_id = %s AND number = %s AND kind = 'draft'"
-    " AND at >= %s)"
+    "WITH w AS (SELECT min(r.ran_at) AS start, max(r.ran_at) AS ended FROM hub.core_pull_intent i"
+    " JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
+    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(readied)s AND i.kind = 'ready'"
+    " AND i.mode = 'hub'),"
+    " own AS (SELECT c.id FROM hub.core_pull_change c, w WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
+    " AND c.kind = 'draft' AND c.to_value = 'false' AND c.at >= w.start AND c.at <= w.ended + %(window)s"
+    " ORDER BY c.at, c.id LIMIT 1)"
+    " SELECT EXISTS (SELECT 1 FROM hub.core_pull_change d WHERE d.repo_id = %(repo)s AND d.number = %(number)s"
+    " AND d.kind = 'draft' AND d.at >= %(since)s"
+    " AND (d.to_value = 'true' OR d.id IS DISTINCT FROM (SELECT own.id FROM own)))"
 )
-"""A draft change of the pull request the reader saw at or after a time (`core_pull_change_cycle`)."""
+"""A draft change of the pull request the reader saw at or after a compensation was recorded (`since`) that is not the
+race's own (Review 1 of 5e62e4d): the reader records the newer head leaving draft through the hub's Ready at its own
+time, after the compensation was recorded, so the first draft change to false between the readied Ready's claim and
+`readying.CLAIM_WINDOW` after its write (`own`; `readied` the compensation's `detail.readied_head`) is ignored; any
+change to true, and any other change to false, counts (`core_pull_intent_pull`, the run's key,
+`core_pull_change_cycle`)."""
 
 
 def _own(row: Sequence[Any]) -> int | None:
@@ -138,15 +151,40 @@ def _allowed_now(pull: store.Pull | None, row: Sequence[Any]) -> bool:
     )
 
 
+def _readied_head(row: Sequence[Any]) -> str:
+    """The head the hub's Ready was decided for, of a compensation (`detail.readied_head`; empty without it)."""
+    detail = row[6]
+    found = detail.get("readied_head") if isinstance(detail, dict) else None
+    return found if isinstance(found, str) else ""
+
+
+def _behind(pull: store.Pull | None, row: Sequence[Any]) -> bool:
+    """The reader has not caught up with a compensation's race yet (Review 1 of 5e62e4d): its row of the intent's
+    organization is open and still shows the readied head, or the answered head still a draft (the delivery of the
+    push came before the one of the Ready). The intent waits (`DEFERRED`), at most `store.LIVE_WINDOW` (`_PENDING`)."""
+    if pull is None or row[4] != REVERT or pull.org_id != row[0] or pull.view.state != "open":
+        return False
+    head = pull.view.head_sha
+    return head == _readied_head(row) or (head == str(row[3]) and pull.view.draft)
+
+
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
-    """The revalidation of a compensation (`REVERT`, Review 1 of c1d150c): `stale` when the reader saw a draft change of
-    the pull request at or after the intent was recorded (a person or a session took it back to draft, or marked it
-    ready again, while the intent waited up to `store.LIVE_WINDOW`) or when the new head got its own clean reviews
-    (`readying.refusal_of` is None: it may stay ready); `DEFERRED` when the assessor failed; else None (written back
-    to draft). Facts that are missing or not of the head never keep an unreviewed head ready."""
+    """The revalidation of a compensation (`REVERT`, Review 1 of c1d150c and of 5e62e4d): `stale` when the reader saw a
+    draft change of the pull request at or after the intent was recorded other than the race's own (`DRAFT_SINCE`: a
+    person or a session took it back to draft, or marked it ready again, while the intent waited up to
+    `store.LIVE_WINDOW`) or when the new head got its own clean reviews (`readying.refusal_of` is None: it may stay
+    ready); `DEFERRED` when the assessor failed; else None (written back to draft). Facts that are missing or not of
+    the head never keep an unreviewed head ready."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
-    if connection.execute(DRAFT_SINCE, (row[1], int(row[2]), row[7])).fetchone()[0]:
+    params = {
+        "repo": row[1],
+        "number": int(row[2]),
+        "readied": _readied_head(row),
+        "window": readying.CLAIM_WINDOW,
+        "since": row[7],
+    }
+    if connection.execute(DRAFT_SINCE, params).fetchone()[0]:
         return "stale"
     try:
         with connection.transaction():  # a savepoint: a failed statement of the assessor never ends the claim
@@ -178,6 +216,8 @@ def _prepared(pool: Any, row: Sequence[Any], writers: live.OrgWriters) -> str | 
     row or the hub's facts no longer allow the write (the claim records why)."""
     with transaction(pool) as connection:
         pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
+        if _behind(pull, row):
+            return live.DEFERRED
         if pull is None or not _allowed_now(pull, row):
             return None
         found = _decided(connection, pull, row, writers)
@@ -194,6 +234,8 @@ def _claim(
     if not locked or not locked[0] or connection.execute(live._RAN, (org, key)).fetchone() is not None:
         return None, None
     pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
+    if _behind(pull, row):
+        return live.DEFERRED, None
     if pull is None or not _allowed_now(pull, row):
         found = live.FOREIGN if pull is not None and pull.org_id != org else "stale"
         connection.execute(live._RUN, (uuid7(), org, key, found, now))

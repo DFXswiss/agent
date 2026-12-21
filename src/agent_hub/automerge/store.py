@@ -1658,9 +1658,10 @@ than the one it decided (`readying.revert`, ADR-1298): told once; the new head n
 def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
     """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939 and of 8340779): only
     for a link whose state marks another head readied than its current one. The mark stays while the answer is `OPEN`
-    (the reader cannot tell yet; `revert` bounds it by `store.LIVE_WINDOW`) and is dropped on a conclusive one, so the
-    task is told once (`NOT_READY` with `READY_REVERTED`, audited) when the compensation is recorded - by the job from
-    GitHub's answer or by this fallback."""
+    (it cannot be told yet, also while the compensation waits for its write; `revert` bounds it by
+    `store.LIVE_WINDOW`) and is dropped on a conclusive one, so the task is told once (`NOT_READY` with
+    `READY_REVERTED`, audited) when the compensation - recorded by the job from GitHub's answer or by this fallback -
+    was written back to draft (`done`); one that ended without its write is told nothing."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     state = decision.state

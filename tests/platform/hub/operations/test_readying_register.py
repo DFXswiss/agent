@@ -689,7 +689,7 @@ def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: 
         old = "true" if to == "false" else "false"
         _change(ops, repo, "draft", old=old, new=to, at=now + timedelta(seconds=seconds))
     _change(ops, repo, "head", old=HEAD, new=newer, at=later)
-    found = readying.REVERTED if recorded else readying.SETTLED
+    found = readying.OPEN if recorded else readying.SETTLED  # recorded now, told only once it is written
     with ops.hub.pool.connection() as connection:
         assert readying.revert(connection, repo, 7, newer, now=later) == found
         assert readying.revert(connection, repo, 7, newer, now=later) == found  # recorded once, answered alike
@@ -714,9 +714,10 @@ def _readied(ops: Ops, repo: UUID, now: Any, *outcomes: str) -> tuple[Any, Any]:
 
 def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts: Any) -> None:
     """Review 1 of 8340779, defect 1: the reader may process the push's delivery before the Ready's, so its row shows
-    the newer head still a draft. `revert` answers `OPEN` then (auto-merge keeps its mark), and `REVERTED` once the
-    reader shows the head out of draft; a Ready still in flight (claimed without an outcome) is `OPEN` as well, one
-    that ended without the write `SETTLED`, and a look older than `store.LIVE_WINDOW` ends `SETTLED`."""
+    the newer head still a draft. `revert` answers `OPEN` then (auto-merge keeps its mark); once the reader shows the
+    head out of draft the compensation is recorded and stays `OPEN` until it is written; a Ready still in flight
+    (claimed without an outcome) is `OPEN` as well, one that ended without the write `SETTLED`, and a look older than
+    `store.LIVE_WINDOW` ends `SETTLED`."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -735,7 +736,7 @@ def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts
     ops.desk.execute("UPDATE hub.core_pull SET draft = false")
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.REVERTED
+        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.OPEN
     assert [row for row in intents(ops) if row[0] == "draft_hold"] == [("draft_hold", "hub", newer, "revert")]
 
 
@@ -762,10 +763,25 @@ def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -
         assert readying.revert(connection, repo, 7, "b" * 40, now=now) == readying.SETTLED
 
 
-def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_without_a_second_one(ops: Ops, facts: Any) -> None:
-    """The job recorded the compensation from GitHub's answer (`prflow.ready._reverted`, the key of
-    `prflow.ready.compensation`): the fallback answers `REVERTED` - auto-merge tells the task once - and records
-    nothing more, also while the reader still shows the draft or the job already wrote it back to draft."""
+@pytest.mark.parametrize(
+    ("runs", "found"),
+    [
+        ((), readying.OPEN),
+        (("claimed",), readying.OPEN),
+        (("claimed", "done"), readying.REVERTED),
+        (("stale",), readying.SETTLED),
+        (("claimed", "refused:github_403"), readying.SETTLED),
+        (("claimed", "failed"), readying.SETTLED),
+    ],
+)
+def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_only_once_it_was_written(
+    ops: Ops, facts: Any, runs: tuple[str, ...], found: str
+) -> None:
+    """Review 1 of 5e62e4d: the job recorded the compensation from GitHub's answer (`prflow.ready._reverted`, the key
+    of `prflow.ready.compensation`). The fallback records nothing more and answers by the compensation's own run:
+    `OPEN` while it has no outcome (auto-merge keeps its mark), `REVERTED` only once it was written back to draft
+    (`done`: the task is told once), `SETTLED` when it ended without the write (`stale`, `refused:<code>`, `failed`:
+    nothing is told)."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -783,7 +799,16 @@ def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_without_a_s
         json.dumps(detail),
         now,
     )
+    for outcome in runs:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            org,
+            key,
+            outcome,
+            now,
+        )
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = true", newer)
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=now) == readying.REVERTED
+        assert readying.revert(connection, repo, 7, newer, now=now) == found
     assert len([row for row in intents(ops) if row[0] == "draft_hold"]) == 1

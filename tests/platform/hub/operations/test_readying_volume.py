@@ -283,7 +283,10 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 readying.REVERT_RECORDED,
                 (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD, "c" * 40)[0]),
             ),
-            "DRAFT_SINCE": (ready_job.DRAFT_SINCE, (repo, 7, since)),
+            "DRAFT_SINCE": (
+                ready_job.DRAFT_SINCE,
+                {"repo": repo, "number": 7, "readied": HEAD, "window": readying.CLAIM_WINDOW, "since": since},
+            ),
             "NODE": (ready_job.NODE, (repo, 7)),
         }
         over: list[str] = []
