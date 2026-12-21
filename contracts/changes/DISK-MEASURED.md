@@ -28,7 +28,8 @@ A volume's free space comes with its growth or not at all; incomplete figures ar
 
 The hub computes the room per volume: its free space less the growth of its disks less what the hub promised on the
 device that the measurement does not hold (`agent_hub.scheduler.diskroom.reservations`): the work starts granted
-(`hub.work_start.granted_at`) and the session VMs created or taken from the pool (`hub.vm.disk_gib`, `taken_at`) after
+(`hub.work_start.granted_at`), the live attempts of placed test runs on the device as their target
+(`hub.run_placement.created_at`, ADR-1776) and the session VMs created or taken from the pool (`hub.vm.disk_gib`, `taken_at`) after
 `disk_measured_s` less a margin of
 60 seconds (clocks, the time from a grant to the runner's row) - for a runner without it, after the hub received its
 capacity -, and for every workgroup with sessions placed on the device whose VM is not known yet the disk of the new
