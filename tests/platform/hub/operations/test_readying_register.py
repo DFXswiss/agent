@@ -16,7 +16,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow.plan import Assessment
-from tests.platform.hub.operations.support import Ops, tag
+from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
 
 TYPE = "github.update_pull_request"
@@ -566,4 +566,51 @@ def test_a_reader_row_of_another_organization_is_never_the_tasks(
     monkeypatch.setattr(readying.pull_store, "read_pull", elsewhere)
     answer = ops.register(ops.request(session, TYPE, ready_target=target())).json()
     assert answer["ready_target"] == {"refused": "not_own"}
+    assert intents(ops) == []
+
+
+@pytest.mark.parametrize(
+    ("op_type", "change"),
+    [
+        ("github.comment", {}),  # another type names no target
+        (TYPE, {"repo": None}),  # a target that wants Ready without the whole pull request
+        (TYPE, {"wanted": False, "repo": REPO}),  # a target that wants nothing names nothing
+    ],
+)
+def test_a_target_out_of_its_form_is_request_invalid(
+    ops: Ops, facts: Any, op_type: str, change: dict[str, Any]
+) -> None:
+    """Review 1 of #1939: `ready_target` only on a checked `github.update_pull_request`, complete when it wants Ready
+    and empty when it does not (`RegistrationRequest`, `/ready_target`); nothing is recorded."""
+    task, session = ops.session()
+    seed(ops, task, session)
+    named = {key: value for key, value in {**target(), **change}.items() if value is not None}
+    if named.get("wanted") is False:
+        named = {"wanted": False, "repo": REPO}
+    response = ops.register(ops.request(session, op_type, ready_target=named), extensions=NOT_CONTRACT)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "request_invalid"
+    assert response.json()["detail"]["pointers"] == ["/ready_target"]
+    assert intents(ops) == []
+
+
+def test_auto_merges_ready_without_kept_facts_or_head_records_nothing(ops: Ops, facts: Any) -> None:
+    """Review 1 of #1939: `automerge.store._readied` without the link's kept facts, or without the head in the clear,
+    asks no Ready, forgets the wanted Ready and keeps the readied head of before."""
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    with ops.hub.pool.connection() as connection:
+        for kept, head in ((None, HEAD), ("kept", None)):
+            before = automerge_store.State("waiting", readied="before")
+            state = automerge_store.State("waiting", reason="draft", head_key="k" * 43, readied="k" * 43)
+            decision = automerge_store.Decision(
+                dataclasses.replace(state, head_sha=head), [("readied", None, "draft", None)]
+            )
+            decision.ready = "k" * 43
+            facts_of = None if kept is None else hubfacts.Kept(UUID(int=1), 7, HEAD, {}, True, ())
+            automerge_store._readied(connection, decision, before, facts_of, ops.hub.clock(), device=UUID(int=2))
+            assert decision.ready is None
+            assert decision.events == []
+            assert decision.state is not None
+            assert decision.state.readied == "before"
     assert intents(ops) == []

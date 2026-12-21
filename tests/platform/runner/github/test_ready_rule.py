@@ -173,6 +173,7 @@ def test_the_target_and_the_hubs_answer() -> None:
         with pytest.raises(ValueError, match="decision"):
             ready_target.parse(bad)
     assert ready_target.parse_refused({"refused": "review2_missing"}) == "review2_missing"
+    assert ready_target.parse_refused(None) is None  # an answer without a refusal
     # Review 2 of #1939: a reason of a later hub this runner does not know is taken and worded generically - a hub
     # release never needs a runner release (ADR-1932); only an answer out of form is no decision
     assert ready_target.parse_refused({"refused": "a_later_reason"}) == "a_later_reason"
@@ -1133,3 +1134,38 @@ def test_a_web_body_that_does_not_parse_or_hides_a_name_in_escapes_is_refused() 
     assert ready_shapes.web_body("/graphql", nested, []) == (True, None)
     assert ready_shapes.web_body("/v1/items", "name=x", ["name=x"]) == (False, None)
     assert sorted(ready_shapes.body_strings({"a": ["b", {"c": 1}]})) == ["a", "b", "c"]
+
+
+def test_a_registration_towards_a_hub_of_limits_api_9_through_the_pipeline(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 1 of #1939 (real path): towards a hub of `limits.api` 9 the pipeline names `ready_target` with the pull
+    request's link tag and the acting account (`register.ready_field`); the hub's acceptance is kept with the checks
+    and the executor writes nothing (`pipeline._answered`); the hub's refusal is the session's
+    `ready_rule=<reason>` (`register.parse_decision`, `pipeline._refusal`)."""
+    github = start_github()
+    head = drafted(github)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        r.ok.pipeline.env.desired = {"limits": {"api": 9}}
+        r.ok.hub.decisions.append({"state": "accepted", "ready_target": {"accepted": True}})
+        accepted = await r.run(sid, UPDATE, READY)
+        assert accepted.state == "succeeded", accepted.answer
+        sent = r.ok.hub.requests[-1][ready_target.DATA]
+        assert (sent["wanted"], sent["repo"], sent["number"], sent["head_sha"]) == (True, REPO, 1, head)
+        assert set(sent["pull"]) == {"epoch", "tag"}
+        assert repo(github).pulls[1].draft is True  # the hub's writer marks it ready, never the device
+        no_mutation(github)
+        refusal = {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": "review2_missing"}}
+        r.ok.hub.decisions.append(refusal)
+        refused_op = await r.run(sid, UPDATE, READY, key="again")
+        assert refused(refused_op) == "rights_denied"
+        assert message(refused_op) == ready_target.message("review2_missing")
+        later = {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": "a_later_reason"}}
+        r.ok.hub.raw.append(later)  # a later hub's reason, beyond this release's contract (`raw`)
+        unknown = await r.run(sid, UPDATE, READY, key="later")
+        assert message(unknown) == f"ready_rule=a_later_reason: {ready_target.UNKNOWN_SENTENCE}"
+        no_mutation(github)
+
+    run10(store_dsn, github, tmp_path, body)

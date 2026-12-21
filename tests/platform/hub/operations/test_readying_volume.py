@@ -9,7 +9,9 @@ Seeded (defaults, `AGENT_HUB_READY_VOLUME_ROWS` sets `ROWS`): `ROWS` links (`hub
 workgroups of `PER_WG` -, `TIES` of the involvements tied to pull requests (`hub.core_pull_task`), and `INTENTS` intents
 (`hub.core_pull_intent`) of the coordinated repository within the last hour - `HEAD_INTENTS` `ready` of mode `hub`
 for the measured pull request's head, every `HUB_EVERY`-th one a `ready` of mode `hub` of another head, the others
-`live` statuses -, six in seven of them run (`hub.core_pull_intent_run`).
+`live` statuses -, six in seven of them run (`hub.core_pull_intent_run`), and `FACTS` kept facts of other pull requests
+of the repository (`hub.core_pull_facts`) beside the fresh facts of the measured one, which the real assessor reads
+(`prflow.facts.FactsAssessor`, Review 1 of #1939: no replaced assessor, so its statement `facts._FACTS` is measured).
 Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percentile:
 
 - the statements of H3e: the task's own pull request by the hub's records (`readying.OWN`, as H3d reads it, under every
@@ -17,7 +19,9 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   (`features_of`);
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
   (`ordered`);
-- the job's page of pending intents (`prflow.ready._PENDING`, with its cursor).
+- the job's page of pending intents (`prflow.ready._PENDING`, with its cursor);
+- the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
+  and the assessor as a whole (`FactsAssessor.assess`).
 
 `readying.decide`, `readying.ordered` and `readying.failed` as a whole and the registration route (`ROUTE`) - an update
 that wants no Ready (the comparison), one accepted and one refused by H3e - are measured and printed, the route not
@@ -27,8 +31,8 @@ session (`tests/platform/hub/statement_budget.py`) holds every statement of them
 
 from __future__ import annotations
 
-import dataclasses
 import functools
+import json
 import os
 from collections.abc import Callable
 from typing import Any
@@ -37,16 +41,18 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import hubfacts
 from agent_hub.device.features import features_of
 from agent_hub.merging import policy
 from agent_hub.operations import readying
+from agent_hub.prflow import facts as prflow_facts
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
-from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import HubDatabase, admin_params
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
 from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, link, seed, target
+from tests.platform.hub.prflow.test_facts import _kept_facts as facts_kept
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.statement_budget import fixture_setup
 
@@ -62,14 +68,6 @@ HUB_EVERY = 100
 orchestration's `live` statuses. The job's page steps over the run ones of the window: its time grows with them,
 about 1 ms per 1 000 (printed with the figures)."""
 SEEDED = ("hub.pr_link", "hub.pr_involvement", "hub.core_pull_task", "hub.core_pull_intent", "hub.core_pull_intent_run")
-CLEAN = Assessment(
-    head_sha=HEAD, review1="clean", review2="clean", light="pending", ready_allowed=False, merge_allowed=False
-)
-
-
-class Fixed:
-    def assess(self, connection: Any, pull: Any) -> Assessment:
-        return dataclasses.replace(CLEAN, head_sha=pull.view.head_sha)
 
 
 def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str) -> None:
@@ -115,6 +113,35 @@ def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str) -> Non
         execute(f"ANALYZE {table}")
 
 
+FACTS = 200_000
+"""Kept facts of other pull requests of the repository beside the measured one's (`hub.core_pull_facts`)."""
+
+
+def fresh(ops: Ops, repo: UUID) -> None:
+    """`FACTS` kept facts of other pull requests and the fresh facts of the measured pull request #7 at `HEAD`, built
+    after the reader's newest change, which allow Ready (Review 1 and Review 2 clean, no person's hold, the Review 2
+    model decided)."""
+    kept = {
+        **facts_kept(),
+        hubfacts.READY_HOLD: {"state": "none", "holder": None, "else": "none"},
+        hubfacts.REVIEW2_MODEL_READ: True,
+    }
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, 100000 + n, %s, md5('facts-' || n) || 'abcdefab', 'develop', '{}'::jsonb, true,"
+        " now() - make_interval(secs => n %% 3500), now() - make_interval(secs => n %% 3500)"
+        " FROM generate_series(1, %s) AS n",
+        repo, ops.desk.org, FACTS,
+    )  # fmt: skip
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, 7, %s, %s, 'develop', %s, true, now() + interval '1 second',"
+        " now() + interval '1 second')",
+        repo, ops.desk.org, HEAD, json.dumps(kept),
+    )  # fmt: skip
+    ops.desk.execute("ANALYZE hub.core_pull_facts")
+
+
 def plan(connection: Any, statement: str, params: tuple[Any, ...]) -> str:
     rows = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + statement, params).fetchall()
     text = "\n".join(str(row[0]) for row in rows)
@@ -133,7 +160,8 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
         repo = seed(ops, task, session)
         wg = ops.scene.sessions[session][1]
         volume(ops, repo, wg, other, other_session)
-        quiet(migrated_db, *SEEDED)
+        fresh(ops, repo)
+        quiet(migrated_db, *SEEDED, "hub.core_pull_facts")
         # the seed's dirty pages are written out before anything is measured (Review 1 of #1939): otherwise the
         # kernel's writeback of hundreds of megabytes runs under the measured statements, and a durable COMMIT of
         # the route waits behind it (the flush stall of V17, #1959); the route's own COMMIT stays measured
@@ -146,8 +174,6 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
 def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(readying, "FactsAssessor", Fixed)
-    monkeypatch.setattr(ready_job, "FactsAssessor", Fixed)
     policy.set_hand_over(True)
     task, session, repo, wg = seeded
     try:
@@ -158,12 +184,13 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "COUNT": (readying.COUNT, (repo, 7, HEAD)),
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
+            "FACTS": (prflow_facts._FACTS, (repo, 7)),
         }
         over: list[str] = []
         with ops.hub.pool.connection() as connection:
             for name, (statement, params) in statements.items():
                 text = plan(connection, statement, params)
-                for table in ("pr_link", "pr_involvement", "core_pull_task", "core_pull_intent "):
+                for table in ("pr_link", "pr_involvement", "core_pull_task", "core_pull_intent ", "core_pull_facts"):
                     assert f"Seq Scan on {table}" not in text, (name, text)
                 run: Callable[[], Any] = functools.partial(connection.execute, statement, params)
                 found = figures(f"statement {name}", timed(run))
@@ -171,6 +198,15 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             device = ops.device.id
             found = figures("statement features_of", timed(lambda: features_of(connection, device)))
             over += [f"features_of: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+            pull = pull_store.read_pull(connection, repo, 7)
+            assert pull is not None
+            assessed = prflow_facts.FactsAssessor().assess(connection, pull)
+            assert assessed is not None, "the measured pull request's facts are not fresh"
+            assert readying.refusal_of(assessed) is None, readying.refusal_of(assessed)
+            found = figures(
+                "FactsAssessor.assess (real)", timed(lambda: prflow_facts.FactsAssessor().assess(connection, pull))
+            )
+            over += [f"assess: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
             facts = readying.ReadyFacts.model_validate(target())
 
             def decided() -> None:
