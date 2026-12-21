@@ -735,7 +735,8 @@ def _review(
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
-        return state
+        # the machine waits for the review's result, whose job is the reason: a re-run that has shown is no reason now
+        return _waiting(state, NO_WHY)
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
     return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))

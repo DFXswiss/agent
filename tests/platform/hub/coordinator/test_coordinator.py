@@ -349,10 +349,9 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     _post(ops, str(closing.id), session)
     assert _sweep(ops, now + timedelta(minutes=20)) == 0
     assert _state(ops, task).step == "done"
-    steps = [(row[0], row[3]["step"]) for row in audit_rows(ops.desk, "task.mode_driver")]
+    rows = audit_rows(ops.desk, "task.mode_driver")
+    steps = [(row[0], row[3]["step"]) for row in rows if "reason" not in row[3]]  # a reason is a row of its own
     hub = [step for actor, step in steps if actor == "hub"]
-    # a new reason of the wait in `checks` is a row of its own in the same step (item 6b): one entry per step here
-    hub = [found for at, found in enumerate(hub) if at == 0 or found != hub[at - 1]]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
 

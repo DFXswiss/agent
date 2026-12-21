@@ -488,9 +488,11 @@ def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again
     # back to the review left running: a new step, so the reason of the re-run's wait is gone (Review 1 of #1944)
     assert (back_to_review.step, back_to_review.since, back_to_review.wait_reason) == ("review_1", NOW, None)
     # 10 minutes after the re-run's delivery: still waiting for it, named
-    assert step(red, back_to_review, timedelta(minutes=20)) == replace(
-        back_to_review, wait_reason=machine.RERUN_PENDING
-    )
+    named = step(red, back_to_review, timedelta(minutes=20))
+    assert named == replace(back_to_review, wait_reason=machine.RERUN_PENDING)
+    # the re-run has shown (pending, nothing to re-run): the machine waits for the review, no reason (Review 1 of #1944)
+    shown = step(replace(red, ci="pending", rerun=()), named, timedelta(minutes=21))
+    assert (shown.step, shown.wait_reason) == ("review_1", None)
     given_up = step(red, back_to_review, timedelta(minutes=10) + machine.RERUN_WAIT + timedelta(seconds=1))
     assert given_up.order is not None
     assert (given_up.order.kind, given_up.order.run, given_up.running) == ("fix_checks", 1, None)
@@ -521,7 +523,10 @@ def test_the_re_run_s_wait_counts_from_a_new_job_of_the_review_left_running() ->
     handed = replace(retried, order=replace(retried.order, delivered_at=NOW + timedelta(minutes=9)))
     red_again = replace(red, review1=invalid)
     # 11 minutes after the delivery of the new job: the re-run is still waited for, named
-    assert step(red_again, handed, timedelta(minutes=20)) == replace(handed, wait_reason=machine.RERUN_PENDING)
+    named = step(red_again, handed, timedelta(minutes=20))
+    assert named == replace(handed, wait_reason=machine.RERUN_PENDING)
+    shown = step(replace(red_again, ci="pending", rerun=()), named, timedelta(minutes=21))  # the re-run has shown
+    assert (shown.step, shown.wait_reason) == ("review_1", None)
     fixing = step(red_again, handed, timedelta(minutes=9) + machine.RERUN_WAIT + timedelta(seconds=1))
     assert fixing.order is not None
     assert (fixing.order.kind, fixing.order.run, fixing.running) == ("fix_checks", 1, None)
