@@ -26,6 +26,7 @@ Each picture is the viewport with the named part in it.
   below the workgroups ("Sidebar": "the topic ... in the category of the tasks"; "One place per view").
 - `02-topics-all` - the full list of topics in the sub-page shell with its search ("Calm pages without an allow-list
   entry": a bounded beginning, the full list on its own sub-page).
+  Retaken when the full list came to order by name or by key prefix ("Sort by").
 - `03-topic-summary` - the shell of the topic "Payments" with its summary: the name, the key prefix PAY and the way to
   the topic's tasks; on the desktop the open topic in the sidebar with its views as a further level, on the phone the
   views as the page bar above the view ("Sidebar": "below an open topic its views ... as a further level ... on a phone
