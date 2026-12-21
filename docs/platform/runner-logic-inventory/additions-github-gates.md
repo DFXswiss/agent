@@ -25,7 +25,7 @@ Line numbers refer to b4a8ee6.
 - names: `agent_runner.github.ready_rule:check`, `agent_runner.github.ready_rule:need_of`, `agent_runner.github.ready_rule:hold_of`
 - kind: policy-check, admit
 - decides: whether `github.update_pull_request` with `draft` false and a `ready` of an auto-merge order may take a pull request out of draft (ADR-1298, ADR-1905): a person's draft hold (`hold_of`), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and both reviews without a model where no rule serves the base.
-- inputs: GitHub reads with the session's identity (the pull request, the trusted guard file, the review comments of the head), the approval policy shipped with the runner release, `review2_models` of the device state.
+- inputs: GitHub reads with the session's identity (the pull request, its issue timeline for a person's draft hold, the review comments of the head), the accounts the client acts as (`own_accounts`), the approval policy shipped with the runner release, `review2_models` of the device state.
 - hub knows today: nothing of the outcome but a failed operation or the notice `ready_refused`; it decides the Review 2 model itself (`agent_hub.automerge.rules.policy.decide`) and has its own copy of the review facts (`agent_hub.automerge.rules.review`).
 - two devices differ: runners of two releases take the same pull request out of draft or refuse it by their own copy of the rule; a change of the rule (ADR-1882; the open pull request #1905) needs a runner release, and a hub that relies on it needs a higher minimum runner version.
 - verdict: moves
