@@ -31,6 +31,49 @@ def test_work_vm_samples_are_stored_with_their_session(outbox: Outbox) -> None:
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_kind = 'workvm'") == [(3,)]
 
 
+LATEST = "SELECT entity_kind, entity_id, ts, device_id::text, session_id::text, state FROM hub.metric_latest"
+
+
+def latest(outbox: Outbox) -> list[tuple[object, ...]]:
+    return list(outbox.desk.rows(LATEST + " ORDER BY entity_kind, entity_id"))
+
+
+def test_the_newest_sample_of_each_entity_is_kept(outbox: Outbox) -> None:
+    """`hub.metric_latest` (`handlers_metrics.LATEST`): the newest sample of each entity of an item, whatever their
+    order in it; an older sample, one sent twice and one dropped as foreign change nothing; a newer one replaces it."""
+    _task, session = outbox.session()
+    samples = [
+        sample("workvm", WVM, outbox.now(-15), session_id=session, state="starting"),
+        sample("workvm", WVM, outbox.now(), session_id=session, state="running"),
+        sample("workvm", WVM, outbox.now(-5), session_id=session, state="starting"),  # older, later in the item
+        sample("device", outbox.device.id, outbox.now()),
+    ]
+    assert outbox.statuses(item(1, "metrics", {"samples": samples})) == [(1, "ok", None)]
+    newest = outbox.desk.rows("SELECT max(ts) FROM hub.metric_sample WHERE entity_id = %s", WVM)[0][0]
+    kept = latest(outbox)
+    assert [row[:2] for row in kept] == [("device", outbox.device.id), ("workvm", WVM)]
+    assert kept[1][2:] == (newest, outbox.device.id, session, "running")
+    # an older item after the newer one, and the newest sample sent twice with another state
+    old = sample("workvm", WVM, outbox.now(-30), session_id=session, state="stopped")
+    twice = sample("workvm", WVM, samples[1]["ts"], session_id=session, state="stopping")
+    assert outbox.statuses(item(2, "metrics", {"samples": [old]}), item(3, "metrics", {"samples": [twice]})) == [
+        (2, "ok", None),
+        (3, "ok", None),
+    ]
+    assert latest(outbox) == kept
+    # a foreign device's sample of this work VM is dropped (`check_entity`): the row stays this device's
+    other = outbox.scene.other_device
+    _task, foreign = outbox.session(other)
+    stolen = sample("workvm", WVM, outbox.now(10), session_id=foreign, state="stopped")
+    assert outbox.statuses(item(1, "metrics", {"samples": [stolen]}), device=other) == [(1, "ok", None)]
+    assert latest(outbox) == kept
+    # a newer sample replaces it
+    later = sample("workvm", WVM, outbox.now(15), session_id=session, state="stopped")
+    assert outbox.statuses(item(4, "metrics", {"samples": [later]})) == [(4, "ok", None)]
+    assert latest(outbox)[1][5] == "stopped"
+    assert latest(outbox)[1][2] > newest
+
+
 def test_work_vm_sample_rights(outbox: Outbox) -> None:
     other, scene = outbox.scene.other_device, outbox.scene
     _task, mine = outbox.session()
@@ -171,6 +214,69 @@ def test_memory_inside_sample_shape(outbox: Outbox) -> None:
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "guest_mem_available_bytes": 9 * 2**30}),
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_psi_some_avg60": 100.5}),
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "guest_mem_total_bytes": -1}),
+    ]
+    for seq, bad in enumerate(cases, 1):
+        response = outbox.push(item(seq, "metrics", {"samples": [bad]}), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
+
+
+def test_a_test_vm_is_recorded_once_by_its_purpose(outbox: Outbox) -> None:
+    """ADR-1836: a work VM sample of the purpose `test_run` or `ci` records the VM once in `hub.test_vm` with its
+    device, session, vCPUs and first sample; a repeated, replayed or ended sample adds nothing, `work` and no purpose
+    (an older runner) record nothing."""
+    _task, session = outbox.session()
+    samples = [
+        sample("workvm", WVM, outbox.now(-30), session_id=session, cpus=8, purpose="test_run"),
+        sample("workvm", WVM, outbox.now(-15), session_id=session, cpus=8, purpose="test_run"),
+        sample("workvm", "wvm-0a1b2c3e", outbox.now(-15), session_id=session, cpus=4, purpose="ci"),
+        sample("workvm", "wvm-0a1b2c3f", outbox.now(-15), session_id=session, cpus=1, purpose="work"),
+        sample("workvm", "wvm-0a1b2c40", outbox.now(-15), session_id=session, cpus=2),
+    ]
+    assert outbox.statuses(item(1, "metrics", {"samples": samples})) == [(1, "ok", None)]
+    ended = sample("workvm", WVM, outbox.now(), session_id=session, cpus=8, purpose="test_run", state="deleted")
+    replayed = item(2, "metrics", {"samples": [samples[0], ended]})
+    assert outbox.statuses(replayed) == [(2, "ok", None)]
+    rows = outbox.desk.rows(
+        "SELECT vm_id, session_id::text, purpose, device_id::text, cpus, first_seen_at FROM hub.test_vm ORDER BY vm_id"
+    )
+    assert [row[:5] for row in rows] == [
+        (WVM, session, "test_run", outbox.device.id, 8),
+        ("wvm-0a1b2c3e", session, "ci", outbox.device.id, 4),
+    ]
+    assert rows[0][5] < rows[1][5]  # the first sample's time
+
+
+def test_a_short_test_run_is_recorded_from_its_one_ended_sample(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    ended = sample("workvm", WVM, outbox.now(), session_id=session, cpus=4, purpose="test_run", state="deleted")
+    assert outbox.statuses(item(1, "metrics", {"samples": [ended]})) == [(1, "ok", None)]
+    assert outbox.desk.rows("SELECT vm_id, purpose FROM hub.test_vm") == [(WVM, "test_run")]
+
+
+def test_a_purpose_of_a_foreign_vm_records_nothing(outbox: Outbox) -> None:
+    """The purpose counts only after the checks of the sample: a work VM of another session or device is no test VM of
+    the pushing device (no fabricated VM)."""
+    _task, mine = outbox.session()
+    _task, second = outbox.session()
+    assert outbox.statuses(item(1, "metrics", {"samples": [sample("workvm", WVM, outbox.now(), session_id=mine)]})) == [
+        (1, "ok", None)
+    ]
+    taken = sample("workvm", WVM, outbox.now(1), session_id=second, purpose="ci")
+    assert outbox.statuses(item(2, "metrics", {"samples": [taken]})) == [(2, "ok", None)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.test_vm") == [(0,)]
+    unknown = sample("workvm", "wvm-00000002", outbox.now(), session_id=new_id(), purpose="test_run")
+    assert outbox.statuses(item(3, "metrics", {"samples": [unknown]})) == [(3, "rejected", "not_found")]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.test_vm") == [(0,)]
+
+
+def test_only_a_work_vm_sample_names_a_known_purpose(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    ts = outbox.now()
+    cases = [
+        sample("device", outbox.device.id, ts, purpose="ci"),
+        sample("session", session, ts, purpose="work"),
+        sample("workvm", WVM, ts, session_id=session, purpose="test"),
+        sample("workvm", WVM, ts, session_id=session, purpose="CI"),
     ]
     for seq, bad in enumerate(cases, 1):
         response = outbox.push(item(seq, "metrics", {"samples": [bad]}), extensions=NOT_CONTRACT)

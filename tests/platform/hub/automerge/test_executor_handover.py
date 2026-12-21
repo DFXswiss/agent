@@ -1,14 +1,15 @@
 """U-HUB-automerge (ADR-1660 section 3, ADR-695 section 10): while the hub's merge executor runs with the shared
 provider of DFX Agent's one GitHub App and the workgroups' kept constraints (`merging.policy.hands_over`), an
-attempt auto-merge orders for a pull request of the executor's mandate goes into the executor's queue instead of to
-the device: the answer and the assignment name no attempt, and the executor's outcome settles the link at its next
-report. A freeze, another side's live request and a busy pull request order nothing that round; another refusal of
-the hub's own queue is counted as unclear; nothing is ever handed to the device, and a repository outside the
-mandate keeps the device's way, as does a link whose workgroup's own constraints the executor cannot pass (ADR-1316
-D-7, decided per link and read once per report)."""
+attempt auto-merge orders for a pull request of its organization's authorized scope goes into the executor's queue
+instead of to the device: the answer and the assignment name no attempt, and the executor's outcome settles the link
+at its next report. A freeze, another side's live request and a busy pull request order nothing that round; another
+refusal of the hub's own queue is counted as unclear; nothing is ever handed to the device, and a repository outside
+the organization's authorized scope keeps the device's way, as does a link whose workgroup's own constraints the
+executor cannot pass (ADR-1316 D-7, decided per link and read once per report)."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -18,35 +19,45 @@ from uuid import UUID
 import pytest
 
 from agent_hub import app
+from agent_hub.audit import chain as audit_chain
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import executor as merge_executor
-from agent_hub.merging import policy
+from agent_hub.merging import executor, policy
+from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import requests as merge_requests
+from tests.platform.hub import installation
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     NEW_HEAD,
     OTHER_FACTS,
+    UNCLASSED,
     assignment,
     decided,
     events,
     facts,
     merge_item,
+    ordered,
+    outcome,
     ready,
     shown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import Engine
-from tests.platform.hub.merging.support import Writer as MergeWriter
+from tests.platform.hub.merging.support import Engine, Writer
+
+
+def merging_policy_configure(engine: Engine) -> None:
+    """The assessor a request is pinned to and the executor decides with (the writer is passed to the pass)."""
+    policy.configure(assessor=engine)
 
 
 @pytest.fixture(autouse=True)
 def handing_over() -> Iterator[None]:
     yield
     policy.set_hand_over(False)
+    policy.configure()
 
 
 def kept(
@@ -91,9 +102,9 @@ def kept(
 
 
 def core_repo(checkpoints: Checkpoints, name: str = "dfxswiss/agent", *, keep: bool = True) -> None:
-    """The link's core repository under the name of a repository of the executor's mandate: a first report that orders
-    nothing (the guard pending) maps the link to it, then it is renamed; the workgroup's defaults are kept, so the
-    executor can judge its constraints."""
+    """The link's core repository renamed to `name`, kept for the organization: a first report that orders nothing (the
+    guard pending) maps the link to it, then it is renamed; the workgroup's defaults are kept, so the executor can
+    judge its constraints."""
     assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
     policy.set_hand_over(True)  # after the hub's start, which sets it from its configuration
     checkpoints.outbox.desk.execute(
@@ -195,15 +206,61 @@ def test_a_freeze_orders_nothing_and_never_reaches_the_device(
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
 
 
-def test_a_repository_outside_the_mandate_keeps_the_devices_way(
+def test_a_repository_outside_the_organizations_scope_keeps_the_devices_way(
     checkpoints: Checkpoints,
 ) -> None:
+    """The organization's scope decides, no list: a repository the hub keeps for the organization only for the
+    overview (`coordinated` false) is no repository of its authorized scope, so the device keeps carrying it out."""
     ready(checkpoints)
-    policy.set_hand_over(True)  # the hub hands over, but not for a repository outside the mandate
-    [found] = decided(checkpoints, merge_item(facts()))  # `invented-org/invented-core`: not one of the eight
+    # a first report that orders nothing (the guard pending) maps the link to its core repository
+    assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'invented-org/invented-core'"
+    )
+    kept(checkpoints)  # the workgroup's defaults are kept, so only the scope sends the link the device's way
+    policy.set_hand_over(True)
+    [found] = decided(checkpoints, merge_item(facts()))
     assert found["attempt"] is not None
     assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
     assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_an_organizations_own_repository_goes_through_the_executor_to_the_writer(checkpoints: Checkpoints) -> None:
+    """Allowed fixture, end to end: a repository of the organization's own scope with a name no list names
+    (`invented-org/invented-core`) is handed to the executor, which writes it with the writer (a fake: nothing reaches
+    GitHub), and the next report settles the link `merged`."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    ready(checkpoints)
+    kept(checkpoints)  # the workgroup's defaults are kept, so the executor can judge its constraints
+    policy.set_hand_over(True)
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+    [(repo, state)] = checkpoints.outbox.desk.rows("SELECT repo, state FROM hub.merge_request")
+    assert (repo, state) == ("invented-org/invented-core", "queued")
+    hub = checkpoints.outbox.hub
+    assert executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 1
+    assert len(writer.calls) == 1
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merged", "reason": None, "attempt": None}]
+
+
+def test_a_repository_that_left_the_organizations_scope_is_never_written(checkpoints: Checkpoints) -> None:
+    """Denied fixture: after the hand-over the repository is no longer one the hub keeps for the organization, listed
+    and coordinated (the hub unlisted it); the executor's revalidation right before the write finds no pull request of
+    the organization's scope and writes nothing."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    ready(checkpoints)
+    kept(checkpoints)
+    policy.set_hand_over(True)
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"  # handed to the executor
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET unlisted_at = now() WHERE full_name = 'invented-org/invented-core'"
+    )
+    hub = checkpoints.outbox.hub
+    executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert writer.calls == []
+    [(state,)] = checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request")
+    assert state != "merged"
 
 
 def test_without_the_hand_over_the_device_carries_the_order_out(checkpoints: Checkpoints) -> None:
@@ -563,6 +620,100 @@ def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, mo
     assert sorted(state for (state,) in desk.rows("SELECT state FROM hub.merge_request")) == ["failed", "queued"]
 
 
+def test_a_report_appends_its_audit_rows_in_one_append(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows of one report - here the stop of a handed attempt after the hand-over ended: the request's cancel
+    (`pr.merge_request`), the attempt `outdated` and the device's new order (`pr.auto_merge`) - go into the chain in one
+    append at the report's end (`agent_hub.contexts.watch.report`, `audit.chain.held`), in the order they were made,
+    and the chain verifies (ADR-1191: three statements per row before)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    [(before,)] = desk.rows("SELECT max(seq) FROM hub.audit")
+    appended: list[int] = []
+    append = audit_chain._append
+
+    def counted(connection: Any, rows: Any, *, wait: bool) -> Any:
+        appended.append(len(rows))
+        return append(connection, rows, wait=wait)
+
+    monkeypatch.setattr(audit_chain, "_append", counted)
+    policy.set_hand_over(False)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # stopped and decided again on the same report, for the device
+    [(state,)] = desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident)
+    assert state == "cancelled"
+    rows = desk.rows(
+        "SELECT action, detail->>'event' FROM hub.audit WHERE seq > %s AND action IN ('pr.merge_request',"
+        " 'pr.auto_merge') ORDER BY seq",
+        before,
+    )
+    assert [tuple(row) for row in rows] == [
+        ("pr.merge_request", "cancel"),
+        ("pr.auto_merge", "outdated"),
+        ("pr.auto_merge", "ordered"),
+    ]
+    assert appended.count(3) == 1, appended  # the report's three rows in one append
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert audit_chain.verify_chain(connection).ok
+
+
+def test_a_report_decides_on_the_states_and_links_it_read_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (`automerge.store.prefetch`): `decide` takes the link and its locked auto-merge state from the
+    report's one read of all of them - here the reads per link (`_locked`, `_ENDED`) would fail -, and a stop and the
+    device's new order come out as they do item by item."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    policy.set_hand_over(False)
+
+    def per_link(*_args: Any) -> Any:
+        raise AssertionError("a statement per link")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(automerge_store, "_locked", per_link)
+        patched.setattr(automerge_store, "_ENDED", "SELECT 1 / 0")
+        [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # stopped and ordered again for the device
+    assert checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+
+
+def test_a_decision_on_facts_without_merge_methods_audits_no_method(checkpoints: Checkpoints) -> None:
+    """`_audit` of a decision on the hub's facts whose merge methods it did not read (`merge_methods` None): the row
+    carries the facts' flags and no `merge_method` (the arc of `_audit` this change keeps covered)."""
+    ready(checkpoints)
+    without = {name: value for name, value in facts().items() if name != "merge_methods"}
+    decided(checkpoints, merge_item(without))
+    [(detail,)] = checkpoints.outbox.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'pr.auto_merge' ORDER BY seq DESC LIMIT 1"
+    )
+    assert "merge_method" not in detail
+    assert set(automerge_store.FACT_FLAGS) <= set(detail)
+
+
+def test_an_outcome_on_facts_now_in_no_class_audits_no_class(checkpoints: Checkpoints) -> None:
+    """`_audit` of the events of a report whose outcome the device reports while the hub's facts of the head are in no
+    class any more (no `change_class`): the report answers (no row with a null class, which the audit refuses), and
+    neither the `refused` row nor the `not_eligible` row that follows names a `change_class`."""
+    ready(checkpoints)
+    attempt = ordered(checkpoints)
+    found = decided(checkpoints, merge_item(UNCLASSED, outcome(attempt, "refused", "rights_denied")))
+    assert (found[0]["state"], found[0]["reason"]) == ("waiting", "not_eligible")
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'pr.auto_merge' ORDER BY seq DESC LIMIT 2"
+    )
+    assert [(detail["event"], detail["reason"], "change_class" in detail) for (detail,) in reversed(rows)] == [
+        ("refused", "refused", False),
+        ("waiting", "not_eligible", False),
+    ]
+
+
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """A report whose budget of hand-overs is used up (here none for the report) takes its ordered links back without a
     try; the next report with room hands the attempt over."""
@@ -604,8 +755,10 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     its executor while it keeps no workgroup constraints (the executor would refuse every request), so the device keeps
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
-    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
-    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    on = installation.config(Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    provider = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
+    )
     with_tokens = SimpleNamespace(github_tokens=provider)
     shipped = merge_engine.WORKGROUP_CRITERIA  # the hub's check of the kept constraints (#1751)
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", merge_engine.no_kept_criteria)
@@ -621,6 +774,111 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     assert policy.hands_over() is False
     # anything but a provider (here an object without `token` and `drop`) keeps the hand-over off as well
     app._merging_started(SimpleNamespace(github_tokens=object()), cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    # ADR-1778: the shared provider's path needs nothing of the reader App - no `AGENT_HUB_GITHUB_APP_*`, provisioning
+    # record or API setting - only the organization it acts for
+    no_reader = installation.config(on.features, github_api_url=None)
+    no_reader.github_app = None
+    app._merging_started(with_tokens, cast(Any, no_reader), run_jobs=False)
+    assert policy.hands_over() is True
+    # without the organization the provider is not wired, so nothing is handed over
+    unorganized = installation.config(on.features, org=None)
+    app._merging_started(with_tokens, cast(Any, unorganized), run_jobs=False)
+    assert policy.hands_over() is False
+    # a provider that cannot say what its installation reaches has no scope: fail closed
+    blind = SimpleNamespace(github_tokens=SimpleNamespace(token=provider.token, drop=provider.drop))
+    app._merging_started(blind, cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    # without the provider the organization's own installation hands over only with its record's `writer=yes`
+    app._merging_started(
+        SimpleNamespace(), cast(Any, installation.config(on.features, github_writer=True)), run_jobs=False
+    )
+    assert policy.hands_over() is True
+    app._merging_stopped(installed=False)
+    assert policy.hands_over() is False
+
+
+def test_the_hand_over_reads_the_organizations_of_the_wired_token_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1751 with ADR-1778: auto-merge hands over only the organizations the executor's one token source
+    (`merging.jobs.source_of`) can give a writer's token for now - the shared provider's own `organizations`, else the
+    organization of its own installation with `writer=yes` -, and nothing without a source."""
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
+    on = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    ready = [frozenset({"0193002d-0000-7000-8000-0000000000AA"})]
+    provider = SimpleNamespace(
+        token=lambda *a, **k: "t", drop=lambda *a, **k: None, installed=frozenset, organizations=lambda: ready[0]
+    )
+    app._merging_started(SimpleNamespace(github_tokens=provider), cast(Any, on), run_jobs=False)
+    assert policy.hand_over_orgs() == frozenset({"0193002d-0000-7000-8000-0000000000aa"})
+    ready[0] = frozenset()  # the provider is not ready: no organization is handed over, read per report
+    assert policy.hand_over_orgs() == frozenset()
+    writer = installation.config(on.features, github_writer=True)
+    app._merging_started(SimpleNamespace(), cast(Any, writer), run_jobs=False)
+    assert policy.hand_over_orgs() == frozenset({installation.ORG_A})
+    assert merging_jobs.writable_of(SimpleNamespace(), on) is None  # no token source
+    app._merging_stopped(installed=False)
+
+
+def test_the_start_names_a_missing_writer_once(caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-1778: with the executor switched on and no token source the start writes one line with the reason, never a
+    value; with a source, or with the executor off, it writes none."""
+    on = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    off = installation.config(Switches("prd", frozenset()))
+    provider = SimpleNamespace(token=lambda *a, **k: "t", drop=lambda *a, **k: None, installed=frozenset)
+    cases = [
+        (SimpleNamespace(), on, "merging.writer_not_wired reason=not_writer"),
+        (
+            SimpleNamespace(),
+            installation.config(on.features, org=None),
+            "merging.writer_not_wired reason=no_token_source",
+        ),
+        (SimpleNamespace(github_tokens=object()), on, "merging.writer_not_wired reason=provider_invalid"),
+        (
+            SimpleNamespace(github_tokens=provider),
+            installation.config(on.features, org=None),
+            "merging.writer_not_wired reason=provider_no_organization",
+        ),
+        (
+            # a provider that cannot say what its installation reaches has no scope
+            SimpleNamespace(github_tokens=SimpleNamespace(token=provider.token, drop=provider.drop)),
+            on,
+            "merging.writer_not_wired reason=provider_no_scope",
+        ),
+        (SimpleNamespace(github_tokens=provider), on, None),
+        (SimpleNamespace(), off, None),
+    ]
+    for context, config, line in cases:
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="agent_hub.merging"):
+            app._merging_started(context, cast(Any, config), run_jobs=False)
+        found = [record.getMessage() for record in caplog.records if record.name == "agent_hub.merging"]
+        assert found == ([] if line is None else [line])
+    app._merging_stopped(installed=False)
+
+
+@pytest.mark.parametrize(
+    "switched_on",
+    [frozenset({MERGE_EXECUTOR}), frozenset({MERGE_CRITERIA_HUB}), frozenset()],
+    ids=["criteria-off", "executor-off", "both-off"],
+)
+def test_the_hand_over_stays_off_while_a_switch_of_it_is_off(
+    monkeypatch: pytest.MonkeyPatch, switched_on: frozenset[str]
+) -> None:
+    """The first step of the rollback of the auto-merge runbook (`merge_criteria_hub` off, ADR-1660 section 3): with the
+    shared provider of DFX Agent's App and the workgroups' kept constraints both present, the hub hands nothing to its
+    executor while `merge_criteria_hub` or `merge_executor` is off, so the device keeps carrying auto-merge out; a hub
+    that handed over before hands nothing over once a switch is off at its next start."""
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
+    # the provider says what its installation reaches and the configuration names its organization (ADR-1778)
+    provider = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
+    )
+    with_tokens = SimpleNamespace(github_tokens=provider)
+    both = installation.config(Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    app._merging_started(with_tokens, cast(Any, both), run_jobs=False)
+    assert policy.hands_over() is True
+    off = installation.config(Switches("dev", switched_on))
+    app._merging_started(with_tokens, cast(Any, off), run_jobs=False)
     assert policy.hands_over() is False
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
@@ -848,7 +1106,7 @@ def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpo
 
 
 @dataclass
-class OrgWriter(MergeWriter):
+class OrgWriter(Writer):
     """The merge writer of the shared provider as the executor sees it: it writes only for `orgs` (`organizations`,
     empty while the provider is not ready)."""
 
@@ -923,7 +1181,7 @@ def test_a_link_of_the_writers_organization_is_merged_by_the_executor(checkpoint
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
     [(ident, version)] = desk.rows("SELECT id, policy_version FROM hub.merge_request")
     engine = Engine(version_now=version)
-    merge_executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
     assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("merged",)]
     assert [call[0] for call in writer.calls] == [str(ident)]
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merged"

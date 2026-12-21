@@ -15,7 +15,7 @@ from agent_hub.device import state
 from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
-from agent_hub.sessions import test_rule
+from agent_hub.sessions import test_rule, work_cap
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
 
@@ -41,8 +41,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "limits": {
         # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
         # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
-        # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6)
-        "api": 6,
+        # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6); ADR-1145 as amended
+        # 2026-12-19: the model of a Review 2 in `review_once` (7)
+        "api": 7,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -119,7 +120,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 6,
+        "api": 7,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -170,8 +171,13 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         # hardware name yet (ADR-1085 D15, fail closed)
         "vm_class": None,
         "default_cpus": None,  # KONZEPT E-84 point 2: no class, no size
+        "session_vm_order": {},  # ADR-1872: no session, no order of its VMs
         # ADR-1594: the hub's rule of the tests that run in a test VM, whatever the device's class
         "test_rule": test_rule.rule(fleet.hub.config.features),
+        # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose
+        "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
+        "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
+        "report_vm_purpose": True,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

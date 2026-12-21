@@ -51,6 +51,8 @@ import psycopg
 
 from agent_hub.config import ModelCatalog
 from agent_hub.contexts import store
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.models.families import FAMILIES, foreign
 from agent_hub.sessions.derive import ran_no_agent_sql
 
@@ -108,12 +110,7 @@ def conversation(connection: Connection, catalog: ModelCatalog, session_id: str)
         " FROM hub.session WHERE id = %s",
         (MODEL_NOT_ALLOWED, session_id),
     ).fetchone()
-    if row is None:
-        return None, False
-    bound, bound_model, access, model, failed = row
-    family = bound if bound is not None else FAMILIES.get(access)
-    ran = bound_model if bound is not None else model
-    return family, bool(failed) or (family is not None and foreign(catalog, family, ran))
+    return _conversation(catalog, row)
 
 
 def overflowed(connection: Connection, session_id: str) -> bool:
@@ -141,7 +138,7 @@ def overflowed_sessions_of(connection: Connection, task_ids: Sequence[str]) -> d
         "SELECT task_id::text, id::text FROM (SELECT task_id, id, created_at, row_number() OVER (PARTITION BY task_id"
         " ORDER BY created_at DESC, id DESC) AS n FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = 'failed'"
         " AND state_reason = %s) newest WHERE n <= %s ORDER BY task_id, created_at, id",
-        (list(task_ids), CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
+        (uuid_array(task_ids), CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
     ).fetchall()
     found: dict[str, list[str]] = {task: [] for task in task_ids}
     for task, session in rows:
@@ -171,6 +168,149 @@ def offered(
     if refused(connection, task_id, object_id, session_id):
         return None, {"object_id": object_id}
     return checkpoint if family is None else {**checkpoint, "family": family}, None
+
+
+Offer = tuple[dict[str, Any] | None, dict[str, Any] | None]
+"""`(context, context_refused)` of a main session's entry (`offered`)."""
+
+_PINNED_MANY = (
+    "SELECT o.task_id::text, o.id::text, o.session_id, o.created_at, o.size"
+    " FROM unnest(%s::uuid[], %s::uuid[]) AS w(task_id, id)"
+    " JOIN hub.context_object o ON o.id = w.id AND o.task_id = w.task_id AND o.state = 'complete'"
+    " AND o.kind = 'context'"
+)
+"""`store.complete_checkpoint` of every named `(task, object)` pair at once: the pinned checkpoints still complete."""
+_NEWEST_MANY = (
+    "SELECT w.task_id::text, n.id, n.session_id, n.created_at, n.size FROM unnest(%s::uuid[]) AS w(task_id)"
+    " CROSS JOIN LATERAL (SELECT o.id, o.session_id, o.created_at, o.size FROM hub.context_object o"
+    " JOIN hub.session s ON s.id = o.session_id WHERE o.task_id = w.task_id AND o.state = 'complete'"
+    " AND o.kind = 'context' ORDER BY s.created_at DESC, s.id DESC, o.id DESC LIMIT 1) n"
+)
+"""`store.newest` of every named task at once, in its order (`store._NEWEST_FIRST`), each task by its index."""
+_SESSIONS_MANY = (
+    "SELECT id::text, bound_family, bound_model_id, model_access, model_id,"
+    " state = 'failed' AND state_reason = %s, state = 'failed' AND state_reason = %s"
+    " FROM hub.session WHERE id = ANY(%s::uuid[])"
+)
+"""What `conversation` and `overflowed` read of every named checkpoint's own session, by its key."""
+_FAILURES_MANY = (
+    "SELECT f.task_id::text, f.object_id::text, count(*) FROM unnest(%s::uuid[], %s::uuid[]) AS w(task_id, object_id)"
+    " JOIN hub.context_start_failure f ON f.task_id = w.task_id AND f.object_id = w.object_id"
+    " GROUP BY f.task_id, f.object_id"
+)
+"""`failures` of every named `(task, object)` pair at once; a pair without a failure has no row."""
+_PREVIOUS_MANY = (
+    "SELECT w.session_id::text, w.object_id::text,"
+    " EXISTS (SELECT 1 FROM hub.context_start_failure f WHERE f.session_id = p.id AND f.object_id = w.object_id)"
+    " FROM unnest(%s::uuid[], %s::uuid[]) AS w(session_id, object_id) JOIN hub.session s ON s.id = w.session_id"
+    " CROSS JOIN LATERAL (SELECT p.id FROM hub.session p WHERE p.task_id = s.task_id AND p.depth = 0"
+    f" AND (p.created_at, p.id) < (s.created_at, s.id) AND NOT {ran_no_agent_sql('p')}"
+    " ORDER BY p.created_at DESC, p.id DESC LIMIT 1) p"
+)
+"""The second question of `refused` for every named `(session, object)` pair at once: whether the task's previous
+start before the session failed from the object; a session without a previous start has no row."""
+
+
+def _checkpoint(row: Sequence[Any]) -> dict[str, Any]:
+    """A checkpoint in the form of `store.newest` from `(object, session, created_at, size)`."""
+    return {"object_id": str(row[0]), "session_id": str(row[1]), "created_at": format_time(row[2]), "size": row[3]}
+
+
+def offered_many(
+    connection: Connection, catalog: ModelCatalog, mains: Sequence[tuple[str, str, object]]
+) -> dict[str, Offer]:
+    """`offered` of every main session of `mains` (`(task_id, session_id, restore_object)`), by session ID, in at most
+    five statements whatever their number (`GET /v1/device/state`, ADR-1191: one read per session and question took
+    13,944 statements in 21 requests of a device with 664 main sessions). Every answer is exactly `offered`'s, in its
+    order of questions: the pinned checkpoint while it is complete and its session did not overflow, else the task's
+    newest; refused for a crossed family, then for an overflow, then for failed starts."""
+    pins = sorted({(task, str(pin)) for task, _session, pin in mains if pin is not None})
+    pinned = {
+        (str(row[0]), str(row[1])): _checkpoint(row[1:]) for row in _rows(connection, _PINNED_MANY, pins, _pairs(pins))
+    }
+    tasks = sorted({task for task, _session, _pin in mains})
+    newest = {str(row[0]): _checkpoint(row[1:]) for row in _rows(connection, _NEWEST_MANY, tasks, (uuid_array(tasks),))}
+    owners = sorted({str(found["session_id"]) for found in (*pinned.values(), *newest.values())})
+    facts = {
+        str(row[0]): row[1:]
+        for row in _rows(connection, _SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, uuid_array(owners)))
+    }
+
+    def overflow(session: str) -> bool:
+        found = facts.get(session)
+        return found is not None and bool(found[5])
+
+    answers: dict[str, Offer] = {}
+    asked: list[tuple[str, str, dict[str, Any], str | None]] = []
+    for task, session, pin in mains:
+        checkpoint = None if pin is None else pinned.get((task, str(pin)))
+        if checkpoint is not None and overflow(str(checkpoint["session_id"])):
+            checkpoint = None  # pinned for the attempt after the overflow: its own later checkpoint is the one to offer
+        checkpoint = checkpoint or newest.get(task)
+        if checkpoint is None:
+            answers[session] = (None, None)
+            continue
+        object_id, owner = str(checkpoint["object_id"]), str(checkpoint["session_id"])
+        family, crossed = _conversation(catalog, facts.get(owner))
+        if crossed:
+            answers[session] = (None, {"object_id": object_id, "reason": MODEL_FAMILY})
+        elif overflow(owner):
+            answers[session] = (None, {"object_id": object_id, "reason": CONTEXT_OVERFLOW})
+        else:
+            asked.append((task, session, checkpoint, family))
+    refusals = _refused_many(
+        connection, [(task, session, str(found["object_id"])) for task, session, found, _ in asked]
+    )
+    for _task, session, checkpoint, family in asked:
+        if refusals[session]:
+            answers[session] = (None, {"object_id": str(checkpoint["object_id"])})
+        else:
+            answers[session] = (checkpoint if family is None else {**checkpoint, "family": family}, None)
+    return answers
+
+
+def _rows(connection: Connection, statement: str, keys: Sequence[object], params: tuple[Any, ...]) -> list[Any]:
+    """The rows of `statement` for `keys`, no statement for none."""
+    return connection.execute(statement, params).fetchall() if keys else []
+
+
+def _pairs(pairs: Sequence[tuple[str, str]]) -> tuple[str, str]:
+    """The two `%s::uuid[]` parameters of an `unnest` of ID pairs (`agent_hub.db.arrays.uuid_array`: the IDs are the
+    hub's own, read from its rows)."""
+    return uuid_array(first for first, _ in pairs), uuid_array(second for _, second in pairs)
+
+
+def _conversation(catalog: ModelCatalog, found: Sequence[Any] | None) -> tuple[str | None, bool]:
+    """`conversation` from the row read of the checkpoint's session (`bound_family`, `bound_model_id`, `model_access`,
+    `model_id`, failed `MODEL_NOT_ALLOWED`; `_SESSIONS_MANY` reads one more column), None for no such session."""
+    if found is None:
+        return None, False
+    bound, bound_model, access, model, failed = found[0], found[1], found[2], found[3], found[4]
+    family = bound if bound is not None else FAMILIES.get(access)
+    ran = bound_model if bound is not None else model
+    return family, bool(failed) or (family is not None and foreign(catalog, family, ran))
+
+
+def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]]) -> dict[str, bool]:
+    """`refused` of every `(task, session, object)` of `asked`, by session, in at most two statements."""
+    # each pair once: a pair named twice would count its failures twice
+    pairs = sorted({(task, object_id) for task, _session, object_id in asked})
+    counts = {
+        (str(row[0]), str(row[1])): int(row[2]) for row in _rows(connection, _FAILURES_MANY, pairs, _pairs(pairs))
+    }
+    found = {session: counts.get((task, object_id), 0) >= FAILURES_MAX for task, session, object_id in asked}
+    once = sorted(
+        {
+            (session, object_id)
+            for task, session, object_id in asked
+            if 0 < counts.get((task, object_id), 0) < FAILURES_MAX
+        }
+    )
+    previous = {
+        (str(row[0]), str(row[1])): bool(row[2]) for row in _rows(connection, _PREVIOUS_MANY, once, _pairs(once))
+    }
+    found.update({session: previous.get((session, object_id), False) for session, object_id in once})
+    return found
 
 
 def record(

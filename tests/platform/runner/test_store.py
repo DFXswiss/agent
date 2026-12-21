@@ -251,7 +251,8 @@ TABLES = {
     ],
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
-    "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at"],
+    # 20261219210959_workvm_pool_disk: the disk its clone really got
+    "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at", "disk_gib"],
     # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git

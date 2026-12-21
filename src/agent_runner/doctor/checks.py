@@ -147,7 +147,7 @@ from psycopg import sql
 from agent_runner import config as runner_config
 from agent_runner import files
 from agent_runner.central import role
-from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
+from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config, check_platform
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -283,6 +283,8 @@ class DoctorOptions:
     watcher_state: Callable[[], str | None] = field(default_factory=lambda: firewall.read_state)
     boundary: Callable[[Config], firewall.Status | None] | None = None
     """The boundary check of the installed slots (None: `doctor.cli.read_boundary`)."""
+    container: Callable[[str], str | None] | None = None
+    """The readiness of the login container's image (None: `doctor.cli.container_ready`)."""
 
 
 def find_volume() -> volume.Volume | None:
@@ -350,10 +352,29 @@ def check_workvm_queue(facts: StoreFacts) -> Check:
     return Check(WORKVM_QUEUE, OK, "moving", value)
 
 
-def check_os(platform: str) -> Check:
-    return (
-        Check("os", OK, "supported", "darwin") if platform == "darwin" else Check("os", FAIL, "unsupported", platform)
-    )
+def check_os(platform: str, env: Mapping[str, str] | None = None, machine: str | None = None) -> Check:
+    """`os`: macOS, or the central executor's Linux aarch64 host that `LOGIN_SANDBOX=container` names
+    (`config.check_platform`)."""
+    if platform == "darwin":
+        return Check("os", OK, "supported", "darwin")
+    try:
+        check_platform(platform, env, machine)
+    except RunnerError:
+        return Check("os", FAIL, "unsupported", platform)
+    return Check("os", OK, "supported", "linux-container")
+
+
+LOGIN_CONTAINER = "login_container"
+
+
+def check_login_container(config: Config, ready: Callable[[str], str | None]) -> Check:
+    """`login_container` (the central executor's Linux host only): the Docker engine and the image of the login
+    containers carry a login (`login.container.ready`; `ready(image)` answers None or the refusal's reason)."""
+    image = config.login_container_image
+    reason = "image_unset" if image is None else ready(image)
+    if reason is not None:
+        return Check(LOGIN_CONTAINER, FAIL, reason)
+    return Check(LOGIN_CONTAINER, OK, "ready")
 
 
 def check_lima(limactl: lima_module.LimactlRun) -> Check:
