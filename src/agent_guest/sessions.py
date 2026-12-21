@@ -161,6 +161,7 @@ from agent_guest import (
     fscrypt,
     harness,
     journalseal,
+    moved_target,
     orchestrator,
     profiles,
     registry,
@@ -780,6 +781,8 @@ class SessionManager:
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
+                moved_target.FIELD: data.get(moved_target.FIELD),
                 "stopped_at": None,
                 **keys,
             }
@@ -957,6 +960,8 @@ class SessionManager:
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
+                moved_target.FIELD: data.get(moved_target.FIELD),
                 "stopped_at": None,
                 **keys,
             }
