@@ -361,7 +361,7 @@ def test_the_platform_s_own_dispatch_in_flight_after_the_label_is_no_due_start(s
 
 
 def test_the_platform_s_own_dispatch_ended_without_light_runs_makes_the_gate_due() -> None:
-    """Once the dispatched run has ended and the light workflows still have no run on the head (the caller asked
+    """Once the dispatched run has ended and not every light workflow has a run on the head (the caller asked
     `gate_started` first), the gate is due; a later dispatch still in flight holds it again."""
     actions = Actions()
     actions.events = [labeled("2026-12-14T12:05:00Z")]

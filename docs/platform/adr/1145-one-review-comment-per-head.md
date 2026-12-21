@@ -35,6 +35,7 @@ Instead the platform starts the gate itself:
   It dispatches nothing when a light workflow (`platform-pr-check`, `platform-static`) has a run on the head already, because then the gate started them; a heavy suite a person started does not count.
   Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 7: it dispatches nothing only when each light workflow the repository has has a run on the head.
   It dispatches only when the comment's own gate cannot have started them: the label `ci` came after the Review 1 comment, or the gate's own run of that comment has ended without a dispatch.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 7: or that run ended without dispatching each light workflow; a gate run that fails after dispatching only some of them is started once more for that head.
   Only a comment of the first review run is the Review 1 comment: a defect-free Review 2 of the head is never taken for it.
   The gate names each run after its pull request and comment (`run-name`: `gate pr <n> comment <id>`), because a run of the comment event carries no pull request and every comment of the repository starts one; the controller pages the gate's runs created within ten minutes of the comment until it finds that run (`GATE_RUN_CREATED_S`).
   GitHub creates that run within seconds, and no number of later comment runs hides it from that window.

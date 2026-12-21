@@ -1003,14 +1003,15 @@ class AppGitHub:
         when a draft's label `ci` was added after it (a `labeled` event of the issue) and no dispatched run of the gate
         for the pull request (`gate pr <n> dispatch`, `dispatch_name`) created since that label is still queued or
         running (`_dispatch_in_flight`: the platform's own start right after it added the label, `pull_update.
-        start_gate`, has not dispatched the light checks yet - once it ended and the light workflows still have no
-        run, which the caller asked first, the gate is due), or when the gate's own run of that comment has ended (it
-        found nothing to dispatch). The run of the comment is the one whose name the gate gives it, `gate pr <n>
-        comment <id>` (`run_name`; the comment runs of every other pull request of the repository are listed as well);
-        the runs of the comment event created within `GATE_RUN_CREATED_S` of the comment are paged until it is found,
-        at most `COMMENT_PAGES` pages. Not listed: not due while that window is open, due once it has passed (the run
-        never comes; `_gate_run_ended`). Only a block of the first review run counts (`_block_ok`): a defect-free
-        Review 2 of the head is no Review 1. A repository without the gate (`404`): due, so the start is `absent`."""
+        start_gate`, has not dispatched the light checks yet - once it ended and not every light workflow has a run
+        on the head, which the caller asked first, the gate is due), or when the gate's own run of that comment has
+        ended (it did not dispatch every light workflow, ADR-1921). The run of the comment is the one whose name the
+        gate gives it, `gate pr <n> comment <id>` (`run_name`; the comment runs of every other pull request of the
+        repository are listed as well); the runs of the comment event created within `GATE_RUN_CREATED_S` of the comment
+        are paged until it is found, at most `COMMENT_PAGES` pages. Not listed: not due while that window is open, due
+        once it has passed (the run never comes; `_gate_run_ended`). Only a block of the first review run counts
+        (`_block_ok`): a defect-free Review 2 of the head is no Review 1. A repository without the gate (`404`): due, so
+        the start is `absent`."""
 
         async def read(client: GitHubClient) -> bool:
             items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
