@@ -182,14 +182,26 @@ def format_time(moment: datetime) -> str:
 
 
 def parse_time(text: object) -> datetime:
-    """The inverse of `format_time`; any other form is `header_invalid`."""
+    """The inverse of `format_time`; any other form is `header_invalid`. The form is fixed by `_TIME_RE` (ASCII digits
+    at fixed places), so the fields are read by their places and `datetime` checks their ranges - a fifth of the time
+    of `strptime`, which it replaces with the same answer and the same refusal for every input (`test_parse_time.py`
+    of the crypto tests): the access decision reads about eight times per candidate (ADR-1191, pull request #1942)."""
     if not isinstance(text, str) or not _TIME_RE.fullmatch(text):
         fail("header_invalid")
     moment: datetime | None
     try:
-        moment = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+        moment = datetime(
+            int(text[0:4]),
+            int(text[5:7]),
+            int(text[8:10]),
+            int(text[11:13]),
+            int(text[14:16]),
+            int(text[17:19]),
+            int(text[20:23]) * 1000,
+            tzinfo=UTC,
+        )
     except ValueError:
-        moment = None
+        moment = None  # refused below, outside the `except` block (`errors.fail`)
     if moment is None:
         fail("header_invalid")
     return moment

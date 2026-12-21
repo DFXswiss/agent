@@ -25,6 +25,13 @@ of the epoch is not asked: that is the client's display. The writers are looked 
 readers of the owner's `CK` once (the verified logs are cached by their head, so they are always the database's),
 every other author once. The result of the signature check of step 3 is kept by a digest of the exact stored bytes
 and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
+
+The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
+40 ms of an access decision right after a restart): every write of a subscription record has the check of the bytes it
+stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`),
+and the job `subscriptions.warm_signatures` makes the check of every stored record at the hub's start, before it serves,
+and every hour after (`warm`). A verdict that meets bytes not checked yet - a check still in the worker, a changed key,
+a record beyond `SIGNED_KEPT` - checks them itself, as before: no check is ever skipped.
 """
 
 from __future__ import annotations
@@ -33,7 +40,9 @@ import hashlib
 import json
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -53,7 +62,7 @@ from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
-from agent_hub.orgs.logs import member_orgs, verified_log
+from agent_hub.orgs.logs import member_orgs, platform_state, verified_log
 
 Connection = psycopg.Connection[Any]
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
@@ -66,6 +75,12 @@ SIGNED_KEPT = 8192
 record's bytes - about 2 MB at most per hub process, whatever size the stored records have."""
 _SIGNED: OrderedDict[bytes, Any] = OrderedDict()
 _SIGNED_LOCK = threading.Lock()
+_CHECKS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="subscription-signatures")
+"""The worker of the checks made at the write of a record (`prepare`): outside the request that writes it."""
+WARM_PAGE = 200
+"""The records one transaction of `warm` reads and checks."""
+_WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = %s AND id > %s ORDER BY id LIMIT %s"
+"""The next page of the stored subscription records (`warm`), by the primary key."""
 
 
 def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Identity]:
@@ -196,6 +211,29 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
         while len(_SIGNED) > SIGNED_KEPT:
             _SIGNED.popitem(last=False)
     return epoch
+
+
+def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
+    """Have the signature check of the bytes a write stores made now, in the worker `_CHECKS` and not in the request
+    that writes them (module docstring): the same check `_signed_epoch` makes, kept for the verdicts that read the
+    record later. Its future gives the epoch the check found (None: the signature does not verify under `key`)."""
+    return _CHECKS.submit(_signed_epoch, header_text, ct, sig, key)
+
+
+def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
+    """The verdict of every stored subscription record, at most `SIGNED_KEPT` of them by ID, `WARM_PAGE` records per
+    transaction of `connect` (module docstring): the signature checks are then made before a request asks for them.
+    Nothing is written; the number of records judged."""
+    after, judged = UUID(int=0), 0
+    while judged < SIGNED_KEPT:
+        with connect() as connection:
+            page = connection.execute(_WARM, (SUBSCRIPTION, after, min(WARM_PAGE, SIGNED_KEPT - judged))).fetchall()
+            if not page:
+                break
+            of_records(connection, [(row[0], row[1]) for row in page], platform_state(connection, root_key))
+        judged += len(page)
+        after = page[-1][0]
+    return judged
 
 
 def _author(identity: Identity) -> str | None:

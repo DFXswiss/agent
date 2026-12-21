@@ -239,6 +239,18 @@ def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epo
         raise HubError("header_invalid")
     if header["epoch"] != epoch:
         raise HubError("epoch_stale")
+    from agent_hub.subscriptions import verdict  # noqa: PLC0415 - verdict imports this module
+
+    if kind in verdict.KINDS:
+        # the bytes every writer of a subscription record stores (the verified record is a mapping), checked now
+        # outside the request for the verdicts that read them later (`verdict.prepare`, ADR-1191)
+        checked = cast(Mapping[str, Any], record)
+        verdict.prepare(
+            canonical(dict(header)).decode("ascii"),
+            b64u_decode(checked["ct"]),
+            b64u_decode(checked["sig"]),
+            author.sig_public,
+        )
     return header
 
 

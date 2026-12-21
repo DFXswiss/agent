@@ -2141,6 +2141,19 @@ These are listed as the owner asked; they are no calls of their own.
 - Measured: 2026-12-16 by #1370, against a local hub on loopback.
 - The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
 
+### F3
+
+- What: the cost per candidate of the access decision of a session (`agent_hub.models.access.decide_placed`), which every request that places a main session (`agent_hub.sessions.lifecycle.place`) or registers a child session (`agent_hub.operations.children.create_child`, `POST /v1/device/operations` with `subagent.request`) runs in its transaction.
+- Before #1942, at 1,000 further subscriptions of one owner released for one organization, the decision took 134-167 ms right after a restart of the hub and 64-99 ms warm (develop 70325f5, one-core work VM).
+- The cost right after a restart: 1,000 signature checks of the records (about 40 ms) and the checks of their structure, kept per process only after the first verdict (`agent_hub.subscriptions.verdict._signed_epoch`).
+- The cost warm: about 8,000 time texts read with `strptime` (`agent_hub.crypto.encoding.parse_time`, about 45 ms), and up to about 30 ms more in a call that ran a full collection of the garbage collector on a heap that was not frozen.
+- With the seed's `VACUUM (ANALYZE)` the release statement `shared.RELEASED` of develop took 65-130 ms in the same decision (JIT compiling), which #1930 repairs (its entry A11).
+- Repair by #1942: `parse_time` reads the fields by their places (the same answer for every input), every write of a subscription record has the check of its stored bytes made in a worker outside the request, and the job `subscriptions.warm_signatures` makes every check at the hub's start, before it serves, and every hour; a verdict that meets bytes not checked yet still checks them.
+- After #1942 with the statement of #1930 (`tests/platform/hub/models/test_access_candidates_timing.py`, six runs on a one-core work VM): 45-68 ms warm and 50-59 ms right after a restart in 178 of 180 calls; the job took 65-92 ms for the 1,000 records, outside any request.
+- Two of the 180 calls were over 100 ms: one of 115 ms with no statement over 100 ms and no full collection, and one of 239 ms whose `COMMIT` took 188.6 ms.
+- Each decision writes its 1,000 candidates into the decision log (`hub.access_decision`, never deleted, E-66), about 300 KB of WAL per decision in these runs; whether such a commit stall is the work VM's disk or the size of the row is not known.
+- Not measured: candidates of many owners, whose verdicts read each owner's key and readers once per decision (`verdict.Writers`).
+
 ## Statements
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
