@@ -175,8 +175,9 @@ The figure is `agent_hub.models.access.product`: the share left of the subscript
 A window whose reset has passed is whole again; for a record that reports both windows the figure equals the figure "net free" of "My subscriptions".
 A window a readable reading does not report is a window nobody opened, so it is whole (amendment of 2026-12-21 below): the figure of a partial reading equals the figure "net free" of "My subscriptions" as well.
 A token file is ranked by its own 5-hour window and week as well, not by its fullest window alone.
-For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable; a week of Fable alone is no week.
-A subscription without a reading, or whose reading reports neither the 5-hour window nor the week, has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured.
+For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable.
+For such a session a reading whose only week is the week of Fable is measured as well, its 5-hour window and week whole and capped by the week of Fable, as the Fable variant of "My subscriptions" counts it (amendment of 2026-12-21); for any other session a week of Fable is no window of the figure.
+A subscription without a reading, or whose reading reports neither the 5-hour window nor the week (nor, for a Fable session, the week of Fable), has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured.
 
 **Amendment of 2026-12-21: a missing window of a readable reading is whole.**
 Before it, a window the reading did not report counted as unknown, and a partial reading had no figure.

@@ -30,9 +30,10 @@ is the one the decision was made with and logged.
 A subscription is `{source, subscription_id | label, eligible, reason, free_percent, measured_at, placements, rank,
 until}`: `free_percent` is its selection figure at the decision - the share left of its 5-hour window times the share
 left of its week, in percent and unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable
-session; null without both windows) -, `measured_at` the time of the reading behind it, `placements` the sessions the
-hub had placed on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why
-it was excluded (null: eligible) and `until` the release of a used-up one.
+session, a window the reading does not report whole; null only without a reading or when the reading reports neither
+the 5-hour window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub
+had placed on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it
+was excluded (null: eligible) and `until` the release of a used-up one.
 
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the

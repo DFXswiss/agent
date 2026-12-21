@@ -22,7 +22,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.models import access, choice, limits
+from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
@@ -344,12 +344,20 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
     assert access.outranks(figure(("seven_day", 0)), figure(("five_hour", 40), ("seven_day", 40)))
     rows = [summary.Window("seven_day", 10.0, summary.ms(later))]
     assert figure(("seven_day", 10)) == pytest.approx(summary.window_product(rows, summary.ms_of(T0)))
-    # without a reading, without any reported window, or with only a week of Fable as its week, nothing is measured
+    # without a reading or without any reported window nothing is measured
     assert access.product(None, T0) is None
     assert access.product([], T0) is None
-    assert figure(("weekly:Fable", 10)) is None
-    assert figure(("weekly:Fable", 10), fable=True) is None
     assert access.product([{"window": "five_hour", "used_percent": None, "resets_at": later}], T0) is None
+    # a week of Fable alone: measured for a Fable session, as the Fable variant of "My subscriptions" counts it
+    # (`summary.for_fable` keeps it, `summary.window_product`), and nothing for any other session, whose variant
+    # drops it
+    fable_week = [summary.Window("weekly:Fable", 10.0, summary.ms(later))]
+    assert figure(("weekly:Fable", 10), fable=True) == pytest.approx(90.0)
+    assert figure(("weekly:Fable", 10), fable=True) == pytest.approx(
+        summary.window_product(fable_week, summary.ms_of(T0))
+    )
+    assert figure(("weekly:Fable", 10)) is None
+    assert summary.window_product([w for w in fable_week if not quotas.is_fable(w.window)], summary.ms_of(T0)) is None
     # a week of Fable caps the week of a Fable session also without a reported week
     assert figure(("five_hour", 10), ("weekly:Fable", 50), fable=True) == pytest.approx(45.0)
     unread_week = [window("five_hour", 0, later), {"window": "seven_day", "used_percent": None, "resets_at": later}]

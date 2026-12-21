@@ -182,8 +182,10 @@ the rest the highest **selection figure** wins (the owner's rule of 2026-12-16, 
 the 5-hour window times the share left of the week, unrounded (`product`; for a Fable model the tighter of the week
 and a week of Fable) - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %. No placement, source, owner, parent or current
 access outweighs a higher figure: the sessions placed on a candidate since its reading order only candidates of an
-equal figure, then the key (`order_key`). A candidate without both windows ranks after every one with a figure, the one
-with the fewest live sessions placed on it first; ties go by key. The owner's own free subscription competes with the
+equal figure, then the key (`order_key`). A window a readable reading does not report counts as whole (ADR-818
+amendment of 2026-12-21); a candidate has no figure only without a reading or when the reading reports neither the
+5-hour window nor the week, and it then ranks after every one with a figure, the one with the fewest live sessions
+placed on it first; ties go by key. The owner's own free subscription competes with the
 organization's by the same figure where the crossing rules allow the organization's for the owner (`_higher_pool`); at
 an equal figure the own one stays, by the walk's order. Only a session that runs on a subscription keeps it while it
 stays eligible (`Scope.keep`, ADR-818 section 6: no running work is interrupted); every start, child session, retry,
@@ -726,10 +728,12 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     """The selection figure of a subscription (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
     its 5-hour window times the share left of its week, in percent and unrounded - 80 % x 40 % = 32 %, which loses to
     60 % x 60 % = 36 %. A window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
-    (`fable`) the week is the tighter of the week and a week of Fable. None without a reading and for one that reports
-    neither window (a week of Fable alone is no week): such a subscription is not measured and ranks after every
-    measured one (`order_key`); among the unmeasured ones, and as the fallback when nothing is measured, it stays
-    eligible.
+    (`fable`) the week is the tighter of the week and a week of Fable, and a week of Fable alone measures the
+    subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
+    "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
+    Fable is no window of the figure. None without a reading and for one that reports none of these windows: such a
+    subscription is not measured and ranks after every measured one (`order_key`); among the unmeasured ones, and as
+    the fallback when nothing is measured, it stays eligible.
 
     A readable reading that reports one of the two windows and not the other is measured, the missing window whole
     (ADR-818 amendment of 2026-12-21): the provider's usage document reports a window only while one is open - after a
@@ -742,7 +746,6 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     at = summary.ms_of(now)
     five: list[float] = []
     week: list[float] = []
-    reported_week = False
     for item in windows:
         name, used = str(item["window"]), item.get("used_percent")
         if used is None:
@@ -752,9 +755,7 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
             five.append(left)
         elif name == SEVEN_DAY or (fable and quotas.is_fable(name)):
             week.append(left)
-            reported_week = reported_week or name == SEVEN_DAY
-    # a week of Fable alone measures nothing (ADR-818): it caps the week, it is no window of its own
-    if not five and not reported_week:
+    if not five and not week:
         return None
     return min(five, default=1.0) * min(week, default=1.0) * 100
 

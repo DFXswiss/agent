@@ -1616,18 +1616,15 @@ def org_rows(
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
     for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike.
     `devices`: only the further subscriptions whose owner's records one of these devices opens
-    (`agent_hub.credentials.eligibility.eligible_owners`, the rule the decision of a session's access applies,
-    `agent_hub.models.access._shared`) - the subscriptions the sessions on these devices may actually run on; None: all
-    of them."""
+    (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
+    session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
+    subscriptions the sessions on these devices may actually run on; None: all of them."""
     releases = released_in(connection, [str(org)], platform)
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
-        from agent_hub.credentials.eligibility import eligible_owners  # noqa: PLC0415
+        from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
-        owners = sorted({str(release.owner) for release in releases})
-        opened: set[UUID] = set()
-        for device in sorted({str(device) for device in devices}):
-            opened |= eligible_owners(connection, device, owners)
+        opened = eligible_owners_of(connection, devices, {str(release.owner) for release in releases})
         releases = [release for release in releases if UUID(str(release.owner)) in opened]
     usable = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases

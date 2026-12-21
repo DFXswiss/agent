@@ -92,10 +92,12 @@ KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE 
 
 DEVICES = (
     "SELECT DISTINCT s.device_id FROM hub.session s"
-    " WHERE s.org_id = %(org)s AND s.state <> ALL(%(ended)s) AND s.depth = 0 AND s.device_id IS NOT NULL"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND s.org_id = %(org)s AND s.depth = 0 AND s.device_id IS NOT NULL"
 )
 """The devices of the organization's live main sessions: each may be held at its next decision (section 2), also a
-session whose first order is not recorded yet, and an open hold belongs to such a session."""
+session whose first order is not recorded yet, and an open hold belongs to such a session. The literal state list is
+the predicate of the partial index `session_live` (migration `20261215134311_session_live`), so the statement reads
+only the live sessions of the hub, never the ended history of the organization (rule E-87)."""
 
 
 def org_figures(
@@ -108,8 +110,7 @@ def org_figures(
     owner's records one of these devices opens (`DEVICES`, `summary.org_rows` with `devices`) - a subscription none of
     them opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could use raised the
     figure to 100 %); without one, every subscription as before, since no session is decided then."""
-    params = {"org": org, "ended": ["stopped", "failed"]}
-    devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, params).fetchall()]
+    devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, {"org": org}).fetchall()]
     rows = summary.org_rows(connection, org, now, platform, devices or None)
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)

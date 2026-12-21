@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.config import HubConfig
+from agent_hub.credentials.eligibility import eligible_owners, eligible_owners_of
 from agent_hub.features import Switches
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import summary
@@ -22,10 +23,12 @@ from agent_hub.urgency import rule, store
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.urgency.support import (
     Figures,
     figure_at,
     judged,
+    now,
     recorded,
     started,
     subject,
@@ -431,3 +434,60 @@ def test_the_rule_through_the_real_figure_of_the_organization(keys: Keys) -> Non
     assert (held.hold, kept.hold, stale.hold) == (True, False, False)
     assert held.free_percent == kept.free_percent == pytest.approx(5.0)
     assert stale.free_percent is None
+
+
+def test_only_the_devices_of_live_main_sessions_narrow_the_figure(keys: Keys) -> None:
+    """ADR-1148 amendment of 2026-12-21: with a live main session of the organization on a device that opens the
+    writer's records and not the reader's, only the writer's further subscription makes the figure. An ended main
+    session and a live subagent on another device that opens the reader's records do not widen it; a live main session
+    there does. Without a live main session every further subscription counts as before."""
+    scene = keys.bill.scene
+    writer, reader = scene.writer.id, scene.reader.id
+    near, far = scene.device.id, scene.other_device.id
+    _further(keys, writer, 20.0)  # 80 free
+    _further(keys, reader, 60.0)  # 40 free
+    # the reader's workgroup access moves to a workgroup only the far device is assigned to
+    wg = new_id()
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", wg, keys.org)
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, far)
+    keys.execute("UPDATE hub.wg_access SET revoked_seq = 0 WHERE user_id = %s", reader)
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, reader
+    )
+    org, at = UUID(keys.org), now(keys)
+    with keys.hub.pool.connection() as connection:
+        assert eligible_owners(connection, near, [writer, reader]) == {UUID(writer)}
+        assert UUID(reader) in eligible_owners(connection, far, [writer, reader])
+        # the one statement over several devices is the union of `eligible_owners` of each
+        assert eligible_owners_of(connection, [near], [writer, reader]) == {UUID(writer)}
+        assert eligible_owners_of(connection, [near, far], [writer, reader]) == {UUID(writer), UUID(reader)}
+        assert eligible_owners_of(connection, [], [writer, reader]) == set()
+
+    def free() -> float | None:
+        with keys.hub.pool.connection() as connection:
+            general, _fable = rule.org_figures(connection, org, at, None)
+        return None if general is None else general.free_percent
+
+    def devices() -> set[UUID]:
+        with keys.hub.pool.connection() as connection:
+            return {UUID(str(row[0])) for row in connection.execute(rule.DEVICES, {"org": org}).fetchall()}
+
+    # no live main session: no device narrows, both count
+    assert devices() == set()
+    assert free() == pytest.approx((80 + 40) / 2)
+    _task, main = started(keys, device_id=near)
+    started(keys, device_id=far, state="stopped", ended_at=at)
+    keys.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, %s, id, 1, 'working', created_at FROM hub.session"
+        " WHERE id = %s",
+        new_id(),
+        far,
+        main,
+    )
+    assert devices() == {UUID(near)}
+    assert free() == pytest.approx(80.0)
+    # a live main session on the far device: the reader's subscription counts again
+    started(keys, device_id=far)
+    assert devices() == {UUID(near), UUID(far)}
+    assert free() == pytest.approx((80 + 40) / 2)
