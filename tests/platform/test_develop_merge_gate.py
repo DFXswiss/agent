@@ -4,7 +4,7 @@
 `staging` -> `main` (`.github/workflows/platform-release-gate.yml`) requires but the merge gate of develop did not. This
 test fails as soon as the two gates diverge again:
 
-- the release gate's tables (`LIGHT` today, `GATE_TABLES`) name the workflows the develop merge gate must require;
+- the release gate's table `LIGHT` names the workflows the develop merge gate must require;
 - the trusted `.github/pr-guard.json` requires exactly those workflows (`lifecycle.required_workflows`) and exactly
   their jobs (`lifecycle.required_checks`), as auto-merge and every merge of the platform read them;
 - the gate `ci-after-review-1.yml` dispatches every one of them for every pull request after Review 1 (`LIGHT`, no
@@ -13,9 +13,8 @@ test fails as soon as the two gates diverge again:
   jobs on the up-to-date head;
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
-The heavy suites are not in the set yet: the owner decides whether the merge gate requires them (ADR-1921, open
-decision). Requiring them is one change of `GATE_TABLES` (`("LIGHT", "HEAVY")`) together with the files it then
-checks.
+By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before develop: the heavy suites
+run by hand and are judged on staging by the release gate, so no heavy suite is part of the develop requirement.
 """
 
 from __future__ import annotations
@@ -39,10 +38,9 @@ GITHUB_ACTIONS = 15368
 """The app ID of GitHub Actions, the source a required status check of the branch rule accepts."""
 
 GATE_TABLES = ("LIGHT",)
-"""The tables of the release gate's script whose workflows the develop merge gate requires; the heavy suites (`HEAVY`)
-wait for the owner's decision (ADR-1921)."""
-DISPATCHED_TABLES = ("LIGHT",)
-"""The tables whose workflows the gate `ci after review 1` starts by itself; a heavy suite starts only by hand."""
+"""The table of the release gate's script whose workflows the develop merge gate requires and the gate
+`ci after review 1` dispatches: the light checks only (the owner's decision, ADR-1921)."""
+DISPATCHED_TABLES = GATE_TABLES
 
 
 def _workflow(name: str) -> dict[Any, Any]:
@@ -95,7 +93,7 @@ def _lifecycle() -> dict[str, Any]:
 
 
 def test_the_release_gate_names_real_workflows_by_their_names() -> None:
-    workflows = release_gate_workflows(("LIGHT", "HEAVY"))
+    workflows = release_gate_workflows()
     assert workflows
     for name, title in workflows.items():
         assert _workflow(name)["name"] == title, name

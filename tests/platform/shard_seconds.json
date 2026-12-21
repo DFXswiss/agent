@@ -1864,6 +1864,7 @@
   "test_runner_decisions.py": 14.8,
   "test_runner_only_hosts_vms.py": 0.1,
   "test_skeleton.py": 5.0,
+  "test_staging_ci_parity.py": 0.2,
   "test_text_only.py": 1.7,
   "test_threadcheck.py": 9.8,
   "test_volume_known_over.py": 0.0,

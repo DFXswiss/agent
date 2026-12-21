@@ -87,6 +87,7 @@
     "tests/platform/test_runner_decides_nothing.py",
     "tests/platform/test_runner_only_hosts_vms.py",
     "tests/platform/test_skeleton.py",
+    "tests/platform/test_staging_ci_parity.py",
     "tests/platform/test_text_only.py",
     "tests/platform/test_volume_known_over.py",
     "tests/platform/test_without_person.py",

@@ -6,9 +6,18 @@ Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-revie
 - Deviates from DESIGN.md: no
 - Summary: Every merge into `develop` requires both light jobs the release gate judges, `check` of `platform-pr-check` and `static` of `platform-static`, on exactly the merged head.
   The gate `ci after review 1` starts both for every pull request, a light test keeps the develop merge gate equal to the release gate's light set, and the branch rule of `develop` that a person applies requires both on an up-to-date head.
-  Whether a merge into `develop` also requires the heavy suites is an open decision of the owner.
+  A second light test keeps every automatic CI run of `staging` automatic on `develop` too.
+  By the owner's decision only the light checks are mandatory before `develop`; the heavy suites stay manual and are judged on `staging`.
+  By the owner's rule no CI run starts automatically for `staging` that does not also start automatically for `develop`.
 
 (Numbered after its pull request, `adr/README.md`.)
+
+## Owner decisions of 2026-12-21
+
+- The heavy suites (final): only the light checks are mandatory before `develop`, exactly the light workflows the release gate judges (`platform-static.yml` with `static`, `platform-pr-check.yml` with `check`).
+  The heavy suites `test`, `platform-runner`, `platform-web`, `platform-web-e2e` and `release suites` stay as they are: started by hand and judged on `staging` by the release gate.
+- The rule for `staging`, in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.
+  In English: no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 
 ## Context
 
@@ -30,12 +39,16 @@ Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-revie
    The CI budget is unchanged: the feature pull request's allocation already counted `static` at its two minutes (`tests/platform/test_ci_budget.py`).
 3. What a feature pull request's dispatch runs covers what a push to `develop`, `staging` or `main` runs: `check` runs the web consistency and UI tests and the static checks of the web client and the E2E harness on a dispatch, `static` runs them on a push.
 4. `tests/platform/test_develop_merge_gate.py`, a light consistency test, fails as soon as the develop merge gate and the release gate diverge.
-   It reads the release gate's tables from its script, the job names of their workflows, the trusted lifecycle, the gate's `LIGHT` table and the branch rule of `develop` (`docs/platform/runbooks/ci-rules/develop.json`), and runs the light jobs' steps with stubbed commands for a push and a dispatch.
-   Requiring the heavy suites later is one change of its `GATE_TABLES`, together with the files that change then.
+   It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table and the branch rule of `develop` (`docs/platform/runbooks/ci-rules/develop.json`), and runs the light jobs' steps with stubbed commands for a push and a dispatch.
+   No heavy suite is part of the develop requirement, by the owner's decision above.
 5. The branch rule of `develop` (`docs/platform/runbooks/ci-rules/develop.json`) requires `check` and `static` from GitHub Actions (app 15368) with `strict_required_status_checks_policy` true, so GitHub merges only a head that is up to date with `develop` and has both green.
    A person applies it as a ruleset of its own after this change is merged; it has no bypass actor, so no account, also not an owner's, merges past it.
    The same rule is advisable for `staging` and `main`; their files stay as they are until the owner decides.
    The up-to-date part lives only in this ruleset: the hub's merge rules get no rule of their own for it.
+6. `tests/platform/test_staging_ci_parity.py`, a light consistency test, enforces the owner's rule for `staging`.
+   It reads the triggers of every workflow (`push`, `pull_request`, `pull_request_target` and `merge_group` with their branch filters, `workflow_run` with its branch filter, every other automatic event as not tied to a branch) and fails for a workflow that starts automatically for `staging` and neither for `develop` nor as a light workflow the gate dispatches after Review 1.
+   Allowed by name are the release-process workflows that judge but run no test: `platform-release-gate.yml`, `platform-release-source.yml` and `auto-release-pr.yaml`.
+   Today only `platform-static.yml` and `platform-pr-check.yml` run tests automatically for `staging`, and both run on `develop` as well; the heavy suites start only by hand or as called workflows.
 
 ## Consequences
 
@@ -44,11 +57,9 @@ Status: Proposed (2026-12-21); amends [ADR-1153](1153-a-merge-never-waives-revie
 - A merge queue on `develop` (ADR-1471), switched on later, needs `static` on the event `merge_group` as well, or its ruleset must leave `static` out.
 - The platform check `static` of `.agent/ci.json` keeps its paths (`STATIC_PATHS` of `scripts/agent_ci_check.py`); it is no check of the develop merge gate.
 
-## Open decision of the owner
-
-- Whether a merge into `develop` requires the heavy suites the release gate judges (`test`, `platform-runner`, `platform-web`, `platform-web-e2e`), which run only by hand today ([ADR-863](863-heavy-suites-only-by-manual-start.md)) and would exceed the default CI budget of CONTRIBUTING.md.
-
 ## Alternatives considered
+
+- **Require the heavy suites before `develop`**: they would exceed the default CI budget of CONTRIBUTING.md and break the manual start of [ADR-863](863-heavy-suites-only-by-manual-start.md); the owner decided against it.
 
 - **Require `static` only in the branch rule**: the hub's merges would still pass a head without `static`, and the rule and the hub would judge differently.
 - **Keep the path prefixes and require `static` only for its paths**: a required check that a path filter skips can never pass, so every other pull request would wait forever.
