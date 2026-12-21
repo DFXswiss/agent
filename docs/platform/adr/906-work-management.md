@@ -2615,7 +2615,11 @@ of work management").
      same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one
      per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
      finish it with the same task ID and the handling it was sealed with ("Start a new task" lets it go, said
-     truthfully).
+     truthfully); once the task is captured nothing is kept, and going to another organization closes the dialog,
+     which coming back does not open again.
+     "Try again with the old input" shows and writes the old title, handling, type and parent; "Capture as a new task"
+     is always a new request, also for an input put back to the old one; a check of the form before the send (a unique
+     value) is said in its own words, never as a lost answer.
      The question stays while its request is on its way (its buttons only marked busy), so the focus never falls to
      the body; after a lost answer the form's error line says that the task may already be captured, and a changed
      input is not sent as a new task unasked: the form asks first ("Try again with the old input" / "Capture as a new

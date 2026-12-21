@@ -54,6 +54,29 @@ const field = (id: string) =>
   ).getByTestId('tickets.capture.field.input');
 
 describe('capture task with custom fields and labels', () => {
+  it('says a check of the form before the send in its own words while an earlier request is in doubt', async () => {
+    const t = await world();
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'In doubt' } });
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-2' } });
+    const form = screen.getByTestId('tickets.capture');
+    fireEvent.submit(form);
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    // the code another task holds: refused before any request goes, said as that - not as a lost answer
+    fireEvent.change(field('41dd274d-5b62-7d04-877d-e1fe953f54b9'), { target: { value: 'C-1' } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-code', 'duplicate'));
+    expect(screen.getByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'false');
+    expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent('already holds this value');
+    expect(screen.getByTestId('tickets.capture.error')).not.toHaveTextContent('may already be captured');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
   it('checks a unique text before the capture, refuses a value that does not fit and writes the set after it', async () => {
     const t = await world();
     label(t, 21, '2804bad6-fe94-7a55-8f18-b2b37e300919', { name: 'Bug', color: 'red' });

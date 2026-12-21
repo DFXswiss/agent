@@ -146,7 +146,9 @@ export default function CreateDialog({
               onClosed={(task) => {
                 setHolding(false);
                 if (task === null) return onClose();
-                // the capture is done: nothing is left to finish
+                // the capture is done: nothing is left to finish - the owner lets the kept request go here, since the
+                // form unmounts in this render before its own effect could tell it
+                onKeep(null);
                 setResume(null);
                 setDone(task);
               }}

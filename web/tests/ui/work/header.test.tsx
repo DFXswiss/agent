@@ -236,7 +236,8 @@ describe('the header search', () => {
     fireEvent.blur(field());
     type('login form');
     expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "login form"']);
-    expect(screen.getByTestId('work.search.status')).toHaveTextContent('1 results.');
+    // the singular form of one option
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
     // other keys leave the listbox as it is
     fireEvent.keyDown(field(), { key: 'a' });
     expect(field()).toHaveAttribute('aria-expanded', 'true');
@@ -1240,6 +1241,120 @@ describe('"Create"', () => {
     expect(bodies.map((body) => body.handling)).toEqual(['todo', 'todo']);
     // no session was started: no device step ran
     expect(t.client.of(`GET /v1/workgroups/${t.wg}`)).toHaveLength(0);
+  });
+
+  it('captures a new task on "Capture as a new task" also when the input was put back to the old one', async () => {
+    const { t } = await world();
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (lose) throw new HubError('unavailable', 503);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    const title = () => screen.getByTestId('tickets.capture.title');
+    fireEvent.change(title(), { target: { value: 'One' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.change(title(), { target: { value: 'Two' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    // the input put back while the question is open: the button still does what it says
+    fireEvent.change(title(), { target: { value: 'One' } });
+    lose = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it('shows the old type and parent with "Try again with the old input" and writes them', async () => {
+    const { t } = await world();
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      const id = (body as { task_id: string }).task_id;
+      if (lose) throw new HubError('unavailable', 503);
+      t.client.on(`PUT /v1/tasks/${id}/fields`, () => ({ task: taskRow(t, { task_id: id, issue_type: 'story' }) }));
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg, main_session_id: null }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    // a story under the epic, lost
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Story' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    // another title and another type; the old input brings the story under the epic back
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Bug' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'bug ' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    // lost once more: the form shows the old title, type and parent
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('story '));
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('Story');
+    expect(screen.getByTestId('tickets.capture.parent.name')).toHaveTextContent('SEC-21 Checkout');
+    await waitFor(() =>
+      expect(screen.getByTestId('tickets.capture.lost.retry')).not.toHaveAttribute('aria-disabled', 'true'),
+    );
+    lose = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const posts = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(posts).toHaveLength(3);
+    expect(new Set(posts).size).toBe(1);
+    const put = t.client.calls.find((call) => call.method === 'PUT')!;
+    expect(put.body).toEqual({ issue_type: 'story', parent_id: E1 });
+  });
+
+  it('offers a finished capture never again: closed after it is captured, Create opens a blank form', async () => {
+    const { t } = await world();
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (lose) throw new HubError('unavailable', 503);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Finished' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    // the same request again, answered this time: the task is captured
+    lose = false;
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    // "Close", not "Create another": the next dialog starts blank and offers nothing to finish
+    fireEvent.click(screen.getByTestId('work.create.close'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+    await open();
+    expect(screen.queryByTestId('work.create.resume')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(2);
+  });
+
+  it('opens nothing by itself when the person comes back to an organization', async () => {
+    const { t } = await world();
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+    // another organization: the dialog goes; back again: it stays closed until "Create" is pressed
+    const elsewhere = await idOf('another organization');
+    act(() => setActiveOrg(t.store, elsewhere));
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+    act(() => setActiveOrg(t.store, t.org));
+    await screen.findByTestId('work.create');
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+    await open();
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
   });
 
   it('keeps a lost capture per organization: never offered in another, kept across a visit there', async () => {

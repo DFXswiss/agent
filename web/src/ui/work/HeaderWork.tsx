@@ -16,6 +16,7 @@
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { CaptureDraft } from '../screens/tasks/CaptureForm';
 import { useNavigate } from 'react-router-dom';
+import { formatNumber } from '../../core/i18n';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { sendErrorCode } from '../../core/tasks/send';
 import { orgScope } from '../../core/work/names';
@@ -87,7 +88,7 @@ interface SearchOption {
  *  field focused by itself would be taken for the opener, and the focus would fall to the body after a jump. */
 export function SearchBox({ org, onDone }: { readonly org: string; readonly onDone?: () => void }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const navigate = useNavigate();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -153,7 +154,11 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
                 ? t('worknav.search.no-number', { number: kind.number })
                 : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
                   ? t('worknav.search.former', { key: lookup.key })
-                  : t('worknav.search.options', { count: options.length });
+                  : // the count in the plural form of the language ("1 result", "2 results")
+                    t(
+                      `worknav.search.options.${new Intl.PluralRules(locale).select(options.length) === 'one' ? 'one' : 'other'}`,
+                      { count: formatNumber(options.length, locale) },
+                    );
   const [said, setSaid] = useState('');
   useEffect(() => {
     if (searching) return;
@@ -278,8 +283,13 @@ function SearchButton({ org }: { readonly org: string }) {
 /** "Create": the prominent button of the header, which opens the dialog with the capture form. */
 function CreateButton({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  // the organization the dialog is open in: going to another one closes it
-  const [openIn, setOpenIn] = useState<string | null>(null);
+  // whether the dialog is open: going to another organization closes it, and coming back opens nothing by itself
+  const [open, setOpen] = useState(false);
+  const [openedIn, setOpenedIn] = useState(org);
+  if (openedIn !== org) {
+    setOpenedIn(org);
+    setOpen(false);
+  }
   // the captures whose answer was lost, by organization, kept here while the dialog is closed (`CreateDialog.tsx`): the
   // capture of one organization is never offered in another, and a visit to another one drops none
   const [drafts, setDrafts] = useState<Readonly<Record<string, CaptureDraft>>>({});
@@ -299,16 +309,14 @@ function CreateButton({ org }: { readonly org: string }) {
         type="button"
         className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded bg-blue-700 px-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-focus sm:px-4"
         aria-haspopup="dialog"
-        onClick={() => setOpenIn(org)}
+        onClick={() => setOpen(true)}
         data-testid="work.create"
       >
         <ShellIcon id="plus" className="h-4 w-4" />
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>
       </button>
-      {openIn === org && (
-        <CreateDialog org={org} onClose={() => setOpenIn(null)} draft={drafts[org] ?? null} onKeep={keep} />
-      )}
+      {open && <CreateDialog org={org} onClose={() => setOpen(false)} draft={drafts[org] ?? null} onKeep={keep} />}
     </>
   );
 }

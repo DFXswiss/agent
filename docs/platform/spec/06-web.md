@@ -5228,6 +5228,9 @@ question before a changed input, below).
   After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
   ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
   switch off.
+  The old input brings back the old title, handling, type and parent; "Capture as a new task" is always a new request;
+  a check of the form before the send is said in its own words; a captured task leaves nothing kept, and the dialog
+  closed by going to another organization does not open again on coming back.
   "Back to the form" (and Escape in the question) leaves it without a send, the focus on the field edited last (else
   the title), and the request stays in doubt.
   A refusal (`400`-`499`, `429` and `401 time_skew` too) created nothing and is said as before - signed by the hub or

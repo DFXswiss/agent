@@ -56,6 +56,9 @@ interface Kept {
   /** The `handling` the request names (null: none). */
   readonly handling: Handling | null;
   readonly prepared: PreparedCapture | PreparedTask;
+  /** The type and parent the form held when the request was sealed: written after the capture, so no part of `input`;
+   *  "Try again with the old input" shows them again. */
+  readonly work: WorkValues;
 }
 
 /** A capture whose answer was lost, kept by the owner of the form (the dialog of "Create", WM-18) while the form is
@@ -139,6 +142,8 @@ export function CaptureForm({
   const [labels, setLabels] = useState<readonly string[]>(resume?.labels ?? []);
   // the kept request may have captured the task: its answer was lost (a request that reached no refusal of the hub)
   const [lost, setLost] = useState(resume !== null);
+  // the error line is about a request whose answer was lost (its words say the task may exist)
+  const [codeLost, setCodeLost] = useState(false);
   // the calm question after a lost answer: on "Cancel" with an owner that keeps the request (`cancel`), or on a submit
   // of a changed input (`changed`); it stays while its request is on its way (its buttons only marked busy), so the
   // focus stays on its first button and never falls to the body
@@ -229,9 +234,14 @@ export function CaptureForm({
     const wgSent = old?.[0] ?? wg;
     const values = old?.[1] ?? shown;
     const input = old !== null ? kept!.input : JSON.stringify([wgSent, values]);
+    // the type and parent that follow the capture: the kept request's with the old input
+    const workSent = old !== null ? kept!.work : work;
+    // "Capture as a new task" is a new request whatever the input is now (also an input put back to the old one)
     const same =
       old !== null ||
-      (kept?.input === input && (kept.handling === sent || (kept.handling === null && !handling.picked)));
+      (choice !== 'fresh' &&
+        kept?.input === input &&
+        (kept.handling === sent || (kept.handling === null && !handling.picked)));
     // a changed input after a lost answer is never sent as a new task unasked: the question first
     if (captured === null && kept !== null && lost && !same && choice === null) {
       setAsking('changed');
@@ -241,6 +251,7 @@ export function CaptureForm({
     if (old !== null) {
       setChosen(old[0]);
       setValues(old[1]);
+      setWork(kept!.work);
       // the handling the kept request was sealed with; none chosen then is none chosen now (the preselection shows)
       choose(kept!.handling);
     }
@@ -294,7 +305,7 @@ export function CaptureForm({
               await prepareCapture(app.tasks, { ...ticket, ...(sent === 'todo' && { handling: sent }) })
             : // "One session" or "Orchestrator session": started with its first prompt
               await prepareStarted(app.tasks, { ...ticket, handling: sent });
-        setKept({ input, handling: same ? kept!.handling : sent, prepared });
+        setKept({ input, handling: same ? kept!.handling : sent, prepared, work: same ? kept!.work : work });
         keptNow = true;
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
         const posting = () => {
@@ -312,7 +323,8 @@ export function CaptureForm({
       }
       // type and parent follow in one write of the hub fields (WM-18); the form keeps them until the hub took them, so
       // a refusal loses nothing and "Save" writes them again - also after another choice
-      const hubFields = workOn && !workWritten ? captureFields(work.type, work.parent?.task_id ?? null) : {};
+      const hubFields =
+        workOn && !workWritten ? captureFields(workSent.type, workSent.parent?.task_id ?? null) : {};
       if (Object.keys(hubFields).length > 0) {
         try {
           await putFields(app.tasks, row, hubFields);
@@ -343,14 +355,18 @@ export function CaptureForm({
       onClosed?.(row.task_id);
     } catch (failure) {
       setCode(sendErrorCode(failure));
+      // a failure before a request was kept (a check of the form, a unique value) says its own words, never the lost
+      // answer's, also while an earlier request is in doubt
+      let doubt = false;
       if (keptNow) {
-        // only a verified refusal of the hub captured nothing (`answerInDoubt`); the same request whose answer was lost
-        // before stays in doubt, a new one ("Capture as a new task") is judged by its own answer
-        const doubt = answerInDoubt(failure, posted) || (same && lost);
+        // only a refusal of the hub captured nothing (`answerInDoubt`); the same request whose answer was lost before
+        // stays in doubt, a new one ("Capture as a new task") is judged by its own answer
+        doubt = answerInDoubt(failure, posted) || (same && lost);
         setLost(doubt);
         // a question stays while its request is in doubt: "Try again" sends it once more; else it is answered
         setAsking((now) => (now === null || !doubt ? null : 'cancel'));
       }
+      setCodeLost(doubt);
     } finally {
       sending.current = false;
       if (landed) setAsking(null);
@@ -556,10 +572,10 @@ export function CaptureForm({
             role="alert"
             data-testid="tickets.capture.error"
             data-code={code}
-            data-lost={lost}
+            data-lost={codeLost}
           >
             {/* a lost answer is said as what it is: the task may exist already, never "could not be captured" */}
-            {lost
+            {codeLost
               ? t('worknav.capture.lost-failed', { reason: error(code).title })
               : valueError(t, titleOf, code, {
                   invalid: 'tickets.capture.invalid',
