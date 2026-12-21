@@ -24,7 +24,9 @@ checks the device's certification against the verified platform log; everything 
   device, the signature verifies under the sending device's key;
 - `cred_wraps`: the user exists and `cred_epoch` is not beyond the user's current `CK` epoch, `platform_epoch` is
   stored, the signature verifies under the sending device's key. Who holds `CK` is not visible to the hub; the
-  recipients accept such a wrap only from a platform device their platform log certifies (ADR-470 section 3).
+  recipients accept such a wrap only from a platform device their platform log certifies (ADR-470 section 3). The
+  owner may also be an organization (ADR-1892, its subscriptions): then only a platform device that is an active
+  member of it seals its key, and only such a device is handed the seal (`_cred_page`) - never every platform device.
 
 A request is all or nothing (`400 wrap_unauthorized` for a rule, `401 signature_invalid` for a signature); a slot that
 holds a wrap already is ignored and counted in `ignored` - except a credential key whose stored wrapper is no active
@@ -165,17 +167,26 @@ def _held(connection: Connection, device: UUID) -> set[int]:
     return {int(row[0]) for row in rows}
 
 
+_MEMBER = (
+    "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = {owner} AND m.principal_id = %(device)s::uuid"
+    " AND m.removed_seq IS NULL)"
+)
+"""The platform device is an active member of the organization `{owner}`: the one condition under which it seals an
+organization's credential key for the platform key or is handed such a seal (ADR-1892)."""
+
+
 def _check_cred_wrap(
-    connection: Connection, item: dict[str, Any], signer: bytes, epochs: set[int], *, orgs: bool = False
+    connection: Connection, item: dict[str, Any], signer: bytes, epochs: set[int], device: UUID
 ) -> CredSlot:
     user, cred_epoch, platform_epoch = UUID(str(item["user_id"])), int(item["cred_epoch"]), int(item["platform_epoch"])
-    # the owner is a user or - while the switch `org_subscriptions` is on (`orgs`, ADR-1892) - an organization: the
-    # newest epoch of its `cred` scope
+    # the owner is a user or (ADR-1892) an organization the sending platform device is a member of: the newest epoch
+    # of its `cred` scope
     current = connection.execute(
-        "SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'cred' AND e.scope_id = %s"
-        " AND (EXISTS (SELECT 1 FROM hub.user_identity u WHERE u.user_id = %s)"
-        " OR (%s AND EXISTS (SELECT 1 FROM hub.org o WHERE o.id = %s)))",
-        (user, user, orgs, user),
+        "SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'cred' AND e.scope_id = %(owner)s"
+        " AND (EXISTS (SELECT 1 FROM hub.user_identity u WHERE u.user_id = %(owner)s) OR "
+        + _MEMBER.format(owner="%(owner)s")
+        + ")",
+        {"owner": user, "device": device},
     ).fetchone()
     newest = None if current is None or current[0] is None else int(current[0])
     if platform_epoch not in epochs or newest is None or cred_epoch > newest:
@@ -222,10 +233,8 @@ def put_device(
     cred_wraps: Sequence[dict[str, Any]],
     now: datetime,
     root_key: bytes,
-    orgs: bool = False,
 ) -> dict[str, int]:
-    """`POST /v1/device/platform-key/wraps` (module docstring); `orgs`: the switch `org_subscriptions` (ADR-1892), an
-    organization's credential key may be sealed for the platform key."""
+    """`POST /v1/device/platform-key/wraps` (module docstring)."""
     devices = platform_devices(connection)
     if certified_seq(connection, device, root_key) is None or device not in devices:
         raise HubError("forbidden")
@@ -233,7 +242,7 @@ def put_device(
     for item in key_wraps:
         _check_key_wrap(item, signer, held, devices)
     for item in cred_wraps:
-        _check_cred_wrap(connection, item, signer, epochs, orgs=orgs)
+        _check_cred_wrap(connection, item, signer, epochs, device)
     stored = sum(_insert_key_wrap(connection, item, wrapped_by=device, now=now) for item in key_wraps)
     stored += sum(_insert_cred_wrap(connection, item, wrapped_by=device, now=now) for item in cred_wraps)
     ignored = len(key_wraps) + len(cred_wraps) - stored
@@ -272,13 +281,26 @@ def _after(text: str | None) -> tuple[str, int, int]:
 
 
 def _cred_page(
-    connection: Connection, held: list[int], after: str | None
+    connection: Connection, device: UUID, held: list[int], after: str | None
 ) -> tuple[list[dict[str, object]], str | None]:
+    """One page of the credential keys sealed for the platform key that the device is handed: every user's, and an
+    organization's only for a platform device that is an active member of it (ADR-1892, `_MEMBER`)."""
+    user, cred_epoch, platform_epoch = _after(after)
     rows = connection.execute(
-        "SELECT user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig FROM hub.platform_cred_wrap"
-        " WHERE platform_epoch = ANY(%s) AND (user_id, cred_epoch, platform_epoch) > (%s::uuid, %s, %s)"
-        " ORDER BY user_id, cred_epoch, platform_epoch LIMIT %s",
-        (held, *_after(after), PAGE + 1),
+        "SELECT c.user_id, c.cred_epoch, c.platform_epoch, c.wrap, c.wrapped_by, c.sig FROM hub.platform_cred_wrap c"
+        " WHERE c.platform_epoch = ANY(%(held)s)"
+        " AND (c.user_id, c.cred_epoch, c.platform_epoch) > (%(user)s::uuid, %(cred)s, %(platform)s)"
+        " AND (NOT EXISTS (SELECT 1 FROM hub.org o WHERE o.id = c.user_id) OR "
+        + _MEMBER.format(owner="c.user_id")
+        + ") ORDER BY c.user_id, c.cred_epoch, c.platform_epoch LIMIT %(limit)s",
+        {
+            "held": held,
+            "user": user,
+            "cred": cred_epoch,
+            "platform": platform_epoch,
+            "device": device,
+            "limit": PAGE + 1,
+        },
     ).fetchall()
     page = [
         {
@@ -309,7 +331,7 @@ def device_view(connection: Connection, device: UUID, after: str | None, root_ke
         UUID(str(row[0]))
         for row in connection.execute("SELECT device_id FROM hub.platform_key_wrap WHERE epoch = %s", (newest,))
     }
-    cred_wraps, next_after = _cred_page(connection, [int(row[0]) for row in own], after)
+    cred_wraps, next_after = _cred_page(connection, device, [int(row[0]) for row in own], after)
     return {
         "keys": certificates(connection),
         "wraps": [
