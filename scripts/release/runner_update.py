@@ -1055,7 +1055,7 @@ def switch(device: Device, sha: str) -> None:
     except Red as red:
         ok, reason = False, red.reason
     if ok:
-        switched(device, sha, previous, drained, started, ends)
+        switched(device, sha, previous, drained, started, ends=ends)
         return
     if started_new and migrates:
         no_way_back(device, sha, previous, reason)
@@ -1066,7 +1066,7 @@ def switch(device: Device, sha: str) -> None:
     raise Red(reason, EXIT_ROLLED_BACK)
 
 
-def switched(device: Device, sha: str, previous: str, drained: str, started: float, ends: bool) -> None:
+def switched(device: Device, sha: str, previous: str, drained: str, started: float, *, ends: bool) -> None:
     """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back.
     `drained` is the drain of the old release (the line reports it); `ends` says whether the new release can end it."""
     pending = device.base / SWITCH_PENDING
