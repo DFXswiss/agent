@@ -931,6 +931,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["identity_id"],
     },
+    "github.quota_wait": {
+        "properties": {
+            "source": [{"type": "string", "enum": ["budget", "session"]}],
+            "lane": [{"type": "string", "enum": ["write", "read", "operation"]}],
+            "identity": [
+                {"type": "string", "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"},
+                {"type": "null"},
+            ],
+            "resource": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}, {"type": "null"}],
+            "held": [{"type": "integer", "minimum": 1, "maximum": 1000000000}],
+            "seconds": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+        },
+        "required": ["source", "lane", "identity", "resource", "held", "seconds"],
+    },
     "github_hook.create": {
         "properties": {
             "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
@@ -3166,6 +3180,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.github_budgets": {"properties": {}, "required": []},
+    "read.platform.github_capacity": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
