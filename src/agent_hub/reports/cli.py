@@ -1,11 +1,13 @@
 """CLI of the reports area (ADR-027 section 4; ADR-906 section 7, work package WM-12): `agent-hub reports-reset`.
 
-The operator's rebuild of the projections the reports read (`agent_hub.reports.projection.reset`): one short
-transaction, beside the running hub, deletes the derived rows and puts the job's cursor back to `seq` 0; the job
-`reports.project` then projects the audit again in its steps, and every report answers `projected_at` null until it
-reached the head. It reads the hub configuration from the environment like the hub process, prints one JSON line
-`{"reset": true, "deleted": n}` and exits with 0, 2 on a configuration error (the message names the variable, never
-its value) and 3 when the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
+The operator's rebuild of the projections the reports read (`agent_hub.reports.projection.reset`), beside the running
+hub: one short transaction puts the job's cursor back to `seq` 0, then steps of at most `RESET_ROWS` rows, each a
+transaction of its own, delete the derived rows, and a last short transaction waits for the disk's flush, so the
+answer comes only once the whole reset is durable; the job `reports.project` then projects the audit again in its
+steps, and every report answers `projected_at` null until it reached the head. It reads the hub configuration from
+the environment like the hub process, prints one JSON line `{"reset": true, "deleted": n}` and exits with 0, 2 on a
+configuration error (the message names the variable, never its value) and 3 when the database cannot be reached
+within `CONNECT_TIMEOUT_SECONDS`.
 """
 
 from __future__ import annotations

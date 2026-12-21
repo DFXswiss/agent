@@ -7,8 +7,9 @@
 -- `hub.report_cursor` class `cursor`). Every column holds an ID, a code of a closed list, a number or a
 -- time (02-data-model.md section 2.4.12); no name, no text (ADR-046).
 --
--- - `hub.report_cursor`: the one row of how far the job read the chain (`seq`), when it last stepped and when it last
---   stood at the chain's head (`reached_at`, which every report answers as `projected_at`).
+-- - `hub.report_cursor`: the one row of how far the job read the chain (`seq`), when it last stepped (`stepped_at`,
+--   which every report answers as `projected_at`) and when it last stood at the chain's head (`reached_at`; while it is
+--   null - before the job first stood there and after a reset - every report answers `projected_at` null).
 -- - `hub.report_task`: per task what the audit said last of it, the state its next row changes.
 -- - `hub.report_topic`: per topic, workgroup and quarter hour (UTC) the state at the end of that quarter: the tasks that
 --   entered the topic and those that reached `completed` in it, both counted since the first row, and the number of

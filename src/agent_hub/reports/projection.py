@@ -7,9 +7,10 @@ before this package: the job starts at `seq` 0.
 
 **Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`): one short transaction puts the cursor
 back to `seq` 0, then steps of at most `RESET_ROWS` rows delete the derived rows, each a transaction of its own under
-`REPORT_LOCK` that does not wait for the disk's flush, so neither the job nor the disk is held for the whole deletion.
-While rows are left at `seq` 0 a step of the job skips; a reset stopped half way leaves the job skipping until the
-reset runs again, which deletes the rest. Then the job projects the audit again in its steps, beside the running
+`REPORT_LOCK` that does not wait for the disk's flush, so neither the job nor the disk is held for the whole deletion;
+a last short transaction (`_finish`) waits for the flush, so the reset is durable as a whole once it returns. While
+rows are left at `seq` 0 a step of the job skips; a reset stopped half way leaves the job skipping until the reset
+runs again, which deletes the rest. Then the job projects the audit again in its steps, beside the running
 hub - 2,000,000 audit rows in 264 s of steps of at most 22 ms (#1834). The tables are not part of `agent-hub
 rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table it
 rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so every
@@ -26,7 +27,8 @@ its own `REPORT_LOCK`, tried, never waited for - and it reads the audit by its k
 visible only after its commit and `seq` is given under the audit lock that is held until that commit, so the rows
 with a `seq` up to the newest visible one are all committed: a cursor on `seq` misses none. The price is a lag: a
 report shows a change once the job applied it, within `CHECK_SECONDS` and the steps of a pass; every answer names
-`projected_at`, the time the job last stood at the head of the chain. ADR-906 section 7 rejects a daily job of
+`projected_at`, the time of the job's last step (`stepped_at`), null until the job first stood at the head of the
+chain and again after a reset until it stands there again (`reached_at`). ADR-906 section 7 rejects a daily job of
 snapshots - a second copy, wrong for every time zone but one and empty for the past -; this job keeps no snapshot, the
 whole history at a quarter hour, and fills the past from the audit.
 
@@ -726,8 +728,8 @@ def _delete_step(connection: Connection, table: str, key: str, after: tuple[Any,
 def reset(connection: Connection, now: datetime) -> int:
     """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): the cursor back at `seq` 0 without a time it
     reached the head, then the derived rows deleted in steps of at most `RESET_ROWS`, each its own transaction under
-    `REPORT_LOCK`; a step of the job skips while rows are left at `seq` 0 (`step`), and projects the audit again from
-    there once they are gone. The number of rows deleted."""
+    `REPORT_LOCK`, and a last transaction that commits durably (`_finish`); a step of the job skips while rows are left
+    at `seq` 0 (`step`), and projects the audit again from there once they are gone. The number of rows deleted."""
     with connection.transaction():
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (REPORT_LOCK,))
         _store_cursor(connection, 0, now, None)
@@ -740,7 +742,32 @@ def reset(connection: Connection, now: datetime) -> int:
             if len(keys) < RESET_ROWS:
                 break
             after = max(keys)
+    _finish(connection)
     return deleted
+
+
+_DURABLE_LOCK = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'on', true) OFFSET 0) s"
+)
+"""Waits for `REPORT_LOCK` and sets `synchronous_commit` on for the last transaction of `reset` only, whatever the
+server's default."""
+
+
+def _touch(connection: Connection) -> None:
+    """Write the cursor row without changing it: a transaction that wrote nothing would commit without a flush."""
+    connection.execute("UPDATE hub.report_cursor SET stepped_at = stepped_at WHERE id = 1")
+
+
+def _finish(connection: Connection) -> None:
+    """The last transaction of `reset`: it writes the cursor row unchanged (a job step that ran after the last delete
+    keeps the cursor it moved) and commits durably, waiting for the flush of the write-ahead log up to its commit -
+    which holds every earlier step of the reset, since the log is flushed in its order. So once `reset` returns, a
+    crash of the database can no longer bring back a deleted row, which would leave the job skipping at `seq` 0
+    (`step`) although the command answered that it reset."""
+    with connection.transaction():
+        connection.execute(_DURABLE_LOCK, (REPORT_LOCK,))
+        _touch(connection)
 
 
 def rebuild(connection: Connection) -> int:

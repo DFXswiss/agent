@@ -9,6 +9,7 @@ is presented as complete.
 from __future__ import annotations
 
 import threading
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -159,6 +160,48 @@ def test_a_reset_deletes_in_bounded_steps_and_the_job_waits_for_its_end(
         projection.reset(connection, desk.hub.clock())
     project(desk)
     assert _tables(desk) == kept
+
+
+def test_the_reset_ends_with_a_durable_commit(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reset's last transaction comes after every delete step and writes the cursor row unchanged with
+    `synchronous_commit` on, so its commit - and the log before it, every delete step - is flushed before `reset`
+    returns and the command answers; a job step that ran after the last delete keeps the cursor it moved; the
+    connection has the server's setting again afterwards."""
+    main = topic(desk)
+    in_topic(desk, main, 3)
+    project(desk)
+    events: list[str] = []
+    seen: list[tuple[Any, ...]] = []
+    deleting, touching = projection._delete_step, projection._touch
+    stepped = (7, desk.hub.clock() - timedelta(minutes=1), None)
+
+    def deleted(*args: Any) -> Any:
+        events.append("delete")
+        return deleting(*args)
+
+    def touched(connection: Any) -> None:
+        events.append("touch")
+        # as if a step of the job had moved the cursor after the last delete
+        connection.execute("UPDATE hub.report_cursor SET (seq, stepped_at, reached_at) = (%s, %s, %s)", stepped)
+        touching(connection)
+        seen.append(connection.execute("SELECT current_setting('synchronous_commit'), pg_current_wal_insert_lsn()")
+                    .fetchone())
+
+    monkeypatch.setattr(projection, "_delete_step", deleted)
+    monkeypatch.setattr(projection, "_touch", touched)
+    with desk.hub.pool.connection() as connection:
+        projection.reset(connection, desk.hub.clock())
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
+        (setting, written) = seen[0]
+        assert connection.execute("SELECT pg_current_wal_flush_lsn() >= %s::pg_lsn", (str(written),)).fetchone() == (
+            True,
+        )
+    assert events[-1] == "touch"
+    assert events.count("touch") == 1
+    assert events.count("delete") >= 6  # one or more per derived table
+    assert setting == "on"
+    assert all(not rows for rows in _tables(desk).values())
+    assert desk.rows("SELECT seq, stepped_at, reached_at FROM hub.report_cursor") == [stepped]
 
 
 def test_every_answer_names_its_freshness(desk: Desk) -> None:
