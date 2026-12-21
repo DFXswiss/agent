@@ -16,12 +16,13 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub import compat
 from agent_hub.device import features
-from agent_hub.operations import labels, releases
+from agent_hub.operations import labels, readying, releases
 from agent_hub.operations.register import RegistrationRequest
 from agent_runner.operations import failures
 from agent_runner.operations import register as runner_register
@@ -30,11 +31,22 @@ from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.operations.support import Ops
 
 ROOT = Path(__file__).resolve().parents[4]
+
+
+def _ready_refusal(op_type: str) -> str | None:
+    """The code of check H3e for a registration without `ready_target` (WP-29b of ADR-1932): decided before any read."""
+    found = readying.refusal(
+        readying.decide(None, op_type, None, org=UUID(int=1), wg_id=UUID(int=1), task_id=UUID(int=1))
+    )  # type: ignore[arg-type]
+    return None if found is None else found[1]
+
+
 REQUIRED = frozenset(name for name, field in RegistrationRequest.model_fields.items() if field.is_required())
 """The fields every runner since the first release sends (`contracts/api/device-operations.request.json` `required`)."""
 REFUSALS: dict[str, tuple[frozenset[str], Callable[[str], str | None]]] = {
     "label_ci": (labels.LABEL_TYPES, lambda op_type: labels.refusal(op_type, None)),
     "merge_release": (frozenset({releases.MERGE_TYPE}), lambda op_type: releases.refusal(op_type, None)),
+    "ready_target": (frozenset({readying.TYPE}), _ready_refusal),
 }
 """For every `OUTDATED` field: the types of the module that needs it and the module's refusal without it."""
 OUTDATED = sorted(name for name, fact in compat.FACTS.items() if fact.when_missing == compat.OUTDATED)

@@ -33,8 +33,6 @@ from agent_runner.github import (
     merge,
     migration_numbers,
     ops,
-    pull_update,
-    ready_rule,
     ready_shapes,
     review_rule,
 )
@@ -887,7 +885,6 @@ class Merger:
         self.migration: str | None = None
         self.migrations: list[tuple[str, frozenset[str]]] = []
         self.leaving: BaseException | None = None
-        self.checked: list[tuple[str, int, str]] = []  # the Ready rule's calls of `ready` (`readier`, ADR-1298)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         @asynccontextmanager
@@ -2369,150 +2366,14 @@ def test_the_code_of_a_failed_call_names_no_message() -> None:
     assert automerge.failure_code(RuntimeError("path a/b")) == "RuntimeError"
 
 
-# --- the Ready step ---------------------------------------------------------------------------------------------------
-
-READY = {"head_key": HEAD_KEY, "head_sha": HEAD}
-NODE = "PR_kwDOAbc123"
+# --- no Ready on the device (WP-29b of ADR-1932) ----------------------------------------------------------------------
 
 
-def readier(monkeypatch: pytest.MonkeyPatch, answer: Any = None, *, refuse: str | None = None, **pull: Any) -> Merger:
-    """The merge account's client of a draft whose Ready rule (ADR-1298) passes, or refuses with `refuse`; the rule's
-    reads are its own tests' (`test_ready_rule`), here it records the pull request and head it was asked for
-    (`Merger.checked`), and the client records the permit each mutation went out under (`FakeClient.permits`)."""
-    merger = Merger()
-    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(**{"draft": True, "node_id": NODE, **pull})
-    merger.client.routes[("GRAPHQL", "")] = answer
-    merger.install(monkeypatch)
-
-    async def check(_client: Any, repo: str, number: int, found: Any) -> ready_rule.Permit:
-        merger.checked.append((repo, number, found["head"]["sha"]))
-        if refuse is not None:
-            raise ready_rule.Denied(refuse)
-        return ready_rule.Permit(found["node_id"], repo, number, ready_rule._SEAL)
-
-    monkeypatch.setattr(ready_rule, "check", check)
-    return merger
-
-
-def mutations(merger: Merger) -> list[Any]:
-    return [(query, variables) for method, query, variables in merger.client.calls if method == "GRAPHQL"]
-
-
-def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Owner decision of 2026-12-14 ("Ready"): with the merge account and a token that may change the draft state
-    (`contents: write`, which GitHub needs for the mutation), only for the ordered head of a draft."""
-    merger = readier(monkeypatch)
-    lines: list[str] = []
-    env: Any = SimpleNamespace(log=lines.append)
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is True
-    assert merger.opened == [(automerge.READY_TYPE, ())]
-    assert mutations(merger) == [(pull_update.TO_READY, {"id": NODE})]
-    # the device's own Ready rule passed for exactly the head it read, and the mutation went out under its permit
-    assert merger.checked == [(REPO, 5, HEAD)]
-    assert merger.client.permits == [frozenset({NODE, ready_shapes.pull_key(REPO, 5)})]
-    assert ready_shapes.PERMIT.get() == frozenset()
-    assert app.WANTED[automerge.READY_TYPE] == {**app.META, "pull_requests": "write", "contents": "write"}
-    assert any("readied" in line for line in lines)
-
-
-@pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "guard_owns_ready"])
-def test_the_ready_rule_refuses_the_hubs_order_without_both_reviews_of_the_head(
-    monkeypatch: pytest.MonkeyPatch, code: str
-) -> None:
-    """ADR-1298 after the merge of ADR-695's Ready step: the hub's order is no permit. The device runs its own Ready
-    rule on the head it read and sends nothing when it refuses; the task is told `ready_refused` with the rule's code,
-    not the merge account's rights (`not_ready`)."""
-    lines: list[str] = []
-    env: Any = SimpleNamespace(log=lines.append)
-    merger = readier(monkeypatch, refuse=code)
-    told: list[dict[str, Any]] = []
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, told)) is False
-    assert merger.checked == [(REPO, 5, HEAD)]
-    assert mutations(merger) == []
-    assert told == [
-        {
-            "event": automerge.READY_REFUSED,
-            "reason": None,
-            "code": f"ready_rule={code}",
-            "head_key": HEAD_KEY,
-            "head_sha": HEAD,
-        }
-    ]
-    assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in lines)
-    text = automerge.tell_text(told[0], REPO, 5)
-    assert text is not None
-    assert f"refused it (ready_rule={code}, ADR-1298)" in text
-    assert HEAD in text
-    # without `told` (its default): still nothing sent, the refusal only in the log
-    quiet_lines: list[str] = []
-    quiet = readier(monkeypatch, refuse=code)
-    env = SimpleNamespace(log=quiet_lines.append)
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
-    assert quiet.checked == [(REPO, 5, HEAD)]
-    assert mutations(quiet) == []
-    assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in quiet_lines)
-    assert not any("readied" in line for line in quiet_lines)
-
-
-@pytest.mark.parametrize(
-    ("order", "wanted"),
-    [
-        (replace(ORDER, identity_id=None), READY),
-        (ORDER, {**READY, "head_key": "short"}),
-        (ORDER, {"head_key": HEAD_KEY}),  # an order of a hub without the head in the clear
-        (ORDER, {}),
-        (ORDER, None),
-    ],
-)
-def test_an_order_to_mark_ready_out_of_form_marks_nothing(
-    monkeypatch: pytest.MonkeyPatch, order: Any, wanted: Any
-) -> None:
-    merger = readier(monkeypatch)
-    env: Any = SimpleNamespace(log=lambda _line: None)
-    assert asyncio.run(automerge.ready(env, TARGET, order, wanted)) is False
-    assert merger.opened == []
-
-
-def test_a_moved_head_a_draft_no_more_or_a_failed_call_marks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    lines: list[str] = []
-    env: Any = SimpleNamespace(log=lines.append)
-    moved = {**READY, "head_sha": OTHER}
-    merger = readier(monkeypatch)
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved)) is False
-    assert mutations(merger) == []
-    assert merger.checked == []  # the rule is not asked for a head that moved
-    assert any("ready_moved" in line for line in lines)
-    ready_already = readier(monkeypatch, draft=False)  # a person marked it ready meanwhile
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
-    assert mutations(ready_already) == []
-    refusing = readier(monkeypatch, GitHubError("forbidden", status=403))
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
-    assert len(mutations(refusing)) == 1
-    assert any("ready_failed" in line and "GitHubError" in line for line in lines)
-
-
-def test_a_draft_that_could_not_be_marked_ready_is_told_to_the_task(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 at 7d03ccb: a failed mutation is told (`NOT_READY`, with its code) - the pull request is still a draft
-    and the hub does not order it again for the head; a moved head or a draft a person already marked tells nothing."""
-    env: Any = SimpleNamespace(log=lambda _line: None)
-    readier(monkeypatch, GitHubError("forbidden", status=403))
-    told: list[dict[str, Any]] = []
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, told)) is False
-    assert told == [
-        {"event": "not_ready", "reason": None, "code": "GitHub 403", "head_key": HEAD_KEY, "head_sha": HEAD}
-    ]
-    text = automerge.tell_text(told[0], REPO, 5)
-    assert text is not None
-    assert "failed (GitHub 403), so it is still a draft" in text
-    assert HEAD in text
-    quiet: list[dict[str, Any]] = []
-    readier(monkeypatch, draft=False)
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, quiet)) is False
-    readier(monkeypatch)
-    moved = {**READY, "head_sha": OTHER}
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved, quiet)) is False
-    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, quiet)) is True
-    assert quiet == []
+def test_the_device_carries_out_no_ready() -> None:
+    """The hub marks a finished draft ready itself (`agent_hub.prflow.ready`); the device has no Ready step, no scope
+    for it in the module and no notice of a Ready it could not write."""
+    for name in ("ready", "READY_TYPE", "NOT_READY", "READY_REFUSED"):
+        assert not hasattr(automerge, name), name
 
 
 # --- the notice to the task ------------------------------------------------------------------------------------------
@@ -2604,7 +2465,7 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told
-    # the hub's events, and the device's own notices of a start or a Ready that failed
+    # the hub's events, and the device's own notices of a start that failed
     assert set(automerge.TELL_TEXTS) == {
         "merged",
         "refused",
@@ -2613,6 +2474,4 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "waiting",
         automerge.NO_WORKFLOW,
         automerge.NOT_DISPATCHED,
-        automerge.NOT_READY,
-        automerge.READY_REFUSED,
     }

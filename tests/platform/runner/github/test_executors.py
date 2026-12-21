@@ -48,6 +48,7 @@ def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext
             actor_id=kw.get("owner", ALICE),
             owner_id=kw.get("owner", ALICE),
             wg_id=RELEASED_WG,
+            checked=kw.get("checked"),
         ),  # type: ignore[arg-type]
         session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
         params=params,

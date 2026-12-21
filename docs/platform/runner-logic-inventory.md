@@ -80,7 +80,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 23 | 86 | 201 |
 | total | 433 | 56 | 103 | 592 |
 
-592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+592 items in 956 modules; 459 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
@@ -539,6 +539,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, admit
   - Where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of` (129), `guard_owns` (123), `refusal` (163), `permit` (175); `src/agent_runner/github/ready_shapes.py` (the permit the client requires); called from `text_gate.ready_checked` and `pull_update`
+    Moved by WP-29b (#1939, 2026-12-21): the hub decides Ready from its own facts at the registration of `github.update_pull_request` (check H3e, `agent_hub.operations.readying`) and for auto-merge's Ready (`agent_hub.automerge.store._readied`), and its own writer marks the draft ready (`agent_hub.prflow.ready`, `AppWriter.ready`); `check`, `need_of`, `guard_owns`, `refusal` and `permit` are gone, the device only names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of mutations).
   - Decides: whether a pull request may leave draft (ADR-1298): the trusted `.github/pr-guard.json` owning Ready, a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
@@ -5469,6 +5470,8 @@ covers that.
   - Items: RG-01
 - Module: `src/agent_runner/github/ready_shapes.py`
   - Items: RG-01
+- Module: `src/agent_runner/github/ready_target.py`
+  - Items: none - names the target of a Ready for the hub (WP-29b of ADR-1932), which decides it and writes it; refuses nothing itself
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`

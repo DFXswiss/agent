@@ -430,9 +430,9 @@ def test_an_identity_that_cannot_be_opened_is_not_connected(store_dsn: str) -> N
     with_github(store_dsn, github, body)
 
 
-def test_the_ready_rule_refuses_an_identity_that_cannot_be_opened(store_dsn: str) -> None:
-    """`text_gate.ready_checked` on its own (ADR-1298): `draft` false with an identity that no longer opens refuses
-    `github_not_connected` before anything is read - never a pass (fail closed)."""
+def test_the_ready_target_refuses_an_identity_that_cannot_be_opened(store_dsn: str) -> None:
+    """`text_gate.ready_checked` on its own (WP-29b of ADR-1932): `draft` false with an identity that no longer opens
+    refuses `github_not_connected` before anything is read - never a target the hub would decide on (fail closed)."""
     github = GitHub()
 
     async def body(env: Env) -> None:

@@ -15,7 +15,8 @@ rights profile, approving is no operation at all.
    decided Ready at the registration from its own facts (`agent_hub.operations.readying`) and its own writer marks the
    draft ready moments later (`agent_hub.prflow.ready`), so the result still shows the draft; without the hub's
    acceptance (an older hub) the update is `rights_denied` with `ready_rule=hub_outdated` (`ready`,
-   `ready_target.carried_out`). The GitHub client refuses every Ready write of a runner anyway (`ready_shapes`).
+   `ready_target.carried_out`), checked right after step 1, so nothing of the update is written then. The GitHub
+   client refuses every Ready write of a runner anyway (`ready_shapes`).
 5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
    1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
 6. The labels added `ci` (any case, trimmed: `label_names.has_ci`) to a pull request that is an open draft after the
@@ -69,17 +70,15 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     repo, number = str(params["repo"]), int(params["number"])
     path = f"/repos/{repo}/pulls/{number}"
     current = ops.obj((await client.request("GET", path)).data)
+    if params.get("draft") is False and ops.flag(current.get("draft")):
+        ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
     if texts:
         await client.request("PATCH", path, body=texts)
     if "labels" in params:
         await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
-    if "draft" in params and bool(params["draft"]) != ops.flag(current.get("draft")):
-        node = ops.text(current.get("node_id"), NODE_ID_RE)
-        if params["draft"]:
-            await client.graphql(TO_DRAFT, {"id": node})
-        else:
-            ready(ctx)
+    if params.get("draft") is True and not ops.flag(current.get("draft")):
+        await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
     after = ops.obj((await client.request("GET", path)).data)
     if "labels" in params and has_ci(params["labels"]) and not has_ci(current.get("labels")):
         await start_gate(ctx, client, repo, number, after)
@@ -91,7 +90,7 @@ def ready(ctx: OperationContext) -> None:
     the registration and its own writer marks the pull request ready (`ready_target.carried_out`, WP-29b of ADR-1932);
     without the hub's acceptance `rights_denied` with `ready_rule=hub_outdated` and the log line `ready_refused`."""
     try:
-        ready_target.carried_out(ctx.operation.checked)
+        ready_target.carried_out(getattr(ctx.operation, "checked", None))
     except OperationFailed:
         ops.ready_refused(ctx, "hub_outdated")
         raise

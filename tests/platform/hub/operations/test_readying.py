@@ -1,0 +1,167 @@
+"""WP-29b, item RG-01 of ADR-1932: when a pull request may leave draft is the hub's decision (check H3e,
+`agent_hub.operations.readying`), and the hub's own writer marks it ready (`AppWriter.ready`, `agent_hub.prflow.ready`);
+no runner decides or writes Ready.
+
+The pure parts: the rule of the hub's facts (`refusal_of`), the form of `ready_target`, the answers, the gate of the
+writer (`writes_for`), the registration's refusal of an older runner (`compat`), the writer's one Ready call and the
+job's outcome codes."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from agent_hub import compat
+from agent_hub.merging import policy
+from agent_hub.merging.github_writer import WRITE, AppWriter
+from agent_hub.operations import readying
+from agent_hub.operations.device_state import API
+from agent_hub.prflow import ready as ready_job
+from agent_hub.prflow.plan import Assessment
+from tests.platform.hub.merging.test_github_writer import REQUEST, GitHub, Tokens
+
+HEAD = "a" * 40
+TAG = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws"
+ORG = UUID("01930001-0000-7000-8000-000000000001")
+
+
+def assessment(**changes: Any) -> Assessment:
+    found: dict[str, Any] = {
+        "head_sha": HEAD,
+        "review1": "clean",
+        "review2": "clean",
+        "light": "pending",
+        "ready_allowed": False,  # a merge condition: Ready never asks for it
+        "merge_allowed": False,
+    }
+    return Assessment(**{**found, **changes})
+
+
+def test_the_hubs_rule_is_the_rule_of_adr_1298_only() -> None:
+    """A person's hold first, then Review 1, then a clean Review 2 of exactly the head; nothing of the merge (light
+    checks, `ready_allowed`) decides Ready."""
+    assert readying.refusal_of(assessment()) is None
+    assert readying.refusal_of(assessment(holds=("draft_hold:held",))) == "draft_hold"
+    assert readying.refusal_of(assessment(review1="missing", holds=("draft_hold:held",))) == "draft_hold"
+    assert readying.refusal_of(assessment(review1="missing")) == "review1_missing"
+    assert readying.refusal_of(assessment(review1="defects")) == "review1_missing"
+    assert readying.refusal_of(assessment(review2="defects")) == "review2_defects"
+    assert readying.refusal_of(assessment(review2="missing")) == "review2_missing"
+    assert readying.refusal_of(assessment(review2="invalid")) == "review2_missing"
+    for reason in ("draft_hold", "review1_missing", "review2_defects", "review2_missing"):
+        assert reason in readying.REASONS
+
+
+def test_the_target_names_everything_or_nothing() -> None:
+    """`ready_target`: `wanted` true with the repository, number, head and link tag; `wanted` false with none."""
+    full = readying.ReadyFacts(
+        wanted=True, repo="o/r", number=7, head_sha=HEAD, pull=readying.ReadyPull(epoch=2, tag=TAG)
+    )
+    assert full.complete()
+    assert readying.ReadyFacts(wanted=False).complete()
+    assert not readying.ReadyFacts(wanted=True, repo="o/r", number=7, head_sha=HEAD).complete()
+    assert not readying.ReadyFacts(wanted=False, repo="o/r").complete()
+    with pytest.raises(ValidationError):
+        readying.ReadyFacts(
+            wanted=True, repo="o/r", number=7, head_sha="HEAD", pull=readying.ReadyPull(epoch=2, tag=TAG)
+        )
+    with pytest.raises(ValidationError):
+        readying.ReadyFacts.model_validate({"wanted": True, "extra": 1})
+
+
+def test_a_registration_without_the_target_is_a_refusal_every_runner_reads() -> None:
+    """An older runner decides Ready on the device, so its update of a pull request is refused with `runner_outdated`
+    (fail closed), never decided here; other types pass untouched, and a target that wants nothing passes."""
+    assert readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG) == readying.Decision(  # type: ignore[arg-type]
+        code=compat.CODE
+    )
+    assert readying.decide(None, "github.comment", None, org=ORG, wg_id=ORG, task_id=ORG) is None  # type: ignore[arg-type]
+    unwanted = readying.ReadyFacts(wanted=False)
+    assert readying.decide(None, readying.TYPE, unwanted, org=ORG, wg_id=ORG, task_id=ORG) is None  # type: ignore[arg-type]
+    assert compat.FACTS["ready_target"].when_missing == compat.OUTDATED
+    assert compat.FACTS["ready_target"].types == frozenset({readying.TYPE})
+    assert readying.refusal(readying.Decision(code=compat.CODE)) == ("rejected", compat.CODE)
+    assert readying.refusal(None) is None
+    assert readying.refusal(readying.Decision()) is None
+    # the hub's level of the device state names the field (the runner sends it only to a hub of 9 or more)
+    assert API >= 9
+
+
+def test_the_answers() -> None:
+    wanted = readying.ReadyFacts(
+        wanted=True, repo="o/r", number=7, head_sha=HEAD, pull=readying.ReadyPull(epoch=2, tag=TAG)
+    )
+    assert readying.answer(readying.TYPE, wanted) == {"ready_target": {"accepted": True}}
+    assert readying.answer(readying.TYPE, readying.ReadyFacts(wanted=False)) == {}
+    assert readying.answer("github.comment", wanted) == {}
+    refused = readying.Decision(code=readying.CODE, reason="review2_missing")
+    assert readying.refused_field(refused) == {"ready_target": {"refused": "review2_missing"}}
+    assert readying.refused_field(readying.Decision(code=compat.CODE)) == {}
+    assert readying.refused_field(None) == {}
+
+
+def test_the_hub_writes_only_for_an_organization_its_writer_can_write_for() -> None:
+    """`writes_for` reads memory only: the hand-over of the merge executor and its organizations."""
+    try:
+        policy.set_hand_over(False)
+        assert not readying.writes_for(ORG)
+        policy.set_hand_over(True, writable=lambda: frozenset({str(ORG).upper()}))
+        assert readying.writes_for(ORG)
+        policy.set_hand_over(True, writable=lambda: frozenset({"other"}))
+        assert not readying.writes_for(ORG)
+    finally:
+        policy.set_hand_over(False)
+
+
+READY_PULL = {"data": {"repository": {"pullRequest": {"id": "PR_7", "mergeQueueEntry": None}}}}
+
+
+def test_the_writer_marks_ready_with_the_write_of_exactly_the_repository() -> None:
+    github, tokens = GitHub(), Tokens()
+    done = {"data": {"markPullRequestReadyForReview": {"clientMutationId": None}}}
+    github.on("POST", "/graphql", httpx.Response(200, json=READY_PULL), httpx.Response(200, json=done))
+    writer = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
+    assert writer.ready(REQUEST).outcome == "ready"
+    sent = [json.loads(request.content) for request in github.seen]
+    assert "markPullRequestReadyForReview" in sent[1]["query"]
+    assert sent[1]["variables"] == {"id": "PR_7"}
+    assert tokens.asked[-1] == ("dfxswiss/agent", dict(WRITE))
+
+
+@pytest.mark.parametrize(
+    ("answers", "outcome", "code"),
+    [
+        ([{"data": {"repository": {"pullRequest": None}}}], "refused", "ready_pull_unknown"),
+        ([READY_PULL, {"errors": [{"type": "UNPROCESSABLE", "message": "x"}]}], "refused", "graphql_error"),
+    ],
+)
+def test_the_writer_refuses_what_github_refuses(answers: list[Any], outcome: str, code: str) -> None:
+    github = GitHub()
+    github.on("POST", "/graphql", *(httpx.Response(200, json=answer) for answer in answers))
+    writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
+    found = writer.ready(REQUEST)
+    assert (found.outcome, found.code) == (outcome, code)
+
+
+def test_a_lost_answer_of_the_mutation_is_unclear_and_outside_the_scope_nothing_is_sent() -> None:
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(200, json=READY_PULL), httpx.Response(502))
+    writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
+    assert writer.ready(REQUEST).outcome == "unclear"
+    outside = GitHub()
+    found = AppWriter(Tokens(), access=lambda _org, _repo: False, transport=httpx.MockTransport(outside)).ready(REQUEST)
+    assert (found.outcome, found.code) == ("refused", "not_found")
+    assert outside.seen == []
+
+
+def test_the_jobs_outcome_codes_fit_the_run_table() -> None:
+    """`hub.core_pull_intent_run.outcome` takes `refused:[a-z0-9_]{1,40}` only."""
+    assert ready_job._refused("http_403") == "refused:http_403"
+    assert ready_job._refused("Token-Unclear " + "x" * 80) == "refused:" + ("token_unclear_" + "x" * 80)[:40]
+    assert ready_job._refused("") == "refused:unknown"
+    assert ready_job.run_pass(None, None, policy.Unconfigured()) == {}  # type: ignore[arg-type]

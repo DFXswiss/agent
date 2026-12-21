@@ -1,0 +1,7 @@
+{
+  "state": "rejected",
+  "error_code": "rights_denied",
+  "ready_target": {
+    "refused": "review2_missing"
+  }
+}

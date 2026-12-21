@@ -286,6 +286,10 @@ NOT_DISPATCHED = "dispatch_failed"
 NOT_READY = "not_ready"
 """The device's own notice of a `ready` whose call failed, with the failure's code: the pull request is still a draft
 (`ready`)."""
+TO_READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+)
+"""`pull_update.TO_READY` at 614b450 (the runner no longer has it since WP-29b of ADR-1932)."""
 READY_TYPE = "github.ci_ready"
 """The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
 `ready`)."""
@@ -2060,7 +2064,7 @@ async def ready(
             if pull.get("draft") is not True:
                 return False  # a person marked it ready meanwhile: nothing to do
             node = ops.text(pull.get("node_id"), pull_update.NODE_ID_RE)
-            await client.graphql(pull_update.TO_READY, {"id": node})
+            await client.graphql(TO_READY, {"id": node})
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
         if told is not None:

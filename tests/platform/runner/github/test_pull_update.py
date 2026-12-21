@@ -13,14 +13,13 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import pull_update, ready_rule, text_gate
-from agent_runner.github.client import GitHubClient, graphql_url
+from agent_runner.github import pull_update, ready_target, text_gate
+from agent_runner.github.client import graphql_url
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
 
 from ..credentials.kit import Env
 from ..operations.kit import OKit
-from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import REPO, GitHub
 from .test_executors import execute, fails, own, precheck_request, refused, with_env
 from .test_issues import mocked_env
@@ -89,25 +88,19 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         start = len(github.journal())
         again = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
         assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}", f"GET {PULL}"])
-        # Ready only with Review 1 and Review 2 of the head (ADR-1298, `test_ready_rule`): the executor reads them
-        hello = github.double.world.repo("octo-org", "hello")
-        assert hello is not None
-        head = str(hello.refs["refs/heads/feature"])
-        for title in (FIRST_RUN, SECOND_RUN):
-            github.double.world.add_comment(hello, 1, example(title, head), "octo-user")
+        # `draft` false writes nothing (WP-29b of ADR-1932): without the hub's acceptance it is refused before any
+        # write, with it the labels are written and the hub marks the draft ready itself - no mutation either way
         start = len(github.journal())
-        ready = await execute(
-            env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": False, "labels": ["bug", "ui"]}
-        )
-        assert (ready["draft"], ready["labels"]) == (False, ["bug", "ui"])
-        sent = github.journal()[start:]
-        assert sent[:2] == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1"]
-        assert sent[-2:] == ["POST /graphql", f"GET {PULL}"]
-        assert sent.count("POST /graphql") == 1
-        last = [r["body"] for r in github.double.journal.records() if r["path"] == "/graphql"][-1]
-        assert "markPullRequestReadyForReview" in last["query"]
+        asked = {"repo": REPO, "number": 1, "draft": False, "labels": ["bug", "ui"]}
+        failed = await fails(env, "github.update_pull_request", asked)
+        assert (failed.code, str(failed.message).split(":", 1)[0]) == ("rights_denied", "ready_rule=hub_outdated")
+        assert github.journal()[start:] == [f"GET {PULL}"]
+        ready = await execute(env, "github.update_pull_request", asked, checked={ready_target.DATA: True})
+        assert (ready["draft"], ready["labels"]) == (True, ["bug", "ui"])
+        sent = github.journal()[start + 1 :]
+        assert sent == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1", f"GET {PULL}"]
         stored = pull_of(github)
-        assert (stored["draft"], stored["labels"], stored["state"]) == (False, ["bug", "ui"], "open")
+        assert (stored["draft"], stored["labels"], stored["state"]) == (True, ["bug", "ui"], "open")
         cleared = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": []})
         assert cleared["labels"] == []
         never_merges(github)
@@ -142,7 +135,8 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
             # the reason of a refusal, kept on this device (`label_ci.Facts.detail`, with `unwritable`)
             "label_ci_detail": {"head": None, "reviewed": None, "unwritable": False},
         }
-        assert (found.dedupe, found.data) == ({}, {**await own(env), **no_ci})
+        no_ready = {"ready_target": {"wanted": False}}  # no `draft` false: nothing for the hub to decide (WP-29b)
+        assert (found.dedupe, found.data) == ({}, {**await own(env), **no_ci, **no_ready})
         # a repository the identity cannot reach and an owner without a connection
         assert await refused(env, op_type, {"repo": "octo-org/hidden"}) == "repo_not_accessible"
         assert await refused(env, op_type, {"repo": REPO}, owner=None) == "identity_forbidden"
@@ -168,16 +162,10 @@ def pull_answer(**changes: Any) -> dict[str, Any]:
     return answer
 
 
-def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """GitHub's answers to the mutations, mocked; the Ready rule itself passes here (its own tests are
-    `test_ready_rule`: this one reads no review comment from the mock)."""
+def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str) -> None:
+    """GitHub's answers to the draft mutation, mocked; `draft` false sends nothing (WP-29b of ADR-1932)."""
     answers: dict[str, Any] = {"pull": pull_answer(), "graphql": {"data": {"x": {}}}, "graphql_status": 200}
     sent: list[tuple[str, str, Any]] = []
-
-    async def passed(client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> ready_rule.Permit:
-        return ready_rule.Permit(str(pull["node_id"]), repo, number, ready_rule._SEAL)
-
-    monkeypatch.setattr(ready_rule, "check", passed)
 
     def handle(request: httpx.Request) -> httpx.Response:
         sent.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
@@ -187,8 +175,10 @@ def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monke
 
     async def main() -> None:
         async with mocked_env(store_dsn, handle) as env:
-            params = {"repo": "o/r", "number": 8, "draft": False}
-            result = await execute(env, "github.update_pull_request", params)
+            accepted = {ready_target.DATA: True}
+            result = await execute(
+                env, "github.update_pull_request", {"repo": "o/r", "number": 8, "draft": False}, checked=accepted
+            )
             assert result == {
                 "number": 8,
                 "url": "https://github.com/o/r/pull/8",
@@ -197,10 +187,15 @@ def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monke
                 "draft": True,
                 "labels": ["bug"],
             }
-            mutation = {"query": pull_update.TO_READY, "variables": {"id": "PR_kwDOAbc123"}}
-            assert sent[1] == ("POST", "/graphql", mutation)
+            assert [path for _method, path, _body in sent] == ["/repos/o/r/pulls/8", "/repos/o/r/pulls/8"]
+            params = {"repo": "o/r", "number": 8, "draft": True}
+            answers["pull"] = pull_answer(draft=False)
+            await execute(env, "github.update_pull_request", params)
+            mutation = {"query": pull_update.TO_DRAFT, "variables": {"id": "PR_kwDOAbc123"}}
+            assert sent[3] == ("POST", "/graphql", mutation)
             answers["pull"] = pull_answer(title="t" * 2000)
-            assert len((await execute(env, "github.update_pull_request", {**params, "draft": True}))["title"]) == 1024
+            assert len((await execute(env, "github.update_pull_request", params))["title"]) == 1024
+            answers["pull"] = pull_answer(draft=False)
             refusals = [
                 ({"errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}]}, "not_found"),
                 ({"errors": [{"type": "FORBIDDEN", "message": "Resource not accessible"}]}, "upstream_error"),
@@ -220,9 +215,9 @@ def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monke
                 {"labels": "bug"},
                 {"html_url": "http://github.com/o/r/pull/8"},
             ):
-                answers["pull"] = pull_answer(**broken)
+                answers["pull"] = pull_answer(**{"draft": False, **broken})
                 assert (await fails(env, "github.update_pull_request", params)).code == "upstream_error", broken
-            answers["pull"] = pull_answer()
+            answers["pull"] = pull_answer(draft=False)
             answers["graphql_status"] = 502
             server = await fails(env, "github.update_pull_request", params)
             assert (server.code, server.retryable) == ("upstream_error", True)

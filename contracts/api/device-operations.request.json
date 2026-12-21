@@ -416,6 +416,96 @@
           ],
           "additionalProperties": false
         },
+        "ready_target": {
+          "type": "object",
+          "description": "for a github.update_pull_request that passed the local checks, only to a hub with limits.api >= 9 (WP-29b of ADR-1932, check H3e): whether the update takes a draft out of draft, in plaintext because the hub never sees the parameters - wanted false for every other update, else wanted true with repo (owner/name), number and head_sha as the device's pre-check read the pull request at GitHub and the pull request's link tag (pull: crypto.pr_link_tag of repository and number under the workgroup key of epoch, as merge_target of ADR-1905 names it). The hub decides Ready from its own facts - a link of the session's own task, no person's draft hold, Review 1 and a clean Review 2 of exactly the head - and its own writer marks the draft ready; it refuses with rights_denied and its reason (ready_target.refused of the answer), and refuses a github.update_pull_request without ready_target with runner_outdated (fail closed: the device decides and writes no Ready)",
+          "properties": {
+            "wanted": {
+              "type": "boolean"
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "pull": {
+              "type": "object",
+              "description": "the pull request as its link tag (as a link row names it); the hub matches it with its links of the session's task (hub.pr_link)",
+              "properties": {
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "tag": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "epoch",
+                "tag"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "wanted"
+          ],
+          "oneOf": [
+            {
+              "properties": {
+                "wanted": {
+                  "const": true
+                }
+              },
+              "required": [
+                "repo",
+                "number",
+                "head_sha",
+                "pull"
+              ]
+            },
+            {
+              "properties": {
+                "wanted": {
+                  "const": false
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "repo"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "number"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "head_sha"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "pull"
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "additionalProperties": false
+        },
         "handover": {
           "type": "boolean",
           "const": true,
