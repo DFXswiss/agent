@@ -2364,6 +2364,12 @@ agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessi
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
+agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
+agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
+agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
+agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
+agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
@@ -2472,6 +2478,20 @@ platform; until then "the device" is a platform device.
 When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.
+
+**Subscriptions of an organization** (ADR-1892, while the hub has the switch `org_subscriptions` on).
+A subscription may belong to an organization: it is sealed under the organization's credential key, which every
+active admin of the organization and the admin's agents read, so every admin has exactly the owner's access - the
+login, its renewal, the check for humans and the subscription's own mailbox - and no admin more than another.
+`subscriptions org --org` lists them; `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and
+`remove` take such a subscription by its `--id` like an own one.
+`subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
+`@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
+request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
+interruption; `--back --job` moves them back to you).
+When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
+`subscriptions org-rotate --org`.
+A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**
 A subscription logs in again by itself (`subscriptions login --automatic`) only

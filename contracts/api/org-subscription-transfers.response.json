@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-subscription-transfers.response.json",
+  "title": "GET /v1/orgs/{org}/subscription-transfers response",
+  "description": "The organization's 20 newest transfer jobs, newest first, without items (ADR-1892).",
+  "type": "object",
+  "properties": {
+    "transfers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/transfer"
+      },
+      "minItems": 0,
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "transfers"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "transfer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "to_org",
+            "to_user"
+          ]
+        },
+        "filter": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "finished"
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "org_id",
+        "started_by",
+        "direction",
+        "filter",
+        "items",
+        "done",
+        "failed",
+        "state",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

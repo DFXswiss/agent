@@ -1214,7 +1214,8 @@ business (addendum 1).
   `starting`/`running` one has host values and a runtime, a stopped one carries its sizes for the platform overview
   (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
-  workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
+  workgroup, until 15 minutes after its last sample, or no more once that sample is the `deleted` one of section
+  12), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
   The memory inside a
   running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
@@ -1330,7 +1331,10 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
   `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.
 - While the device state carries `report_vm_purpose`, a work VM sample names its purpose (`work`, `test_run`, `ci`) and
-  an ended test or CI VM gets one sample of state `deleted`; the hub records test VMs in `hub.test_vm`.
+  every work VM whose deletion the runner confirmed (its row `deleted`, every scope but `login`, whose session is no
+  hub session; task 01a297b9) gets one sample of state `deleted`, so the overviews drop it at once instead of after
+  their 15 minutes; a VM whose deletion failed (`deleting`) or whose runner went silent gets none and stays until then.
+  The hub records test VMs in `hub.test_vm`.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch

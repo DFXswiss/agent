@@ -126,6 +126,8 @@ WG = (("wg", "wg_id"),)
 TASK = (("task", "task_id"),)
 DEVICE = (("device", "device_id"),)
 HUB = (("hub", ""),)
+OWNER = (("owner", "owner_id"),)
+"""The owner of a subscription's row: a user or an organization (ADR-1892)."""
 
 AGENT_SECRETS = ("bundle_ct", "user_ct", "handover_ct", "handover_sig", "claim_hash", "nonce")
 AGENT_WATCHED = (
@@ -217,17 +219,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "quota_unreadable": (Kept(_user("owner_id"), ("owner_id",)),),
         "quota_limit": (Kept(_user("owner_id"), ("owner_id",), watched=("until", "readable")),),
         "operator_quota": (Kept(DEVICE, ("device_id",), watched=("snapshot",)),),
-        "subscription_quota": (Kept(_user("owner_id"), ("credential_id",), watched=("windows", "unreadable")),),
+        # a subscription's rows belong to its owner, a user or (ADR-1892, migration
+        # 20261221110000_subscription_transfer) an organization: kind `owner`
+        "subscription_quota": (Kept(OWNER, ("credential_id",), watched=("windows", "unreadable")),),
         # no bump column: `set_at` is when the release began (no insert is kept, the first update's version keeps it);
         # the writer updates the row only when a value other than `set_at` changed (subscriptions/store.py `set_use`)
-        "subscription_use": (Kept(_user("owner_id"), ("credential_id",)),),
-        "subscription_account": (Kept(_user("owner_id"), ("credential_id",), watched=("account_ref", "source")),),
-        "subscription_need": (Kept(_user("owner_id"), ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        "subscription_use": (Kept(OWNER, ("credential_id",)),),
+        "subscription_account": (Kept(OWNER, ("credential_id",), watched=("account_ref", "source")),),
+        "subscription_need": (Kept(OWNER, ("credential_id",), watched=("cause", "blocker", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
-            Kept(_user("owner_id"), ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
+            Kept(OWNER, ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
         ),
-        "subscription_sample": (Kept(_user("owner_id"), ("credential_id", "bucket")),),
+        "subscription_sample": (Kept(OWNER, ("credential_id", "bucket")),),
+        # ADR-1892: a transfer job belongs to its organization, an item to the owner its record moves to
+        "subscription_transfer": (Kept(ORG, ("id",), watched=("items", "done", "failed")),),
+        "subscription_transfer_item": (
+            Kept(
+                (("owner", "to_owner"),),
+                ("transfer_id", "credential_id"),
+                watched=("from_owner", "to_owner", "state", "reason"),
+            ),
+        ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
@@ -321,7 +334,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # no bump column, as `subscription_use` (mailboxes/store.py `set_use` updates only a changed release)
         "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
         # ADR-904 stage S2a: the owner's settings of the writing mail operations
-        "mailbox_write": (Kept(_user("owner_id"), ("credential_id",)),),
+        "mailbox_write": (Kept(OWNER, ("credential_id",)),),
         # a new version of personal rules for the same workgroup only moves `set_at` (credentials/personal_rules.py)
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
         # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
