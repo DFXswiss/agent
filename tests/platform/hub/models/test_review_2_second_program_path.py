@@ -42,6 +42,7 @@ from tests.platform.hub.models.test_review_child import (
     _main,
     _record_of,
 )
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.runner.operations.test_checks import request as check_request
 
 SUBAGENT = "subagent.request"
@@ -109,3 +110,30 @@ def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
     assert permitted == sorted(["OpenAI", "GPT-6.3 Astra", ASTRA])
     # 6. both merge gates require the accepted model, from the parent's device state
     _gates(keys.state(keys.device), ASTRA)
+
+
+def test_a_review_child_of_a_task_with_a_dedicated_mac_is_denied(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1882, amendment "the reviewer never starts on its parent's device": a task that holds a dedicated Mac keeps
+    its children with their parent (ADR-325), so its reviewer of the second program is denied, also while another
+    device runs the program and has room - never started on the wrong program."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at, finished_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'mac.request',"
+        " 'succeeded', %s, %s FROM hub.session WHERE id = %s",
+        new_id(),
+        now,
+        now,
+        session,
+    )
+    params = {"purpose": "Review 2", "prompt": "Review pull request 7.", "model_id": ASTRA, "profile": "review"}
+    checked = checks.check(check_request(SUBAGENT, params))
+    body = {**ops.request(session, SUBAGENT), "child_model": checked["model_id"], "child_profile": checked["profile"]}
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    assert ops.operation(str(body["operation_id"]))[:2] == ("denied", "model_not_allowed")
+    assert keys.rows("SELECT count(*) FROM hub.session WHERE parent_session_id IS NOT NULL") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
