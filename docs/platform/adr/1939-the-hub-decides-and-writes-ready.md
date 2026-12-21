@@ -83,21 +83,35 @@ recorded, auto-merge tells `ready_writer_unavailable` (section 3), and the job c
 
 GitHub's `markPullRequestReadyForReview` takes no expected head, so a push between the job's revalidation and its
 write marks the newer, unreviewed head ready (against ADR-1298).
-The hub sets such a head back to draft (`readying.revert`, called from auto-merge's report, `automerge.store._reverted`):
-when the link's state marks an older head readied, the reader's row shows the pull request open and out of draft at a
-newer head, a hub Ready of an older head was written (`done`) and the reader saw no draft change to false between that
-write and the first newer head, the hub records one `draft_hold` intent of the mode `hub` for exactly the new head,
-keyed by both heads, so it is recorded once.
+The Ready is therefore answered with the head GitHub marked (`prflow.live._READY` asks
+`pullRequest { headRefOid isDraft }`: the write's own answer, no read of GitHub of its own, E-93), and
+`prflow.live.GitHubWriter` returns it.
+When that head is another one than the intent's, the job records, in the transaction of the Ready's outcome, one
+`draft_hold` intent of the mode `hub` for exactly the answered head, keyed by both heads
+(`prflow.ready.compensation`), so it is recorded once - for every pull request the hub readied, whether or not a link
+of auto-merge watches it.
 `prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`), after the same
-revalidation (open, at that head, out of draft); the task is told once (`not_ready` with the reason `ready_reverted`,
-audited `pr.auto_merge`): the new head needs its own Review 1 and Review 2.
-A pull request the reader saw leave draft at the readied head before the push is never set back: the push came after
-the Ready, the session's or a person's own.
+revalidation (open, at that head, out of draft); the new head needs its own Review 1 and Review 2.
+Where a link of auto-merge watches the pull request, the task is told once (`not_ready` with the reason
+`ready_reverted`, audited `pr.auto_merge`; `automerge.store._reverted` finds the recorded compensation).
+The outcome of a hub Ready is recorded at the end of its write (`ran_at`), its claim at its start.
+
+Only for an answer without the head does auto-merge's report fall back to the reader (`readying.revert`), for a link
+whose state marks an older head readied.
+Its answer has three values: `reverted` (the compensation is recorded, now or before: told once, the mark dropped),
+`settled` (nothing to compensate: the mark dropped) and `open` (the Ready still in flight, or the reader's row does
+not show the newer head out of draft yet - its delivery of the push may come before the one of the Ready): the mark
+stays and the next report looks again, at most `store.LIVE_WINDOW` after the Ready's newest run.
+A pull request the reader saw leave draft at the readied head before the push is never set back by the fallback: the
+push came after the Ready, the session's or a person's own.
 A person's or a session's Ready of the new head is never undone either.
 `hub.core_pull_change` names no actor, and with the reader's deliveries the race's own change to false comes right after
-the newer head, so the hub tells the two apart by what follows the newer head (`readying.SEEN_READY`): a draft change
-back to draft (any Ready after it is someone else's), or a change to false later than `readying.CLAIM_WINDOW` after
-the hub's run (the hub's write ends within its claim), records nothing.
+the newer head, so the fallback tells the two apart by what follows the newer head from the Ready's claim on
+(`readying.SEEN_READY`): a draft change back to draft (any Ready after it is someone else's), or a change to false later
+than `readying.CLAIM_WINDOW` after the end of the hub's write, records nothing.
+Remaining case of the fallback: a reader that lags more than `CLAIM_WINDOW` behind the write (a slow delivery, a
+reconciliation of 300 s) makes the race look like a person's Ready, and the fallback records nothing; it applies only to
+a Ready whose answer named no head and to a link of auto-merge.
 The intent may wait up to `store.LIVE_WINDOW`; right before the write the job records it `stale` when the reader saw a
 draft change of the pull request at or after the intent was recorded, or when the new head got its own clean reviews
 (`readying.refusal_of` is None, `prflow.ready._reviewed`); missing facts of the new head never keep it ready.
@@ -171,8 +185,10 @@ There is no feature switch for the removal.
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - Until a writer of the coordinator role is registered for an organization (`prflow.live.WRITER`), the hub writes no
   Ready there: every Ready is refused or told `ready_writer_unavailable`, and a person marks the pull request ready.
-- A push in the moment of the hub's Ready leaves the newer head ready until the reader sees it and auto-merge's next
-  report sets it back to draft (section 2); a pull request no link of auto-merge watches is not compensated.
+- A push in the moment of the hub's Ready leaves the newer head ready only until the job's next pass sets it back to
+  draft (section 2), for every pull request the hub readied: GitHub's answer to the Ready names the head it marked.
+  Only an answer without that head falls back to the reader and to auto-merge's link, with the reader-lag case named
+  in section 2.
 - A failed Ready is told through auto-merge's answer to the device that watches the link; a pull request no link of auto-merge watches is not told (its session reads the pull request).
 - ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures
   in the pull request): every new statement - the task's own pull request, the mark of its links, the newest

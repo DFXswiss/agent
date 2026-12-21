@@ -2571,19 +2571,21 @@ def test_a_persons_hold_on_a_finished_draft_is_told_once_per_head(
 def test_a_ready_that_reached_a_newer_head_is_set_back_to_draft_and_told_once(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #1939 (ADR-1298): the hub readied a head, and the link's next report shows a newer head out of draft.
-    Auto-merge asks once whether the Ready reached the newer head (`readying.revert`, which records the compensation
-    back to draft); when it did, the task is told once (`not_ready` with `ready_reverted`, audited), and no later
-    report asks again."""
+    """Review 1 of #1939 and of 8340779 (ADR-1298): the hub readied a head, and the link's next reports show a newer
+    head. Auto-merge asks whether the Ready reached the newer head (`readying.revert`); while the reader cannot tell
+    (`OPEN`, the newer head still a draft in its row) the mark stays and the next report asks again; once the
+    compensation is recorded (`REVERTED`, by the job from GitHub's answer or by the fallback) the task is told once
+    (`not_ready` with `ready_reverted`, audited), and no later report asks again."""
     by_default(checkpoints)
     checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.RECORDED)
     monkeypatch.setattr(readying, "failed", lambda *_args: None)
     asked: list[str] = []
+    answers = [readying.OPEN, readying.REVERTED]
 
-    def revert(connection: Any, repo_id: Any, number: int, head_sha: str, *, now: Any) -> bool:
+    def revert(connection: Any, repo_id: Any, number: int, head_sha: str, *, now: Any) -> str:
         asked.append(head_sha)
-        return True
+        return answers.pop(0)
 
     monkeypatch.setattr(readying, "revert", revert)
     draft = facts(
@@ -2595,12 +2597,15 @@ def test_a_ready_that_reached_a_newer_head_is_set_back_to_draft_and_told_once(
     newer = facts(
         head_key=NEW_HEAD, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
+    [open_] = full(checkpoints, merge_item(newer))
+    assert open_["tell"] is None or open_["tell"]["event"] != "not_ready"
+    assert len(asked) == 1
     [reverted] = full(checkpoints, merge_item(newer))
     assert reverted["tell"] == {"event": "not_ready", "reason": "ready_reverted", "code": None, "head_key": NEW_HEAD}
     assert ("not_ready", "ready_reverted", None) in events_with_codes(checkpoints)
-    assert len(asked) == 1
+    assert len(asked) == 2
     [later] = full(checkpoints, merge_item(newer))
-    assert (later["tell"] is None or later["tell"]["event"] != "not_ready", len(asked)) == (True, 1)
+    assert (later["tell"] is None or later["tell"]["event"] != "not_ready", len(asked)) == (True, 2)
 
 
 def events_with_codes(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:

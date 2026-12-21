@@ -6,6 +6,7 @@ here by a fixed assessment; links, the reader's rows, the intent and the answers
 from __future__ import annotations
 
 import dataclasses
+import json
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -15,6 +16,8 @@ import pytest
 from agent_hub.automerge import hubfacts
 from agent_hub.operations import readying
 from agent_hub.prflow import live
+from agent_hub.prflow import ready as ready_job
+from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
@@ -686,9 +689,101 @@ def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: 
         old = "true" if to == "false" else "false"
         _change(ops, repo, "draft", old=old, new=to, at=now + timedelta(seconds=seconds))
     _change(ops, repo, "head", old=HEAD, new=newer, at=later)
+    found = readying.REVERTED if recorded else readying.SETTLED
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=later) is recorded
-        assert readying.revert(connection, repo, 7, newer, now=later) is False  # once
-        assert readying.revert(connection, repo, 7, HEAD, now=later) is False  # not the reader's head
+        assert readying.revert(connection, repo, 7, newer, now=later) == found
+        assert readying.revert(connection, repo, 7, newer, now=later) == found  # recorded once, answered alike
+        assert readying.revert(connection, repo, 7, HEAD, now=later) == readying.SETTLED  # no Ready of another head
     reverts = [row for row in intents(ops) if row[0] == "draft_hold"]
     assert reverts == ([("draft_hold", "hub", newer, "revert")] if recorded else [])
+
+
+def _readied(ops: Ops, repo: UUID, now: Any, *outcomes: str) -> tuple[Any, Any]:
+    """The hub's Ready of `HEAD` recorded with the run rows `outcomes` at `now` (`claimed`, then its outcome)."""
+    with ops.hub.pool.connection() as connection:
+        assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
+        key = connection.execute("SELECT org_id, key FROM hub.core_pull_intent").fetchone()
+        assert key is not None
+        for outcome in outcomes:
+            connection.execute(
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), key[0], key[1], outcome, now),
+            )
+    return key[0], key[1]
+
+
+def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts: Any) -> None:
+    """Review 1 of 8340779, defect 1: the reader may process the push's delivery before the Ready's, so its row shows
+    the newer head still a draft. `revert` answers `OPEN` then (auto-merge keeps its mark), and `REVERTED` once the
+    reader shows the head out of draft; a Ready still in flight (claimed without an outcome) is `OPEN` as well, one
+    that ended without the write `SETTLED`, and a look older than `store.LIVE_WINDOW` ends `SETTLED`."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    _readied(ops, repo, now, "claimed")
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = true", newer)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
+    soon, late = now + timedelta(seconds=5), now + pull_store.LIVE_WINDOW + timedelta(seconds=10)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.OPEN  # the write is in flight
+        assert readying.revert(connection, repo, 7, newer, now=late) == readying.SETTLED
+    _readied_outcome(ops, "done", now + timedelta(seconds=2))
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.OPEN  # the reader shows the draft
+        assert readying.revert(connection, repo, 7, newer, now=late) == readying.SETTLED
+    ops.desk.execute("UPDATE hub.core_pull SET draft = false")
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.REVERTED
+    assert [row for row in intents(ops) if row[0] == "draft_hold"] == [("draft_hold", "hub", newer, "revert")]
+
+
+def _readied_outcome(ops: Ops, outcome: str, at: Any) -> None:
+    """The outcome row of the one hub Ready recorded (`_readied`)."""
+    key = ops.desk.rows("SELECT org_id, key FROM hub.core_pull_intent WHERE kind = 'ready'")[0]
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+        new_id(),
+        key[0],
+        key[1],
+        outcome,
+        at,
+    )
+
+
+def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -> None:
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    _readied(ops, repo, now, "claimed", "stale")
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", "b" * 40)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, "b" * 40, now=now) == readying.SETTLED
+
+
+def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_without_a_second_one(ops: Ops, facts: Any) -> None:
+    """The job recorded the compensation from GitHub's answer (`prflow.ready._reverted`, the key of
+    `prflow.ready.compensation`): the fallback answers `REVERTED` - auto-merge tells the task once - and records
+    nothing more, also while the reader still shows the draft or the job already wrote it back to draft."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    org, _ = _readied(ops, repo, now, "claimed", "done")
+    key, detail = ready_job.compensation(REPO, 7, HEAD, newer)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
+        new_id(),
+        org,
+        repo,
+        newer,
+        key,
+        json.dumps(detail),
+        now,
+    )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = true", newer)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=now) == readying.REVERTED
+    assert len([row for row in intents(ops) if row[0] == "draft_hold"]) == 1

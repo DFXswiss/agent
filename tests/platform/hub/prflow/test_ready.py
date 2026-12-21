@@ -55,18 +55,23 @@ class Lifecycle:
     """A fake of the coordinator role's writer (`live.GitHubWriter`, its `ready` and `draft_hold` through
     `pull.lifecycle`): records each write, or raises `error`."""
 
-    def __init__(self, error: BaseException | None = None) -> None:
+    def __init__(self, error: BaseException | None = None, answered: str | None = "same") -> None:
         self.written: list[live.Write] = []
         self.error = error
+        self.answered = answered
+        """The head a Ready is answered with: `same` the write's own, else this head (None: an answer without it)."""
 
     def available(self) -> bool:
         return True
 
-    def write(self, write: live.Write) -> None:
+    def write(self, write: live.Write) -> str | None:
         assert write.detail["node_id"] == NODE  # the reader's node ID, never a read of its own
         if self.error is not None:
             raise self.error
         self.written.append(write)
+        if write.kind != "ready":
+            return None
+        return write.head_sha if self.answered == "same" else self.answered
 
 
 def writers(lifecycle: Lifecycle | None = None, *, org: UUID = ORG) -> tuple[live.OrgWriters, Lifecycle]:
@@ -280,6 +285,62 @@ def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
     assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
     assert _runs(owner) == {key: outcome}
     assert [write.kind for write in lifecycle.written] == (["draft_hold"] if outcome == "done" else [])
+
+
+@pytest.mark.parametrize("answered", [NEXT, HEAD, None])
+def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, answered: str | None
+) -> None:
+    """Review 1 of 8340779: `markPullRequestReadyForReview` takes no expected head, so a push between the revalidation
+    and the write marks the newer head ready. GitHub's answer names the head it marked (`live._READY`); when it is
+    another head than the intent's, the job records one `draft_hold` intent of the mode `hub` for exactly that head in
+    the outcome's transaction, keyed by both heads (`ready.compensation`, the key of `readying.revert`), for any pull
+    request - no auto-merge link is involved here. The outcome is stamped at the end of the write. The answer of the
+    intent's own head, or one without a head (the fallback's case), records nothing."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(answered=answered))
+    ended = clock() + timedelta(seconds=3)
+    assert ready.run_pass(hub_pool, clock(), orgs, lambda: ended) == {"done": 1}
+    assert owner.execute(
+        "SELECT ran_at FROM hub.core_pull_intent_run WHERE key = %s AND outcome = 'done'", (key,)
+    ).fetchone() == (ended,)
+    reverts = owner.execute(
+        "SELECT head_sha, mode, key, detail, recorded_at FROM hub.core_pull_intent WHERE kind = 'draft_hold'"
+    ).fetchall()
+    if answered != NEXT:
+        assert reverts == []
+        return
+    expected, detail = ready.compensation(REPO, 7, HEAD, NEXT)
+    assert reverts == [(NEXT, "hub", expected, detail, ended)]
+    # the reader then shows the newer head out of draft: the next pass writes it back to draft (no clean reviews of it)
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing")
+    again, lifecycle = writers()
+    assert ready.run_pass(hub_pool, clock(), again) == {"done": 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
+
+
+def test_the_lifecycle_writer_answers_the_head_github_marked_ready() -> None:
+    """`live.GitHubWriter` asks the Ready's own answer for the head (`pullRequest.headRefOid`, no read of its own,
+    E-93) and returns it; an answer without it, or out of form, is None; a `draft_hold` answers None."""
+    answers: list[Any] = [
+        {"data": {"markPullRequestReadyForReview": {"pullRequest": {"headRefOid": NEXT, "isDraft": False}}}},
+        {"data": {"markPullRequestReadyForReview": {"pullRequest": {"headRefOid": "not-a-head"}}}},
+        {"data": {}},
+        {"data": {"convertPullRequestToDraft": {"clientMutationId": None}}},
+    ]
+
+    def call(method: str, path: str, body: Any) -> tuple[int, Any]:
+        assert "headRefOid" in body["query"] or "convertPullRequestToDraft" in body["query"]
+        return 200, answers.pop(0)
+
+    writer = live.GitHubWriter(call, {})
+    found = [
+        writer.write(live.Write(REPO, 7, "feature", HEAD, kind, {"node_id": NODE}, org=ORG))
+        for kind in ("ready", "ready", "ready", "draft_hold")
+    ]
+    assert found == [NEXT, None, None, None]
 
 
 def test_the_lifecycle_writer_takes_the_readers_node_id() -> None:

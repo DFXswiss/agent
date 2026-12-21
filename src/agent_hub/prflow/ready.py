@@ -9,11 +9,12 @@ own facts of exactly the head:
 - auto-merge's Ready of a finished draft (`agent_hub.automerge.store`, "Ready"; detail `origin` `auto_merge`), which
   ordered a device before.
 
-A third records a `draft_hold` intent of the mode `hub`: the compensation of a Ready that reached a newer head
-(`readying.revert`, ADR-1298: no unreviewed head may leave draft). GitHub's `markPullRequestReadyForReview` takes no
-expected head, so a push between the revalidation below and the write marks the newer head ready; when the reader's
-row of a pull request the hub readied shows a newer head out of draft and the reader never saw the readied head out of
-draft, the hub sets it back to draft.
+A `draft_hold` intent of the mode `hub` is the compensation of a Ready that reached a newer head (ADR-1298: no
+unreviewed head may leave draft). GitHub's `markPullRequestReadyForReview` takes no expected head, so a push between
+the revalidation below and the write marks the newer head ready. The Ready is answered with the head GitHub marked
+(`live._READY`, the write's own answer, E-93); when it is another head than the intent's, this job records the
+compensation for exactly that head in the outcome's transaction (step 3), for every pull request it readied. Only for
+an answer without the head does auto-merge's report fall back to the reader (`readying.revert`).
 
 The writes go through the coordinator role's `pull.lifecycle` writer of the organization (ADR-1759 section 7:
 `prflow.live.GitHubWriter`, its `ready` and `draft_hold`, reached through `OrgWriters.writer_of(org)`), never through
@@ -40,7 +41,8 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
    Ready is never undone). Then it is claimed.
 2. Outside every transaction the organization's writer writes it (`Writer.write` of a `live.Write` with the node ID in
    its detail): no call holds a row or a lock a request waits for (ADR-1191 section 3).
-3. A second transaction records the outcome: `done`, `refused:<code>` or `failed`.
+3. A second transaction records the outcome - `done`, `refused:<code>` or `failed` - at the time the write ended, and
+   for a Ready GitHub answered for another head the compensation of that head (`_reverted`).
 
 A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
@@ -54,9 +56,10 @@ removal from the runners is unconditional.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -65,7 +68,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 
-from . import live, store
+from . import live, plan, store
 from .facts import FactsAssessor
 
 LOG = logging.getLogger("agent_hub.prflow")
@@ -209,16 +212,37 @@ def _claim(
     return live.CLAIMED, write
 
 
-def _written(writers: live.OrgWriters, write: live.Write) -> str:
-    """Step 2, outside every transaction: the outcome of the one write through the organization's writer."""
+def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | None]:
+    """Step 2, outside every transaction: the outcome of the one write through the organization's writer, and the head
+    GitHub answered for a Ready (`live._READY`; None for every other write or an answer without it)."""
     try:
-        writers.write(write)
+        answered = writers.write(write)
     except live.WriteRefused as refused:
-        return _refused(refused.code)
+        return _refused(refused.code), None
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.ready repo=%s number=%d org=%s failed", write.repo, write.number, write.org)
-        return "failed"
-    return "done"
+        return "failed", None
+    return "done", answered if isinstance(answered, str) else None
+
+
+def compensation(full_name: str, number: int, readied: str, answered: str) -> tuple[str, dict[str, str]]:
+    """The key and detail of the compensation of a Ready that reached `answered` instead of `readied`: the same key
+    `readying.revert` records (both heads, so it is recorded once by whichever finds it first)."""
+    key = plan.intent_key(full_name, number, answered, REVERT, f"revert:{readied}")
+    return key, {"origin": "revert", "readied_head": readied}
+
+
+def _reverted(connection: Any, row: Sequence[Any], write: live.Write, answered: str, at: datetime) -> bool:
+    """Step 3 of a Ready GitHub answered for another head than the intent's (a push between the revalidation and the
+    write; the mutation takes no expected head, ADR-1298): one `draft_hold` intent of the mode `hub` for exactly the
+    answered head, in the outcome's transaction, for every pull request the hub readied - auto-merge's link or not.
+    The next pass writes it back to draft after `_reviewed`. Whether it was new."""
+    key, detail = compensation(write.repo, write.number, write.head_sha, answered)
+    added = connection.execute(
+        store._RECORD,
+        (uuid7(), row[0], row[1], int(row[2]), answered, REVERT, key, MODE, json.dumps(detail, sort_keys=True), at),
+    )
+    return bool(added.rowcount)
 
 
 def _refused(code: str) -> str:
@@ -226,25 +250,34 @@ def _refused(code: str) -> str:
     return "refused:" + (re.sub(r"[^a-z0-9_]", "_", code.lower())[:40] or "unknown")
 
 
-def _one(pool: Any, row: Sequence[Any], now: datetime, writers: live.OrgWriters) -> str:
-    """Steps 0 to 3 for one pending intent; the name it is counted by."""
+def _one(
+    pool: Any, row: Sequence[Any], now: datetime, writers: live.OrgWriters, clock: Callable[[], datetime] | None = None
+) -> str:
+    """Steps 0 to 3 for one pending intent; the name it is counted by. The outcome's `ran_at` is the time the write
+    ended (`clock`, never before the pass's `now`), so `readying.revert` measures from the write, not the pass."""
     try:
         if _prepared(pool, row, writers) == live.DEFERRED:
             return live.DEFERRED
         with transaction(pool) as connection:
             outcome, write = _claim(connection, row, now, writers)
         if write is not None:
-            outcome = _written(writers, write)
+            outcome, answered = _written(writers, write)
+            ended = now if clock is None else max(now, clock())
             with transaction(pool) as connection:
-                connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
+                connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, ended))
+                if outcome == "done" and write.kind == READY and answered is not None and answered != write.head_sha:
+                    _reverted(connection, row, write, answered, ended)
     except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
         LOG.exception("prflow.ready key=%s failed", row[5])
         outcome = "error"
     return "locked" if outcome is None else outcome
 
 
-def run_pass(pool: Any, now: datetime, writers: live.OrgWriters) -> dict[str, int]:
-    """One pass (module docstring); the count of each outcome. Nothing while no organization has a writer."""
+def run_pass(
+    pool: Any, now: datetime, writers: live.OrgWriters, clock: Callable[[], datetime] | None = None
+) -> dict[str, int]:
+    """One pass (module docstring); the count of each outcome. Nothing while no organization has a writer. `clock`
+    stamps each outcome at the end of its write (`_one`)."""
     if not isinstance(writers, live.OrgWriters) or not writers.available():
         return {}
     start = now - store.LIVE_WINDOW
@@ -255,7 +288,7 @@ def run_pass(pool: Any, now: datetime, writers: live.OrgWriters) -> dict[str, in
         with transaction(pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
         for row in rows:
-            name = _one(pool, row, now, writers)
+            name = _one(pool, row, now, writers, clock)
             counted[name] = counted.get(name, 0) + 1
             handled += name not in (live.DEFERRED, "locked")
         if len(rows) < LIMIT or handled >= LIMIT:
@@ -268,7 +301,7 @@ def run_pass(pool: Any, now: datetime, writers: live.OrgWriters) -> dict[str, in
 
 def sweep(context: Any) -> dict[str, int]:
     """The job: one pass with the coordinator role's writers of the organizations (`live.WRITER`, module docstring)."""
-    return run_pass(context.pool, context.clock(), live.WRITER[0])
+    return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock)
 
 
 JOBS = (Job("prflow.ready", INTERVAL_SECONDS, sweep),)

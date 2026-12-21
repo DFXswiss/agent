@@ -172,8 +172,9 @@ class Writer(Protocol):
     def available(self) -> bool:
         """The writer holds the call of the agent's one GitHub App installation (module docstring)."""
 
-    def write(self, write: Write) -> None:
-        """Carry the write out; `WriteRefused` with a code when it cannot."""
+    def write(self, write: Write) -> str | None:
+        """Carry the write out; `WriteRefused` with a code when it cannot. A Ready answers the head GitHub marked ready
+        (`_READY`), every other write None."""
 
 
 class Unconfigured:
@@ -205,11 +206,11 @@ class OrgWriters:
     def available(self) -> bool:
         return any(writer.available() for writer in self._writers.values())
 
-    def write(self, write: Write) -> None:
+    def write(self, write: Write) -> str | None:
         writer = self.writer_of(write.org)
         if writer is None:
             raise WriteRefused(ORG_REFUSED)
-        writer.write(write)
+        return writer.write(write)
 
 
 WRITER: list[OrgWriters] = [OrgWriters()]
@@ -234,7 +235,14 @@ def state_of(explanation: str) -> str:
 
 _ACTIVE = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
 _RERUN = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
-_READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
+_READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id})"
+    " { pullRequest { headRefOid isDraft } } }"
+)
+"""The Ready, answered with the head GitHub marked ready (the write's own answer, no read of its own, E-93): the hub's
+job compares it with the head it decided (`prflow.ready`, ADR-1939 section 2), because the mutation takes no expected
+head."""
+_HEAD = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
 _NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID the central reader keeps (`hub.core_pull.node_id`)."""
@@ -260,6 +268,16 @@ def _time(value: object) -> datetime | None:
     except ValueError:
         return None
     return found if found.tzinfo is not None else None
+
+
+def _answered_head(answer: object) -> str | None:
+    """The head of `markPullRequestReadyForReview`'s answer (`pullRequest.headRefOid`); None when the answer names none
+    in form (the hub then falls back to the reader, `readying.revert`)."""
+    data = answer.get("data") if isinstance(answer, Mapping) else None
+    marked = data.get("markPullRequestReadyForReview") if isinstance(data, Mapping) else None
+    pull = marked.get("pullRequest") if isinstance(marked, Mapping) else None
+    head = pull.get("headRefOid") if isinstance(pull, Mapping) else None
+    return head if isinstance(head, str) and _HEAD.fullmatch(head) else None
 
 
 def _held(run: Mapping[str, Any]) -> bool:
@@ -328,8 +346,8 @@ class GitHubWriter:
             raise WriteRefused("no_node_id")
         return node
 
-    def write(self, write: Write) -> None:
-        handlers: dict[str, Callable[[Write], None]] = {
+    def write(self, write: Write) -> str | None:
+        handlers: dict[str, Callable[[Write], str | None]] = {
             "status": self._status,
             "ready": self._lifecycle,
             "draft_hold": self._lifecycle,
@@ -345,14 +363,14 @@ class GitHubWriter:
         handler = handlers.get(write.kind)
         if handler is None:
             raise WriteRefused("unknown_kind")
-        handler(write)
+        return handler(write)
 
     def _status(self, write: Write) -> None:
         explanation = str(write.detail.get("description", ""))
         body = {"state": STATUS_STATE, "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
         self._ok("POST", f"/repos/{write.repo}/statuses/{write.head_sha}", body)
 
-    def _lifecycle(self, write: Write) -> None:
+    def _lifecycle(self, write: Write) -> str | None:
         query = _READY if write.kind == "ready" else _DRAFT
         # the node ID the central reader keeps, where the write names it (the hub's own Ready of WP-29b, E-93: no read
         # of GitHub of its own); else read from the pull request as before
@@ -361,6 +379,7 @@ class GitHubWriter:
         answer = self._ok("POST", "/graphql", {"query": query, "variables": {"id": node}})
         if isinstance(answer, Mapping) and answer.get("errors"):
             raise WriteRefused("graphql_error")
+        return _answered_head(answer) if write.kind == "ready" else None
 
     def _cancel(self, write: Write) -> None:
         active = [run for run in self._runs(write) if run.get("status") in _ACTIVE]

@@ -1656,10 +1656,11 @@ than the one it decided (`readying.revert`, ADR-1298): told once; the new head n
 
 
 def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
-    """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939): only for a link
-    whose state marks another head readied than its current one, once - the mark is dropped after the look, so a later
-    report never looks again. When the hub recorded the compensation now, the task is told (`NOT_READY` with
-    `READY_REVERTED`, audited)."""
+    """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939 and of 8340779): only
+    for a link whose state marks another head readied than its current one. The mark stays while the answer is `OPEN`
+    (the reader cannot tell yet; `revert` bounds it by `store.LIVE_WINDOW`) and is dropped on a conclusive one, so the
+    task is told once (`NOT_READY` with `READY_REVERTED`, audited) when the compensation is recorded - by the job from
+    GitHub's answer or by this fallback."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     state = decision.state
@@ -1667,8 +1668,11 @@ def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | 
         return
     if state.head_sha is None:
         return
+    found = readying.revert(connection, kept.repo_id, kept.number, state.head_sha, now=now)
+    if found == readying.OPEN:
+        return
     decision.state = replace(state, readied=None)
-    if readying.revert(connection, kept.repo_id, kept.number, state.head_sha, now=now):
+    if found == readying.REVERTED:
         decision.events.append((NOT_READY, None, READY_REVERTED, None))
 
 

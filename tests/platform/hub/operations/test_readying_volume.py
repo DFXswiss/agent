@@ -22,7 +22,8 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   key epoch), the mark of its links' auto-merge states (`readying.MARK`), and the one read of the device's features
   (`features_of`);
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
-  (`ordered`), and the compensation's `readying.READIED_BEFORE` and `readying.SEEN_READY` (`revert`);
+  (`ordered`), and the fallback compensation's `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and
+  `readying.SEEN_READY` (`revert`);
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), the node ID it hands the writer
   (`prflow.ready.NODE`) and the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`);
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
@@ -276,7 +277,11 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "READIED_BEFORE": (readying.READIED_BEFORE, (repo, 7, "c" * 40)),
             "SEEN_READY": (
                 readying.SEEN_READY,
-                {"repo": repo, "number": 7, "ran": since, "until": since + readying.CLAIM_WINDOW},
+                {"repo": repo, "number": 7, "start": since, "until": since + readying.CLAIM_WINDOW},
+            ),
+            "REVERT_RECORDED": (
+                readying.REVERT_RECORDED,
+                (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD, "c" * 40)[0]),
             ),
             "DRAFT_SINCE": (ready_job.DRAFT_SINCE, (repo, 7, since)),
             "NODE": (ready_job.NODE, (repo, 7)),
