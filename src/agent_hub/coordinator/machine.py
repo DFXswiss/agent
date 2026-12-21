@@ -12,7 +12,8 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 1. A pull request that is no longer open: `closed`; reopened, the machine starts over.
 2. A new head starts the head's steps again (the rounds count on; after `asked` they start from zero).
 3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
-   never reviewed in the middle of its work.
+   never reviewed in the middle of its work. After `DELIVERY_BOUND` the job's result counts as its delivery, and a
+   session that is gone counts as one whose turn ended ("An unconfirmed job" below; the addendum of 2026-12-21).
 4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
    waits in `conflict`. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
    and it waits up to `PREPARE_WAIT` in `conflict` for the build that lists them.
@@ -242,6 +243,9 @@ class Facts:
     review1: Review | None
     review2: Review | None
     turn_ended: bool
+    """The task's newest main session ended its turn (`idle`, `suspended`), or it is gone - ended at least ADR-1517's
+    `GUARD_AFTER` ago, or the task has none (`store.gone`) -, so its next job goes to the session the hub starts for it
+    (`store.wake`; the addendum of 2026-12-21)."""
     fixer: bool
     carriable: frozenset[int] = frozenset()
     """The runs an older clean review could carry over to the head while the switch is on (ADR-1468)."""

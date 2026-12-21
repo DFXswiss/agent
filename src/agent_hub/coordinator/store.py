@@ -24,7 +24,7 @@
   restarts `review_1`), and a job that stays unconfirmed for `supervision.rules.DELIVERY_BOUND` gets one row
   `undelivered` and is told to the device again (second live test of the mode, 2026-12-21).
 - `wake`: a job no session can take - not delivered, while the task's newest main session ended at least ADR-1517's
-  `GUARD_AFTER` ago or it has none - starts
+  `GUARD_AFTER` ago or it has none (`gone`) - starts
   one main session per job with ADR-1517's start (`agent_hub.openpulls.store.start_main`), audited `session_ended`;
   this closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
@@ -138,10 +138,27 @@ _REVIEWS = (
     "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
 )
-_SESSION = (
-    "SELECT state, device_id FROM hub.session WHERE task_id = %s AND depth = 0"
-    " ORDER BY created_at DESC, id DESC LIMIT 1"
-)
+Newest = tuple[Any, ...] | None
+"""The task's newest main session as ADR-1517's guard reads it (`openpulls.store._NEWEST`): its ID, state, device and
+the time of its newest transition; None without one."""
+
+
+def newest_main(connection: Connection, task_id: UUID) -> Newest:
+    """The task's newest main session (`Newest`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - the contexts area imports the pull request areas
+
+    return cast(Newest, connection.execute(openpulls._NEWEST, (task_id,)).fetchone())
+
+
+def gone(newest: Newest, now: datetime) -> bool:
+    """No session can take a job (`wake`): the task has no main session, or its newest one ended (`stopped`, `failed`;
+    not `stopping`) at least ADR-1517's `GUARD_AFTER` ago - so HOT-51 and the conflict watch start their own attempts
+    first, and a person who just stopped the session can still act."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    if newest is None:
+        return True
+    return newest[1] in openpulls.ENDED and (newest[3] is None or newest[3] <= now - openpulls.GUARD_AFTER)
 
 
 @dataclass(frozen=True)
@@ -200,7 +217,8 @@ def facts(
         found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
-    session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
+    newest = newest_main(connection, task_id)
+    session, device = (None, None) if newest is None else (newest[1], newest[2])
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
@@ -215,7 +233,9 @@ def facts(
         ci=ci,
         review1=reviews.get(1),
         review2=reviews.get(2),
-        turn_ended=session in TURN_ENDED,
+        # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
+        # session for (the addendum of 2026-12-21)
+        turn_ended=session in TURN_ENDED or gone(newest, now),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,
@@ -288,9 +308,7 @@ def wake(
     effects: Effects,
 ) -> machine.State:
     """Start a main session for a job no session can take (module docstring, `wake`): the job is not delivered, the hub
-    started none for it yet, and the task's newest main session ended (`openpulls.store.ENDED`) at least
-    `openpulls.store.GUARD_AFTER` ago - so HOT-51 and the conflict watch start their own attempts first, and a person
-    who just stopped the session can still act - or it has none. The start is ADR-1517's
+    started none for it yet, and the task's main session is `gone`. The start is ADR-1517's
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
     the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else unchanged."""
@@ -300,12 +318,8 @@ def wake(
     order = state.order
     if order is None or order.delivered_at is not None or order.woken is not None:
         return state
-    # (id, state, device, time of its newest transition), as ADR-1517's guard reads it
-    newest = connection.execute(openpulls._NEWEST, (task.id,)).fetchone()
-    if newest is not None and newest[1] not in openpulls.ENDED:
+    if not gone(newest_main(connection, task.id), now):
         return state
-    if newest is not None and newest[3] is not None and newest[3] > now - openpulls.GUARD_AFTER:
-        return state  # ended less than `GUARD_AFTER` ago: the platform's own restarts and the person come first
     if not openpulls.prompt_lock(connection, task.id) or not watch._task_free(connection, task.id, write=True):
         return state
     locked = cast(TaskRow, lock_task(connection, task.id))  # the hub deletes no task (E-66), and the row is free

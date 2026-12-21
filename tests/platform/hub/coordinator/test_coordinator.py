@@ -435,6 +435,37 @@ def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops
     assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
 
 
+def test_a_session_that_ended_after_its_delivered_job_gets_the_next_job_started(ops: Ops) -> None:
+    """Review 1 of #1899: a session that ended after its job was delivered ends no turn any more; once it ended at least
+    `GUARD_AFTER` ago, the machine orders the head's next job and the wake starts a session for it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task).order
+    assert first is not None
+    _post(ops, str(first.id), session)
+    _review(ops, repo, 1, "no_defect", comment=801, at=now + timedelta(minutes=1))
+    _ended(ops, session, "stopped", now + timedelta(minutes=2))
+    inside = now + timedelta(minutes=2) + openpulls.GUARD_AFTER - timedelta(seconds=1)
+    assert _sweep(ops, inside) == 0  # within the window: nothing decided, nothing started
+    kept = _state(ops, task)
+    assert kept.order is not None
+    assert (kept.step, kept.order.id) == ("review_1", first.id)  # still the delivered job, no new one
+    assert len(_main_sessions(ops, task)) == 1
+    _sweep(ops, inside + timedelta(seconds=2))
+    state = _state(ops, task)
+    assert state.order is not None
+    assert state.order.kind == "review_2"
+    sessions = _main_sessions(ops, task)
+    assert len(sessions) == 2
+    assert str(state.order.woken) == sessions[1][0]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    review2 = {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
+    assert hub[-2:] == [review2, {**review2, "reason": "session_ended"}]
+
+
 def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
     """The wake only tries the task's prompt lock and row: while another transaction holds one, nothing starts and the
     next pass tries again; a task that closed meanwhile is never started."""

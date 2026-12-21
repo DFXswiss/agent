@@ -66,6 +66,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 
 The machine is a pure function of the facts and the stored state (`agent_hub.coordinator.machine.decide`).
 It decides only while the task's newest main session has ended its turn (`idle`, `suspended`) and its current job was delivered, so a session that pushes in steps is never reviewed in the middle of its work.
+Amended by the addendum of 2026-12-21 ("No silent stall"): after `DELIVERY_BOUND` the job's review result counts as its delivery, and a main session that ended at least `GUARD_AFTER` ago, or none, counts as one whose turn ended.
 The steps, in the order of today's process:
 
 - Step: `start`
@@ -179,6 +180,7 @@ A new session took the job at 09:45:52Z (audit seq 16890399).
   A job that is not delivered while the task's newest main session ended (`stopped`, `failed`; not `stopping`) or the task has none starts one main session per job (`store.wake`, `Order.woken`).
   The start is ADR-1517's (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`, which takes over the prompts its predecessor did not deliver); ADR-1517's own guard leaves a task in this mode to this driver (its rule 2), so no pull request gets two starts.
   As ADR-1517's guard, it waits until the session ended at least `GUARD_AFTER` (10 minutes) ago, so HOT-51 and the conflict watch start their own attempts first and a person who just stopped the session can still act.
+  Such a session (`store.gone`), or none, also counts as one whose turn ended (section 3): a session that ended after its job was delivered gets the head's next job, and that job its start.
   The task's prompt lock and row are only tried; a held one is tried again by the next pass (ADR-1191 section 3).
   This closes the item "The hub starts a main session for a waiting job" of "Later" and replaces the bullet "An ended main session" of section 6.
 - **The audit of every job.**
