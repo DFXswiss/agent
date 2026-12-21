@@ -296,6 +296,7 @@ The replay of section 4, run once with every floor hold to the reset and once wi
 So the waits of reads are 15 to 30 % shorter, and none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit.
 Section 4's table and the Consequences keep the figures before this addendum; with it, the row of #1052's measured cut at twice today's load reads 948 s instead of 997 s.
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
+The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
 The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
 
 ## Rejected alternatives
