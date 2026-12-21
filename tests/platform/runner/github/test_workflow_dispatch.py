@@ -1207,6 +1207,19 @@ def test_the_merge_base_is_a_state_the_default_branch_held(
             ),
             "size_exceeded",
         ),
+        # develop changed too many files to tell (a cut list, the workflow not among them) and moved too far to walk
+        (
+            develop_since(
+                *([OTHER] * dispatch.MAX_FILES),
+                commits=tuple(commit(f"{n:040x}", MERGE_BASE) for n in range(1, dispatch.MAX_COMMITS + 2)),
+            ),
+            "size_exceeded",
+        ),
+        # a first-parent chain that cycles without reaching the merge base: bounded, never a hang
+        (
+            develop_since(DEVELOP_CHANGED, commits=(commit(TIP, FIRST), commit(FIRST, SIDE), commit(SIDE, FIRST))),
+            "upstream_error",
+        ),
         # out of form: another merge base, no unique tip, no list of commits or files
         ({**develop_since(DEVELOP_CHANGED), "merge_base_commit": {"sha": OLDER}}, "upstream_error"),
         (

@@ -159,7 +159,7 @@ A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production
 So is a dispatch on `develop`, `staging`, `main`, `master` (any case), a name that starts with `refs/`, `heads/`, `tags/` or `remotes/` (any case) or a SHA (`$defs/ref`).
 The device sends the branch to GitHub as `refs/heads/<branch>`, so a tag of the same name is never run.
 A dispatch is also refused while the workflow file on the pull request's head is no file the repository's default branch held as its own state: the branch changed or added it since their merge base, or it left the default branch at a commit of a branch merged into it (ADR-1259 amendment of 2026-12-21).
-A branch that changes 300 files or more, that shares no history with the default branch, or whose default branch changed the workflow and moved more than 100 commits since, is refused as well, because the comparisons cannot tell; merging the default branch into the branch helps in the last case.
+A branch that changes 300 files or more, that shares no history with the default branch, or whose default branch moved more than 100 commits since and changed the workflow or too many files to tell, is refused as well, because the comparisons cannot tell; merging the default branch into the branch helps in the last case.
 A session never runs a workflow YAML that was changed outside the default branch, also not through a pull request stacked on another branch, and a change of the default branch after the branch left it refuses nothing.
 The device reads that fact and names it in the registration (`dispatch_pull.workflow`); the hub refuses `changed` and `new` (check H4c) and answers the reason, so the device refuses nothing by it.
 The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the default branch's YAML exposes.
@@ -171,8 +171,11 @@ The identity needs Actions read and write and Contents read on the repository (a
   - Cause and fix: the pointer names the field: `/params` alone (with `repo` or `workflow`) - no entry for the pair: add one as above, or let a person start the workflow by hand; `/params/workflow` - the hard deny: rename the workflow; `/params/ref` - a release branch, a `refs/`, `heads/`, `tags/` or `remotes/` name or a SHA: name the pull request's head branch
 - Sign: it is refused with "The workflow does not declare the trigger workflow_dispatch on the head of the branch"
   - Cause and fix: the workflow file on the pull request's head has no `workflow_dispatch` trigger: add it to the workflow in the repository
-- Sign: it is refused with "The branch changed the workflow file since it left <default branch>" or "The branch added the workflow file, which <default branch> does not have"
+- Sign: it is refused with "The workflow file on the branch is no state <default branch> held" or "The branch added the workflow file, which <default branch> does not have"
   - Cause and fix: the hub refused the fact the device reported (reason `workflow_changed` or `workflow_new`): the pull request (or a branch it is stacked on) changes or adds the workflow: a person starts it by hand, or the session dispatches it once the change has reached the default branch
+  - Cause and fix: the branch changed nothing but left the default branch at a commit of a branch merged into it (reason `workflow_changed`): merge the default branch into the branch and ask again
+- Sign: it is refused with "The default branch moved more than 100 commits since the branch left it"
+  - Cause and fix: the comparisons cannot tell whether the branch left the default branch at a state it held: merge the default branch into the branch and ask again
 - Sign: it is refused with "The branch is not the head branch of an open pull request of this task in this repository"
   - Cause and fix: the hub has no link of the task for an open pull request of that branch: the pull request belongs to another task, is closed, comes from a fork, or its link is not registered yet (`POST /v1/device/pr-links` after `github.create_pull_request`, or a person links it to the task); a link registered under an earlier workgroup epoch does not match either
 - Sign: it fails with "decision_missing: the hub's answer named no pull request of this task for the branch"

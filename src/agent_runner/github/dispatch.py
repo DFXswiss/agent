@@ -123,8 +123,9 @@ MAX_FILES = 300
 MAX_COMMITS = 100
 """The most commits one page of a comparison lists (`per_page`); more cannot be walked in one read (`_held`)."""
 UNTOLD = (
-    "The default branch changed the workflow file and moved too far since the branch left it to tell whether the branch"
-    " left it at a state the default branch held; merge the default branch into the branch and ask again."
+    "The default branch moved more than 100 commits since the branch left it, and changed the workflow file or too many"
+    " files to tell, so it cannot be told whether the branch left it at a state it held; merge the default branch into"
+    " the branch and ask again."
 )
 REFUSED = (
     "GitHub refused to start the workflow (for example an input the workflow does not declare, or the account may not"
@@ -277,8 +278,8 @@ async def _held(github: GitHubClient, repo: str, basehead: str, since: str, name
     the file of the default branch's tip. Otherwise the merge base must be on the default branch's first-parent chain:
     from the tip, the first parent of each listed commit leads to `since`. A merge base off that chain is a commit of a
     branch merged into the default branch, a state the default branch never held. A list of commits or files that may
-    be cut, an answer without a unique tip, or another merge base cannot tell and fail visibly (`size_exceeded`,
-    `invalid_response`)."""
+    be cut, an answer without a unique tip, a first-parent chain that cycles, or another merge base cannot tell and
+    fail visibly (`size_exceeded`, `invalid_response`)."""
     theirs = await _compare(github, repo, basehead, MAX_COMMITS)
     if _merge_base(theirs) != since:
         raise ops.invalid()
@@ -300,12 +301,14 @@ async def _held(github: GitHubClient, repo: str, basehead: str, since: str, name
     if len(tips) != 1:
         raise ops.invalid()
     current = tips.pop()
-    while current != since:
+    for _step in range(len(parents) + 1):  # a chain visits each listed commit at most once; more is a cycle
+        if current == since:
+            return dispatch_facts.SAME
         first = parents.get(current)
         if not first:
             return dispatch_facts.CHANGED  # off the first-parent chain: a merged branch's commit
         current = first[0]
-    return dispatch_facts.SAME
+    raise ops.invalid()
 
 
 async def _compare(github: GitHubClient, repo: str, basehead: str, per_page: int) -> dict[str, Any]:

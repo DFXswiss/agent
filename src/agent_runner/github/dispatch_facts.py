@@ -55,7 +55,10 @@ NO_DECISION = (
     "decision_missing: the hub's answer named no pull request of this task for the branch (rule E-76); nothing was"
     " started."
 )
-WORKFLOW_CHANGED = "The branch changed the workflow file since it left {base}; a person dispatches a changed workflow."
+WORKFLOW_CHANGED = (
+    "The workflow file on the branch is no state {base} held: the branch changed it, or left {base} at a commit of a"
+    " branch merged into it; merge {base} into the branch, or a person dispatches a changed workflow."
+)
 WORKFLOW_NEW = "The branch added the workflow file, which {base} does not have; a person dispatches a new workflow."
 LIGHT_REFUSED = (
     "The light checks start only after Review 1 (ADR-902): the CI gate dispatches them once a Review 1 comment names"
