@@ -11,9 +11,11 @@ plan reads `session_remote_child`, no table scan of `hub.session` and no paralle
 the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2). The answer is held to the join the statement
 ran before (`FORMER`): the same children, in the same order, with the same parents and states.
 
-The test stays red while the device's session list of the device state (`agent_hub.sessions.device_state.provide`,
-`device_state.py:378`, V1 of `docs/platform/hub-call-inventory.md`) exceeds 100 ms: that statement is on `develop`
-without this read and keeps the whole request over the bound on a small machine. Nothing here hides it.
+The device's session list of the device state (`agent_hub.sessions.device_state.provide`, V1 of
+`docs/platform/hub-call-inventory.md`) is held the same way: its two reads (`LIVE_SQL`, `SESSIONS_SQL`) on every call in
+the prepared and in the generic plan, no parallel workers and no compilation (JIT) in their executed plans, the live
+sessions read by `session_device_live`, and its rows equal to the one statement it ran before, which took 90 to 150 ms
+here for one row (a parallel plan and its JIT, from an estimate of the device's history). Nothing here hides a call.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
@@ -26,12 +28,13 @@ import json
 import os
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.operations import remote
+from agent_hub.sessions import device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -53,6 +56,9 @@ TASKS = 30_000
 LIVE_ELSEWHERE = 2_000
 """Running children on the whole hub whose parents run on the other device (none of the measured device's); as many
 children of such parents ended within the hour."""
+LIVE_INDEXES = frozenset({"session_device_live", "session_live"})
+"""The partial indexes of `hub.session` over the sessions that have not ended (`WHERE state NOT IN ('stopped',
+'failed')`), by device or alone: the first read of the device's session list uses one of them."""
 OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
 
@@ -153,6 +159,58 @@ def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
     return [node, *(found for child in node.get("Plans", []) for found in _nodes(child))]
 
 
+def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, Any]:
+    """The executed plan of `sql` (`EXPLAIN (ANALYZE, FORMAT JSON)`): its top object, with `JIT` when it compiled."""
+    [(plan,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params).fetchall()
+    return cast(dict[str, Any], (json.loads(plan) if isinstance(plan, str) else plan)[0])
+
+
+def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> None:
+    """The device's session list of the device state (`device_state.provide`, V1): its two reads timed on every call,
+    in the plan psycopg prepares and in the generic plan, no parallel workers and no compilation (JIT) in either read,
+    the live sessions read by `session_device_live`, and the rows equal to the one statement it ran before."""
+    outcome = device_state.LOGS_READ_OUTCOME
+    former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
+    assert former != device_state.SESSIONS_SQL
+    with ops.hub.pool.connection() as connection:
+        with connection.transaction():
+            # the reference rows only: the former statement's result, not its plan - with the parallel workers and the
+            # compilation it chose it took over 100 ms itself, which is the violation this change removes from the route
+            connection.execute("SET LOCAL jit = off")
+            connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+            expected = connection.execute(former, (outcome, device)).fetchall()
+        assert expected, "the device lists its live session"
+        for mode in ("auto", "force_generic_plan"):
+            connection.execute(f"SET plan_cache_mode = {mode}")
+            suffix = "" if mode == "auto" else " (generic plan)"
+            live: list[list[Any]] = []
+            rows: list[list[Any]] = []
+
+            def read_live(into: list[list[Any]] = live) -> None:
+                into.append([row[0] for row in connection.execute(device_state.LIVE_SQL, (device,)).fetchall()])
+
+            def read_rows(into: list[list[Any]] = rows, ids: list[list[Any]] = live) -> None:
+                into.append(connection.execute(device_state.SESSIONS_SQL, (outcome, ids[-1], device)).fetchall())
+
+            figures[f"device_state live sessions{suffix}"] = _calls(read_live)
+            figures[f"device_state session rows{suffix}"] = _calls(read_rows)
+            assert all(found == expected for found in rows), (rows[0], expected)
+        connection.execute("RESET plan_cache_mode")
+        for sql, params in (
+            (device_state.LIVE_SQL, (device,)),
+            (device_state.SESSIONS_SQL, (outcome, live[-1], device)),
+        ):
+            top = _analyzed(connection, sql, params)
+            nodes = _nodes(top["Plan"])
+            assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes
+            assert "JIT" not in top, top["JIT"]
+            scans = [node for node in nodes if node.get("Relation Name") == "session" and "Seq Scan" in node["Node Type"]]
+            assert scans == [], nodes
+        live_plan = _nodes(_analyzed(connection, device_state.LIVE_SQL, (device,))["Plan"])
+        # by a partial index of the sessions that have not ended: bounded by live sessions, never the device's history
+        assert any(node.get("Index Name") in LIVE_INDEXES for node in live_plan), live_plan
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
@@ -197,6 +255,8 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
         generic.execute("SET plan_cache_mode = force_generic_plan")
         figures["remote.listing (generic plan)"] = _calls(lambda: found.append(remote.listing(generic, device, now)))
         generic.execute("RESET plan_cache_mode")
+    if not BEFORE:  # the two reads of the device's session list (`device_state.provide`) are of this change
+        _session_list(ops, device, figures)
     for answer in found:
         assert [(item["session_id"], item["parent_session_id"], item["state"]) for item in answer] == expected
     timer = Timer(ops.hub.app.middleware_stack)

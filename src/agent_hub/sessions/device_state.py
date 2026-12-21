@@ -373,37 +373,53 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     return item
 
 
+LIVE_SQL = "SELECT s.id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+"""The device's sessions that have not ended (`provide`, first read), by the partial index `session_device_live`."""
+SESSIONS_SQL = (
+    "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
+    " COALESCE(u.model_access, 'auto'),"
+    f" COALESCE(s.requested_model, {SETTING_MODEL}, t.model_id, {PARENT_MODEL}, u.model_id),"
+    " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
+    " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
+    " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
+    " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
+    f" {access.REQUIRED_MODEL},"
+    f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
+    " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
+    " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    " COALESCE(sc.provider_family,"
+    " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    " COALESCE(sc.model_id, t.model_id),"
+    " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
+    f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
+    " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " LEFT JOIN hub.session f ON f.id = s.failover_of"
+    " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
+    f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
+    " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
+    " WHERE s.id = ANY(%s::uuid[]) AND s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " ORDER BY s.created_at, s.id"
+)
+"""The rows of the device's sessions (`provide`, second read), by the IDs of `LIVE_SQL` (ADR-1191, V1).
+
+Read in one statement over the device's sessions, the planner judged the device's live sessions by its whole history (a
+device that ran 300,000 sessions with one running: about 4,000 rows estimated), and this statement's per-row subqueries
+made that estimate cost enough for a parallel plan and its compilation (JIT), which took 90 to 150 ms for one row. By
+the IDs it knows how many rows it reads. Both reads run in the request's one repeatable-read snapshot
+(`agent_hub.device.routes`), and the second keeps every condition of the first, so the rows are the same."""
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
-    rows = request.connection.execute(
-        "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'),"
-        f" COALESCE(s.requested_model, {SETTING_MODEL}, t.model_id, {PARENT_MODEL}, u.model_id),"
-        " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
-        " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
-        " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
-        f" {access.REQUIRED_MODEL},"
-        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
-        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
-        " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-        " COALESCE(sc.provider_family,"
-        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-        " COALESCE(sc.model_id, t.model_id),"
-        " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
-        f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
-        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-        " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
-        " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
-        " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
-        " LEFT JOIN hub.session f ON f.id = s.failover_of"
-        " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
-        f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
-        " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
-        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-        " ORDER BY s.created_at, s.id",
-        (LOGS_READ_OUTCOME, request.device_id),
-    ).fetchall()
+    live = [row[0] for row in request.connection.execute(LIVE_SQL, (request.device_id,)).fetchall()]
+    rows = (
+        request.connection.execute(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)).fetchall()
+        if live
+        else []
+    )
     listed = [row for row in rows if request.view.reads_wg(row[3])]
     mains_read = _mains(request, listed)
     sessions = [_entry(request, row, mains_read) for row in listed]
