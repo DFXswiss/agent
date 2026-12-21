@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller leaves out the merge queue's `gh-readonly-queue/**`.
+Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` also runs on the merge queue of develop (`merge_group`).
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 
@@ -99,7 +100,7 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   The push run of `develop` or
   `staging` produces `check` and `static` on exactly that commit.
 - **No skipped light job.**
-  A light job runs for every event it has (a push of a long-lived branch, a dispatch, for `platform-pr-check` a run of the merge queue of develop, ADR-1458); a push
+  A light job runs for every event it has (a push of a long-lived branch, a dispatch, a run of the merge queue of develop, ADR-1458; `platform-static` since ADR-1921); a push
   of a case variant (`Develop`) fails in the first step.
   No other event is a trigger, and the tests pin the triggers:
   an added trigger would skip the job, not fail it.
