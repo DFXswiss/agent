@@ -221,6 +221,7 @@ No heavy GitHub job is required: `.github/pr-guard.json` names only `platform-pr
 `platform-web` left `workflow_approval`.
 The branch protection and rulesets of GitHub are settings outside this
 repository: if they name `web` (platform-web) or any job of a heavy suite as required, a person removes it there.
+Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `.github/pr-guard.json` requires `static` of `platform-static` beside `check` of `platform-pr-check`, and the gate dispatches both for every change.
 
 ### 2. The platform CI controller
 

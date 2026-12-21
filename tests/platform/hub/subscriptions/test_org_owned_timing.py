@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
 from tests.platform.hub.github.support import Studio
@@ -219,9 +219,47 @@ def _extended_routes(desk: Any, studio: Studio, ids: list[str]) -> dict[str, flo
     found["POST /v1/device-requests"] = slowest_once(
         lambda: status(admin.browser.post("/v1/device-requests", json=sent), 200)
     )
+    found.update(_device_routes(desk, studio, ids, envelope["header"]["id"]))
     found["DELETE /v1/subscriptions/{id}"] = slowest_once(
         lambda: status(admin.browser.delete(f"/v1/subscriptions/{removed}"), 200)
     )
+    return found
+
+
+def _device_routes(desk: Any, studio: Studio, ids: list[str], request_id: str) -> dict[str, float]:
+    """The device routes whose statements ADR-1892 extends, with the device holding an admin's open login request for
+    each further subscription of the organization (one open root per device, kind and subscription: the most a device
+    holds): its state (`_serves` per request, the organization's branch of the election), the fetch of a request, the
+    list of the organization's records and a `quota` item of the organization from the elected device."""
+    scene, admin = studio.scene, studio.scene.admin
+    device = scene.device
+    for rid in ids[27:]:
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": rid})
+        status(admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org}), 200)
+    client = desk.client(device)
+    found = {
+        "GET /v1/device/state": slowest(lambda: status(client.get("/v1/device/state"), 200)),
+        "GET /v1/device/requests/{id}": slowest(lambda: status(client.get(f"/v1/device/requests/{request_id}"), 200)),
+        "GET /v1/device/subscriptions (an organization)": slowest(
+            lambda: status(client.get(f"/v1/device/subscriptions?owner_id={studio.org}"), 200)
+        ),
+    }
+    studio.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", studio.org, device.id)
+    worst = 0.0
+    for seq in range(1, 21):
+        studio.hub.clock.advance(0.3)
+        fetched = format_time(studio.hub.clock())
+        windows = [{"window": "five_hour", "used_percent": 10.0, "resets_at": None, "severity": None}]
+        body = {"owner_id": studio.org, "subscription_id": ids[27], "windows": windows, "fetched_at": fetched}
+        item = {"origin_seq": seq, "item_kind": "quota", "body": body}
+
+        def push(sent: dict[str, Any] = item) -> None:
+            answer = client.post("/v1/device/outbox", json={"items": [sent]})
+            status(answer, 200)
+            assert answer.json()["results"][0]["status"] == "ok", answer.text
+
+        worst = max(worst, slowest_once(push))
+    found["POST /v1/device/outbox (a quota item of an organization)"] = worst
     return found
 
 
