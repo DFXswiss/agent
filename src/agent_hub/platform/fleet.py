@@ -98,7 +98,17 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, memory_alarmed, share
+from agent_hub.monitoring.read import (
+    LATEST_COLUMNS,
+    PREVIOUS,
+    SESSION_GRACE,
+    STALE_SECONDS,
+    is_stale,
+    latest_select,
+    memory_alarmed,
+    sample_json,
+    share,
+)
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
@@ -141,14 +151,16 @@ RECENT_WORKVMS = (
 `hub.metric_latest` (index `metric_latest_recent`) instead of every raw sample of the window (migration
 `20261219175412_metric_latest`, rule E-87)."""
 CI_SQL = (
-    "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session})"
+    "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session} OFFSET 0)"
     " OR EXISTS (SELECT 1 FROM hub.reservation_counter r WHERE r.session_id = {session} AND r.vm_id = {vm}"
-    " AND r.vm_kind = 'ci'))"
+    " AND r.vm_kind = 'ci' OFFSET 0))"
 )
 """The work VM `{vm}` of the session `{session}` is a CI VM (module docstring): `hub.ci_vm` records it (by its primary
 key), or a `runtime` item named it `ci` (`hub.reservation_counter`, by the prefix of its primary key) before the next
 rollup pass records it. By the VM ID and its session, as `agent_hub.monitoring.rollup` decides it: a later work VM
-that drew the random ID of a former CI VM of another session stays a work VM."""
+that drew the random ID of a former CI VM of another session stays a work VM. `OFFSET 0` keeps each a probe of the
+listed VM's key: without it the planner may turn the `EXISTS` into a hash of the whole table (every past CI VM of
+`hub.ci_vm`, 50,150 rows and 2.1 ms in the fleet's timing estate, growing with the history; rule E-87)."""
 KIND_SQL = (
     "(CASE WHEN {ci} THEN 'ci' ELSE coalesce((SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = {vm}"
     " AND t.session_id = {session}), 'work') END)"
@@ -161,6 +173,33 @@ KIND_SQL = (
 def kind_sql(vm: str, session: str) -> str:
     """`KIND_SQL` for the work VM column `vm` and its session column `session`."""
     return KIND_SQL.format(ci=CI_SQL.format(vm=vm, session=session), vm=vm, session=session)
+
+
+def sample_select(sample: str) -> str:
+    """The columns of the newest sample `sample` (an alias) and of the sample before it (`prev`, joined by `PREVIOUS`),
+    in the order `sample_of` reads them: the same values `agent_hub.monitoring.read.latest_samples` reads, so the
+    device and VM reads carry their samples in their own statement instead of reading them again (rule E-87)."""
+    return f"{sample}.ts, {latest_select(sample)}, prev.ts, prev.net_rx_bytes, prev.net_tx_bytes"
+
+
+def newest_sample(kind: str, entity: str) -> str:
+    """`LEFT JOIN LATERAL` of the newest raw sample `s` of the entity `entity` (an SQL expression) of the kind `kind`
+    (a literal of `agent_hub.monitoring.read.ENTITY_KINDS`) and of the sample before it (`prev`): one row each through
+    the primary key of `hub.metric_sample`, none for an entity without a sample."""
+    return (
+        " LEFT JOIN LATERAL (SELECT * FROM hub.metric_sample m"
+        f" WHERE m.entity_kind = '{kind}' AND m.entity_id = {entity} ORDER BY m.ts DESC LIMIT 1) s ON true"
+        + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts")
+    )
+
+
+def sample_of(columns: tuple[Any, ...] | list[Any]) -> dict[str, Any] | None:
+    """The sample of the columns of `sample_select` as `agent_hub.monitoring.read.sample_json` gives it, None without
+    one (as `latest_samples` lists no entity without a sample)."""
+    if columns[0] is None:
+        return None
+    width = len(LATEST_COLUMNS)
+    return sample_json(columns[0], columns[1 : 1 + width], columns[1 + width :])
 
 
 def is_admin(connection: Connection, user: UUID, roles: tuple[str, ...] = ADMIN_ROLES) -> bool:
@@ -179,34 +218,41 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
+_DEVICE_SAMPLE = 19
+"""The first column of the sample in the device read (`_devices`): 15 device columns, the 4 of `LOAD_COLUMNS`."""
+
+
 def _devices(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
+    # the IDs as text from the database (no UUID object per value); each device with its newest sample and the one
+    # before it (`newest_sample`) in the same statement
     rows, more = paging.cut(
         connection.execute(
-            "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
-            " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
-            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s),"
+            "SELECT d.id::text, d.kind, d.state, d.owner_org::text, p.last_heartbeat_at, d.agent_version, d.capacity,"
+            " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
+            " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS}"
-            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
-            " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
+            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS},"
+            f" {sample_select('s')}"
+            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+            f"{newest_sample('device', 'd.id::text')}"
+            " WHERE d.state <> 'removed' ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
         ).fetchall(),
         DEVICES_MAX,
     )
-    latest = latest_samples(connection, "device", (str(row[0]) for row in rows))
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
         capacity = Capacity.of(row[6])
         seen = row[4]
-        sample = latest.get(str(row[0]))
+        sample = sample_of(row[_DEVICE_SAMPLE:])
         devices.append(
             {
-                "device_id": str(row[0]),
+                "device_id": row[0],
                 "kind": row[1],
                 "state": row[2],
-                "owner_org": None if row[3] is None else str(row[3]),
-                "org_ids": [str(org) for org in row[8][:ORG_IDS_MAX]],
+                "owner_org": row[3],
+                "org_ids": list(row[8][:ORG_IDS_MAX]),
                 **({"org_ids_truncated": True} if len(row[8]) > ORG_IDS_MAX else {}),
                 # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
                 "online": seen is not None and bool(row[12]) and seen > online,
@@ -217,7 +263,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "vm_class": row[13],
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
-                **capacity.fields(load_json(stored_load(*row[-4:]), now)),
+                **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - 4 : _DEVICE_SAMPLE]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
                 "stale": is_stale(sample, now),
@@ -411,69 +457,78 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     device (`KIND_ORDER`)."""
     found: list[dict[str, Any]] = []
     rows = connection.execute(
-        "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-        f" {SESSIONS_SQL.format(vm='v.id')}"
+        "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
+        f" {SESSIONS_SQL.format(vm='v.id')}, {sample_select('s')}"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
+        f"{newest_sample('vm', 'v.id')}"
         " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])"
         " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
         (devices, VMS_MAX + 1),
     ).fetchall()
     cut = len(rows) > VMS_MAX
-    for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in rows[:VMS_MAX]:
+    for row in rows[:VMS_MAX]:
+        vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions = row[:9]
         pool = wg is None
         found.append(
             {
                 "vm_id": vm_id,
-                "device_id": str(device),
+                "device_id": device,
                 "kind": "pool" if pool else "agent",
                 "state": state,
                 "size": _size(cpus, memory_mib * MIB, disk_gib * GIB),
-                "org_id": None if pool else str(org),
-                "wg_id": None if pool else str(wg),
+                "org_id": None if pool else org,
+                "wg_id": None if pool else wg,
                 "sessions": int(sessions),
                 "session_id": None,
+                "latest": sample_of(row[9:]),
             }
         )
     # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
     # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
     # else `work`; a VM whose newest sample says it ended is listed no more
+    # `m` is the newest sample of the work VM (the key `hub.metric_latest` holds): its size, and with the sample
+    # before it (`prev`) the VM's `latest`, read once in this statement
     work = connection.execute(
-        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, m.cpus, m.mem_limit_bytes,"
-        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}"
+        "SELECT w.entity_id, w.device_id::text, w.session_id::text, s.org_id::text, s.wg_id::text, w.state, m.cpus,"
+        f" m.mem_limit_bytes, m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, {sample_select('m')}"
         f" FROM {RECENT_WORKVMS} w"
         " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
-        " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
+        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
+        # the session of each listed work VM by its key (`OFFSET 0`: a probe per VM, never a scan of the whole session
+        # history the planner may otherwise merge with them)
+        + " CROSS JOIN LATERAL (SELECT s.org_id, s.wg_id FROM hub.session s WHERE s.id = w.session_id OFFSET 0) s"
+        " JOIN hub.device d ON d.id = w.device_id"
         " WHERE w.device_id = ANY(%s::uuid[]) AND w.state <> %s"
         " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
         (now - SESSION_GRACE, devices, ENDED, VMS_MAX + 1),
     ).fetchall()
     cut = cut or len(work) > VMS_MAX
-    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind in work[:VMS_MAX]:
+    for row in work[:VMS_MAX]:
+        vm_id, device, session, org, wg, state, cpus, memory, disk, kind = row[:10]
         found.append(
             {
                 "vm_id": vm_id,
-                "device_id": str(device),
+                "device_id": device,
                 "kind": kind,
                 "state": state,
                 "size": _size(cpus, memory, disk),
-                "org_id": str(org),
-                "wg_id": str(wg),
+                "org_id": org,
+                "wg_id": wg,
                 "sessions": None,
-                "session_id": str(session),
+                "session_id": session,
+                "latest": sample_of(row[10:]),
             }
         )
     return found, cut
 
 
-def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Each VM with its newest sample, `stale` and `broken`."""
-    latest = {
-        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] not in WORKVM_KINDS)),
-        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] in WORKVM_KINDS)),
-    }
+def _with_samples(vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Each VM with its newest sample (`latest`, read with the VM by `_vms`), `stale` and `broken`, the fields in the
+    order of the answer."""
     out = []
-    for vm in vms:
-        sample = latest.get(vm["vm_id"])
+    for listed in vms:
+        vm = dict(listed)
+        sample = vm.pop("latest")
         broken = vm["kind"] not in WORKVM_KINDS and sample is not None and sample["state"] == BROKEN
         out.append(
             {
@@ -509,7 +564,7 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
     order = {device["device_id"]: index for index, device in enumerate(devices)}
     found, vms_cut = _vms(connection, list(order), now)
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
-    vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(connection, listed[:VMS_MAX], now)]
+    vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(listed[:VMS_MAX], now)]
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
     counts = {device["device_id"]: dict.fromkeys(GROUPS, 0) for device in devices}
     mine: dict[str, list[dict[str, Any]]] = {device["device_id"]: [] for device in devices}

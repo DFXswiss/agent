@@ -190,6 +190,11 @@ PREVIOUS = (
 )
 """The sample before the newest one of an entity (`net_rates`), joined as `prev`."""
 _FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
+_SHOWN_INSIDE = (*SAMPLE_COLUMNS, *MEMORY_COLUMNS)
+"""The columns `sample_json` shows of a sample with the memory inside the VM, in their order."""
+_FLOATS_SAMPLE = tuple(name for name in SAMPLE_COLUMNS if name in _FLOATS)
+_FLOATS_INSIDE = tuple(name for name in _SHOWN_INSIDE if name in _FLOATS)
+"""The shown columns `sample_json` answers as JSON numbers with a fraction (`_FLOATS`), without and with the memory."""
 CPU_FULL_BUSY = 0.90
 """CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
 previous sample."""
@@ -265,13 +270,15 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     if named["cpus"] is not None:
         found["cpus"] = named["cpus"]
     inside = named["mem_state"] is not None
-    for name in (*SAMPLE_COLUMNS, *MEMORY_COLUMNS) if inside else SAMPLE_COLUMNS:
-        value = named[name]
-        if name in _FLOATS and value is not None:
-            value = float(value)
-        elif name == "mem_alarms":
-            value = list(value or ())
-        found[name] = value
+    # the columns in their order, copied in C, then the few that need a type of their own: the platform overview
+    # encodes thousands of samples per answer (rule E-87)
+    shown = _SHOWN_INSIDE if inside else SAMPLE_COLUMNS
+    found.update((name, named[name]) for name in shown)
+    for name in _FLOATS_INSIDE if inside else _FLOATS_SAMPLE:
+        if found[name] is not None:
+            found[name] = float(found[name])
+    if inside:
+        found["mem_alarms"] = list(named["mem_alarms"] or ())
     found.update(net_rates(ts, named["net_rx_bytes"], named["net_tx_bytes"], previous))
     found["mem_share"] = share(named["mem_used_bytes"], named["mem_limit_bytes"])
     found["disk_share"] = share(named["disk_used_bytes"], named["disk_limit_bytes"])

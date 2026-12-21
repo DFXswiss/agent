@@ -270,5 +270,7 @@ def _complete(answer: dict[str, Any]) -> None:
     assert summary["vms"] == sum(groups.values()) == len(answer["vms"])
     assert len({vm["vm_id"] for vm in answer["vms"]}) == len(answer["vms"])
     assert "idle" in OCCUPYING  # the resting sessions of the estate occupy their agent VMs
-    assert summary["active_vms"] == AGENT_VMS + WORK_VMS + CI_VMS
+    # ADR-1836: the CI VMs are test VMs, active apart from the agent and ordinary work VMs
+    assert summary["active_vms"] == AGENT_VMS + WORK_VMS
+    assert summary["active_test_vms"] == {"ci": CI_VMS, "test_run": 0}
     assert summary["active_sessions"] == 2 * AGENT_VMS
