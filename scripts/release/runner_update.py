@@ -628,6 +628,10 @@ def unit_words(value: str) -> list[str]:
             index += 1
             continue
         chars: list[str] = []
+        if value[index] == "'":
+            # systemd reads single quotes as well; the runner never writes them (`_unit_quote`), so such a word comes
+            # from a hand-edited unit, which is refused rather than read differently from systemd
+            raise Red("unit_invalid")
         if value[index] == '"':
             index += 1
             while True:
@@ -697,15 +701,27 @@ def unit_lines(device: Device) -> list[str]:
 
 def write_unit(device: Device, lines: Sequence[str], reason: str) -> None:
     """The unit as `lines`, written beside and renamed with the unit's mode, then `systemctl daemon-reload`, which
-    loads the definition without touching a running daemon; red `reason` when either fails."""
-    fresh = device.plist.with_name(f".{device.plist.name}.new")
+    loads the definition without touching a running daemon; red `reason` when either fails. A reload that fails puts
+    the former text back, so the unit on disk is again the one systemd holds and a red means nothing changed."""
     try:
-        fresh.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        former = device.plist.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Red("unit_missing") from None
+    fresh = device.plist.with_name(f".{device.plist.name}.new")
+
+    def put(text: str) -> None:
+        fresh.write_text(text, encoding="utf-8")
         os.chmod(fresh, device.plist.stat().st_mode & 0o777)
         os.replace(fresh, device.plist)
+
+    try:
+        put("\n".join(lines) + "\n")
     except OSError:
         raise Red(reason) from None
-    device.must(["systemctl", "daemon-reload"], reason)
+    if device.system.run(["systemctl", "daemon-reload"]).returncode != 0:
+        with contextlib.suppress(OSError):
+            put(former)
+        raise Red(reason)
 
 
 def rewrite_unit(device: Device, program: Sequence[str]) -> None:
@@ -1206,6 +1222,9 @@ def running(device: Device) -> bool:
 
 def start(device: Device) -> None:
     if device.systemd:
+        # systemd starts the definition it loaded, not the unit on disk: a start always loads the unit first, so a
+        # reload an earlier run could not do never lets the old runner start under the new release's name
+        device.must(["systemctl", "daemon-reload"], "bootstrap")
         device.must(["systemctl", "start", UNIT_NAME], "bootstrap")
         return
     device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")

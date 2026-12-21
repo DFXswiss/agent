@@ -2618,7 +2618,7 @@ def test_the_release_updates_the_central_executor_on_the_hub_host(hub_host: Fake
     ]
     assert not any(call[0] == "launchctl" for call in hub_host.calls)
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
-    assert services == ["stop", "start"]
+    assert services == ["stop", "daemon-reload", "start"]  # a start always loads the unit on disk first
     clone = next(call for call in hub_host.calls if call[5:6] == ["/bin/cp"])
     assert clone[5:] == [
         "/bin/cp",
@@ -2695,7 +2695,7 @@ def test_a_new_playwright_runs_with_the_image_of_the_release_written_after_the_s
     # the former image on the same line: the way back by hand takes it from the release log
     assert f"release.switch login_image_set={NEW_IMAGE} former={IMAGE}" in hub_host.lines
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
-    assert services == ["stop", "daemon-reload", "start"]
+    assert services == ["stop", "daemon-reload", "daemon-reload", "start"]  # the image's write, then the start's
     doctor = next(index for index, call in enumerate(hub_host.calls) if "doctor" in call)
     stop = next(index for index, call in enumerate(hub_host.calls) if call[:2] == ["systemctl", "stop"])
     assert doctor < stop  # the preflight's doctor ran while the unit still named the old image
@@ -2723,7 +2723,8 @@ def test_the_way_back_puts_the_former_login_image_back(hub_host: FakeHubHost, be
     assert ru.read_unit(hub_host.plist)["EnvironmentVariables"].get(ru.LOGIN_IMAGE) == before
     assert f"release.switch login_image_back={before or 'none'}" in stripped(hub_host)
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
-    assert services == ["stop", "daemon-reload", "start", "stop", "daemon-reload", "start"]
+    reload = "daemon-reload"
+    assert services == ["stop", reload, reload, "start", "stop", reload, reload, "start"]
 
 
 def test_the_image_on_a_shared_environment_line_changes_alone(hub_host: FakeHubHost) -> None:
@@ -2785,6 +2786,8 @@ def test_a_failed_systemctl_show_never_counts_as_a_stopped_daemon(hub_host: Fake
     hub_host.plist.rename(hub_host.plist.with_name("gone"))  # a unit that went away after it was read
     with pytest.raises(ru.Red, match="unit_missing"):
         ru.unit_lines(target)
+    with pytest.raises(ru.Red, match="unit_missing"):
+        ru.write_unit(target, ["[Service]"], "adopt_unit")
     hub_host.plist.with_name("gone").rename(hub_host.plist)
     # in a release: one failed read during the stop is waited out, never taken for the end of the daemon
     assert on_hub_host(hub_host, "prepare", "--commit", NEW) == 0
@@ -2836,9 +2839,29 @@ def test_a_hub_host_unit_that_cannot_be_rewritten_is_not_adopted(
         hub_host.fail["daemon-reload"] = 1
     assert on_hub_host(hub_host, "adopt", "--commit", NEW) == 1
     assert hub_host.lines[-1] == "release.red phase=adopt reason=adopt_unit exit=1"
-    assert (hub_host.plist.read_text(encoding="utf-8") == before) == (trouble == "write")
+    # Review 2 of 04f3982: a red adopt changed nothing - a failed reload puts the former unit back, so the unit on
+    # disk is the one systemd holds, and the next run adopts again instead of taking the unit for adopted
+    assert hub_host.plist.read_text(encoding="utf-8") == before
     assert not any(call[:2] in (["systemctl", "stop"], ["systemctl", "start"]) for call in hub_host.calls)
     assert hub_host.started == OLD
+    monkeypatch.undo()
+    hub_host.lines.clear()
+    hub_host.calls.clear()
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert line(hub_host, "release.adopt").startswith(f"release.adopt commit={OLD[:12]} state=switched_over")
+    services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
+    assert services == ["daemon-reload", "stop", "daemon-reload", "start"]  # adopt's reload, then the switch
+    assert (current(hub_host), hub_host.started) == (NEW, NEW)
+
+
+def test_a_start_on_the_hub_host_loads_the_unit_on_disk_or_is_red(hub_host: FakeHubHost) -> None:
+    """Review 2 of 04f3982: systemd starts the definition it loaded, not the unit on disk, so a start reloads first; a
+    reload that fails is a red start, and the way back starts the previous release (exit 2)."""
+    assert on_hub_host(hub_host, "prepare", "--commit", NEW) == 0
+    hub_host.fail["daemon-reload"] = 1
+    assert on_hub_host(hub_host, "switch", "--commit", NEW) == 2
+    assert hub_host.lines[-1] == "release.red phase=switch reason=bootstrap exit=2"
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
 
 
 def test_the_hub_host_is_switched_over_by_its_unit_without_a_restart(hub_host: FakeHubHost, tmp_path: Path) -> None:
@@ -2950,7 +2973,8 @@ def test_the_unit_words_are_read_as_the_runner_writes_them() -> None:
     assert ru.unit_words(written) == words
     assert ru.unit_words('  /usr/bin/python  -m "agent_runner" ') == ["/usr/bin/python", "-m", "agent_runner"]
     assert ru.unit_words("") == []
-    for open_quote in ('"/usr/bin/python', '"ends with a backslash\\'):
+    # an open quote, and a single-quoted word (systemd reads it, the runner never writes it): refused, never misread
+    for open_quote in ('"/usr/bin/python', '"ends with a backslash\\', "'AGENT_RUNNER_HOME=/h'"):
         with pytest.raises(ru.Red, match="unit_invalid"):
             ru.unit_words(open_quote)
 
@@ -2969,4 +2993,4 @@ def test_a_new_release_on_the_hub_host_without_hub_connection_goes_back(hub_host
     assert hub_host.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
     assert (current(hub_host), hub_host.started) == (OLD, OLD)
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
-    assert services == ["stop", "start", "stop", "start"]
+    assert services == ["stop", "daemon-reload", "start", "stop", "daemon-reload", "start"]
