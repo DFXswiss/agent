@@ -5240,7 +5240,9 @@ open pull request and monitoring pages that already use it.
   task" lets it go.
   The form hands each request to the button "Create" the moment it goes, so a dialog closed while it is on its way -
   by another organization, also through Back or Forward - loses nothing; the request's own steps decide what is kept,
-  whether the dialog is still open or not: the capture landed - the request let go at once, and while type and parent
+  whether the dialog is still open or not: gone before the POST (during the uniqueness check or the sealing) -
+  nothing is sent and nothing changes; a retry of a lost request is handed over like a first send; the capture
+  landed - the request let go at once, and while type and parent
   or custom values are still written only that is held, nothing once they are; refused - let go; in doubt - kept as
   above; a new task chosen - replaced by the new request.
   A write of type and parent or of the custom values that is refused or lost after the dialog went keeps the captured
@@ -5251,6 +5253,9 @@ open pull request and monitoring pages that already use it.
   being written"), with no form, no retry and no "Start a new task", until their answer is in; then it offers what the
   answer left, and when nothing is left it says above a blank form how the last capture ended: captured, with the link
   to the task, or refused, with its reason.
+  The dialog decides from what "Create" keeps now, never from what it kept when it opened: "Start a new task" is offered
+  only for a lost request no submit is working on, and Escape is ignored while a request is on its way, also the retry
+  of the form shown; a later step of a request changes only a draft that is still of that request (its task ID).
   The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
   After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
   ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
