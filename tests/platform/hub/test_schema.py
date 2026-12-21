@@ -1011,6 +1011,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("replaced_by", T),
         ("switch_requested_at", TS),
         ("switch_requested_by", U),
+        # 20261220024000_vm_taken_at (#1855): when the VM got its workgroup
+        ("taken_at", TS),
     ],
     # 2.5
     "operation": [
@@ -2253,6 +2255,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("disk_mib", INT),
         ("reason", T),
         ("yield_pool", BOOL),
+        # when it was granted, so the hub counts its disk until the device measures it (#1855, migration
+        # 20261219213156_work_start_granted_at)
+        ("granted_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -3438,8 +3443,8 @@ PLAINTEXT_ALLOWED = {
     # case, which the hub matches against the core pull requests it reads in the clear (ADR-1137 section 8) - a name,
     # never a file or a text of the repository
     ("auto_merge_order", "repo"),
-    # the repository of a merge grant and of a merge request (ADR-1660, migration 20261218170000_merge_requests): one
-    # of the eight repositories of the owner's mandate in lower case (a CHECK of the table) - a name, never content
+    # the repository of a merge grant and of a merge request (ADR-1660, migrations 20261218170000_merge_requests and
+    # 20261219110644_merge_repo_scope): `owner/name` in lower case (a CHECK of the form) - a name, never content
     ("merge_grant", "repo"),
     ("merge_request", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting

@@ -163,7 +163,7 @@ A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reas
 ### 2.2 The merge executor's writer (ADR-1660 section 7)
 
 The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider (`merging.policy.TokenSource`).
-It asks for a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
+It asks for a short-lived token per repository the hub keeps for the organization, listed and coordinated (ADR-1660 section 1), and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
 There is no App, installation or variable of its own for merging, and the merge writer holds no key: the provider holds the hub's key of App 6080269; no App is created and no key is copied for it.
 Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 The one exception is an operator's decision for a DEV or STG organization: a provisioning record with `writer=yes` makes that organization's own installation the token source where no shared provider is configured (§2.3, ADR-1778 section 5).
@@ -367,6 +367,11 @@ None of them holds a request's content, a path ID, a token, a client address or 
   So a hub process opens at most 20 pooled connections plus the live bus's own; with the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
+- `hub.memory`: every 30 s, the job `health.memory_release` gives the memory glibc holds free in the arenas of the hub's threads back to the system (`agent_hub.health.memory`).
+  Example: `hub.memory resident_mib=202.1 released_mib=76.6 malloc_in_use_mib=51.6 malloc_free_mib=81.3 ms=3.8`.
+  `resident_mib` is measured after the pass; `malloc_free_mib` still counts the free chunks whose pages the pass gave back, so read the resident figure, not the free one.
+  A `resident_mib` that grows with `malloc_in_use_mib` is live data the hub keeps; one that grows while `malloc_in_use_mib` stays flat is memory outside glibc's arenas (Python's own small-object arenas, a C library).
+  A large `released_mib` on every pass names a burst of large answers whose memory would otherwise have stayed resident.
 
 Reading them for a period in which the health check failed:
 

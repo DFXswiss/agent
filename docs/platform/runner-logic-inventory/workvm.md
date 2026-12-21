@@ -24,9 +24,9 @@
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
 - `src/agent_runner/workvm/resources.py` | WV-03
-- `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29
+- `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - `src/agent_runner/workvm/session_state.py` | WV-24
-- `src/agent_runner/workvm/shell.py` | WV-22, WV-48
+- `src/agent_runner/workvm/shell.py` | WV-22, WV-48, WV-49
 - `src/agent_runner/workvm/shutdown.py` | none - ends own processes
 - `src/agent_runner/workvm/sync.py` | WV-34, WV-42
 - `src/agent_runner/workvm/tasks.py` | WV-45
@@ -163,10 +163,10 @@
 
 ### WV-10  Local admission of a new or resumed VM
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
-- names: `agent_runner.workvm.manager:WorkVms._fits`, `agent_runner.workvm.manager:WorkVms._disk_fits`, `agent_runner.workvm.manager:WorkVms.can_start`, `agent_runner.workvm.manager:Settings.disk_quota_gib`, `agent_runner.config:Config.workvm_disk_quota_gib`, `agent_runner.workvm.service:workvms_for`
+- names: `agent_runner.workvm.manager:WorkVms._fits`, `agent_runner.workvm.manager:WorkVms._disk_fits`, `agent_runner.workvm.manager:WorkVms.can_start`, `agent_runner.workvm.service:workvms_for`
 - kind: admit, measure-decide, threshold
-- decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the disk quota, a free slot.
-- inputs: measured host memory and CPU, local rows, `MEMORY_RESERVE_MIB`, `WORKVM_DISK_QUOTA_GIB`, the admission (other group).
+- decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
+- inputs: measured host memory and CPU, local rows, `MEMORY_RESERVE_MIB`, the measured disk figures, the admission (other group).
 - hub knows today: the inputs (the `device.capacity` heartbeat) and it decides the same thing for session placement in `src/agent_hub/scheduler/core.py` (`Capacity.host_free_mib`, `cpu_short`), but not for work, run, browser and CI VMs.
 - two devices differ: other reserves or quotas admit or hold the same order, and the hub's view and the device's verdict can disagree.
 - verdict: moves
@@ -191,8 +191,8 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._free_a_slot` (1399), `WorkVms._make_room` (1686), `WorkVms._drop_one_stopped` (1705), `WorkVms._drop_one_pooled` (2012), `WorkVms._drop_pooled_in` (2668), `WorkVms.give_way` (2461), `WorkVms.idle` (2485), `WorkVms._unused` (2502)
 - names: `agent_runner.workvm.manager:WorkVms._free_a_slot`, `agent_runner.workvm.manager:WorkVms._make_room`, `agent_runner.workvm.manager:WorkVms._drop_one_stopped`, `agent_runner.workvm.manager:WorkVms._drop_one_pooled`, `agent_runner.workvm.manager:WorkVms.give_way`, `agent_runner.workvm.manager:WorkVms.idle`, `agent_runner.workvm.manager:WorkVms._unused`
 - kind: rank, choose, measure-decide
-- decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the disk quota is short) so the current request fits.
-- inputs: last use (partly in memory), local session states, job lists, the pool, RAM and the disk quota.
+- decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the measured disk room is short) so the current request fits.
+- inputs: last use (partly in memory), local session states, job lists, the pool, RAM and the measured disk room.
 - hub knows today: only aggregate `yielding` figures (WV-14) and the outcomes.
 - two devices differ: a task loses the installed state of its stopped VM because an unrelated request arrived on that device; another device or version would have kept it.
 - verdict: moves
@@ -627,10 +627,10 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96)
-- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
+- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`
 - kind: schedule
-- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s.
+- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.
@@ -671,7 +671,7 @@
 - **Decisions that read the device's own operation history break when a task moves** (ADR-631) or when a subagent runs elsewhere: WV-38 and WV-39 read `runner.operation`, WV-24 reads `runner.session`, WV-36 reads both.
   These are the most likely cases of two devices deciding differently today.
 - **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE`, since ADR-1085 `WORKVM_MAX_CPUS` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09),
-   `WORKVM_DISK_QUOTA_GIB` (WV-10), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
+   `WORKVM_DISK_QUOTA_GIB` (WV-10, retired since #1855), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
   `WORKVM_SSH_PORT_BASE`, `VM_PREFIX` and `WORKVM_SLOTS_SELF` are hardware-local naming and test mode, with no item.
 - **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap), WV-48 (shell calls refused by the linger bound).
 - **The login scope** (`obtain_login`, `LOGIN_SCOPE`, `manager.py` 1204) starts a VM with no credit check and no billing; ADR-538 section 2 removes it from runner devices with P6.
