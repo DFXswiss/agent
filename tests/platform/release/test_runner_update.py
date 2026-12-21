@@ -2973,10 +2973,23 @@ def test_the_unit_words_are_read_as_the_runner_writes_them() -> None:
     assert ru.unit_words(written) == words
     assert ru.unit_words('  /usr/bin/python  -m "agent_runner" ') == ["/usr/bin/python", "-m", "agent_runner"]
     assert ru.unit_words("") == []
-    # an open quote, and a single-quoted word (systemd reads it, the runner never writes it): refused, never misread
-    for open_quote in ('"/usr/bin/python', '"ends with a backslash\\', "'AGENT_RUNNER_HOME=/h'"):
+    # every form systemd reads with its own unquoting, C escapes or specifiers, which the runner never writes: refused,
+    # never read differently from systemd (Review 1 and Review 2 of 04f3982 and 1b774d5)
+    refused = (
+        '"/usr/bin/python',  # an open quote
+        '"ends with a backslash\\',  # an open quote after a lone backslash
+        "'AGENT_RUNNER_HOME=/h'",  # single quotes
+        'AGENT_RUNNER_X="a b"',  # a quote inside a word
+        '"a"b',  # text after the closing quote
+        "back\\slash",  # a backslash in an unquoted word
+        '"line\\nbreak"',  # a C escape in a quoted word
+        '"%h/runner"',  # a specifier in a quoted word
+        "%h/runner",  # a specifier in an unquoted word
+        '"100%"',  # a lone % in a quoted word
+    )
+    for value in refused:
         with pytest.raises(ru.Red, match="unit_invalid"):
-            ru.unit_words(open_quote)
+            ru.unit_words(value)
 
 
 def test_a_hub_host_daemon_that_does_not_stop_is_exit_3(hub_host: FakeHubHost) -> None:

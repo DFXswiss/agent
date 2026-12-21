@@ -618,9 +618,12 @@ def read_plist(plist: Path) -> dict[str, Any]:
 
 
 def unit_words(value: str) -> list[str]:
-    """The words of an `ExecStart=` or `Environment=` value as `agent_runner.service._unit_quote` writes them: each in
-    double quotes with `\\` and `"` escaped by a backslash and `%` doubled (a word without quotes ends at a blank, as
-    systemd reads it). An open quote is red `unit_invalid`."""
+    """The words of an `ExecStart=` or `Environment=` value in exactly the form `agent_runner.service._unit_quote`
+    writes them, which systemd reads the same way: a word is one double-quoted span in which `\\` appears only as `\\\\`
+    or `\\"` and `%` only as `%%`, followed by a blank or the end; or a word without quotes that holds none of `"`,
+    `'`, `\\` and `%`. Everything else - single quotes, a quote inside a word, text after the closing quote, another
+    escape or a `%` specifier, an open quote - systemd reads with its own unquoting, C escapes and specifiers, so it is
+    refused (`unit_invalid`) rather than read differently: a unit edited by hand into such a form changes nothing."""
     words: list[str] = []
     index = 0
     while index < len(value):
@@ -628,29 +631,32 @@ def unit_words(value: str) -> list[str]:
             index += 1
             continue
         chars: list[str] = []
-        if value[index] == "'":
-            # systemd reads single quotes as well; the runner never writes them (`_unit_quote`), so such a word comes
-            # from a hand-edited unit, which is refused rather than read differently from systemd
-            raise Red("unit_invalid")
         if value[index] == '"':
             index += 1
             while True:
                 if index >= len(value):
                     raise Red("unit_invalid")
                 char = value[index]
-                if char == "\\" and index + 1 < len(value):
-                    chars.append(value[index + 1])
+                pair = value[index : index + 2]
+                if char in {"\\", "%"}:
+                    if pair not in ("\\\\", '\\"', "%%"):
+                        raise Red("unit_invalid")
+                    chars.append(pair[1])
                     index += 2
                     continue
                 index += 1
                 if char == '"':
                     break
                 chars.append(char)
+            if index < len(value) and not value[index].isspace():
+                raise Red("unit_invalid")  # text after the closing quote
         else:
             while index < len(value) and not value[index].isspace():
+                if value[index] in "\"'\\%":
+                    raise Red("unit_invalid")
                 chars.append(value[index])
                 index += 1
-        words.append("".join(chars).replace("%%", "%"))
+        words.append("".join(chars))
     return words
 
 
