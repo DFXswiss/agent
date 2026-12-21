@@ -26,7 +26,7 @@ recorded within `store.LIVE_WINDOW`, oldest first, in pages of `LIMIT` after the
 at most `PAGES` pages, so intents deferred for want of facts never starve newer ones. It carries each out at most once,
 as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `live.CLAIMED`):
 
-0. First the read-only revalidation of step 1 without a lock - the reader's row, for a `ready` the hub's facts, the
+0. First the read-only revalidation of step 1 without a lock - the reader's row, the hub's facts, the
    node ID the reader keeps and the organization's writer: an intent it defers or refuses is never claimed.
 1. In a first transaction, under the advisory lock of the key taken without waiting, the intent is revalidated against
    the reader's newest row (`store.read_pull`): another organization than the intent's is `refused:foreign_org`; a pull
@@ -35,7 +35,9 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
    (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: no person's hold - for a
    session's intent read for the account the session acts as, `detail.actor` -, Review 1 and a clean Review 2) - a
    refusal is `stale`; no fresh facts, a hold that did not read yet, no node ID or no writer of the organization leave
-   it for the next pass. Then it is claimed.
+   it for the next pass. A `draft_hold` is `stale` when the reader saw a draft change of the pull request at or after
+   the intent was recorded, or when the new head got its own clean reviews (`_reviewed`: a person's or a session's
+   Ready is never undone). Then it is claimed.
 2. Outside every transaction the organization's writer writes it (`Writer.write` of a `live.Write` with the node ID in
    its detail): no call holds a row or a lock a request waits for (ADR-1191 section 3).
 3. A second transaction records the outcome: `done`, `refused:<code>` or `failed`.
@@ -89,6 +91,11 @@ partial index `core_pull_intent_hub` (every intent of the mode `hub` is a `ready
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
+DRAFT_SINCE = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change WHERE repo_id = %s AND number = %s AND kind = 'draft'"
+    " AND at >= %s)"
+)
+"""A draft change of the pull request the reader saw at or after a time (`core_pull_change_cycle`)."""
 
 
 def _own(row: Sequence[Any]) -> int | None:
@@ -128,13 +135,34 @@ def _allowed_now(pull: store.Pull | None, row: Sequence[Any]) -> bool:
     )
 
 
+def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
+    """The revalidation of a compensation (`REVERT`, Review 1 of c1d150c): `stale` when the reader saw a draft change of
+    the pull request at or after the intent was recorded (a person or a session took it back to draft, or marked it
+    ready again, while the intent waited up to `store.LIVE_WINDOW`) or when the new head got its own clean reviews
+    (`readying.refusal_of` is None: it may stay ready); `DEFERRED` when the assessor failed; else None (written back
+    to draft). Facts that are missing or not of the head never keep an unreviewed head ready."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
+
+    if connection.execute(DRAFT_SINCE, (row[1], int(row[2]), row[7])).fetchone()[0]:
+        return "stale"
+    try:
+        with connection.transaction():  # a savepoint: a failed statement of the assessor never ends the claim
+            assessment = FactsAssessor().assess(connection, pull)
+    except Exception:
+        LOG.exception("prflow.ready assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
+        return live.DEFERRED
+    if assessment is not None and assessment.head_sha == pull.view.head_sha and readying.refusal_of(assessment) is None:
+        return "stale"
+    return None
+
+
 def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
     """The revalidation of an intent the reader's row allows (steps 0 and 1): the node ID the reader keeps; `DEFERRED`
-    while the facts, the node ID or the organization's writer are missing for now; `stale` when the facts refuse."""
-    if row[4] == READY:
-        refused = _refusal_of(connection, pull, _own(row))
-        if refused is not None:
-            return refused
+    while the facts, the node ID or the organization's writer are missing for now; `stale` when the facts refuse a
+    Ready or no longer call for its compensation (`_reviewed`)."""
+    refused = _refusal_of(connection, pull, _own(row)) if row[4] == READY else _reviewed(connection, pull, row)
+    if refused is not None:
+        return refused
     named = connection.execute(NODE, (row[1], int(row[2]))).fetchone()
     node = None if named is None else named[0]
     if not isinstance(node, str) or writers.writer_of(cast(UUID, row[0])) is None:

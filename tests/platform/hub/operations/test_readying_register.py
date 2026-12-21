@@ -648,13 +648,26 @@ def _change(ops: Ops, repo: UUID, kind: str, *, old: str, new: str, at: Any) -> 
     )
 
 
-@pytest.mark.parametrize("seen", [False, True])
-def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: Any, seen: bool) -> None:
+READS: dict[str, tuple[tuple[str, int], ...]] = {
+    "one_read": (("false", 30),),
+    "delivered_after_the_head": (("false", 35),),
+    "seen_before_the_head": (("false", 10),),
+    "a_persons_ready_after_a_draft": (("false", 35), ("true", 60), ("false", 90)),
+    "a_ready_after_the_claim": (("false", 30 + int(readying.CLAIM_WINDOW.total_seconds())),),
+}
+"""The reader's draft changes (to, seconds after the hub's run) of each case; the newer head comes at 30 s."""
+
+
+@pytest.mark.parametrize("case", list(READS))
+def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: Any, case: str) -> None:
     """Review 1 of #1939 (ADR-1298: no unreviewed head may leave draft): `markPullRequestReadyForReview` takes no
     expected head. When the hub's Ready of `HEAD` was written and the reader's row then shows a newer head out of
-    draft without the reader ever having seen `HEAD` out of draft before the newer head (one read saw both), the hub
-    records one `draft_hold` intent of the mode `hub` for the newer head (`readying.revert`), once. When the reader saw
-    `HEAD` out of draft first (`seen`), the newer head is a later push and nothing is recorded."""
+    draft without the reader ever having seen `HEAD` out of draft before the newer head - one read saw both, or the
+    delivery of the Ready came right after the head's -, the hub records one `draft_hold` intent of the mode `hub` for
+    the newer head (`readying.revert`), once. When the reader saw `HEAD` out of draft first, the newer head is a later
+    push; when a draft change back to draft or a Ready later than the hub's claim followed the newer head (Review 1 of
+    c1d150c), it is a person's or a session's Ready: nothing is recorded."""
+    recorded = case in ("one_read", "delivered_after_the_head")
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -669,11 +682,13 @@ def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: 
         )
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
     later = now + timedelta(seconds=30)
-    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=10) if seen else later)
+    for to, seconds in READS[case]:
+        old = "true" if to == "false" else "false"
+        _change(ops, repo, "draft", old=old, new=to, at=now + timedelta(seconds=seconds))
     _change(ops, repo, "head", old=HEAD, new=newer, at=later)
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=later) is not seen
+        assert readying.revert(connection, repo, 7, newer, now=later) is recorded
         assert readying.revert(connection, repo, 7, newer, now=later) is False  # once
         assert readying.revert(connection, repo, 7, HEAD, now=later) is False  # not the reader's head
     reverts = [row for row in intents(ops) if row[0] == "draft_hold"]
-    assert reverts == ([] if seen else [("draft_hold", "hub", newer, "revert")])
+    assert reverts == ([("draft_hold", "hub", newer, "revert")] if recorded else [])

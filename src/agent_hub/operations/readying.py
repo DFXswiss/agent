@@ -250,14 +250,19 @@ READIED_BEFORE = (
 """The newest hub Ready written for another head of the pull request than `head_sha` (`core_pull_intent_pull`, the
 run's unique key)."""
 SEEN_READY = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change d WHERE d.repo_id = %(repo)s AND d.number = %(number)s"
-    " AND d.kind = 'draft' AND d.to_value = 'false' AND d.at >= %(ran)s AND d.at < COALESCE((SELECT min(h.at)"
-    " FROM hub.core_pull_change h WHERE h.repo_id = %(repo)s AND h.number = %(number)s AND h.kind = 'head'"
-    " AND h.at >= %(ran)s), 'infinity'))"
+    "WITH h AS (SELECT min(c.at) AS at FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
+    " AND c.number = %(number)s AND c.kind = 'head' AND c.at >= %(ran)s)"
+    " SELECT EXISTS (SELECT 1 FROM hub.core_pull_change d, h WHERE d.repo_id = %(repo)s AND d.number = %(number)s"
+    " AND d.kind = 'draft' AND d.at >= %(ran)s AND ((d.to_value = 'false' AND d.at < COALESCE(h.at, 'infinity'))"
+    " OR (d.at >= COALESCE(h.at, %(ran)s) AND (d.to_value = 'true' OR d.at > %(until)s))))"
 )
-"""The reader saw the pull request out of draft after the hub's Ready was written and before it saw a newer head
-(`core_pull_change_cycle` for the draft changes, `core_pull_change_head` for the head changes): then the head the hub
-readied left draft, and a later push is a person's or a session's own, never the race of `revert`."""
+"""The pull request left draft by someone else's hand than the race of `revert` (`core_pull_change_cycle` for the draft
+changes, `core_pull_change_head` for the head changes): the reader saw it out of draft after the hub's Ready was
+written and before it saw a newer head (the head the hub readied left draft; a later push is a person's or a session's
+own), or - at or after the first newer head - a draft change back to draft (whatever Ready followed it is a person's
+or a session's) or a draft change later than `CLAIM_WINDOW` after the hub's run (`until`: the hub's write ends within
+its claim, so a later Ready is a person's). `hub.core_pull_change` names no actor; with the reader's deliveries the
+race's own change to false comes right after the newer head, within the window."""
 REVERT: Final[Literal["draft_hold"]] = "draft_hold"
 """The kind of the compensation intent (`revert`), which `prflow.live.GitHubWriter` writes as
 `convertPullRequestToDraft` through `pull.lifecycle`, as its own `draft_hold`."""
@@ -268,18 +273,22 @@ def revert(connection: Connection, repo_id: UUID, number: int, head_sha: str, *,
     #1939). GitHub's `markPullRequestReadyForReview` takes no expected head, so a push between the job's revalidation
     and its write marks the newer head ready. When the reader's row shows the pull request open and out of draft at
     `head_sha`, a hub Ready of an older head of it was written (`READIED_BEFORE`) and the reader never saw that older
-    head out of draft before the newer head came (`SEEN_READY`), the hub records one `draft_hold` intent of the mode
-    `hub` for exactly `head_sha` (key of the readied head and the new one, so once), which `prflow.ready` writes back
-    to draft through the organization's `pull.lifecycle` writer; the new head then needs its own reviews. Whether it was
-    recorded now (auto-merge tells the task then, `automerge.store._reverted`). At most three indexed statements, only
-    for a link whose state marks another head readied than its current one."""
+    head out of draft before the newer head came and no person's or session's Ready followed it (`SEEN_READY`, Review 1
+    of c1d150c: a draft change back to draft, or one later than the hub's claim), the hub records one `draft_hold`
+    intent of the mode `hub` for exactly `head_sha` (key of the readied head and the new one, so once), which
+    `prflow.ready` writes back to draft through the organization's `pull.lifecycle` writer (unless a draft change or
+    the new head's own clean reviews came meanwhile, `prflow.ready._reviewed`); the new head then needs its own
+    reviews. Whether it was recorded now (auto-merge tells the task then, `automerge.store._reverted`). At most three
+    indexed statements, only for a link whose state marks another head readied than its current one."""
     pull = pull_store.read_pull(connection, repo_id, number)
     if pull is None or pull.view.state != "open" or pull.view.draft or pull.view.head_sha != head_sha:
         return False
     readied = connection.execute(READIED_BEFORE, (repo_id, number, head_sha)).fetchone()
     if readied is None:
         return False
-    seen = connection.execute(SEEN_READY, {"repo": repo_id, "number": number, "ran": readied[1]}).fetchone()
+    ran = readied[1]
+    params = {"repo": repo_id, "number": number, "ran": ran, "until": ran + CLAIM_WINDOW}
+    seen = connection.execute(SEEN_READY, params).fetchone()
     if seen is not None and seen[0]:
         return False
     key = plan.intent_key(pull.full_name, number, head_sha, REVERT, f"revert:{readied[0]}")

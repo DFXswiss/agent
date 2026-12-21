@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -219,11 +220,12 @@ def test_a_compensation_sets_the_newer_head_back_to_draft_through_the_lifecycle_
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     """A `draft_hold` intent of the mode `hub` for a head out of draft is written as the coordinator role's
-    `draft_hold` (`convertPullRequestToDraft`); no facts are asked. A head that is a draft already, or that moved on,
-    is `stale`."""
+    `draft_hold` (`convertPullRequestToDraft`); missing facts of the new head never keep it ready. A head that is a
+    draft already, or that moved on, is `stale`."""
     repo = _seed(owner, head=NEXT)
     owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
-    Fixed.found = None  # the compensation asks no facts
+    _change(owner, repo, "true", clock() - timedelta(seconds=1))  # a draft change before the intent changes nothing
+    Fixed.found = None  # no facts of the new head yet: it is set back to draft
     key = _intent(owner, repo, "draft_hold", clock(), head=NEXT, mode="hub")
     orgs, lifecycle = writers()
     assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
@@ -234,6 +236,50 @@ def test_a_compensation_sets_the_newer_head_back_to_draft_through_the_lifecycle_
     again = _intent(owner, repo, "draft_hold", clock(), head=NEXT, mode="hub")
     assert ready.run_pass(hub_pool, clock(), orgs) == {"stale": 1}
     assert _runs(owner)[again] == "stale"
+
+
+def _change(owner: psycopg.Connection[Any], repo: UUID, to: str, at: datetime) -> None:
+    """One draft change of the seeded pull request as the reader records it (`hub.core_pull_change`)."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'draft', %s, %s, 'read')",
+        (uuid4(), ORG, repo, at, "false" if to == "true" else "true", to),
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["draft_at_record", "ready_after_record", "own_reviews", "own_reviews_of_another_head", "defects"],
+)
+def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of c1d150c: a `draft_hold` of the mode `hub` waits up to `store.LIVE_WINDOW`. When the reader saw a
+    draft change of the pull request at or after the intent was recorded (a person or a session took it back to draft
+    and marked it ready again), or the new head got its own clean reviews, it is `stale` and nothing is written; facts
+    of another head, or reviews that are not clean, still set the unreviewed head back to draft."""
+    repo = _seed(owner, head=NEXT)
+    owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
+    key = _intent(owner, repo, "draft_hold", clock(), head=NEXT, mode="hub")
+    Fixed.found = dataclasses.replace(CLEAN, review2="defects")
+    if case == "draft_at_record":
+        _change(owner, repo, "true", clock())
+    elif case == "ready_after_record":
+        _change(owner, repo, "false", clock() + timedelta(seconds=5))
+    elif case == "own_reviews":
+        Fixed.found = CLEAN
+    elif case == "own_reviews_of_another_head":
+
+        class Elsewhere(Fixed):
+            def assess(self, connection: Any, pull: Any) -> Assessment | None:
+                return CLEAN  # reviews of the readied head (HEAD), not of the new one
+
+        monkeypatch.setattr(ready, "FactsAssessor", Elsewhere)
+    outcome = "done" if case in ("own_reviews_of_another_head", "defects") else "stale"
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+    assert [write.kind for write in lifecycle.written] == (["draft_hold"] if outcome == "done" else [])
 
 
 def test_the_lifecycle_writer_takes_the_readers_node_id() -> None:

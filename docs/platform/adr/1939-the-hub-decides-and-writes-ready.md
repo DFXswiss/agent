@@ -93,6 +93,14 @@ revalidation (open, at that head, out of draft); the task is told once (`not_rea
 audited `pr.auto_merge`): the new head needs its own Review 1 and Review 2.
 A pull request the reader saw leave draft at the readied head before the push is never set back: the push came after
 the Ready, the session's or a person's own.
+A person's or a session's Ready of the new head is never undone either.
+`hub.core_pull_change` names no actor, and with the reader's deliveries the race's own change to false comes right after
+the newer head, so the hub tells the two apart by what follows the newer head (`readying.SEEN_READY`): a draft change
+back to draft (any Ready after it is someone else's), or a change to false later than `readying.CLAIM_WINDOW` after
+the hub's run (the hub's write ends within its claim), records nothing.
+The intent may wait up to `store.LIVE_WINDOW`; right before the write the job records it `stale` when the reader saw a
+draft change of the pull request at or after the intent was recorded, or when the new head got its own clean reviews
+(`readying.refusal_of` is None, `prflow.ready._reviewed`); missing facts of the new head never keep it ready.
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
 `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -
 auto-merge's own Ready, or a session's, whose acceptance marks it (`readying.record`) -, the hub tells the task the
