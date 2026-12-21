@@ -25,7 +25,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   Instead every open pull request now carries the commit status `agent/migrations` and its state on the platform's "Pull requests" page says "Not mergeable" when its migration number is taken on the base, leaves a gap, is used twice or when it changes a migration the base has - with the number to take - and names other open pull requests that take the same number.
   Decided on 2026-12-02 and built: the branch keeper renames a branch's own new migration to the free number when it brings the base in (or names the free number when it cannot merge), the harness tells agents how to name migrations and to leave references to merged migrations and ADRs alone,
   and agent/migrations becomes a required check of develop with "up to date before merging" (a setting of the owner); the CI checks on the merge result rest with the CI task;
-  withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no ruleset of `develop` requires a status check
+  withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no ruleset of `develop` requires a status check.
 
 Implements HOT-54.
 Builds on ADR-027 §5 (a later migration takes the next free number; duplicates are refused at the
