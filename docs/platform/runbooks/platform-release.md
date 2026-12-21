@@ -281,7 +281,8 @@ finishes it on that device alone).
 ### 1.2 A release that raises the runner version
 
 The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-89](../KONZEPT.md#e-89), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
-A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release whose commit raises `MINIMUM` (`src/agent_hub/device/runner_version.py`, the first one is #1299; since [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) only for VM operation) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release that raises only `RUNNER_VERSION` keeps the usual order: its hub accepts the older runners.
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.
 The order an operator follows:
