@@ -118,8 +118,8 @@ function ClaudeQueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
   return (
     <>
       <PromptBar dim testId="chat.queue.text">
-        {/* a mention reads as `@<name>` as in the chat (WM-17); with the switch off the text as before */}
-        <MentionText text={texts.get(prompt.eventId) ?? ''} />
+        {/* a mention reads as `@<name>` as in the chat (WM-17); with the switch off the plain text as before */}
+        <MentionText text={texts.get(prompt.eventId) ?? ''} off="plain" />
       </PromptBar>
       <Branch color={CLAUDE.inactive}>
         {`${t('claude.queued')} · `}
