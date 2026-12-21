@@ -27,6 +27,12 @@ page; the cumulative flow's `open` is that of the last begun day read, and every
 status that any page holds (count 0 where its page had none), in the hub's order. An incomplete answer covers the days
 read.
 
+**Snapshots.** Every page is a request of its own and so a snapshot of its own of the hub's projection: a change the
+hub's job projects between two pages shows from the later page on, the days of the earlier page keep the state they
+were read in, and a joined sprint's figures are those of the last page. The difference stays within the lag each page
+names (`projected_at`, `current`; `agent_hub.reports.view`, "Freshness"); the joined answer names those of the last
+page. The tool joins the pages as they come and asks for no common snapshot - the hub has none across requests.
+
 The hub's refusals keep their form (`hub_refused` with `hub_error`).
 """
 

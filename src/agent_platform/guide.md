@@ -805,6 +805,8 @@ agent-platform report flow --org <org_id> --topic <topic_id> --from 2026-11-01 -
 agent-platform report created --org <org_id> --topic <topic_id>       # created against resolved, the last 30 days
 # the tool joins the hub's pages (at most 20): a topic's figures and running sums cover every day read, as one page would
 # a report of more pages answers "complete": false with "continue": the command that reads on from the first day missing
+# each page is its own request and snapshot: a change the hub projects between two pages shows from the later page on,
+# within the lag every page names ("projected_at", "current"); the joined answer names those of the last page
 ```
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
