@@ -2493,6 +2493,21 @@
   },
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
+  },
+  "src/agent_hub/automation/catalog.py": {
+   "ACTIONS_MAX": "answer",
+   "WHERE_MAX": "size"
+  },
+  "src/agent_hub/automation/engine.py": {
+   "DEPTH_MAX": "structure",
+   "EVENTS_MAX": "page"
+  },
+  "src/agent_hub/automation/store.py": {
+   "LIST_MAX": "page",
+   "LIVE_MAX": "open",
+   "OFFERS_MAX": "page",
+   "RUNS_MAX": "page",
+   "STORED_MAX": "open"
   }
  },
  "slices": {
@@ -3145,6 +3160,19 @@
    "/$defs/auto_merge_facts/properties/merge_methods/maxItems": "external",
    "/$defs/auto_merge_read_detail/properties/status/maximum": "external",
    "/$defs/auto_merge_read_error/properties/status/maximum": "external",
+   "/$defs/automation_catalog/properties/actions/maxItems": "answer",
+   "/$defs/automation_catalog/properties/actions_max/maximum": "integer",
+   "/$defs/automation_catalog/properties/actor/maxItems": "answer",
+   "/$defs/automation_catalog/properties/notify_to/maxItems": "answer",
+   "/$defs/automation_catalog/properties/set_fields/maxItems": "answer",
+   "/$defs/automation_catalog/properties/templates/maxItems": "answer",
+   "/$defs/automation_catalog/properties/trigger_fields/maxItems": "answer",
+   "/$defs/automation_catalog/properties/triggers/maxItems": "answer",
+   "/$defs/automation_rule/properties/actions/maxItems": "answer",
+   "/$defs/automation_rule/properties/version/maximum": "integer",
+   "/$defs/automation_rule_spec/properties/actions/maxItems": "answer",
+   "/$defs/automation_run/properties/depth/maximum": "structure",
+   "/$defs/automation_run/properties/rule_version/maximum": "integer",
    "/$defs/board/properties/columns/maxItems": "answer",
    "/$defs/board/properties/position/maximum": "integer",
    "/$defs/board/properties/unmapped/maxItems": "answer",
@@ -4913,6 +4941,22 @@
   "contracts/audit/pr.release_approval.json": {
    "/properties/count/maximum": "integer",
    "/properties/pull/maximum": "integer"
+  },
+  "contracts/api/org-rule-runs.response.json": {
+   "/properties/runs/maxItems": "page"
+  },
+  "contracts/api/org-rules.response.json": {
+   "/properties/rules/maxItems": "page"
+  },
+  "contracts/api/task-offers.response.json": {
+   "/properties/offers/maxItems": "page"
+  },
+  "contracts/api/task-rule-runs.response.json": {
+   "/properties/runs/maxItems": "page"
+  },
+  "contracts/audit/rule.put.json": {
+   "/properties/actions/maximum": "answer",
+   "/properties/version/maximum": "integer"
   }
  }
 }

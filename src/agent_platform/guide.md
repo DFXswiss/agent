@@ -803,6 +803,25 @@ agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
 (`limit`).
 
+Automation rules (ADR-906 §8, behind the same switch): a trigger, a condition and up to 10 actions of a topic or of
+the whole organization, run by the hub with the rights of the admin who saved the rule last.
+Admins save and archive rules; every member reads them and their runs.
+A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
+Names and descriptions of rules are encrypted here.
+
+```sh
+agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
+agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
+agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}'
+agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
+agent-platform automation show --org <org_id> --rule <rule_id>
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation archive --org <org_id> --rule <rule_id>
+agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
+agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
+agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer taken   # or dismissed
+```
+
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs.
