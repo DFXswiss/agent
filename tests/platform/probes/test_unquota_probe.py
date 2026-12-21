@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import plistlib
 import subprocess
+import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -71,8 +73,8 @@ def mac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mac:
     double = Mac(probe.Image(tmp_path / "base"))
     double.image.base.mkdir()
     monkeypatch.setattr(probe, "run", double.run)
-    monkeypatch.setattr(probe.subprocess, "run", double.subprocess_run)
-    monkeypatch.setattr(probe.os.path, "ismount", lambda path: str(path) in double.mounted)
+    monkeypatch.setattr(subprocess, "run", double.subprocess_run)
+    monkeypatch.setattr(os.path, "ismount", lambda path: str(path) in double.mounted)
     return double
 
 
@@ -155,12 +157,12 @@ def test_the_cleanup_detaches_only_the_verified_device_and_then_removes_the_dire
 def test_main_refuses_outside_macos_and_reports_a_refusal_with_its_cleanup(
     mac: Mac, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(probe.sys, "argv", ["probe_unquota_copy.py"])
-    monkeypatch.setattr(probe.os, "uname", lambda: os.uname_result(("Linux", "h", "6", "1", "x86_64")))
+    monkeypatch.setattr(sys, "argv", ["probe_unquota_copy.py"])
+    monkeypatch.setattr(os, "uname", lambda: os.uname_result(("Linux", "h", "6", "1", "x86_64")))
     with pytest.raises(SystemExit, match="macOS only"):
         probe.main()
-    monkeypatch.setattr(probe.os, "uname", lambda: os.uname_result(("Darwin", "h", "27", "1", "arm64")))
-    monkeypatch.setattr(probe.tempfile, "mkdtemp", lambda prefix: str(tmp_path / "fresh"))
+    monkeypatch.setattr(os, "uname", lambda: os.uname_result(("Darwin", "h", "27", "1", "arm64")))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix: str(tmp_path / "fresh"))
     (tmp_path / "fresh").mkdir()
     mac.entities = []
     assert probe.main() == 1
@@ -173,14 +175,38 @@ def test_main_refuses_outside_macos_and_reports_a_refusal_with_its_cleanup(
 def test_main_prints_the_result_and_exits_0_only_when_every_check_holds(
     mac: Mac, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(probe.sys, "argv", ["probe_unquota_copy.py", "--keep"])
-    monkeypatch.setattr(probe.os, "uname", lambda: os.uname_result(("Darwin", "h", "27", "1", "arm64")))
-    monkeypatch.setattr(probe.tempfile, "mkdtemp", lambda prefix: str(mac.image.base))
+    monkeypatch.setattr(sys, "argv", ["probe_unquota_copy.py", "--keep"])
+    monkeypatch.setattr(os, "uname", lambda: os.uname_result(("Darwin", "h", "27", "1", "arm64")))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix: str(mac.image.base))
     monkeypatch.setattr(probe.Image, "attach", lambda self: setattr(self, "device", "disk7"))
     monkeypatch.setattr(probe.Image, "add", lambda self: None)
     monkeypatch.setattr(probe, "probe", lambda image: {"ok": True})
     assert probe.main() == 0
     assert '"cleanup": "kept attached' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("as_root", [True, False])
+def test_the_home_gets_owners_other_than_root_only_as_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_root: bool
+) -> None:
+    """As root the slot home's directory, disk, config and empty file belong to the slot account (602:601), so the copy
+    must carry an owner; as any other account nothing is chowned. Either way the home holds the same entries."""
+    chowned: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(os, "chown", lambda path, uid, gid: chowned.append((Path(path).name, uid, gid)))
+    monkeypatch.setattr(probe, "run", lambda *argv: "")
+    disk = probe.home(tmp_path, as_root)
+    assert disk == tmp_path / "wvm00" / "lima" / "vm" / "disk"
+    assert sorted(os.listdir(disk.parent)) == [
+        "blank",
+        "config.hard",
+        "config.yaml",
+        "current",
+        "dense",
+        "disk",
+        "empty",
+    ]
+    expected = [("wvm00", 602, 601), ("disk", 602, 601), ("config.yaml", 602, 601), ("empty", 602, 601)]
+    assert chowned == (expected if as_root else [])
 
 
 def test_run_returns_what_the_command_printed_and_fails_on_its_exit_code() -> None:
