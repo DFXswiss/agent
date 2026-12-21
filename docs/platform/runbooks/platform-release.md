@@ -169,6 +169,23 @@ Before such a hub release the operator checks which devices still run an older r
 
 A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
 
+**A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 8).**
+A runner of version 8 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
+limits, the browser's limits and operator root - only from the device state's `decisions`; it holds no default.
+Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
+`runner.alert decision_missing`), so the hub of the release goes first, as always.
+**Before a hub way back to a release older than the runners'** (§3, and the hub steps of §0) check which runners are
+of version 8 or later; if any is, the way back stops new work on them until the hub is forward again:
+
+```sql
+SELECT id, kind, runner_version, agent_version FROM hub.device
+WHERE state = 'active' AND runner_version >= 8;
+```
+
+Take the way back only when that list is empty, or accept that those devices start no new work until the hub runs a
+release with `decisions` again (their running sessions go on); switching those runners back by hand (§2.3) first is
+the other way.
+
 ## 1. What one release does
 
 The table shows the release command, which still names a hub column: where the hub of an environment releases by
@@ -444,6 +461,8 @@ written by a green switch) and start; what the new runner recorded since the swi
 
 ## 3. The hub's side
 
+Before any way back of the hub, check the runners of version 8 or later (§0.2, ADR-820): a hub without `decisions`
+makes them refuse new work.
 The hub's way back follows the risk ([ADR-618 §1](../adr/618-platform-release-in-minutes.md)): no pending migration -
 the previous image on the same database; a pending migration - the restore point the release took right before the
 switch (a physical copy with `pg_basebackup`, its time follows the disks).
