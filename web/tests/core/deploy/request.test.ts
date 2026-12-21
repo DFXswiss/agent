@@ -59,7 +59,13 @@ describe('the gate parser', () => {
   });
 
   it.each([
-    ['too_large', approvalText({}, Array.from({ length: 80 }, (_, index) => `npm package-${index}@1.0.0`))],
+    [
+      'too_large',
+      approvalText(
+        {},
+        Array.from({ length: 80 }, (_, index) => `npm package-${index}@1.0.0`),
+      ),
+    ],
     ['not_ascii', approvalText({ repository: 'exämple-org/service' })],
     ['not_ascii', approvalText().replace(/\n/g, '\r\n')],
     ['no_final_newline', approvalText().slice(0, -1)],

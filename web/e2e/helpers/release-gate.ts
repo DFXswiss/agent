@@ -205,7 +205,15 @@ async function deviceWrite(
   meta: Record<string, string>,
   content: Record<string, unknown>,
 ) {
-  const header = { enc_alg: 'HPKE-X25519-A256GCM', id: uuid7(), kind, meta, target, ts: new Date().toISOString(), v: 1 };
+  const header = {
+    enc_alg: 'HPKE-X25519-A256GCM',
+    id: uuid7(),
+    kind,
+    meta,
+    target,
+    ts: new Date().toISOString(),
+    v: 1,
+  };
   const plain = Buffer.from(canonical(content));
   const info = Buffer.concat([
     Buffer.from('agent.dfx.swiss/v1/deploy-entry\0reader\0'),

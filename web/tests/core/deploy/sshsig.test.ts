@@ -168,7 +168,9 @@ describe('deploy approval passkey format', () => {
       await sshsig.fingerprint(sshsig.skKeyBlob(key.point, RP)),
     );
     // another text, another origin
-    expect(await codeOf(() => sshsig.verifyWebauthn(armored, utf8('another text\n'), ORIGIN))).toBe('signature_invalid');
+    expect(await codeOf(() => sshsig.verifyWebauthn(armored, utf8('another text\n'), ORIGIN))).toBe(
+      'signature_invalid',
+    );
     expect(await codeOf(() => sshsig.verifyWebauthn(armored, TEXT, 'https://example.org'))).toBe('signature_invalid');
   });
 

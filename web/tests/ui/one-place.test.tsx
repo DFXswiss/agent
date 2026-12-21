@@ -313,12 +313,17 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
   ApprovalKeys: {
-    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    modules: [
+      'src/ui/release/ReleaseCard.tsx',
+      'src/ui/release/ReleaseSection.tsx',
+      'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    ],
     reason:
       "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
       'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
+      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },

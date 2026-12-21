@@ -149,7 +149,7 @@ describe('the request of the page', () => {
     expect(found.proposal?.text).toBeNull();
   });
 
-  it("refuses a proposal whose device signature does not verify and shows nothing of its text", async () => {
+  it('refuses a proposal whose device signature does not verify and shows nothing of its text', async () => {
     const made = await world();
     const stranger = await device('stranger');
     await made.put(made.text, { sig: await stranger.sign(made.text) });
@@ -162,7 +162,7 @@ describe('the request of the page', () => {
     expect(kinds((await again.view()).refusals)).toEqual(['device_signature']);
   });
 
-  it("refuses a proposal whose meta names another expiry than its text", async () => {
+  it('refuses a proposal whose meta names another expiry than its text', async () => {
     const made = await world();
     await made.put(made.text, { meta: { not_after: '2026-12-20T08:00:00Z' } });
     expect(kinds((await made.view()).refusals)).toEqual(['meta']);

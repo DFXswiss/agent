@@ -67,9 +67,7 @@ type Load =
       readonly rpId: string;
     };
 
-type Notice =
-  | { readonly kind: 'signed' | 'cancelled' | 'unclear' }
-  | { readonly kind: 'error'; readonly code: string };
+type Notice = { readonly kind: 'signed' | 'cancelled' | 'unclear' } | { readonly kind: 'error'; readonly code: string };
 
 /** Whether a failed send may have reached the hub (a lost or malformed answer, an outage): the entry is kept. */
 const unclear = (cause: unknown): boolean =>
@@ -329,7 +327,13 @@ function Ready({
                 {t('deploy.compare')}
               </a>
             ) : (
-              <a className={LINK} href={commitUrl(request)} target="_blank" rel="noreferrer" data-testid="deploy.commit">
+              <a
+                className={LINK}
+                href={commitUrl(request)}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="deploy.commit"
+              >
                 {t('deploy.commit')}
               </a>
             )}
@@ -360,7 +364,10 @@ function Ready({
         ) : (
           <div className="flex min-w-0 flex-col gap-2">
             <TimeLabel at={view.status.status.time} testId="deploy.status.time" />
-            <Line name={t('deploy.status.deployed')} value={view.status.status.deployed ?? t('deploy.status.nothing')} />
+            <Line
+              name={t('deploy.status.deployed')}
+              value={view.status.status.deployed ?? t('deploy.status.nothing')}
+            />
             {view.status.results.length === 0 ? (
               <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.silent">
                 {t('deploy.status.silent')}
@@ -398,7 +405,9 @@ function Ready({
         )}
         {keys.length < REQUIRED && open && kept === null && (
           <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.keys.setup">
-            <p className="m-0 text-sm text-gray-800">{t(keys.length === 0 ? 'deploy.keys.none' : 'deploy.keys.more')}</p>
+            <p className="m-0 text-sm text-gray-800">
+              {t(keys.length === 0 ? 'deploy.keys.none' : 'deploy.keys.more')}
+            </p>
             <ApprovalKeys onCount={keyCount} />
           </div>
         )}

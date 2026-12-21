@@ -362,7 +362,7 @@ export async function verifyWebauthn(armored: string, message: Uint8Array, origi
   }
   const prefix = clientDataPrefix(await signedData(message, NS_PRD, sig.hash), origin);
   if (!equalBytes(clientData.subarray(0, prefix.length), prefix)) fail('signature_invalid');
-  let parsed: unknown = null;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(fromUtf8(clientData));
   } catch {

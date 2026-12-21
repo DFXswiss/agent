@@ -256,13 +256,13 @@ export async function assemble(
   }
   const newest = await newestStatus(target, entries);
   const status =
-    newest === null
-      ? null
-      : { ...newest, results: newest.status.results.filter((line) => line.request === requestId) };
+    newest === null ? null : { ...newest, results: newest.status.results.filter((line) => line.request === requestId) };
   if (status !== null && status.status.request === requestId) refusals.push({ kind: 'deployed' });
   const verifiedText = proposal?.request !== null && proposal?.request !== undefined ? proposal.text : null;
   const signatures = await signaturesOf(target, entries, requestId, verifiedText, origin);
-  const fingerprints = [...new Set(signatures.flatMap((item) => (item.fingerprint === null ? [] : [item.fingerprint])))];
+  const fingerprints = [
+    ...new Set(signatures.flatMap((item) => (item.fingerprint === null ? [] : [item.fingerprint]))),
+  ];
   return { target, requestId, proposal, refusals, signatures, fingerprints, status, cut };
 }
 

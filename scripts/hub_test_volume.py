@@ -606,8 +606,6 @@ class Seeder:
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
-        deploy = self.deploy(founder, org, counts["deploy_signatures"])
-        lap("deploy")
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
         lap("children")
         self.platform_invites(counts["platform_invites"])
@@ -627,8 +625,8 @@ class Seeder:
             "small_session": small["session"],
             "deep_session": tree,
             "whiteboard_entry": boards["history"],
-            "deploy_target": deploy["target"],
-            "deploy_request": deploy["request"],
+            # the deploy target and its open request (`deploy_target`, `deploy_request`)
+            **self.deploy(founder, org, counts["deploy_signatures"]),
             "members": len(members),
             "unseedable": self.unseedable,
             "counts": counts,
@@ -1519,7 +1517,7 @@ class Seeder:
         )
         status_sig = deploy_sshsig.sign_ed25519(device_sig, status.encode("ascii"), deploy_sshsig.NS_STATUS)
         store("status", {"deployed": ""}, {"sig": status_sig, "text": status, "v": 1}, recipients, None)
-        return {"target": target, "request": request}
+        return {"deploy_target": target, "deploy_request": request}
 
     def children(self, parent: str, children: Sequence[str]) -> None:
         """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written

@@ -118,7 +118,10 @@ test('a person reads a deploy request on a phone and signs it with two approval 
   const moved = await roaming.authenticator!.credentials();
   expect(moved).toHaveLength(1);
   for (const credential of moved) {
-    await platform.cdp.send('WebAuthn.addCredential', { authenticatorId: platform.id, credential: credential as never });
+    await platform.cdp.send('WebAuthn.addCredential', {
+      authenticatorId: platform.id,
+      credential: credential as never,
+    });
   }
   await roaming.authenticator!.cdp.send('WebAuthn.removeVirtualAuthenticator', {
     authenticatorId: roaming.authenticator!.id,
