@@ -2109,6 +2109,10 @@ names its own in `combination_detail` (below).
 - **Every session of the task** - main sessions, resumes, restarts, re-placements, failover successors, subagents
   (`subagent.request` naming another program, family or kind is refused `params_invalid`) - runs the task's
   combination.
+  The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
+  `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
+  (`hub.session_combination`); it is refused `combination_unavailable` when the task read production logs or the owner
+  holds no own record of the family, and its child registers only its review scope (else `rights_denied`).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
   `GET /v1/device/state` names the pinned program in `sessions[].agent_program`, and the runner names
@@ -4455,6 +4459,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session`.
+    `review2_models:{<base>:<model>}` (ADR-1882) – the hub's decision of the Review 2 model of each base of the approval policy that names a preferred one; the device's gates take it, and without it for such a base they refuse with `decision_missing review2_models`.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
@@ -5826,10 +5831,10 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `brief` true, or absent without `body_offset` (HOT-52; the default since 2026-12-09, PR 844):
-    `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
+    `{number,title,body:null,state,draft,mergeable,mergeable_state,review2_model?,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
     without `checks` GitHub refused reading them for good (their state is unknown), a rate limit or a failure a retry may mend fails the read as any other;
-    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}`
-    (patches ≤ 1 MiB total, flagged `truncated`); the result stays within 48 KiB of JSON, what a session reads in one answer:
+    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,review2_model?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}`
+    (patches ≤ 1 MiB total, flagged `truncated`); `review2_model` (ADR-1882) only where the central approval policy governs Review 2 of the base: the model to start the Review 2 subagent with under the profile `review`, null while the device does not know the hub's decision yet; the result stays within 48 KiB of JSON, what a session reads in one answer:
     the body gives way first, to a part of at least one character from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments (the last one cut instead of left out), the last files and the title (`truncated`);
     `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
     with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
@@ -5948,8 +5953,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
-    (Review 2 with `defects` 0 and the base's `review2_model` where the approval policy names one; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
-    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`guard_owns_ready`, `guard_unreadable`, `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
+    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
+    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`guard_owns_ready`, `guard_unreadable`, `review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
@@ -6089,6 +6094,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
     the review rule of ADR-1153 decision 1, whatever the workgroup's criteria say, in the pre-check and again right before the merge call, on a base whose rule in the shipped approval policy asks for `a38` reviews: `rights_denied` with `review_rule=<code>`, the first that holds of `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`;
+    `review2_model` is the model the hub decided for the base, and `review_unreadable` names `decision_missing review2_models` while the device holds no decision of the hub for a base with a preferred Review 2 model (ADR-1882);
     Review 1 and a Review 2 without any defect must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
     the light-check rule of ADR-1153 decision 10, whatever the workgroup's criteria say, in the pre-check and again right before the merge call: `rights_denied` with `checks_rule=<code>`, the first that holds of `light_unreadable`, `light_failed`, `light_pending`, `light_missing`;
