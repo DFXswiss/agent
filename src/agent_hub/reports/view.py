@@ -1,5 +1,6 @@
 """The five reports of ADR-906 section 7 (work package WM-12), each read from the projections of
-`agent_hub.reports.projection`; no report reads the audit or the tasks.
+`agent_hub.reports.projection`; no report reads the tasks, and of the audit only the oldest row after the job's
+cursor, by key ("Freshness").
 
 - **Burndown** of a sprint (`burndown`): per day of the sprint what is left - the estimate, in the unit of the sprint's
   board, of its tasks that are not done - and the ideal line from what the sprint held at its start to nothing at its
@@ -49,6 +50,19 @@ the job catches up - after the switch went on again, after a reset, after a stop
 figures as incomplete. Both are the same for every reader, and neither moves with the activity of a workgroup: the job
 steps every `CHECK_SECONDS` whatever it finds, and a backlog of rows older than a minute is one of the whole hub. An
 answer may lack a change younger than that minute while `current` is true.
+
+**Rebuilding**: while the projection is being built - before the job first stood at the head of the audit chain, and
+from the first transaction of `agent-hub reports-reset` (the marker `reset_at`) until the job stands there again
+(`reached_at` null) - a report reads none of the six tables of the projection and answers at once `rebuilding` true,
+`projected_at` null, `current` false and no figures: no days, `figures` null, no sprints of a velocity, no page
+(`rebuilding_answer`). The deleted rows of a reset stay in the tables' indexes until a vacuum, and a probe of the newest
+row before an instant would step over every one of them between that instant and the nearest live row - over 100 ms
+for a page of many days; the job re-projects the rows in order, so until it stands at the head the days of a page may
+be partly projected, which no answer presents. Once it stands there every probed row has been written again, so the
+nearest index entry of each probe is a live row and its dead predecessor of the same key is the only one it steps
+over. The answer of the rebuild depends on the cursor alone, so it is the same for every reader of the scope (invariant
+2), whichever workgroups of it the reader reads; the checks before it - the right, the scope's existence, a malformed
+parameter - stay as they are. `rebuilding` is false in every other answer.
 """
 
 from __future__ import annotations
@@ -143,16 +157,35 @@ def states_at(
     return found
 
 
+REBUILDING: dict[str, Any] = {"projected_at": None, "current": False, "rebuilding": True}
+"""The freshness of an answer while the projection is being built (module docstring, "Rebuilding")."""
+
+
 def projection_state(connection: Connection, now: datetime) -> dict[str, Any]:
-    """`projected_at` and `current` of an answer (module docstring, "Freshness"): one probe of the cursor and of the
-    oldest audit row after it."""
+    """`projected_at`, `current` and `rebuilding` of an answer (module docstring, "Freshness" and "Rebuilding"): one
+    probe of the cursor and of the oldest audit row after it; `REBUILDING` before the job's first step and while
+    `reached_at` is null - also while the marker `reset_at` is set, since the reset's first transaction clears
+    `reached_at` with it (`agent_hub.reports.projection._begin`) and the job sets it again only at the head."""
     found = connection.execute(
         "SELECT c.stepped_at, c.reached_at, (SELECT a.at FROM hub.audit a WHERE a.seq > c.seq ORDER BY a.seq LIMIT 1)"
         " FROM hub.report_cursor c WHERE c.id = 1"
     ).fetchone()
     if found is None or found[1] is None:
-        return {"projected_at": None, "current": False}
-    return {"projected_at": format_time(found[0]), "current": found[2] is None or found[2] > now - CURRENT_LAG}
+        return dict(REBUILDING)
+    current = found[2] is None or found[2] > now - CURRENT_LAG
+    return {"projected_at": format_time(found[0]), "current": current, "rebuilding": False}
+
+
+def rebuilding_answer(kind: str, head: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a report while the projection is being built (module docstring, "Rebuilding"): `head` - the
+    report's fields that are no figure, from the scope's own row - with no figures and `REBUILDING`; `kind` `sprint`,
+    `velocity` or `topic`."""
+    empty: dict[str, Any] = {
+        "sprint": {"days": [], "figures": None, "from": None, "to": None, "next_from": None},
+        "velocity": {"sprints": [], "average": None, "next_before": None},
+        "topic": {"days": [], "from": None, "to": None, "next_from": None, "figures": None},
+    }[kind]
+    return {"report": {**head, **empty, **REBUILDING}}
 
 
 def _day(text: str | None, pointer: str) -> date | None:
@@ -233,6 +266,10 @@ def sprint_report(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup` (module docstring)."""
     held, unit, readable = _sprint_base(connection, user, org, sprint)
+    _sprint_window(held, given_from, 1)  # a malformed or foreign `from` is refused also while the projection is built
+    state = projection_state(connection, now)
+    if state["rebuilding"]:
+        return rebuilding_answer("sprint", {"sprint_id": str(sprint), "state": held.state, "unit": unit})
     wgs, counted = _scope_wgs(connection, sprint, readable, "sprint")
     window = _sprint_window(held, given_from, page_days(counted))
     column = _UNIT_COLUMNS[unit]
@@ -289,7 +326,7 @@ def sprint_report(
             "from": None if window is None else window[0].isoformat(),
             "to": None if window is None else window[1].isoformat(),
             "next_from": None if window is None or window[2] is None else window[2].isoformat(),
-            **projection_state(connection, now),
+            **state,
         }
     }
 
@@ -304,6 +341,9 @@ def velocity(
     if row is None or row[0] != org:
         raise HubError("not_found")
     unit = str(row[4])
+    state = projection_state(connection, now)
+    if state["rebuilding"]:
+        return rebuilding_answer("velocity", {"board_id": str(board), "unit": unit})
     column = _UNIT_COLUMNS[unit]
     readable = readable_workgroups(connection, org, user)
     if len(readable) > PROBES_MAX:
@@ -347,7 +387,7 @@ def velocity(
             "sprints": items,
             "average": average,
             "next_before": items[-1]["number"] if len(found) > size else None,
-            **projection_state(connection, now),
+            **state,
         }
     }
 
@@ -369,16 +409,20 @@ def topic_window(given_from: str | None, given_to: str | None, today: date) -> t
 
 
 def _topic_page(
-    connection: Connection, user: UUID, org: UUID, topic: UUID, window: tuple[date, date]
-) -> tuple[list[UUID], date, date, date | None]:
-    """`(workgroups, first, last, next_from)` of a topic's page: the asked window, cut to `page_days` days."""
+    connection: Connection, user: UUID, org: UUID, topic: UUID, window: tuple[date, date], *, now: datetime
+) -> tuple[list[UUID], date, date, date | None, dict[str, Any]] | None:
+    """`(workgroups, first, last, next_from, freshness)` of a topic's page: the asked window, cut to `page_days` days;
+    None while the projection is being built (module docstring, "Rebuilding")."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
+    state = projection_state(connection, now)
+    if state["rebuilding"]:
+        return None
     wgs, counted = _scope_wgs(connection, topic, readable_workgroups(connection, org, user), "topic")
     first, asked = window
     last = min(asked, first + timedelta(days=page_days(counted) - 1))
-    return wgs, first, last, (last + timedelta(days=1)) if last < asked else None
+    return wgs, first, last, (last + timedelta(days=1)) if last < asked else None, state
 
 
 def _band(key: str) -> tuple[int, str]:
@@ -397,7 +441,10 @@ def cumulative_flow(
     zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` (module docstring)."""
-    wgs, first, last, following = _topic_page(connection, user, org, topic, window)
+    page = _topic_page(connection, user, org, topic, window, now=now)
+    if page is None:
+        return rebuilding_answer("topic", {"topic_id": str(topic)})
+    wgs, first, last, following, state = page
     found = states_at(connection, TOPIC_SERIES, topic, wgs, _ends(first, last, zone))
     keys = sorted(
         {key for vector in found for key, count in vector.items() if not key.startswith("+") and count}, key=_band
@@ -422,7 +469,7 @@ def cumulative_flow(
     for vector, row in zip(found, rows, strict=True):
         if row["bands"] is not None:
             open_count = sum(count for key, count in vector.items() if key.split("/")[0] in CATEGORIES[:2])
-    answer = _topic_answer(topic, (first, last, following), rows, connection, now)
+    answer = _topic_answer(topic, (first, last, following), rows, state)
     answer["figures"] = {"open": open_count}
     return {"report": answer}
 
@@ -438,7 +485,10 @@ def created_resolved(
     zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved` (module docstring)."""
-    wgs, first, last, following = _topic_page(connection, user, org, topic, window)
+    page = _topic_page(connection, user, org, topic, window, now=now)
+    if page is None:
+        return rebuilding_answer("topic", {"topic_id": str(topic)})
+    wgs, first, last, following, state = page
     instants = [days.day_start(first, zone), *_ends(first, last, zone)]
     found = states_at(connection, TOPIC_SERIES, topic, wgs, instants)
     rows: list[dict[str, Any]] = []
@@ -464,7 +514,7 @@ def created_resolved(
                 "resolved_sum": resolved_sum,
             }
         )
-    answer = _topic_answer(topic, (first, last, following), rows, connection, now)
+    answer = _topic_answer(topic, (first, last, following), rows, state)
     answer["figures"] = {"created": created_sum, "resolved": resolved_sum, "net": created_sum - resolved_sum}
     return {"report": answer}
 
@@ -473,8 +523,7 @@ def _topic_answer(
     topic: UUID,
     page: tuple[date, date, date | None],
     rows: list[dict[str, Any]],
-    connection: Connection,
-    now: datetime,
+    state: dict[str, Any],
 ) -> dict[str, Any]:
     first, last, following = page
     return {
@@ -483,7 +532,7 @@ def _topic_answer(
         "from": first.isoformat(),
         "to": last.isoformat(),
         "next_from": None if following is None else following.isoformat(),
-        **projection_state(connection, now),
+        **state,
     }
 
 

@@ -807,7 +807,9 @@ agent-platform report created --org <org_id> --topic <topic_id>       # created 
 # a report of more pages answers "complete": false with "continue": the command that reads on from the first day missing
 # each page is its own request and snapshot: a change the hub projects between two pages shows from the later page on,
 # within the lag every page names ("projected_at", "current"); the joined answer names those of the last page
-# "projected_at": null and "current": false that last: an operator's agent-hub reports-reset may have stopped half way;
+# "rebuilding": true: the hub's projection is being built (first start, or after agent-hub reports-reset) - no figures,
+#   "complete": false and "continue" the same command to run again later; no figures of earlier pages are joined to it
+# "rebuilding": true that lasts: an operator's agent-hub reports-reset may have stopped half way;
 #   the job then projects nothing and only logs a warning each pass until the operator runs agent-hub reports-reset again
 ```
 

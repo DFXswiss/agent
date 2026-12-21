@@ -49,31 +49,37 @@ def _tables(desk: Desk) -> dict[str, list[Any]]:
 def test_current_while_at_the_head_and_not_while_behind(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     main = topic(desk)
     in_topic(desk, main, 3)
+    # before the job's first step: being built, no figures
     before = _created(desk, main)
-    assert (before["projected_at"], before["current"]) == (None, False)
-    assert before["figures"] == {"created": 0, "resolved": 0, "net": 0}
+    assert (before["projected_at"], before["current"], before["rebuilding"]) == (None, False, True)
+    assert (before["figures"], before["days"], before["from"]) == (None, [], None)
     found = created(desk, main, **DAY)  # after the job's passes
-    assert found["current"] is True
+    assert (found["current"], found["rebuilding"]) == (True, False)
     assert found["projected_at"] == "2026-11-21T12:00:00.123Z"
     assert found["figures"] == {"created": 3, "resolved": 0, "net": 3}
-    # the reset: nothing projected, no time it stood at the head
+    # the reset: nothing projected, no time it stood at the head - being built again
     with desk.hub.pool.connection() as connection:
         projection.reset(connection, desk.hub.clock())
     reset = _created(desk, main)
-    assert (reset["projected_at"], reset["current"], reset["figures"]) == (
-        None,
-        False,
-        {"created": 0, "resolved": 0, "net": 0},
-    )
-    # one step of a few rows: behind the head, so not current, and still no time at the head
+    assert (reset["projected_at"], reset["current"], reset["rebuilding"], reset["figures"]) == (None, False, True, None)
+    # one step of a few rows: behind the head, so still being built - no partial figure is presented
     monkeypatch.setattr(projection, "SCAN_ROWS", 3)
     with desk.hub.pool.connection() as connection:
         assert projection.step(connection, desk.hub.clock()) is True
     partial = _created(desk, main)
-    assert (partial["projected_at"], partial["current"]) == (None, False)
+    assert (partial["projected_at"], partial["current"], partial["rebuilding"], partial["days"]) == (
+        None,
+        False,
+        True,
+        [],
+    )
     monkeypatch.setattr(projection, "SCAN_ROWS", 5000)
     again = created(desk, main, **DAY)
-    assert (again["current"], again["figures"]) == (True, {"created": 3, "resolved": 0, "net": 3})
+    assert (again["current"], again["rebuilding"], again["figures"]) == (
+        True,
+        False,
+        {"created": 3, "resolved": 0, "net": 3},
+    )
     # rows the job has not applied yet, younger than a minute: still current, the time of the last step
     in_topic(desk, main, 3)
     monkeypatch.setattr(projection, "SCAN_ROWS", 1)

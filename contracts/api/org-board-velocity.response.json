@@ -113,6 +113,10 @@
         "current": {
           "type": "boolean",
           "description": "whether the oldest audit row the job has not applied is younger than 60 seconds (true when there is none); false while the job catches up (after the switch went on again, after agent-hub reports-reset, after a stop of the hub): the figures are incomplete then. The same for every reader"
+        },
+        "rebuilding": {
+          "type": "boolean",
+          "description": "true while the hub's projection of the audit is being built - before its job first stood at the head of the audit chain, and from agent-hub reports-reset until it stands there again: the answer then reads none of the projection's tables and holds no figures (no days or sprints, figures and average null, no page), projected_at null and current false, the same for every reader; false in every other answer"
         }
       },
       "required": [
@@ -122,7 +126,8 @@
         "average",
         "next_before",
         "projected_at",
-        "current"
+        "current",
+        "rebuilding"
       ],
       "additionalProperties": false
     }

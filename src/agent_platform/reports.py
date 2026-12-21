@@ -33,6 +33,12 @@ were read in, and a joined sprint's figures are those of the last page. The diff
 names (`projected_at`, `current`; `agent_hub.reports.view`, "Freshness"); the joined answer names those of the last
 page. The tool joins the pages as they come and asks for no common snapshot - the hub has none across requests.
 
+**Rebuilding.** While the hub's projection is being built - before its job first stood at the head of the audit
+chain, and from `agent-hub reports-reset` until it stands there again - every page answers `rebuilding` true and no
+figures (`agent_hub.reports.view`, "Rebuilding"). The tool then answers that page alone, whichever page of the report
+it was: `rebuilding` true, `complete` false and `continue` the same command to run again later; it joins no figures
+of earlier pages to it. Every answer names `rebuilding`.
+
 The hub's refusals keep their form (`hub_refused` with `hub_error`).
 """
 
@@ -79,10 +85,22 @@ def _pages(account: Account, path: str, first: dict[str, Any], params: dict[str,
     pages = [first]
     while len(pages) < PAGES_MAX:
         following = pages[-1].get("next_from")
-        if not isinstance(following, str):
+        if not isinstance(following, str) or _rebuilding(pages[-1]):
             break
         pages.append(_get(account, path, {**params, "from": following}))
     return pages
+
+
+def _rebuilding(page: dict[str, Any]) -> bool:
+    return page.get("rebuilding") is True
+
+
+def _rebuilt(pages: list[dict[str, Any]], tz: str, org: str, command: str) -> dict[str, Any] | None:
+    """The answer while the hub's projection is being built, None otherwise (module docstring, "Rebuilding")."""
+    found = [page for page in pages if _rebuilding(page)]
+    if not found:
+        return None
+    return {"org_id": org, "tz": tz, "rebuilding": True, "complete": False, "continue": command, "report": found[0]}
 
 
 def _completeness(pages: list[dict[str, Any]], command: str) -> dict[str, Any]:
@@ -163,7 +181,12 @@ def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: 
     command = f"agent-platform report {kind} --org {org} --sprint {sprint}"
     params: dict[str, str | None] = {"tz": zone, "from": start}
     pages = _pages(account, path, _get(account, path, params), params)
-    return {"org_id": org, "tz": zone, **_completeness(pages, command), "report": _joined(pages, _days(pages))}
+    again = command if start is None else f"{command} --from {start}"
+    rebuilt = _rebuilt(pages, zone, org, again)
+    if rebuilt is not None:
+        return rebuilt
+    joined = _joined(pages, _days(pages))
+    return {"org_id": org, "tz": zone, "rebuilding": False, **_completeness(pages, command), "report": joined}
 
 
 def velocity(
@@ -171,7 +194,8 @@ def velocity(
 ) -> dict[str, Any]:
     """`report velocity` (module docstring)."""
     path = _path(org, "boards", segment(uuid_argument(board)), "reports", "velocity")
-    return {"org_id": org, "report": _get(account, path, {"limit": limit, "before": before})}
+    page = _get(account, path, {"limit": limit, "before": before})
+    return {"org_id": org, "rebuilding": _rebuilding(page), "report": page}
 
 
 def topic_report(
@@ -181,12 +205,21 @@ def topic_report(
     zone = querydays.machine_zone()
     path = _path(org, "topics", segment(uuid_argument(topic)), "reports", name)
     first = _get(account, path, {"tz": zone, "from": start, "to": end})
+    short = "flow" if name == "cumulative-flow" else "created"
+    base = f"agent-platform report {short} --org {org} --topic {topic}"
+    asked = "".join(f" --{flag} {value}" for flag, value in (("from", start), ("to", end)) if value is not None)
+    rebuilt = _rebuilt([first], zone, org, base + asked)
+    if rebuilt is not None:
+        return rebuilt
     # the window's last day: the one asked, or the end of the default window the hub chose
     last = end or (date.fromisoformat(str(first.get("from"))) + timedelta(days=WINDOW_DEFAULT - 1)).isoformat()
     pages = _pages(account, path, first, {"tz": zone, "from": None, "to": last})
-    short = "flow" if name == "cumulative-flow" else "created"
-    command = f"agent-platform report {short} --org {org} --topic {topic} --to {last}"
-    return {"org_id": org, "tz": zone, **_completeness(pages, command), "report": _topic_joined(pages, name)}
+    rebuilt = _rebuilt(pages, zone, org, base + asked)
+    if rebuilt is not None:
+        return rebuilt
+    command = f"{base} --to {last}"
+    joined = _topic_joined(pages, name)
+    return {"org_id": org, "tz": zone, "rebuilding": False, **_completeness(pages, command), "report": joined}
 
 
 def _command(tree: Tree, group: Any, name: str, run: Any, text: str, **options: Any) -> Any:

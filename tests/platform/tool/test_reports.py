@@ -194,6 +194,46 @@ def test_velocity_and_the_topic_reports_pass_their_options() -> None:
     ]
 
 
+REBUILT: dict[str, Any] = {"days": [], "figures": None, "from": None, "to": None, "next_from": None, "rebuilding": True}
+
+
+def test_a_report_while_the_hub_rebuilds_answers_that_page_alone() -> None:
+    """A page that answers `rebuilding` - the first or a later one - is the whole answer: no figures of earlier pages
+    are joined to it, `complete` false and `continue` the same command to run again."""
+    hub = Hub(lambda path: {"report": REBUILT})
+    found = reports.sprint_report(hub, ORG, SPRINT, "burndown", start="2026-01-02")  # type: ignore[arg-type]
+    assert (found["rebuilding"], found["complete"], found["report"]) == (True, False, REBUILT)
+    assert found["continue"] == f"agent-platform report burndown --org {ORG} --sprint {SPRINT} --from 2026-01-02"
+    assert len(hub.calls) == 1
+    first = reports.topic_report(hub, ORG, TOPIC, "cumulative-flow")  # type: ignore[arg-type]
+    assert (first["rebuilding"], first["report"], first["continue"]) == (
+        True,
+        REBUILT,
+        f"agent-platform report flow --org {ORG} --topic {TOPIC}",
+    )
+    # the hub began to rebuild after the first page: the second page's answer alone
+    answers = iter([{"report": {"days": [{"day": "2026-11-01"}], "from": "2026-11-01", "next_from": "2026-11-02"}}])
+
+    def later(path: str) -> Any:
+        return next(answers, {"report": REBUILT})
+
+    found = reports.topic_report(Hub(later), ORG, TOPIC, "created-resolved", start="2026-11-01", end="2026-11-30")  # type: ignore[arg-type]
+    assert (found["rebuilding"], found["report"]) == (True, REBUILT)
+    assert (
+        found["continue"]
+        == f"agent-platform report created --org {ORG} --topic {TOPIC} --from 2026-11-01 --to 2026-11-30"
+    )
+    speed = reports.velocity(Hub(lambda path: {"report": {"sprints": [], "rebuilding": True}}), ORG, BOARD)  # type: ignore[arg-type]
+    assert speed["rebuilding"] is True
+
+
+def test_a_report_of_a_projection_at_the_head_says_it_is_not_rebuilding() -> None:
+    hub = Hub(lambda path: {"report": {"days": [], "from": "2026-11-01", "next_from": None, "rebuilding": False}})
+    assert reports.sprint_report(hub, ORG, SPRINT, "burnup")["rebuilding"] is False  # type: ignore[arg-type]
+    assert reports.topic_report(hub, ORG, TOPIC, "created-resolved")["rebuilding"] is False  # type: ignore[arg-type]
+    assert reports.velocity(hub, ORG, BOARD)["rebuilding"] is False  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("answer", [[], {"report": []}, "text", {"report": None}])
 def test_an_answer_out_of_form_is_refused(answer: Any) -> None:
     hub = Hub(lambda path: answer)

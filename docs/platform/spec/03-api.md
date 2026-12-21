@@ -2731,6 +2731,20 @@ audit chain, and after `agent-hub reports-reset` until it stands there again), a
 row the job has not applied is younger than 60 seconds (false while it catches up: such figures are incomplete); both
 are the same for every reader and do not move with the activity of a workgroup, and a change shows once the job
 applied it, within seconds.
+Every answer names `rebuilding`: true while the projection is being built - before the job first stood at the head of
+the audit chain, and from the first transaction of `agent-hub reports-reset` until the job stands there again -,
+false otherwise.
+While it is true the route reads none of the projection's six tables and answers at once with no figures: no `days`,
+`figures` null, `from`, `to` and `next_from` null, and for the velocity no `sprints`, `average` and `next_before`
+null; `projected_at` is null and `current` false.
+That answer depends on the projection's cursor alone, so it is the same for every reader of the scope, whichever of its
+workgroups the reader reads (ADR-906 §12 invariant 2); the right, the scope's existence and a malformed parameter are
+judged before it as always.
+The reason (ADR-906 §7): the rows a reset deletes stay in the tables' indexes until a vacuum, and a probe of the newest
+row before an instant would step over all of them - over 100 ms for a page - while the days of a page the job has not
+re-projected yet would be partial; once the job stands at the head every probed row is live again.
+A client shows the report as being rebuilt and asks again later (the web client's report pages of WM-13 show that state
+instead of a chart; the agent tool answers `rebuilding` true, `complete` false and the same command to run again).
 A page holds at most 4,000 probes of a row of the series (`report_topic`, `report_sprint_series`), an instant (each
 day's end, and the first day's start or the state now) times a workgroup of the scope the caller reads.
 Besides them a page reads, by key, one row of the scope (`report_scope_wg`) per workgroup the caller reads in the
@@ -2747,7 +2761,7 @@ pointer.
 
 - Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown`
   - Right: org:member
-  - Body / response: `?tz=&from=` → `{report}`: `{sprint_id, state, unit, days:[{day, remaining, ideal}], figures:{committed, completed, remaining}, from, to, next_from, projected_at, current}` in the unit of the sprint's board.
+  - Body / response: `?tz=&from=` → `{report}`: `{sprint_id, state, unit, days:[{day, remaining, ideal}], figures:{committed, completed, remaining}, from, to, next_from, projected_at, current, rebuilding}` in the unit of the sprint's board.
     `remaining` is the estimate of the sprint's tasks that are not done at the end of the day; `ideal` the estimate the sprint held at its start falling evenly to nothing at its last day (null for a planned sprint).
     A page holds at most 92 days of the sprint, from `from` (a day of the sprint, `400` at `/from` otherwise; by default its first day) to `to`; `next_from` names the next page's first day, null at the last; a sprint without days answers no days.
     `committed` is the estimate the sprint held at its start (null for a planned sprint), `completed` that of its done tasks at its completion (now for a sprint that is not closed), `remaining` that of its tasks not done now
@@ -2757,17 +2771,17 @@ pointer.
     In the unit `time` also the seconds of work logged on its tasks while they stood in the sprint, less those logs voided or replaced since (taken back from that sprint on the day of the void or the edit, also after its completion)
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
   - Right: org:member
-  - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at, current}`.
+  - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at, current, rebuilding}`.
     The closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001); a page probes a sprint's figures per workgroup the caller reads, so it holds at most 4,000 divided by those workgroups (one at least; `next_before` names the rest), and a caller of more than 4,000 workgroups is answered `413 quota_exceeded` (`quota.scope` `board`).
     `committed` is what a sprint held at its start, `completed` its done tasks at its completion, in the board's unit; `average` the mean of `completed` over the page (null for none).
     The computed default board has no sprints (`404`)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
   - Right: org:member
-  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], figures:{open}, from, to, next_from, projected_at, current}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], figures:{open}, from, to, next_from, projected_at, current, rebuilding}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
     `from` and `to` are given together, at most 92 days (`400` at `/from` or `/to`); without both the reader's day and the 29 before it
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
   - Right: org:member
-  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved, net}, from, to, next_from, projected_at, current}`.
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved, net}, from, to, next_from, projected_at, current, rebuilding}`.
     Per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; a task that is reopened and completed again counts in `resolved` each time it reaches `completed`, so `resolved` counts completions, not tasks; the window as for the cumulative flow
 
 ### 4.7 Operations (read-only for browsers)

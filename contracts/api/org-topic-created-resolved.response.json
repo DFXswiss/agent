@@ -82,37 +82,59 @@
           "description": "per day the tasks that entered the topic and those that reached completed in it, and both summed from the first day of the page; null for a day that has not begun"
         },
         "figures": {
-          "type": "object",
-          "properties": {
-            "created": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "created": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "resolved": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "net": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "the key figure: created minus resolved over the page"
+                }
+              },
+              "required": [
+                "created",
+                "resolved",
+                "net"
+              ],
+              "additionalProperties": false
             },
-            "resolved": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            "net": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991,
-              "description": "the key figure: created minus resolved over the page"
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "created",
-            "resolved",
-            "net"
           ],
-          "additionalProperties": false
+          "description": "null while rebuilding"
         },
         "from": {
-          "$ref": "../common.json#/$defs/work_day"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "to": {
-          "$ref": "../common.json#/$defs/work_day"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "next_from": {
           "anyOf": [
@@ -139,6 +161,10 @@
         "current": {
           "type": "boolean",
           "description": "whether the oldest audit row the job has not applied is younger than 60 seconds (true when there is none); false while the job catches up (after the switch went on again, after agent-hub reports-reset, after a stop of the hub): the figures are incomplete then. The same for every reader"
+        },
+        "rebuilding": {
+          "type": "boolean",
+          "description": "true while the hub's projection of the audit is being built - before its job first stood at the head of the audit chain, and from agent-hub reports-reset until it stands there again: the answer then reads none of the projection's tables and holds no figures (no days or sprints, figures and average null, no page), projected_at null and current false, the same for every reader; false in every other answer"
         }
       },
       "required": [
@@ -149,7 +175,8 @@
         "to",
         "next_from",
         "projected_at",
-        "current"
+        "current",
+        "rebuilding"
       ],
       "additionalProperties": false
     }

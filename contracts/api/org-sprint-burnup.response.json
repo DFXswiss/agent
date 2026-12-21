@@ -83,30 +83,38 @@
           "description": "the days of the page in order; a value is the state at the end of the day, null for a day that has not begun"
         },
         "figures": {
-          "type": "object",
-          "properties": {
-            "scope": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "completed": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "logged": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "only in the unit time"
+                }
+              },
+              "required": [
+                "scope",
+                "completed"
+              ],
+              "additionalProperties": false
             },
-            "completed": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991
-            },
-            "logged": {
-              "type": "integer",
-              "minimum": -9007199254740991,
-              "maximum": 9007199254740991,
-              "description": "only in the unit time"
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "scope",
-            "completed"
           ],
-          "additionalProperties": false
+          "description": "null while rebuilding"
         },
         "from": {
           "anyOf": [
@@ -153,6 +161,10 @@
         "current": {
           "type": "boolean",
           "description": "whether the oldest audit row the job has not applied is younger than 60 seconds (true when there is none); false while the job catches up (after the switch went on again, after agent-hub reports-reset, after a stop of the hub): the figures are incomplete then. The same for every reader"
+        },
+        "rebuilding": {
+          "type": "boolean",
+          "description": "true while the hub's projection of the audit is being built - before its job first stood at the head of the audit chain, and from agent-hub reports-reset until it stands there again: the answer then reads none of the projection's tables and holds no figures (no days or sprints, figures and average null, no page), projected_at null and current false, the same for every reader; false in every other answer"
         }
       },
       "required": [
@@ -165,7 +177,8 @@
         "to",
         "next_from",
         "projected_at",
-        "current"
+        "current",
+        "rebuilding"
       ],
       "additionalProperties": false
     }

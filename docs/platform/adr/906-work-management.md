@@ -1864,6 +1864,24 @@ the contract changes `contracts/changes/WM-12.md`).
   independent of the activity of any workgroup.
   It is no snapshot of the kind rejected above: it keeps the whole history at a quarter hour and fills the past.
   While the feature is off the job does nothing and goes on from its cursor once it is on.
+- **No read while the projection is being built**: before the job first stood at the head of the audit chain, and from
+  the first transaction of `agent-hub reports-reset` until it stands there again (`reached_at` null, which the reset's
+  first transaction clears together with setting the marker), every report reads none of the six tables and answers at
+  once `rebuilding` true, `projected_at` null, `current` false and no figures (`agent_hub.reports.view`,
+  "Rebuilding").
+  Two reasons: the rows a reset deletes stay in the indexes until a vacuum, and the probe of the newest row before an
+  instant (`states_at`, `ORDER BY bucket DESC LIMIT 1`) steps backwards over every dead entry between that instant and
+  the nearest live row - with the tables emptied, 148.0 and 158.4 ms for a page of 92 days of a reader of 4 workgroups
+  in the first review's measurement of the statement at 630,720 rows of `report_topic`, so a call over 100 ms; and the
+  job re-projects in the order of the audit, so until it stands at the head the days of a page may be partly projected.
+  Once it stands there every probed row has been written again, so the nearest index entry of a probe is a live row
+  and the dead entry of the same key the only one it steps over; inventory entry V60 holds the figures through the
+  served hub over the whole window.
+  The rebuild answer depends on the cursor alone, the same for every reader of the scope (invariant 2), and presents no
+  figure of a projection that is being built; the alternative of a generation in the key of every row (a reset starts
+  the next generation, readers and the job use the current one, the old one is deleted later) was not chosen: it
+  changes every key, statement and index of the projection for figures nobody may see until the job reached the head
+  anyway.
 - **Days in every time zone**: a stored row is the state at the end of its quarter hour (UTC), and every offset of a
   zone in use since 1979 is a multiple of a quarter hour, so a reader's day ends at a row's bound in every zone; the
   state at a day's end is one probe of the newest row before it, whatever the length of the history and the number of
