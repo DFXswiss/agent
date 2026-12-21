@@ -7,7 +7,12 @@
 //   has) and the card table of the devices (name, state as the ring with its word, capacity, CPU, VMs, last seen),
 //   ordered by a click on a head, without sideways scrolling; at most ten rows with "Show all {n}"; a last row "Total"
 //   holds the hub's sums of the logical CPUs and the installed RAM of the listed devices (`hardware_total`); the
-//   hardware of a device stands in the full list and on its page;
+//   hardware of a device stands in the full list and on its page. While the hub has the switch `fleet_device_hardware`
+//   on (FLEET-HARDWARE), the column "RAM" shows the physical RAM of the host in use (`mem_share`, `mem_used_bytes` of
+//   `mem_limit_bytes` of its newest sample) in place of "Capacity", the VM budget; the column "Disk" after "CPU" shows
+//   the share of the volume the VMs write to (`disk_share`) and the hub's free space (`disk_free_bytes`), both ordered
+//   by a click; the total row adds the hub's free space of the disks of their size; a device without a value shows a
+//   dash;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
 //   line of its row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
@@ -62,6 +67,7 @@ import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
   decertifyCommand,
   DEVICE_RETIREMENT,
+  FLEET_DEVICE_HARDWARE,
   type Fleet,
   type FleetDevice,
   type FleetVm,
@@ -576,6 +582,62 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
 const cpuPercent = (device: FleetDevice): number | null =>
   device.cpu_share !== null ? Math.round(device.cpu_share * 100) : (device.load?.cpu_pct ?? null);
 
+/** FLEET-HARDWARE: the physical RAM of the host - the hub's share of its newest sample (`mem_share`) as the bar, the RAM
+ *  in use of the RAM installed (`mem_used_bytes` of `mem_limit_bytes`, measured on the host as macOS counts it, ADR-953)
+ *  below it; a dash where the hub gives no share (no sample, no size). Never the VM budget of the scheduler. */
+function RamUse({ item }: { readonly item: DeviceItem }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const latest = item.device.latest;
+  const used = latest?.mem_used_bytes ?? null;
+  const total = latest?.mem_limit_bytes ?? null;
+  const part = latest?.mem_share ?? null;
+  if (part === null || used === null || total === null) return <span data-testid="platform-fleet.device.ram">–</span>;
+  return (
+    <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.ram">
+      <Meter
+        value={Math.round(part * 100)}
+        max={100}
+        label={t('platform-fleet.bar.memory', { name: item.name })}
+        testId="platform-fleet.device.ram.bar"
+      />
+      <span className="text-xs text-gray-600" data-testid="platform-fleet.device.ram.value">
+        {t('platform-fleet.ram.value', { used: units.bytes(used), total: units.bytes(total) })}
+      </span>
+    </span>
+  );
+}
+
+/** FLEET-HARDWARE: the volume the VMs write to - the hub's share of the newest sample (`disk_share`) as the bar and the
+ *  hub's free space (`disk_free_bytes`) below it, the size in the bar's title; a dash where the hub gives neither (no
+ *  sample, a size of zero), never a full disk it did not measure. */
+function DiskUse({ item }: { readonly item: DeviceItem }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { device } = item;
+  const part = device.latest?.disk_share ?? null;
+  const free = device.disk_free_bytes;
+  const total = device.latest?.disk_limit_bytes ?? null;
+  if (part === null || free === null || total === null) return <span data-testid="platform-fleet.device.disk">–</span>;
+  return (
+    <span
+      className="flex min-w-0 flex-col"
+      title={t('platform-fleet.total.disk', { free: units.bytes(free), total: units.bytes(total) })}
+      data-testid="platform-fleet.device.disk"
+    >
+      <Meter
+        value={Math.round(part * 100)}
+        max={100}
+        label={t('platform-fleet.bar.disk', { name: item.name })}
+        testId="platform-fleet.device.disk.bar"
+      />
+      <span className="text-xs text-gray-600" data-testid="platform-fleet.device.disk.free">
+        {t('platform-fleet.disk.free', { free: units.bytes(free) })}
+      </span>
+    </span>
+  );
+}
+
 /** The device's VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, "No VMs"
  *  while none does; no total over the groups (rule E-58: the hub sends none per device, the page adds nothing up). */
 function VmGroups({ device }: { readonly device: FleetDevice }) {
@@ -705,7 +767,7 @@ function Reported(props: { readonly reported: number; readonly devices: number; 
 /** One known sum below the word "Total" from `md` on, with the hub's counts below it while not every device reported
  *  it; nothing for a sum no device reported (its dash stays in its column, `TotalFigure`). */
 function GlanceSum(props: {
-  readonly id: 'cores' | 'ram';
+  readonly id: 'cores' | 'ram' | 'disk';
   readonly text: string | null;
   readonly reported: number;
   readonly devices: number;
@@ -759,8 +821,9 @@ function Tile(props: { readonly id: string; readonly label: string; readonly val
 }
 
 /** The last row of the device table: the hub's sums of the logical CPUs and the installed RAM of the listed devices
- *  (`hardware_total`, rule E-58: no sum of the page's own), below the word "Total" at every width. */
-function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
+ *  (`hardware_total`, rule E-58: no sum of the page's own), below the word "Total" at every width; with the switch
+ *  `fleet_device_hardware` (`hardware`) also the hub's free space of the disks of total size (FLEET-HARDWARE). */
+function useTotalFooter(total: HardwareTotal | null, hardware: boolean): TableFooter | undefined {
   const { t } = useI18n();
   const units = useUnits();
   if (total === null) return undefined;
@@ -769,6 +832,13 @@ function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
     total.memory_total_mib === null
       ? null
       : t('platform-fleet.total.ram', { value: gibOf(total.memory_total_mib, units.number) });
+  const disk =
+    !hardware || total.disk_total_bytes === null || total.disk_free_bytes === null
+      ? null
+      : t('platform-fleet.total.disk', {
+          free: units.bytes(total.disk_free_bytes),
+          total: units.bytes(total.disk_total_bytes),
+        });
   return {
     label: t('platform-fleet.total'),
     cells: {
@@ -783,6 +853,7 @@ function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
           <span className="flex flex-wrap gap-x-4" data-testid="platform-fleet.total.glance">
             <GlanceSum id="cores" text={cores} reported={total.cpus_devices} devices={total.devices} />
             <GlanceSum id="ram" text={ram} reported={total.memory_devices} devices={total.devices} />
+            <GlanceSum id="disk" text={disk} reported={total.disk_devices ?? 0} devices={total.devices} />
           </span>
         </span>
       ),
@@ -799,7 +870,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   const { t, locale } = useI18n();
   const units = useUnits();
   const items = useDeviceItems(fleet, names);
-  const footer = useTotalFooter(fleet.hardware_total);
+  const { app } = useAppEnv();
+  // FLEET-HARDWARE: the real RAM and disk of the hosts while the hub has the switch on; off, the table as before
+  const hardware = useStore((state) => featureOn(state.config.config, FLEET_DEVICE_HARDWARE), app.store);
+  const footer = useTotalFooter(fleet.hardware_total, hardware);
   const ids = { search: useId(), sort: useId(), presence: useId(), kind: useId(), attention: useId() };
   const namedDevices = useMemo(
     () => items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) })),
@@ -869,20 +943,28 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       },
       sortable: true,
     },
-    {
-      id: 'capacity',
-      header: t('platform-fleet.col.capacity'),
-      kind: 'extra',
-      cell: (item) => (
-        <Meter
-          value={wholeGib(item.device.memory_use.used_mib)}
-          max={wholeGib(item.device.memory_use.budget_mib)}
-          unit={t('platform-fleet.capacity.unit')}
-          label={t('platform-fleet.col.capacity')}
-          testId="platform-fleet.device.capacity"
-        />
-      ),
-    },
+    hardware
+      ? {
+          id: 'memory',
+          header: t('platform-fleet.col.ram-use'),
+          kind: 'extra',
+          cell: (item) => <RamUse item={item} />,
+          sortable: true,
+        }
+      : {
+          id: 'capacity',
+          header: t('platform-fleet.col.capacity'),
+          kind: 'extra',
+          cell: (item) => (
+            <Meter
+              value={wholeGib(item.device.memory_use.used_mib)}
+              max={wholeGib(item.device.memory_use.budget_mib)}
+              unit={t('platform-fleet.capacity.unit')}
+              label={t('platform-fleet.col.capacity')}
+              testId="platform-fleet.device.capacity"
+            />
+          ),
+        },
     {
       id: 'cpu',
       header: t('monitoring.cpu'),
@@ -900,6 +982,17 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         ),
       sortable: true,
     },
+    ...(hardware
+      ? [
+          {
+            id: 'disk_use',
+            header: t('platform-fleet.col.disk-use'),
+            kind: 'extra',
+            cell: (item) => <DiskUse item={item} />,
+            sortable: true,
+          } satisfies Column<DeviceItem>,
+        ]
+      : []),
     {
       id: 'seen',
       header: t('platform-fleet.col.seen'),
@@ -1003,7 +1096,9 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               <option value="">{t('platform-fleet.sort.hub')}</option>
               <option value="name">{t('platform-fleet.landing.sort.name')}</option>
               <option value="state">{t('platform-fleet.landing.sort.state')}</option>
+              {hardware && <option value="memory">{t('platform-fleet.landing.sort.memory')}</option>}
               <option value="cpu">{t('platform-fleet.landing.sort.cpu')}</option>
+              {hardware && <option value="disk_use">{t('platform-fleet.landing.sort.disk_use')}</option>}
               <option value="active">{t('platform-fleet.landing.sort.active')}</option>
             </select>
           </label>
