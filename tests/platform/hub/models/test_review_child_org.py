@@ -326,6 +326,35 @@ def test_the_organizations_record_holds_the_order_only_while_its_provider_refuse
     assert _kept(keys, facts, current) is False
 
 
+def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organization(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`register._review_decision` (check H4b) hands `review_child.decide` the task's organization, whose subscription
+    of the family comes first; another type than `subagent.request` asks nothing, and a call outside a registration
+    (no kept decisions) decides every time."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_hub.agents import review_child  # noqa: PLC0415
+    from agent_hub.operations import register  # noqa: PLC0415
+
+    asked: list[Any] = []
+
+    def decide(_connection: Any, **kwargs: Any) -> None:
+        asked.append(kwargs["org"])
+
+    monkeypatch.setattr(review_child, "decide", decide)
+    task = SimpleNamespace(id=new_id(), owner_id=new_id(), org_id=UUID(_desk(keys).org))
+    request = SimpleNamespace(type="subagent.request", operation_id=new_id(), child_profile="review", child_model=ASTRA)
+    features = keys.hub.config.features
+    with keys.hub.pool.connection() as connection:
+        other = SimpleNamespace(type="github.comment", operation_id=new_id())
+        assert register._review_decision(connection, other, task, None, features) is None  # type: ignore[arg-type]
+        assert asked == []
+        for _ in range(2):
+            assert register._review_decision(connection, request, task, None, features) is None  # type: ignore[arg-type]
+    assert asked == [task.org_id, task.org_id]
+
+
 def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
