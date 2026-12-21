@@ -71,7 +71,7 @@ def _review2(
     blocks: bool | str | None = "default",
 ) -> int:
     """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947, and whether it
-    blocks the merge, `pulls.store.write_blocks`); by default of the pull request's author (`dev-one`, `_pull`), a
+    blocks the merge, `pulls.store.blocks_merge_of`); by default of the pull request's author (`dev-one`, `_pull`), a
     record with defects blocking, one without clearing, an invalid one without a flag. Its comment ID."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     flag = {"no_defect": False, "defects": True, "invalid": None}[result] if blocks == "default" else blocks
@@ -271,23 +271,36 @@ def test_the_reader_reads_whether_a_review2_blocks_the_merge_as_the_guard_does(n
     assert pulls_store.blocks_merge_of(body, review) is flag
 
 
-def test_the_reader_writes_the_flag_only_when_it_changed(ops: Ops) -> None:
-    """`pulls.store.write_blocks` writes `hub.core_review.blocks_merge` of each comment after its row was written, and
-    a write that changes nothing writes no row (so it keeps no version)."""
+def _written(ops: Ops, repo: str, comment: int, fixture: str, at: datetime) -> bool | None:
+    """Write the comment `comment` with the body of `fixture` as the reader does (`pulls.store._write_reviews`) and
+    answer its stored `blocks_merge`."""
+    body = (FIXTURES / f"{fixture}.txt").read_text(encoding="utf-8")
+    review = a38_reviews.read_comment(body)
+    assert review is not None
+    read = SimpleNamespace(body=body, comment_id=comment, author="dev-one", at=at)
+    found = SimpleNamespace(id=UUID(repo), org_id=UUID(str(ops.desk.org)))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pulls_store._write_reviews(
+            connection, cast(Any, found), cast(Any, SimpleNamespace(number=NUMBER)), [(read, review)], at
+        )
+    [(flag,)] = ops.desk.rows("SELECT blocks_merge FROM hub.core_review WHERE comment_id = %s", comment)
+    return cast(bool | None, flag)
+
+
+def test_the_reader_writes_the_flag_in_the_rows_own_upsert(ops: Ops) -> None:
+    """`pulls.store._write_reviews` writes `hub.core_review.blocks_merge` in the same upsert as the run and result: a
+    valid Review 2 keeps the guard's signal, and the same comment read again as invalid or as Review 1 is written
+    (the CHECK `core_review_blocks_merge` holds) with its flag cleared."""
     now = _now(ops)
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
-    body = (FIXTURES / "second-non-blocking.txt").read_text(encoding="utf-8")
-    review = a38_reviews.read_comment(body)
-    assert review is not None
-    comment = _review2(ops, repo, now, model=OTHER, result="defects", blocks=None)
-    read = SimpleNamespace(body=body, comment_id=comment)
-    found = SimpleNamespace(id=UUID(repo))
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        assert pulls_store.write_blocks(connection, cast(Any, found), [(read, review)]) is True
-        assert pulls_store.write_blocks(connection, cast(Any, found), [(read, review)]) is False
-    assert ops.desk.rows("SELECT blocks_merge FROM hub.core_review WHERE comment_id = %s", comment) == [(False,)]
-    assert _due(ops, repo) == PREFERRED
+    comment = 4242
+    assert _written(ops, repo, comment, "second-non-blocking", now) is False
+    assert _written(ops, repo, comment, "second-blocking", now) is True
+    assert _written(ops, repo, comment, "second-v1-defects", now) is None  # now invalid: cleared in the same write
+    assert _written(ops, repo, comment, "second-non-blocking", now) is False
+    assert _written(ops, repo, comment, "first-no-defect", now) is None  # now Review 1: cleared in the same write
+    assert ops.desk.rows("SELECT run, result FROM hub.core_review WHERE comment_id = %s", comment) == [(1, "no_defect")]
 
 
 def test_the_notice_text_of_a_new_review2() -> None:

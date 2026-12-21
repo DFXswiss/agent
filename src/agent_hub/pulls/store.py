@@ -19,7 +19,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows; for a new pull request or a changed title
   also the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim
   lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row;
-  with it `write_blocks`, whether each valid Review 2 record blocks the merge (`hub.core_review.blocks_merge`).
+  each review row with whether a valid Review 2 record blocks the merge (`hub.core_review.blocks_merge`,
+  `blocks_merge_of`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -368,7 +369,9 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
 
 
 def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
-    """The A38 review comments of `pull` (`hub.core_review`); True when one is new or changed."""
+    """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
+    (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7)."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects FROM hub.core_review WHERE repo_id = %s AND number = %s",
         (repo.id, pull.number),
@@ -378,9 +381,10 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
     for comment, review in comments:
         connection.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            " author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " author, at, read_at, blocks_merge) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
-            " result = EXCLUDED.result, defects = EXCLUDED.defects, read_at = EXCLUDED.read_at",
+            " result = EXCLUDED.result, defects = EXCLUDED.defects, read_at = EXCLUDED.read_at,"
+            " blocks_merge = EXCLUDED.blocks_merge",
             (
                 new_id(now),
                 repo.org_id,
@@ -394,6 +398,7 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 comment.author,
                 comment.at,
                 now,
+                blocks_merge_of(comment.body, review),
             ),
         )
         changed = changed or stored.get(comment.comment_id) != (review.run, review.head, review.result, review.defects)
@@ -551,7 +556,6 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = _write_reviews(connection, repo, pull, reviewed, now)
-    write_blocks(connection, repo, reviewed)  # no read of section 7 shows the flag: no frame for it
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
 
@@ -579,19 +583,3 @@ def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None
     except a38_reviews.ReviewError:
         return None
     return _second_run_merge_signal(payload)
-
-
-def write_blocks(connection: Any, repo: Repo, comments: Sequence[Any]) -> bool:
-    """`hub.core_review.blocks_merge` of the A38 review comments of a pull request (`blocks_merge_of`, hub migration
-    `20261221221500_core_pull_order_review2`), after `_write_reviews` wrote their rows; a row is written only when its
-    flag changed, so an unchanged re-read keeps no version. True when one changed."""
-    changed = False
-    for comment, review in comments:
-        flag = blocks_merge_of(comment.body, review)
-        row = connection.execute(
-            "UPDATE hub.core_review SET blocks_merge = %s WHERE repo_id = %s AND comment_id = %s"
-            " AND blocks_merge IS DISTINCT FROM %s RETURNING 1",
-            (flag, repo.id, comment.comment_id, flag),
-        ).fetchone()
-        changed = changed or row is not None
-    return changed
