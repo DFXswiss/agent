@@ -2752,6 +2752,9 @@ The contracts are `contracts/changes/WM-14.md`.
 A rule's change goes through the write of `PUT /v1/tasks/{task}/fields` under the hub as the actor: its audit rows
 `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`, and a close of a rule has `by`
 `hub`.
+Every `task.fields` row that gives a task another parent names, beside `parent_id`, the parent it left
+(`from_parent_id`, null: none), whoever made the change: the job reads whose child a moved task was from that row, never
+from the task's history.
 The notification kinds are `task.agent_offer` and `automation.notice` (§4.9).
 `rule.profile` (org scope, an admin's, `ref` the rule ID) holds `{name, description?}`: a name of 1-100 characters on
 one line and a description of 1-2000 characters; the hub never reads it.

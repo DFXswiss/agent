@@ -493,6 +493,147 @@ def test_a_run_at_the_catalogs_maxima_holds_the_locks_briefly(desk: Desk, monkey
     assert over == 0
 
 
+CHILD_HISTORY = 100
+MOVERS = engine.WINDOW
+MOVER_HISTORY = 200
+
+_HISTORY_SQL = (
+    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)"
+    " SELECT top.seq + g, date_trunc('milliseconds', %(at)s::timestamptz), 'hub', 'task.fields', 'ok', %(org)s, %(wg)s,"
+    " (%(tasks)s::uuid[])[1 + (g - 1) %% %(count)s],"
+    " CASE WHEN g <= %(count)s THEN jsonb_build_object('parent_id', %(first)s::text)"
+    " ELSE jsonb_build_object('urgency', 'high') END,"
+    " md5((top.seq + g - 1)::text) || md5((-(top.seq + g - 1))::text), md5((top.seq + g)::text) || md5((-(top.seq + g))::text)"
+    " FROM generate_series(1, %(rows)s) g CROSS JOIN (SELECT max(seq) AS seq FROM hub.audit) top"
+)
+"""`rows` audit rows `task.fields` of `tasks` in turn: the first row of each names `first` as its parent, every later one
+another field - a history whose newest move lies far back (the most the first form read per moved task)."""
+FIRST_FORM = (
+    "SELECT count(*), bool_or(a.action = 'task.fields' AND a.detail ? 'parent_id'"
+    "  AND (SELECT b.detail ->> 'parent_id' FROM hub.audit b WHERE b.task_id = a.task_id"
+    "  AND b.seq <= %(seq)s AND b.action = 'task.fields'"
+    "  AND b.detail ? 'parent_id' ORDER BY b.seq DESC LIMIT 1) = %(parent)s::text)"
+    " FROM (SELECT task_id, action, detail FROM hub.audit WHERE org_id = %(org)s AND seq > %(seq)s"
+    "  ORDER BY seq LIMIT %(cap)s) a"
+)
+"""The first form of `engine.MOVED_AWAY_SQL` (head 3ab1a0c), measured for comparison only: the parent as of the
+completion of every moved task, read from its history."""
+
+
+def _copies(owner: Any, desk: Desk, template: str, count: int, parent: str, status: str) -> list[str]:
+    """`count` copies of the task `template` (every column its triggers filled), each a child of `parent` in `status`,
+    with a number and a rank of their own; their IDs."""
+    last, head = owner.execute(
+        "SELECT last, rank_last FROM hub.task_counter WHERE org_id = %s", (desk.org,)
+    ).fetchone()  # fmt: skip
+    columns = [row[0] for row in owner.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = 'task'"
+        " AND column_name NOT IN ('id', 'number', 'rank', 'parent_id', 'status') ORDER BY ordinal_position"
+    ).fetchall()]  # fmt: skip
+    listed = ", ".join(columns)
+    found = [str(row[0]) for row in owner.execute(
+        f"INSERT INTO hub.task (id, number, rank, parent_id, status, {listed}) SELECT public.uuid_v7(), %s + g,"
+        f" hub.rank_head(%s + g), %s, %s, {', '.join(f't.{name}' for name in columns)}"
+        " FROM generate_series(1, %s) g, hub.task t WHERE t.id = %s RETURNING id",
+        (last, head, parent, status, count, template),
+    ).fetchall()]  # fmt: skip
+    owner.execute(
+        "UPDATE hub.task_counter SET last = last + %s, rank_last = rank_last + %s WHERE org_id = %s",
+        (count, count, desk.org),
+    )
+    return found
+
+
+def test_the_reads_of_children_done_hold_the_bound_at_the_most_children(desk: Desk) -> None:
+    """`children_done` at its most (`engine._children`, `engine._moved_away`): the last open of a parent's
+    `CHILDREN_MAX` children is completed, every child with `CHILD_HISTORY` audit rows before; then `WINDOW` moves of
+    `MOVERS` other sub-tasks follow in the organization before the job reads the completion, each moved task with
+    `MOVER_HISTORY` rows whose newest move lies far back. The job's statements by the hub's own figures, and the two
+    reads timed alone - none over 100 ms; the parent fires once."""
+    from agent_hub.workitems.task_fields import CHILDREN_MAX  # noqa: PLC0415
+    from tests.platform.hub.workitems.support import task_of  # noqa: PLC0415
+
+    parent, elsewhere, before = task_of(desk, "story"), task_of(desk, "story"), task_of(desk, "story")
+    last = task_of(desk, "subtask", parent)
+    mover = task_of(desk, "subtask", before)
+    with desk.hub.pool.connection() as connection:
+        database = connection.execute("SELECT current_database()").fetchone()[0]
+    dsn = psycopg.conninfo.make_conninfo(os.environ["AGENT_HUB_TEST_POSTGRES"], dbname=database)
+    at = desk.hub.clock()
+    with psycopg.connect(dsn) as owner, owner.transaction():
+        owner.execute(
+            "CREATE OR REPLACE FUNCTION public.uuid_v7() RETURNS uuid LANGUAGE sql VOLATILE AS $$ SELECT"
+            " (lpad(to_hex((extract(epoch FROM clock_timestamp()) * 1000)::bigint), 12, '0') || '7'"
+            " || substr(md5(random()::text), 1, 3) || '8' || substr(md5(random()::text), 1, 15))::uuid $$"
+        )
+        owner.execute("SET LOCAL session_replication_role = replica")
+        children = _copies(owner, desk, last, CHILDREN_MAX - 1, parent, "completed")
+        movers = _copies(owner, desk, mover, MOVERS, before, "todo")
+        for tasks, history in ((children, CHILD_HISTORY), (movers, MOVER_HISTORY)):
+            owner.execute(_HISTORY_SQL, {"at": at, "org": desk.org, "wg": desk.wg, "tasks": tasks,
+                                         "count": len(tasks), "first": parent if tasks is children else before,
+                                         "rows": len(tasks) * history})  # fmt: skip
+    # no rule is enabled yet: the job moves its cursor past the seeded history at once
+    engine.run(context(desk))
+    saved = rule(desk, spec("children_done", {"kind": "notify", "to": "reporter"}))
+    ok(fields(desk, last, {"status": "completed"}))
+    (completed,) = desk.rows("SELECT max(seq) FROM hub.audit WHERE task_id = %s", last)[0]
+    with psycopg.connect(dsn) as owner, owner.transaction():
+        owner.execute("SET LOCAL session_replication_role = replica")
+        owner.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)"
+            " SELECT top.seq + g, date_trunc('milliseconds', %(at)s::timestamptz), 'user', 'task.fields', 'ok', %(org)s,"
+            " %(wg)s, (%(tasks)s::uuid[])[g],"
+            " jsonb_build_object('parent_id', %(to)s::text, 'from_parent_id', %(from)s::text),"
+            " md5((top.seq + g - 1)::text) || md5((-(top.seq + g - 1))::text),"
+            " md5((top.seq + g)::text) || md5((-(top.seq + g))::text)"
+            " FROM generate_series(1, %(rows)s) g CROSS JOIN (SELECT max(seq) AS seq FROM hub.audit) top",
+            {"at": at, "org": desk.org, "wg": desk.wg, "tasks": movers, "to": elsewhere, "from": before,
+             "rows": engine.WINDOW - 1},  # fmt: skip
+        )
+    with psycopg.connect(dsn, autocommit=True) as owner:
+        for table in ("task", "audit"):
+            owner.execute(f"VACUUM (ANALYZE) hub.{table}")
+    freeze_start_heap()
+    row = {"task_id": last, "seq": completed, "org_id": desk.org}
+    base = {"seq": completed, "task": last, "org": desk.org, "person": None, "cause": None}
+    alone: list[float] = []
+    with desk.hub.pool.connection() as connection:
+        for _ in range(3):
+            started = time.perf_counter()
+            found = engine._children(connection, row, base)
+            alone.append(time.perf_counter() - started)
+    assert [str(event.task) for event in found] == [parent]
+    values = {"org": desk.org, "parent": parent, "seq": completed, "cap": engine.WINDOW + 1}
+    with desk.hub.pool.connection() as connection:
+        plan = [row[0] for row in connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {engine.MOVED_AWAY_SQL}", values)]
+    # the first form on a connection outside the hub's pool: its figure is printed, never judged by the hub's guard
+    with psycopg.connect(dsn) as connection:
+        started = time.perf_counter()
+        connection.execute(FIRST_FORM, values).fetchone()
+        first_form = time.perf_counter() - started
+    print("\n".join(plan))
+    print(f"the first form of the read, the parent as of the completion per moved task: {first_form * 1000:.1f} ms")
+    timing.TIMINGS = timing.Timings()
+    with timing.attributed("automation.rules"):
+        while engine.run(context(desk)):
+            pass
+    job = timing.TIMINGS.snapshot()
+    over = sum(item.over for item in job.statements)
+    worst = sorted(job.statements, key=lambda item: -item.largest)[:3]
+    print(
+        f"children_done at {CHILDREN_MAX} children, {engine.WINDOW - 1} later moves of tasks with {MOVER_HISTORY} rows:"
+        f" the reads alone {', '.join(f'{value * 1000:.1f}' for value in alone)} ms; the job's longest statements "
+        + "; ".join(f"{item.shape[:90]} {item.largest * 1000:.1f} ms" for item in worst)
+        + f"; over 100 ms {over}"
+    )
+    assert desk.rows("SELECT rule_id::text, outcome FROM hub.automation_run WHERE task_id = %s", parent) == [
+        (saved, "done")
+    ]
+    assert max(alone) < BOUND
+    assert over == 0
+
+
 Figures = tuple[list[float], list[float], list[float]]
 
 

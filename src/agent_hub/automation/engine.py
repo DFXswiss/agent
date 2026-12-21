@@ -295,19 +295,23 @@ def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str,
     return [Event(trigger=catalog.CHILDREN_DONE, key=f"children:{seq}", **{**base, "task": settled[0]})]
 
 
+MOVED_AWAY_SQL = (
+    "SELECT count(*), bool_or(a.action = 'task.fields' AND a.detail ? 'parent_id'"
+    "  AND (NOT a.detail ? 'from_parent_id' OR a.detail ->> 'from_parent_id' = %(parent)s::text))"
+    " FROM (SELECT action, detail FROM hub.audit WHERE org_id = %(org)s AND seq > %(seq)s"
+    "  ORDER BY seq LIMIT %(cap)s) a"
+)
+"""`_moved_away`: one range of the index `audit_org`, at most `WINDOW` + 1 rows, nothing read per row."""
+
+
 def _moved_away(connection: Connection, org: UUID, parent: UUID, seq: int) -> bool:
     """Whether a task that was a child of `parent` at the audit row `seq` moved later - or whether the job cannot tell:
-    it reads the organization's next `WINDOW` audit rows (the index `audit_org`) and, for each move among them, the
-    moved task's parent as of `seq` (its newest move up to `seq`, the index `audit_task`); with more rows than `WINDOW`
-    it cannot see every move, and the completion has no event."""
+    it reads the organization's next `WINDOW` audit rows (the index `audit_org`); a move among them names the parent the
+    task left (`from_parent_id`, `agent_hub.workitems.task_fields.audit_detail`), and the first move of a child of
+    `parent` after `seq` names `parent`. A move that names no parent it left (a row of a hub before that detail) cannot
+    tell, and neither can more rows than `WINDOW`: the completion has no event."""
     scanned, moved = cast(tuple[int, bool | None], connection.execute(
-        "SELECT count(*), bool_or(a.action = 'task.fields' AND a.detail ? 'parent_id'"
-        "  AND (SELECT b.detail ->> 'parent_id' FROM hub.audit b WHERE b.task_id = a.task_id"
-        "  AND b.seq <= %(seq)s AND b.action = 'task.fields'"
-        "  AND b.detail ? 'parent_id' ORDER BY b.seq DESC LIMIT 1) = %(parent)s::text)"
-        " FROM (SELECT task_id, action, detail FROM hub.audit WHERE org_id = %(org)s AND seq > %(seq)s"
-        "  ORDER BY seq LIMIT %(cap)s) a",
-        {"org": org, "parent": parent, "seq": seq, "cap": WINDOW + 1},
+        MOVED_AWAY_SQL, {"org": org, "parent": parent, "seq": seq, "cap": WINDOW + 1}
     ).fetchone())  # fmt: skip
     return scanned > WINDOW or bool(moved)
 

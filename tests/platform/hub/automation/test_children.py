@@ -159,6 +159,38 @@ def test_a_completed_child_moved_away_after_its_completion_fires_for_neither_par
     assert (runs(desk, parent), runs(desk, elsewhere)) == ([], [])
 
 
+def test_a_move_names_the_parent_the_task_left(desk: Desk) -> None:
+    """The audit row of a new parent names the parent the task left (null: none), which `_moved_away` reads instead of
+    the task's history."""
+    first, (child,) = _family(desk, 1)
+    second = task_of(desk, "story")
+    _move(desk, child, second)
+    found = desk.rows(
+        "SELECT detail ->> 'parent_id', detail ->> 'from_parent_id' FROM hub.audit WHERE task_id = %s"
+        " AND action = 'task.fields' AND detail ? 'parent_id' ORDER BY seq",
+        child,
+    )
+    assert found == [(first, None), (second, first)]
+
+
+def test_a_move_that_names_no_parent_it_left_leaves_the_completion_without_an_event(desk: Desk) -> None:
+    """A move of a hub before `from_parent_id` cannot tell whose child the task was: the completion has no event, as
+    with more later rows than the window."""
+    saved = rule(desk, spec("children_done", NOTICE))
+    parent, (only,) = _family(desk, 1)
+    elsewhere, (other,) = _family(desk, 1)
+    _complete(desk, only)
+    event(desk, other, "task.fields", {"parent_id": elsewhere})
+    run(desk)
+    assert runs(desk, parent) == []
+    # a move that names the parent it left hides the completion of no other parent
+    second, (child,) = _family(desk, 1)
+    _complete(desk, child)
+    _move(desk, other, task_of(desk, "story"))
+    run(desk)
+    assert runs(desk, second) == [(saved, "done", 0)]
+
+
 def test_more_later_rows_than_the_window_leave_the_completion_without_an_event(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

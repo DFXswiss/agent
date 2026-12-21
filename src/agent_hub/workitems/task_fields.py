@@ -56,6 +56,11 @@ _BEFORE: ContextVar[dict[UUID, tuple[Any, ...]]] = ContextVar("workitems_before"
 sub-tasks): the values of `_FOLLOWED`, compared afterwards by `audit_detail` and `after_update`, so the audit rows
 name every value the triggers changed (invariant 5: the workflow of the new topic sets a status and a resolution,
 `task_key_assign` ends and gives keys). One request runs in one thread from `settle` to `after_update`."""
+FROM_PARENT = "from_parent_id"
+"""The parent a task left, in the audit row `task.fields` of a request that gives it another parent (`audit_detail`)."""
+_LEFT: ContextVar[UUID | None] = ContextVar("workitems_left")
+"""The parent of the task as the request found it (`settle`), named by `audit_detail` when the request changes it. One
+request runs in one thread from `settle` to `audit_detail`."""
 _STATE = (
     "SELECT t.id, t.status, t.status_id, t.resolution_id,"
     " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL), t.sprint_id"
@@ -118,6 +123,7 @@ def settle(
     that moves the task to another topic keeps what the task and its sub-tasks hold before (`_BEFORE`), in both switch
     states: the triggers change their status, resolution and key with the move."""
     result = _settled(connection, task, current, changes, on)
+    _LEFT.set(current[PARENT_ID])
     moved = TOPIC in result and result[TOPIC] != current[TOPIC]
     ids = [task.id, *(child.id for child in _subtasks(connection, task.id))] if moved else []
     _BEFORE.set({row[0]: row[1:] for row in connection.execute(_STATE, (ids,)).fetchall()} if ids else {})
@@ -250,11 +256,17 @@ def _followed(connection: Connection, task: UUID, before: tuple[Any, ...] | None
 
 
 def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, Any]) -> dict[str, Any]:
-    """The task's own part of its audit row `task.fields` (`agent_hub.tasks.fields.TASK_DETAIL`), for a move to another
-    topic: every value of `_FOLLOWED` the triggers changed on the task and the request's own fields do not name
-    already - the number of its key that the move ended or gave (`key_number`, null: none now), a status or resolution
-    the workflow of the new topic set without the request naming it."""
-    if TOPIC not in changed:
-        return {}
-    found = _followed(connection, task.id, _BEFORE.get({}).get(task.id))
-    return {name: value for name, value in found.items() if name not in changed}
+    """The task's own part of its audit row `task.fields` (`agent_hub.tasks.fields.TASK_DETAIL`). For a new parent: the
+    parent the task left (`FROM_PARENT`, null: none), as `settle` read it - so a reader of the audit chain knows whose
+    child the task was without reading its history (`agent_hub.automation.engine`, the trigger `children_done`). For a
+    move to another topic: every value of `_FOLLOWED` the triggers changed on the task and the request's own fields do
+    not name already - the number of its key that the move ended or gave (`key_number`, null: none now), a status or
+    resolution the workflow of the new topic set without the request naming it."""
+    detail: dict[str, Any] = {}
+    if PARENT_ID in changed:
+        left = _LEFT.get(None)
+        detail[FROM_PARENT] = None if left is None else str(left)
+    if TOPIC in changed:
+        found = _followed(connection, task.id, _BEFORE.get({}).get(task.id))
+        detail.update({name: value for name, value in found.items() if name not in changed})
+    return detail

@@ -95,7 +95,11 @@ def test_three_levels_and_the_epic_of_a_row(desk: Desk) -> None:
     other = task_of(desk, "epic")
     assert fields(desk, story, {"parent_id": other}).status_code == 200
     assert row(desk, sub)["task"]["epic_id"] == other
-    assert [row[3] for row in audited(desk, "task.fields") if row[2] == story][-1] == {"parent_id": other}
+    # the row names the parent the story left (WM-14, `from_parent_id`)
+    assert [row[3] for row in audited(desk, "task.fields") if row[2] == story][-1] == {
+        "parent_id": other,
+        "from_parent_id": epic,
+    }
 
 
 def test_an_own_type_takes_the_level_it_was_created_with(desk: Desk) -> None:

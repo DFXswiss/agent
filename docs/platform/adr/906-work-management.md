@@ -1993,6 +1993,10 @@ What it settled beyond the decision above:
   The job judges the state at a completion where no child came, went or was completed since it: a change of the
   parent's children between the completion and the job's read leaves that completion without an event (the job reads
   every few seconds; it does not reconstruct the children of an earlier moment).
+  A child that left the parent after the completion is found among the organization's next 5000 audit rows: every
+  `task.fields` row that gives a task another parent names the parent it left (`from_parent_id`), so the job reads
+  nothing per moved task; a move without it (a row of an earlier hub) or more rows than 5000 cannot tell, and the
+  completion has no event.
   A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
   never stands in a chain of runs on tasks of another workgroup.
 - **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
