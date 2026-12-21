@@ -26,10 +26,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 580 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, and three rows added by #1828), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 131 rows - 90 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 41 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 131 rows - 91 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
+- Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -1636,6 +1637,22 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1392 on a work VM with 16 cores and PostgreSQL 16; the events are copies of one stored event with their own position, kind, task and `ref`; the plan of the begin's statement reads the primary key or `event_kind_ref`, 0.3 ms.
 - Repair: none yet.
 
+### V57
+
+- Call: `GET /v1/monitoring/overview` of an org whose sessions carry many work VMs.
+- Until #1891 this entry was M17 (held); a request of the call over 100 ms measured on a work VM makes it a violation (owner order of 2026-12-19).
+- Volume (`tests/platform/hub/monitoring/test_overview_workvm_timing.py`): 1,000 resting sessions of the org and 20,000 sessions of it that ended an hour before.
+- Its work VMs: 1,000 running and 1,000 stopped ones of the resting sessions and 200 running ones that keep 200 ended sessions visible, each sampled every 15 s over the 15-minute grace, and 5,000 of the ended sessions that ended an hour before with 60 samples each.
+- Measured: 2026-12-21 by #1891 at the hub (`HubTime`, from the request handed to the application to the last byte) and the hub's own statement timings, on a work VM with 4 cores and PostgreSQL 16; 1 cold and 20 warm requests per run, develop and the head alternating twice; develop is the head with its three repaired statements put back in a scratch copy (the test is the same file).
+- Cells over 100 ms, develop, two runs: cold 155.4 and 150.1 ms, warm largest 219.6 and 204.7 ms, so the largest single request 219.6 ms; 21 of 21 over 100 ms in each run.
+- Develop's statements, two runs: the read of the work VMs over every raw sample of the grace (`DISTINCT ON`) 106.4 and 102.5 ms, itself over the bound; the count of the work VM alarms 49.5 and 40.4 ms; the visible sessions with the raw-sample subquery 33.7 and 33.0 ms; the newest samples (`latest_samples`) 16.0 and 15.9 ms; every other statement at most 1.5 ms.
+- Repair: #1891 reads the work VMs, the count of their alarms and the work VMs that keep an ended session visible from `hub.metric_latest` (index `metric_latest_recent`; the alarms by the raw sample's primary key).
+- Repair figures, two runs on the same work VM: cold 73.2 and 72.3 ms, warm largest 66.6 and 69.1 ms, so the largest single request, the cold one included, 73.2 ms; 0 of 42 over 100 ms.
+- Repair statements, two runs: the newest samples 16.7 and 15.7 ms, the visible sessions 14.9 and 15.0 ms, the count of the alarms 11.7 and 10.9 ms, the read of the work VMs 5.7 and 5.4 ms, every other statement at most 1.3 ms.
+- CI has not measured it, so the call stays a violation.
+- Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
+- The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1669,11 +1686,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M16
 
 - Call: `GET /v1/monitoring/series` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms).
-- Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415.
-
-### M17
-
-- Call: `GET /v1/monitoring/overview`: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run.
 - Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415.
 
 ### M18
@@ -2493,7 +2505,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/modes` | browser | plain | not measured |
 | GET | `/v1/monitoring/capacity` | browser | plain | violation [V28](#v28) |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
-| GET | `/v1/monitoring/overview` | browser | plain | holds [M17](#m17) |
+| GET | `/v1/monitoring/overview` | browser | plain | violation [V57](#v57) |
 | GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M18](#m18) |
 | GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V34](#v34) |
 | GET | `/v1/monitoring/series` | browser | plain | holds [M16](#m16) |
