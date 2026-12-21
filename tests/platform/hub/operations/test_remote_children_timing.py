@@ -21,7 +21,6 @@ import json
 import os
 import time
 from collections.abc import Callable
-from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -52,13 +51,21 @@ children of such parents ended within the hour."""
 OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
 
-_TASK = {"id": "md5('task' || i)::uuid", "number": "NULL", "rank": "NULL"}
+
+def _v7(text: str) -> str:
+    """The SQL of a UUIDv7-shaped ID derived from the SQL text expression `text` (its md5 with the version nibble 7 and
+    the variant 8): the contracts of the device state take only UUIDv7 IDs."""
+    digest = f"md5({text})"
+    return f"(substr({digest}, 1, 12) || '7' || substr({digest}, 14, 3) || '8' || substr({digest}, 18, 15))::uuid"
+
+
+_TASK = {"id": _v7("'task' || i"), "number": "NULL", "rank": "NULL"}
 """A task of its own; the hub's triggers number and rank it."""
 _ENDED = {
-    "id": "md5('ended' || i)::uuid",
-    "task_id": "md5('task' || (1 + ((i + 2) / 3) %% %(tasks)s))::uuid",
+    "id": _v7("'ended' || i"),
+    "task_id": _v7("'task' || (1 + ((i + 2) / 3) %% %(tasks)s)"),
     "depth": "CASE WHEN i %% 3 = 0 THEN 1 ELSE 0 END",
-    "parent_session_id": "CASE WHEN i %% 3 = 0 THEN md5('ended' || (i - 1))::uuid END",
+    "parent_session_id": "CASE WHEN i %% 3 = 0 THEN " + _v7("'ended' || (i - 1)") + " END",
     "device_id": "CASE WHEN i %% 3 = 0 THEN %(other)s::uuid ELSE t.device_id END",
     "vm_id": "NULL",
     "state": "'stopped'",
@@ -67,10 +74,10 @@ _ENDED = {
 }
 """The device's history: a main session on it, or (every third) a child of the session before, on the other device."""
 _ELSEWHERE = {
-    "id": "md5('elsewhere' || i)::uuid",
-    "task_id": "md5('task' || (1 + ((i + 1) / 2) %% %(tasks)s))::uuid",
+    "id": _v7("'elsewhere' || i"),
+    "task_id": _v7("'task' || (1 + ((i + 1) / 2) %% %(tasks)s)"),
     "depth": "CASE WHEN i %% 2 = 0 THEN 1 ELSE 0 END",
-    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN md5('elsewhere' || (i - 1))::uuid END",
+    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN " + _v7("'elsewhere' || (i - 1)") + " END",
     "device_id": "CASE WHEN i %% 2 = 0 THEN %(third)s::uuid ELSE %(other)s::uuid END",
     "vm_id": "NULL",
     "state": "CASE WHEN i %% 4 = 2 THEN 'stopped' ELSE 'working' END",
@@ -80,10 +87,10 @@ _ELSEWHERE = {
 """Other devices' work: a running main session on the other device and its child on the third device, every second
 child ended within the hour."""
 _OWN = {
-    "id": "md5('own' || i)::uuid",
-    "task_id": "md5('task' || (1 + ((i + 1) / 2) %% %(tasks)s))::uuid",
+    "id": _v7("'own' || i"),
+    "task_id": _v7("'task' || (1 + ((i + 1) / 2) %% %(tasks)s)"),
     "depth": "CASE WHEN i %% 2 = 0 THEN 1 ELSE 0 END",
-    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN md5('own' || (i - 1))::uuid END",
+    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN " + _v7("'own' || (i - 1)") + " END",
     "device_id": "CASE WHEN i %% 2 = 0 THEN %(other)s::uuid ELSE t.device_id END",
     "vm_id": "NULL",
     "state": "'stopped'",
@@ -166,13 +173,18 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
             lambda: connection.execute(FORMER, (device, now - remote.RECENT)).fetchall()
         )
         if not BEFORE:  # the plan names the index of this change
-            [(plan,)] = connection.execute(
-                f"EXPLAIN (FORMAT JSON) {remote.LISTING_SQL}",
-                {"instruct": remote.INSTRUCT, "max": remote.LIST_MAX, "since": now - remote.RECENT,
-                 "until": remote.UNTIL, "device": device},
-            ).fetchall()
+            params = {
+                "instruct": remote.INSTRUCT,
+                "max": remote.LIST_MAX,
+                "since": now - remote.RECENT,
+                "until": remote.UNTIL,
+                "device": device,
+            }
+            [(plan,)] = connection.execute(f"EXPLAIN (FORMAT JSON) {remote.LISTING_SQL}", params).fetchall()
             nodes = _nodes((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
-            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "session"]
+            scans = [
+                node for node in nodes if node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "session"
+            ]
             assert scans == [], nodes
             assert any(node.get("Index Name") == "session_child_ended" for node in nodes), nodes
     with ops.hub.pool.connection() as generic:
