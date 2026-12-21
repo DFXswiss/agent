@@ -68,11 +68,12 @@ registration runs in one transaction:
      or head is a release branch or could not be read - a person merges releases;
    - H3d sessions never merge (ADR-1433, `releases.session_refusal`): every other `github.merge` is `denied` with
      `rights_denied`, whatever the session's profile - the hub merges (`agent_hub.automerge`), else a person;
-   - H3e Ready (WP-29b of ADR-1932, `agent_hub.operations.readying`): a `github.update_pull_request` without
-     `ready_target` is `rejected` with `runner_outdated` (a runner before it decides Ready on the device); one whose
-     target wants a draft out of draft is `rejected` with `rights_denied` and its reason (`ready_target: {refused}`)
-     unless the pull request is a link of the session's own task and the hub's own facts of exactly its head allow
-     Ready; an accepted one records the hub's `ready` intent, which the hub's writer carries out
+   - H3e Ready (WP-29b of ADR-1932, ADR-1939, `agent_hub.operations.readying`): a `github.update_pull_request` without
+     `ready_target` is `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other
+     device it is decided as before (an older runner still decides Ready itself, so hub and runners may be released in
+     any order); one whose target wants a draft out of draft is `rejected` with `rights_denied` and its reason
+     (`ready_target: {refused}`) unless the pull request is a link of the session's own task and the hub's own facts of
+     exactly its head allow Ready; an accepted one records the hub's `ready` intent, which the hub's writer carries out
      (`agent_hub.prflow.ready`), and answers `ready_target: {accepted: true}`. Decided once with H4c, after H4b;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
@@ -1166,13 +1167,22 @@ def _answer_work(
             outcome.body["mac_booking"] = ordered
 
 
-def _ready_decision(connection: Connection, request: RegistrationRequest, task: TaskRow) -> readying.Decision | None:
+def _ready_decision(
+    connection: Connection, request: RegistrationRequest, task: TaskRow, device: UUID
+) -> readying.Decision | None:
     """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
-    answer; only for a registration that passed the local checks (a local rejection names no target)."""
+    answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
+    device announced `ready.hub` is read only for a registration without `ready_target` (one probe of the device)."""
     if request.local_check != "passed":
         return None
     return readying.decide(
-        connection, request.type, request.ready_target, org=task.org_id, wg_id=task.wg_id, task_id=task.id
+        connection,
+        request.type,
+        request.ready_target,
+        org=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        announced=lambda: announced(connection, device, readying.FEATURE),
     )
 
 
@@ -1252,7 +1262,7 @@ def register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
-    readied = _ready_decision(connection, request, task)
+    readied = _ready_decision(connection, request, task, device)
     state, error_code, held = _decide(
         connection,
         request,

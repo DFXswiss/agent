@@ -74,18 +74,41 @@ def test_the_target_names_everything_or_nothing() -> None:
         readying.ReadyFacts.model_validate({"wanted": True, "extra": 1})
 
 
-def test_a_registration_without_the_target_is_a_refusal_every_runner_reads() -> None:
-    """An older runner decides Ready on the device, so its update of a pull request is refused with `runner_outdated`
-    (fail closed), never decided here; other types pass untouched, and a target that wants nothing passes."""
-    assert readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG) == readying.Decision(  # type: ignore[arg-type]
-        code=compat.CODE
-    )
-    assert readying.decide(None, "github.comment", None, org=ORG, wg_id=ORG, task_id=ORG) is None  # type: ignore[arg-type]
+def test_an_older_runner_is_never_refused_and_one_with_the_feature_must_name_the_target() -> None:
+    """The check is gated on `ready.hub` (ADR-1939, ADR-1932: a hub release never needs a runner release): a
+    registration without `ready_target` from a runner that did not announce it - versions 6 and 7, which still decide
+    Ready with their own rule - is not decided here at all; from a runner that announced it, it is refused with the
+    check's own `params_invalid`, fail closed. Other types and a target that wants nothing pass untouched, and whether
+    the device announced the feature is read only for a registration without the target."""
+    asked: list[bool] = []
+
+    def announced(value: bool) -> Any:
+        def read() -> bool:
+            asked.append(value)
+            return value
+
+        return read
+
+    older = readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(False))  # type: ignore[arg-type]
+    assert older is None
+    assert readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG) is None  # type: ignore[arg-type]
+    newer = readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))  # type: ignore[arg-type]
+    assert newer == readying.Decision(code="params_invalid")
+    assert readying.refusal(newer) == ("rejected", "params_invalid")
+    assert asked == [False, True]
     unwanted = readying.ReadyFacts(wanted=False)
-    assert readying.decide(None, readying.TYPE, unwanted, org=ORG, wg_id=ORG, task_id=ORG) is None  # type: ignore[arg-type]
-    assert compat.FACTS["ready_target"].when_missing == compat.OUTDATED
-    assert compat.FACTS["ready_target"].types == frozenset({readying.TYPE})
-    assert readying.refusal(readying.Decision(code=compat.CODE)) == ("rejected", compat.CODE)
+    assert (
+        readying.decide(None, readying.TYPE, unwanted, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))
+        is None
+    )  # type: ignore[arg-type]
+    assert (
+        readying.decide(None, "github.comment", None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))
+        is None
+    )  # type: ignore[arg-type]
+    assert asked == [False, True]
+    fact = compat.FACTS["ready_target"]
+    assert (fact.when_missing, fact.feature, fact.types) == (compat.GATED, "ready.hub", frozenset())
+    assert readying.FEATURE == "ready.hub"
     assert readying.refusal(None) is None
     assert readying.refusal(readying.Decision()) is None
     # the hub's level of the device state names the field (the runner sends it only to a hub of 9 or more)
@@ -101,7 +124,7 @@ def test_the_answers() -> None:
     assert readying.answer("github.comment", wanted) == {}
     refused = readying.Decision(code=readying.CODE, reason="review2_missing")
     assert readying.refused_field(refused) == {"ready_target": {"refused": "review2_missing"}}
-    assert readying.refused_field(readying.Decision(code=compat.CODE)) == {}
+    assert readying.refused_field(readying.Decision(code="params_invalid")) == {}
     assert readying.refused_field(None) == {}
 
 

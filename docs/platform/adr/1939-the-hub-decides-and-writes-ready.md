@@ -6,7 +6,7 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
-  A runner that still decides Ready itself (one that names no target) is refused with `runner_outdated` for every `github.update_pull_request`; the hub's minimum runner version does not change.
+  The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -22,7 +22,7 @@ The hub already keeps every fact the rule needs: its reader's facts of each head
 
 ### 1. The runner names the target, the hub decides at the registration (check H3e)
 
-For every `github.update_pull_request` that passed its local checks, a runner of this change names `ready_target` in its registration (`agent_runner.github.ready_target`), only to a hub with `limits.api` 9: `wanted` false, or - for `draft` false on a pull request that is a draft at GitHub - `wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag (as `merge_target` of #1905 names it).
+A runner of this change announces the feature `ready.hub` (`agent_hub.device.features.READY_HUB`). For every `github.update_pull_request` that passed its local checks it names `ready_target` in its registration (`agent_runner.github.ready_target`), only to a hub with `limits.api` 9: `wanted` false, or - for `draft` false on a pull request that is a draft at GitHub - `wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag (as `merge_target` of #1905 names it).
 The hub decides in the registration's transaction (`agent_hub.operations.readying.decide`, a few indexed statements, no GitHub call, ADR-1191):
 the tag is a link of the session's own task (`not_own`), the repository is one whose pull requests the hub's reader keeps (`not_coordinated`), the pull request is open (`not_open`) at exactly that head (`stale_head`), the hub has fresh facts of exactly that head and base (`facts_unavailable`), no person's draft hold (`draft_hold`), Review 1 clean (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's writer can write for the organization now (`hub_writer_unavailable`).
 A refusal is `rejected` with `rights_denied` and answers its reason (`ready_target: {refused}`); the session reads `ready_rule=<reason>`.
@@ -45,13 +45,18 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 `ready_rule.check`, `need_of`, `guard_owns`, `refusal`, `permit` and `automerge.ready` are removed; `ready_rule` keeps only the texts of the codes a device still gives (`new_pull_not_draft`, `ready_not_permitted`).
 `ready_shapes` stays as the backstop: no permit for a Ready write is ever set, and `markPullRequestReadyForReview` left the allowlist of mutations, so the GitHub client refuses every Ready write of a runner.
-A runner that names no `ready_target` would decide Ready itself, so the hub refuses its `github.update_pull_request` with `runner_outdated` (`compat.FACTS`, fail closed; a device that does not know the code reads `params_invalid`, the fallback of the type).
-`MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932): an older runner keeps its sessions and loses only the update of pull requests until it is updated.
+### 5. Any release order (ADR-1932)
+
+The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS` `GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce `ready.hub` - versions 6 and 7 - is decided exactly as before, never refused and never `runner_outdated`; such a runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of this change removes.
+Only a runner that announced `ready.hub` gets H3e: its update without `ready_target` is refused fail closed with the check's own `params_invalid`.
+A runner of this change towards a hub before it (`limits.api` below 9) names no target and writes no Ready: `draft` false is refused on the device with `ready_rule=hub_outdated` until the hub is updated, and an older hub's auto-merge `ready` order is left alone; every other update goes through as before.
+The auto-merge path does not depend on the runner: a hub of this change writes Ready itself and orders no device, whatever runner watches the link.
+`MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932). `agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which a hub of the old bound still keeps whole.
 There is no feature switch for the removal.
 
 ## Consequences
 
-- Release order: the runners before the hub, as for #1905; a hub of this change refuses every `github.update_pull_request` of an older runner.
+- No release order: the hub and the runners may be released in any order; until both carry this change, a session on an older runner keeps the device's old Ready rule, and one on a newer runner towards an older hub cannot take a draft out of draft (`hub_outdated`).
 - The hub marks ready only pull requests of the repositories its reader keeps (`hub.core_repo` coordinated); elsewhere a person marks them ready (`not_coordinated`).
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - `limits.api` 9 follows ADR-1905's 8; merged before #1905, a runner of #1905 would send `merge_target` to a hub that does not know it, so #1905 merges first.

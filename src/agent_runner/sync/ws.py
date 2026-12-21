@@ -118,6 +118,7 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "ready.hub",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -173,7 +174,10 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device."""
+lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
+every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
+the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
+passes as before."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

@@ -196,6 +196,11 @@ field only to such a device, whose parser takes it."""
 REVIEW_ONCE = "review.once"
 """The runner names `review_once` in every registration of a type that can write a review comment (ADR-1145): the hub
 refuses such a registration without it only from a device that announced it (`agent_hub.operations.reviews`)."""
+READY_HUB = "ready.hub"
+"""The runner decides no Ready and writes none (WP-29b of ADR-1932, ADR-1939): it names `ready_target` in every
+registration of `github.update_pull_request` that passed its checks, and the hub decides Ready from its own facts and
+writes it (`agent_hub.operations.readying`, check H3e). Only for such a device; an older runner, which still decides
+Ready with its own rule, registers as before and is never refused for the missing field."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -222,8 +227,9 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
-MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 44 since `central.revocation`, ADR-538 step P4,
+MAX_FEATURES = 64
+"""Room for every token a runner announces (at most 48 since `ready.hub`, ADR-1939, which a hub of the bound 48 before
+still keeps whole; 44 since `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
 `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 to P4:

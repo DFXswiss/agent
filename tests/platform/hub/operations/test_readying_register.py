@@ -158,10 +158,39 @@ def test_without_the_hubs_writer_nothing_is_accepted_and_a_ready_pull_request_ne
     assert intents(ops) == []  # no draft any more: nothing to write
 
 
-def test_an_update_that_wants_no_ready_passes_and_one_without_the_target_is_refused(ops: Ops, facts: Any) -> None:
+def announce(ops: Ops, *tokens: str) -> None:
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(tokens), ops.device.id)
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_an_older_runner_without_the_feature_and_the_target_registers_as_before(
+    ops: Ops, facts: Any, draft: bool
+) -> None:
+    """ADR-1932, ADR-1939: a hub release never needs a runner release. A runner of version 6 or 7 announces no
+    `ready.hub` and names no `ready_target` - it still decides Ready with its own rule on the device, the state before
+    this change - so its `github.update_pull_request` is accepted as before, never `runner_outdated`, whatever the
+    pull request (a draft of the task's own link here, which the runner may take out of draft itself), and the hub
+    records no Ready of its own for it."""
+    announce(ops, "code.runner_outdated")
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, draft=draft)
+    body = ops.request(session, TYPE, ready_target=None)
+    assert "ready_target" not in body
+    answer = ops.register(body).json()
+    assert answer == {"state": "accepted"}
+    assert ops.operation(str(body["operation_id"]))[:2] == ("accepted", None)
+    assert ops.register(body).json() == {**answer, "replayed": True}
+    assert intents(ops) == []
+
+
+def test_a_runner_with_the_feature_must_name_the_target(ops: Ops, facts: Any) -> None:
+    """A runner that announced `ready.hub` decides and writes no Ready, so its update without `ready_target` is refused
+    fail closed with the check's own `params_invalid` (also when it knows `runner_outdated`); with a target that wants
+    nothing it passes."""
+    announce(ops, "ready.hub", "code.runner_outdated")
     _task, session = ops.session()
+    refused = ops.request(session, TYPE, ready_target=None)
+    assert ops.register(refused).json() == {"state": "rejected", "error_code": "params_invalid"}
     assert ops.register(ops.request(session, TYPE)).json() == {"state": "accepted"}
-    old = ops.register(ops.request(session, TYPE, ready_target=None)).json()
-    assert old["state"] == "rejected"
-    assert old["error_code"] in ("runner_outdated", "params_invalid")  # by the device's knowledge of the code
     assert intents(ops) == []

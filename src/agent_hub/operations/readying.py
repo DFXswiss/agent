@@ -7,14 +7,17 @@ for `github.update_pull_request` with `draft` false on a pull request that is a 
 plaintext (`ready_target`, `contracts/api/device-operations.request.json`), because the hub never sees the parameters:
 `wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag
 (`crypto.pr_link_tag` under the workgroup's epoch, as `merge_target` of ADR-1905 names it). Every other
-`github.update_pull_request` names `wanted` false and passes this check.
+`github.update_pull_request` names `wanted` false and passes this check. Such a runner announces the feature
+`ready.hub` (`READY_HUB`, `agent_hub.device.features`).
 
-The hub decides from its own facts (`decide`, in this order; ADR-1191: indexed statements of one pull request, no
-GitHub call in the request path):
+The check is gated on that feature, so the hub and the runners may be released in any order (ADR-1932: a hub release
+never needs a runner release; `compat.FACTS` `GATED`): the registration of a runner that did not announce it and names
+no `ready_target` - versions 6 and 7, which still decide Ready with their own rule on the device, the state before this
+change - is decided as before, never refused for it. For a runner that announced it, the hub decides from its own facts
+(`decide`, in this order; ADR-1191: indexed statements of one pull request, no GitHub call in the request path):
 
-- registered without `ready_target` (a runner before this change, which would decide Ready on the device):
-  `compat.CODE` (`runner_outdated`), fail closed - a device that does not know the code reads the fallback of the type
-  (`compat.fallback_for`);
+- registered without `ready_target`: `MISSING` (`params_invalid`, the check's own code, as for `review_once`), fail
+  closed - such a runner writes no Ready, and none could be decided;
 - the tag is no link of the session's own task in its workgroup under that epoch (`hub.pr_link`): `not_own`;
 - the repository is no listed, coordinated repository of the task's organization whose pull requests the hub's reader
   keeps (`hub.core_repo`, `hub.core_pull`): `not_coordinated` - the hub has no facts of it, so it never marks it ready;
@@ -38,6 +41,7 @@ operation), which the hub's own writer carries out outside the request path (`ag
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal, cast
@@ -46,8 +50,8 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
-from agent_hub import compat
 from agent_hub.auth.fields import B64u32, Strict
+from agent_hub.device.features import READY_HUB
 from agent_hub.merging import policy
 from agent_hub.prflow import plan
 from agent_hub.prflow import store as pull_store
@@ -56,6 +60,10 @@ from agent_hub.prflow.facts import FactsAssessor
 Connection = psycopg.Connection[Any]
 TYPE = "github.update_pull_request"
 CODE = "rights_denied"
+MISSING = "params_invalid"
+"""The refusal of a registration without `ready_target` from a device that announced `READY_HUB` (a broken runner of
+this release, not an outdated one: the check's own code, as `review_once` of H3b, `agent_hub.compat`)."""
+FEATURE = READY_HUB
 FIELD = "ready_target"
 MODE = "hub"
 """The mode of a `ready` intent the hub's own writer carries out (`agent_hub.prflow.ready`)."""
@@ -145,14 +153,22 @@ def _pull(connection: Connection, org: UUID, repo: str, number: int) -> pull_sto
 
 
 def decide(
-    connection: Connection, operation_type: str, facts: ReadyFacts | None, *, org: UUID, wg_id: UUID, task_id: UUID
+    connection: Connection,
+    operation_type: str,
+    facts: ReadyFacts | None,
+    *,
+    org: UUID,
+    wg_id: UUID,
+    task_id: UUID,
+    announced: Callable[[], bool] = lambda: False,
 ) -> Decision | None:
-    """The decision of check H3e (module docstring), None for every other type and for a registration that wants no
-    Ready."""
+    """The decision of check H3e (module docstring), None for every other type, for a registration that wants no Ready
+    and for one without `ready_target` from a device that did not announce `READY_HUB` (`announced`, read only then)."""
     if operation_type != TYPE or (facts is not None and not facts.wanted):
         return None
     if facts is None or not facts.complete():
-        return Decision(code=compat.CODE)
+        # a runner without the feature still decides Ready on the device, as before WP-29b: never refused here
+        return Decision(code=MISSING) if announced() else None
     target = (facts.repo, facts.number, facts.head_sha, facts.pull)
     repo, number, head_sha, tag = cast(tuple[str, int, str, ReadyPull], target)  # `complete` checked them
     if connection.execute(PROBE, (wg_id, tag.epoch, tag.tag, task_id)).fetchone() is None:
