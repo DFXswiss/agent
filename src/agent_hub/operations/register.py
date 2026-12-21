@@ -59,8 +59,9 @@ registration runs in one transaction:
      device older than ADR-1145 sends no facts and its comments pass as before, ADR-1145 as amended 2026-12-15), and
      with `review_duplicate` when its facts say it is a
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
-     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
-     to a device;
+     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`; a Review 2 of another known
+     model is no repetition, an unknown model on either side is one, ADR-1145 as amended 2026-12-19) - before
+     anything is forwarded to a device;
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base

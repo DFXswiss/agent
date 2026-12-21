@@ -13,6 +13,7 @@
   "reason.credit_exhausted": "credit used up",
   "reason.restart": "runner restarted",
   "reason.failed": "failed",
+  "reason.resized": "replaced with 1 core",
   "card.implicit": "Opened by a browser tool",
   "card.page": "Page",
   "card.actions": "Actions: {count}",

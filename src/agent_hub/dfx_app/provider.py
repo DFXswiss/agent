@@ -24,7 +24,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   narrowed). A protected operation (a merge) needs an `Authorization` of exactly that repository, pull request and
   head. The rights of a workgroup and of a person (who may order a merge, which task acts on which pull request) are
   checked by the calling component before it asks (the merge orders of ADR-1433, the pull request orchestration); the
-  provider is the last gate, for the organization, the installation, the repository and the operation.
+  provider is the last gate, for the organization, the installation, the repository and the operation. What the
+  installation reaches as GitHub reports it (`installed_repositories`) is the merge writer's side of the
+  organization's scope (ADR-1778): the writer asks for no token outside it.
 - **Short-lived, least-privilege tokens**: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]`
   and exactly the operation's `permissions`; GitHub's answer must echo exactly those permissions, the selection
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
@@ -66,6 +68,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
+from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.http import timing
 from agent_hub.pulls.github_app import (
     API_URL,
@@ -74,6 +77,7 @@ from agent_hub.pulls.github_app import (
     TIMEOUT_SECONDS,
     AppCredentials,
     RateGuard,
+    _bounded,
     _hold_until,
     _json,
     _rest_message,
@@ -359,7 +363,46 @@ class DfxAppProvider:
         remaining, reset = number("x-ratelimit-remaining"), number("x-ratelimit-reset")
         self.guard.limit = number("x-ratelimit-limit") or self.guard.limit
         if remaining is not None and reset is not None:
-            self.guard.observe(remaining, float(reset))
+            # at most `MAX_WAIT_SECONDS` ahead, as the reader App's client takes it: an absurd reset never reaches
+            # a reader's state (`iso`, `datetime.fromtimestamp`)
+            self.guard.observe(remaining, _bounded(float(reset), self._clock()))
+
+    def _exchange(
+        self,
+        method: str,
+        path: str,
+        headers: Mapping[str, str],
+        json: Any,
+        params: Mapping[str, str | int] | None,
+    ) -> tuple[int, httpx.Headers, bytes]:
+        """One request with bounded time and size: the connect, the send, the wait for the headers and the wait for
+        each piece of the body are each bounded by the client's `TIMEOUT_SECONDS` (httpx's timeout per phase), and the
+        body as a whole by one deadline of `TIMEOUT_SECONDS` from the request's start, checked after each piece, so a
+        body that trickles ends with `timeout` instead of lasting as long as its pieces keep coming. The body is read
+        piece by piece and refused as soon as it passes `MAX_BODY_BYTES`, never held whole first. A timeout is
+        `timeout`, a connection that fails `unreachable`, a body that does not fit its encoding or its bound
+        `invalid_answer` - always the provider's own error, never one of `httpx`. It runs only in the hub's jobs, never
+        in an Agent API request (ADR-1191)."""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        body = bytearray()
+        try:
+            with (
+                timing.outbound_call(),
+                self._http.stream(method, path, headers=dict(headers), json=json, params=dict(params or {})) as answer,
+            ):
+                for chunk in answer.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY_BYTES:
+                        raise DfxAppError("invalid_answer", answer.status_code)
+                    if time.monotonic() > deadline:
+                        raise DfxAppError("timeout")
+                return answer.status_code, answer.headers, bytes(body)
+        except httpx.TimeoutException:
+            raise DfxAppError("timeout") from None
+        except httpx.TransportError:
+            raise DfxAppError("unreachable") from None
+        except httpx.HTTPError:  # a body that does not fit its content-encoding, and every other error of httpx
+            raise DfxAppError("invalid_answer") from None
 
     def _send(
         self,
@@ -375,28 +418,13 @@ class DfxAppProvider:
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
-        try:
-            with timing.outbound_call():
-                response = self._http.request(
-                    method,
-                    path,
-                    headers=headers,
-                    json=json,
-                    params=dict(params or {}),
-                )
-        except httpx.TimeoutException:
-            raise DfxAppError("timeout") from None
-        except httpx.TransportError:
-            raise DfxAppError("unreachable") from None
-        body = response.content
-        if len(body) > MAX_BODY_BYTES:
-            raise DfxAppError("invalid_answer", response.status_code)
-        self._observe(response.headers)
-        until = _hold_until(response.status_code, response.headers, body, self._clock())
-        if until is not None and response.status_code in (403, 429):
+        status, answer_headers, body = self._exchange(method, path, headers, json, params)
+        self._observe(answer_headers)
+        until = _hold_until(status, answer_headers, body, self._clock())
+        if until is not None and status in (403, 429):
             self.guard.hold(until)
-            raise DfxAppError("rate_limited", response.status_code, reset_at=until, message=_rest_message(body))
-        return response.status_code, response.headers, body
+            raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
+        return status, answer_headers, body
 
     def _app_get(self, path: str) -> tuple[int, Any]:
         status, _headers, body = self._send("GET", path, f"Bearer {app_jwt(self._app, self._clock())}")
@@ -584,6 +612,62 @@ class DfxAppProvider:
                 raise DfxAppError("invalid_answer", status)
             self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
+
+    def installed_repositories(self) -> frozenset[str] | None:
+        """The repositories the organization selected for its chosen installation, as GitHub reports them (`GET
+        /installation/repositories`, `owner/name` in lower case, at most `github_access.MAX_INSTALLED`): the side of
+        the merge writer's scope that this installation decides (ADR-1778 section 2), never a list of the hub. The token
+        of this read may read metadata only: GitHub's answer must echo exactly `{"metadata": "read"}` and a valid
+        `expires_at` more than `RENEW_MARGIN_SECONDS` away, as `_token` requires, else nothing is read with it (None).
+        It is used for this read alone and is never kept or handed out. Only a repository of the installation's account
+        counts. None when the provider is refused or not verified,
+        or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
+        only, never in a request (ADR-1191)."""
+        try:
+            self._fresh()
+            with self._lock:
+                account = self._account
+                if self._refusal is not None or account is None:
+                    return None
+            status, _headers, body = self._send(
+                "POST",
+                f"/app/installations/{self._app.installation_id}/access_tokens",
+                f"Bearer {app_jwt(self._app, self._clock())}",
+                json={"permissions": {"metadata": "read"}},
+            )
+            minted = _json(body) if status == 201 else None
+            if not isinstance(minted, dict):
+                return None
+            token, until = minted.get("token"), _expires(minted.get("expires_at"))
+            if (
+                not isinstance(token, str)
+                or _TOKEN_RE.fullmatch(token) is None
+                # exactly the asked permissions and a valid expiry, as `_token` requires: a widened token is never used
+                or minted.get("permissions") != {"metadata": "read"}
+                or until is None
+                or until - RENEW_MARGIN_SECONDS <= self._clock()  # the margin of `_token`, on every path alike
+            ):
+                return None
+            owner = account.login.lower()
+            found: set[str] = set()
+            for page in range(1, MAX_INSTALLED // 100 + 1):
+                status, _headers, body = self._send(
+                    "GET", "/installation/repositories", f"token {token}", params={"per_page": 100, "page": page}
+                )
+                data = _json(body) if status == 200 else None
+                repos = data.get("repositories") if isinstance(data, dict) else None
+                if not isinstance(repos, list):
+                    return None
+                for repo in repos:
+                    name = repo.get("full_name") if isinstance(repo, dict) else None
+                    if isinstance(name, str) and name.lower().partition("/")[0] == owner:
+                        found.add(name.lower())
+                if len(repos) < 100:
+                    break
+            del token
+            return frozenset(found)
+        except DfxAppError:
+            return None
 
     def _drop(self, key: TokenKey) -> None:
         with self._lock:

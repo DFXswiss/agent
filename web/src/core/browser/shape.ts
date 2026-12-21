@@ -32,6 +32,8 @@ export const BROWSER_REASONS = [
   'restart',
   'failed',
   'vm_lost',
+  // ADR-1836: the VM was larger than the hub's cap of an ordinary work VM and was replaced
+  'resized',
 ] as const;
 export type BrowserReason = (typeof BROWSER_REASONS)[number];
 
