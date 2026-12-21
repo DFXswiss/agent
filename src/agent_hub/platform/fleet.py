@@ -464,17 +464,19 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     # else `work`; a VM whose newest sample says it ended is listed no more
     work = connection.execute(
         "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, m.cpus, m.mem_limit_bytes,"
-        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, s.task_id, w.ts, {ASSIGNMENT_COLUMNS}"
+        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, s.task_id, w.ts"
         f" FROM {RECENT_WORKVMS} w"
         " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        f" {ASSIGNMENT_JOINS}"
         " WHERE w.device_id = ANY(%s::uuid[]) AND w.state <> %s"
         " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
         (now - SESSION_GRACE, devices, ENDED, VMS_MAX + 1),
     ).fetchall()
     cut = cut or len(work) > VMS_MAX
-    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind, task, sampled, *given in work[:VMS_MAX]:
+    work = work[:VMS_MAX]
+    reported = assignments(connection, [(row[0], row[2]) for row in work])
+    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind, task, sampled in work:
+        given = reported.get((vm_id, str(session)), NO_ASSIGNMENT)
         assignment = assignment_json(state, sampled, given, now)
         found.append(
             {
@@ -554,9 +556,30 @@ def reader_orgs(connection: Connection, user: UUID) -> list[str]:
 
 ASSIGNMENT_COLUMNS = "a.ts, a.role, a.image, a.executing, a.check_id, a.check_name, a.head_sha"
 """The assignment of a work VM (`assignment_json`, `pull_of`)."""
-ASSIGNMENT_JOINS = "LEFT JOIN hub.workvm_assignment a ON a.vm_id = w.entity_id AND a.session_id = w.session_id"
-"""The newest assignment its runner reported for the work VM and its session (`hub.workvm_assignment`, by its primary
-key). The pull request of a check's head is read apart, once per distinct head (`pull_names`)."""
+NO_ASSIGNMENT: list[Any] = [None] * 7
+"""The columns of `ASSIGNMENT_COLUMNS` of a work VM whose runner reported none (an older runner)."""
+ASSIGNMENTS_SQL = (
+    f"SELECT a.vm_id, a.session_id::text, {ASSIGNMENT_COLUMNS} FROM hub.workvm_assignment a"
+    " WHERE (a.vm_id, a.session_id) IN (SELECT x.vm, x.session FROM unnest(%s::text[], %s::uuid[]) AS x(vm, session))"
+    " LIMIT %s"
+)
+"""The newest assignment its runner reported for each listed work VM and its session (`hub.workvm_assignment`, by its
+primary key): one statement over exactly the pairs the read of the work VMs listed, at most one row each (`LIMIT` the
+number of pairs) - kept out of that read, so the largest statement of the route carries no join for it. The pull
+request of a check's head is read apart, once per distinct head (`pull_names`)."""
+
+
+def assignments(connection: Connection, pairs: list[tuple[str, Any]]) -> dict[tuple[str, str], list[Any]]:
+    """The `ASSIGNMENT_COLUMNS` of each listed (work VM, session) pair that has a row (`ASSIGNMENTS_SQL`); no statement
+    while none is listed."""
+    if not pairs:
+        return {}
+    rows = connection.execute(
+        ASSIGNMENTS_SQL, ([vm for vm, _ in pairs], [str(session) for _, session in pairs], len(pairs))
+    ).fetchall()
+    return {(vm, session): list(given) for vm, session, *given in rows}
+
+
 EXECUTING, IDLE, STARTING, UNKNOWN = "executing", "idle", "starting", "unknown"
 ACTIVITIES = (EXECUTING, IDLE, STARTING, UNKNOWN)
 """What a work, CI or test VM does now (`assignment_json`)."""

@@ -379,6 +379,37 @@ def test_the_pull_requests_are_named_in_one_statement_over_the_distinct_heads(
     assert sorted(item["vm_id"] for item in answer["ci_pulls"] if item["number"] == 1888) == sorted((CI_VM, RUN_VM))
 
 
+def test_the_assignments_are_read_in_one_keyed_statement_over_the_listed_vms(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`assignments`: one statement by the key of exactly the work VMs and sessions the read of the work VMs listed,
+    outside that read; a row of another session or of a VM that is not listed is never returned, and nothing is read
+    while no work VM is listed."""
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    _task, former = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", WORK_VM, watch.own, session=session)
+    assign(watch, WORK_VM, session, "task", executing=True)
+    assign(watch, WORK_VM, former, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
+    assign(watch, RUN_VM, session, "run", executing=True)
+    calls: list[list[tuple[str, str]]] = []
+    real = fleet.assignments
+
+    def counted(connection: Any, pairs: list[tuple[str, Any]]) -> dict[tuple[str, str], list[Any]]:
+        calls.append(sorted((vm, str(owner)) for vm, owner in pairs))
+        return real(connection, pairs)
+
+    monkeypatch.setattr(fleet, "assignments", counted)
+    with watch.hub.pool.connection() as connection:
+        answer = fleet.overview(connection, watch.now(), 60)
+        assert real(connection, []) == {}  # nothing listed: no statement
+        found = real(connection, [(WORK_VM, session), (RUN_VM, former)])
+    assert calls == [[(WORK_VM, str(session))]]
+    assert list(found) == [(WORK_VM, str(session))]
+    assert found[(WORK_VM, str(session))][1] == "task"
+    vms = {item["vm_id"]: item for item in answer["vms"]}
+    assert (vms[WORK_VM]["assignment"]["role"], RUN_VM in vms) == ("task", False)
+
+
 def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch: Watch) -> None:
     watch.desk.set_capacity(watch.own, {"pool_ready": 2})
     watch.desk.set_capacity(watch.shared, {"pool_ready": 1})
