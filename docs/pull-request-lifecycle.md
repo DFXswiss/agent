@@ -78,6 +78,7 @@ The gate `ci after review 1` requires the label `ci` on a draft, reuses matching
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
 On `develop` a new push keeps the running light check and replaces only the pending run in each group.
 The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
+The one exception is the platform CI controller on the head of the release pull request `staging` -> `main`: it starts every heavy check of `.agent/ci.json` there by itself, once per head ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 The newest head of `staging` is no exception: the release gate requires every heavy suite there and starts none ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19 for the default CI budget).
 There a person starts the heavy suites by hand, as the called workflows of `release suites`, whose jobs show live in the Checks of the release pull request `staging` -> `main` ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 9).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
