@@ -42,10 +42,9 @@ CODE = "decision_missing"
 """The code of a refusal for a value the hub has not sent (`contracts/enums/error-codes.json`, client-only)."""
 SEARCH_URL_CHARS = 2048
 """The longest search URL template of the contract (`browser.search_url`)."""
-ENROLL_SLOT_CPUS = 4
-"""The unit of the slot figures of an enrollment's capacity report (`agent_runner.enroll`), sent before the hub named
-any decision: the hub's size of a new session VM (`agent_hub.vm_size.DEFAULT_SESSION_CPUS`). A figure only - the
-heartbeats after it count in the hub's `vm_size` - and never the size of a VM the device creates."""
+UNKNOWN_SLOTS = {"vm_slots_total": 0, "vm_slots_free": 0}
+"""The slot figures of a capacity report sent before the hub named `vm_size` (an enrollment): the device counts no
+slots in a size of its own; the hub computes them from the reported memory (`agent_hub.device.enroll`)."""
 
 
 @dataclass(frozen=True)

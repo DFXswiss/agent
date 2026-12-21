@@ -7,8 +7,10 @@ area reads the same values and a restart keeps them. The step changes nothing wh
 - New values while the daemon ran with others: the daemon restarts itself through its check of itself
   (`selfcheck.tasks.ask`, reason `REASON`, bounded like every self-restart), because the areas that read a value when
   they start (the VM manager, the work VM service, the dedicated Macs, the checkpoints) take it only then;
-  `runner.decisions changed leaves=<n>`. The first values of a daemon that had none need no restart: those areas could
-  not start without them and start now.
+  `runner.decisions changed leaves=<n>`. While the bound of the self-restarts holds the restart back (`ask` answers
+  False, `runner.alert self_restart_held`), the restart stays pending and the step asks again at every run until it
+  comes (`selfcheck.check.SelfCheck.ask`). The first values of a daemon that had none need no restart: those areas
+  could not start without them and start now.
 - A device state without the field (an older hub): no value is held any more and the file is removed. One whose leaves
   are not all there: only those it names are held. Running work is left alone, and new work that needs a missing value
   is refused (`decision_missing <field>`). The step logs `runner.decisions decision_missing field=<field>` and reports
@@ -63,6 +65,19 @@ async def _alert(run: Run, field: str, count: int) -> None:
 
 REPORTED = "_decisions_reported"
 """The context attribute with the missing leaves this daemon reported last (once per change, also at its start)."""
+PENDING = "_decisions_restart_pending"
+"""The context attribute set while a restart for new decisions was asked for and held back by the bound."""
+
+
+async def _restart(run: Run, ask: Any) -> None:
+    """Ask for the restart of new decisions; it stays pending until `ask` answers True (module docstring)."""
+    if ask is None:
+        from agent_runner.selfcheck import tasks as selfcheck_tasks  # noqa: PLC0415 - the check imports the areas
+
+        ask = selfcheck_tasks.ask
+    setattr(run.context, PENDING, True)
+    if await ask(run.context, REASON, 0.0):
+        setattr(run.context, PENDING, False)
 
 
 async def decisions_step(run: Run, ask: Any = None) -> None:
@@ -77,6 +92,8 @@ async def decisions_step(run: Run, ask: Any = None) -> None:
         _line(run.context, f"decision_missing field={gaps[0]} leaves={len(gaps)}")
         await _alert(run, gaps[0], len(gaps))
     if found == before:
+        if getattr(run.context, PENDING, False):
+            await _restart(run, ask)
         return
     decisions.install(found)
     home = run.context.config.home
@@ -86,11 +103,7 @@ async def decisions_step(run: Run, ask: Any = None) -> None:
         _line(run.context, f"changed leaves={len(found or {})}")
     if before is None or found is None:
         return  # first values: the areas start with them; none: running work is left alone, new work refused
-    if ask is None:
-        from agent_runner.selfcheck import tasks as selfcheck_tasks  # noqa: PLC0415 - the check imports the areas
-
-        ask = selfcheck_tasks.ask
-    await ask(run.context, REASON, 0.0)
+    await _restart(run, ask)
 
 
 STEPS = [ReconcileStep(35, "decisions", decisions_step)]

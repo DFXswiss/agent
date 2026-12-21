@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from agent_runner import __version__, decisions, vm_size
+from agent_runner import __version__, decisions
 from agent_runner.config import Config
 from agent_runner.crypto.enroll import sign_enrollment
 from agent_runner.crypto.errors import CryptoError
@@ -149,8 +149,7 @@ def enrollment_body(
     capacity = compute(
         physical_mib=options.physical_mib(),
         reserve_mib=config.memory_reserve_mib,
-        # before enrollment the hub has named no decision (ADR-820): the slots count in its size of a session VM
-        vm_memory_mib=vm_size.memory_mib(decisions.ENROLL_SLOT_CPUS, config.vm_class),
+        vm_memory_mib=0,  # no size before the hub named one (ADR-820): the slots are the hub's (`UNKNOWN_SLOTS`)
         vms=[],
     )
     return {
@@ -161,7 +160,7 @@ def enrollment_body(
         "agent_version": __version__,
         "os": options.os_name,
         "arch": arch,
-        "capacity": capacity.heartbeat(),
+        "capacity": {**capacity.heartbeat(), **decisions.UNKNOWN_SLOTS},
     }
 
 

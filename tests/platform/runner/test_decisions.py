@@ -221,6 +221,42 @@ def test_a_new_daemon_beside_an_older_hub_reports_the_missing_decisions_once(tmp
         decisions.require("pool.session")
 
 
+def test_a_restart_the_bound_holds_back_is_asked_for_again_until_it_comes(tmp_path: Path) -> None:
+    """`selfcheck.check.SelfCheck.ask` answers False while the restarts of the last hour are spent: the restart stays
+    pending and the step asks again at each run, also while the values stay the same, until it comes."""
+    answers = [False, False, True]
+    asked: list[str] = []
+
+    async def ask(_context: object, reason: str, _failed: float) -> bool:
+        asked.append(reason)
+        return answers.pop(0)
+
+    decided.install()
+    run = _run(tmp_path, {"state": "active", "decisions": section({**decided.PLATFORM, "idle.vm_s": 900})}, [])
+    for _ in range(4):
+        asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert asked == [reconcile.REASON] * 3
+    assert getattr(run.context, reconcile.PENDING) is False
+
+
+def test_an_alert_the_store_cannot_take_leaves_a_line(tmp_path: Path) -> None:
+    """The audit row `runner.alert` is best effort: a store that refuses it leaves `alert_unrecorded`, and the step
+    goes on (the values are still dropped)."""
+
+    async def broken(_conn: object, _kind: str, _body: dict[str, Any]) -> int:
+        raise OSError("store gone")
+
+    decided.install()
+    run = _run(tmp_path, {"state": "active"}, [])
+    run.sync = SimpleNamespace(enqueue=broken)
+    asyncio.run(reconcile.decisions_step(run, ask=None))
+    assert decisions.current() is None
+    assert run.context.log.lines == [
+        "runner.decisions decision_missing field=decisions leaves=1\n",
+        "runner.decisions alert_unrecorded field=decisions error=OSError\n",
+    ]
+
+
 def test_a_partial_section_holds_what_it_names(tmp_path: Path) -> None:
     enqueued: list[dict[str, Any]] = []
     decided.install(None, base=None)
