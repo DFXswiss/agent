@@ -474,6 +474,24 @@ def test_the_life_starts_after_the_queue_and_a_later_switch_never_moves_it(world
     assert any(line.startswith("runner.testrun lifetime_reached") for line in world.logs)
 
 
+def test_a_run_timed_out_by_its_own_helper_under_the_life_names_the_lifetime(world: World) -> None:
+    """The guest's helper ends the job at the shorter limit the life gave it (`timed_out` in the VM, 5280 s instead of
+    the requested 86400 s): the run names the reason `lifetime` (`TestRuns._execute_job`), though the host never had to
+    cut it."""
+    world.scripts["slow"] = (b"x", "timed_out", None)
+    host = Host(world)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await bound(vms, host, HUB).execute(ctx({"kind": "unit", "command": "slow", "timeout_seconds": 86400}))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"], result["exit_code"]) == ("timed_out", "lifetime", None)
+    assert result["lifetime"]["reached"] is True
+    assert world.started[0]["timeout"] == str(HUB.limit - HUB.finalize - HUB.teardown)
+    assert not any(line.startswith("runner.testrun lifetime_reached") for line in world.logs)  # not the host cut
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
 def test_a_transfer_that_uses_up_the_life_starts_no_job(world: World) -> None:
     """The transfer of the workspace returns with less than one second left before `work_until`: the job is never
     started (`TestRuns._execute_job`, 13-work-vm.md section 12.2b), the run ends `timed_out` with the reason `lifetime`
