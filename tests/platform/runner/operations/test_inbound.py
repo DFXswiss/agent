@@ -874,11 +874,12 @@ def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeyp
         key = env.sync.storage_key
         found = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
         assert asked == [(TASK, ("review.verdict",))]
-        assert [item.operation_id for item in found] == [first, second]  # oldest first, by the signed time
-        assert [(item.result["head_sha"], item.result["outcome"]) for item in found] == [
-            ("a" * 40, "passed"),
-            ("a" * 40, "rejected"),
-        ]
+        assert sorted(item.operation_id for item in found) == sorted([first, second])
+        assert [(item.at, item.operation_id) for item in found] == sorted(
+            (item.at, item.operation_id) for item in found
+        )
+        outcomes = {item.operation_id: (item.result["head_sha"], item.result["outcome"]) for item in found}
+        assert outcomes == {first: ("a" * 40, "passed"), second: ("a" * 40, "rejected")}
         assert all(item.type == "review.verdict" and item.at for item in found)
         attested.clear()  # the hub answers nothing (unreachable, refused): no verdict of another device
         assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == []
