@@ -51,8 +51,8 @@ ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placem
 def _main(keys: Keys) -> tuple[str, str, Any]:
     """A normal first-program task whose main session works on the scene's device; its task, session and operations.
     Both devices run the second program and take remote children; the other one (`keys.issuer`) has room for a child:
-    a review child of the second program never stays with its parent (ADR-1882 amendment of 2026-12-21), so it goes
-    there."""
+    a review child of the second program never stays with its parent (ADR-1882, amendment "the reviewer never starts
+    on its parent's device" of 2026-12-21), so it goes there."""
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, CODEX_RUNTIME)
@@ -270,20 +270,28 @@ def test_a_review_child_goes_only_to_a_device_that_runs_the_program(
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
 
 
-@pytest.mark.parametrize("moves", [True, False])
+@pytest.mark.parametrize("case", ["moves", "no_move", "bound"])
 def test_a_review_child_never_stays_on_its_parents_device(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, moves: bool
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """ADR-1882 amendment of 2026-12-21: the parent's runner would start a child kept with it from the registration
-    answer, which names no program - the task's program on the reviewer's model, refused `model_not_served`. So while
-    only the parent's device runs the second program (with room, and also when it takes no remote child), the request
-    is denied and no child exists; another device that runs it takes the child."""
+    """ADR-1882, amendment "the reviewer never starts on its parent's device" of 2026-12-21: the parent's runner would
+    start a child kept with it from the registration answer, which names no program - the task's program on the
+    reviewer's model, refused `model_not_served`. So while only the parent's device runs the second program (with room,
+    and also when it takes no remote child), and for a task whose children stay with their parent (a test workgroup,
+    ADR-112) even while another device runs it, the request is denied and no child exists."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)  # the other device runs no second program
-    if not moves:
+    if case != "bound":
+        _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)  # the other device runs no second program
+    if case == "no_move":
         _obeying(keys, CODEX_RUNTIME)  # the parent's runner takes no remote child: it would keep it
+    if case == "bound":
+        keys.execute(
+            "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, now())",
+            _desk(keys).wg,
+            keys.bill.scene.admin.id,
+        )
     _desk(keys).set_capacity(keys.device, ROOM)
     operation, _answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("denied", "model_not_allowed")
@@ -295,7 +303,8 @@ def test_a_review_child_never_stays_on_its_parents_device(
 
 
 def _kept_with_parent(keys: Keys, child: str) -> None:
-    """The review child as a hub before the amendment of 2026-12-21 placed it: on its parent's device."""
+    """The review child as a hub before the ADR-1882 amendment "the reviewer never starts on its parent's device" of
+    2026-12-21 placed it: on its parent's device."""
     keys.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", keys.device.id, child)
 
 
@@ -323,10 +332,11 @@ def _attempts_of(keys: Keys, first: str) -> list[tuple[str, str | None]]:
 def _refused_review_child(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False
 ) -> tuple[str, str, str, Any]:
-    """A review child of the second program placed with its parent (by a hub before the amendment of 2026-12-21,
-    `_kept_with_parent`), whose device refuses it for lack of capacity (`capacity_exhausted`). Both devices follow
-    chains of attempts (`subagent.retry`); the other device (`issuer`) is online with room for a child and runs the
-    second program only with `runs`. Task, parent, refused child, the other device."""
+    """A review child of the second program placed with its parent (by a hub before the ADR-1882 amendment "the
+    reviewer never starts on its parent's device", `_kept_with_parent`), whose device refuses it for lack of capacity
+    (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`); the other device (`issuer`) is
+    online with room for a child and runs the second program only with `runs`. Task, parent, refused child, the other
+    device."""
     task, session, child, _ops = _child(keys, monkeypatch)
     _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer

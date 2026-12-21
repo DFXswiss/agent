@@ -77,3 +77,13 @@ What stood in the way:
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-21: the reviewer never starts on its parent's device
+
+Decision 4 placed the reviewer on any device that announces the program's runtime, the parent's device included.
+The parent's runner starts a child it keeps before any device state lists it, from the registration answer, which names no program; so the reviewer ran the first program on its model and was refused (`model_not_served`).
+
+- A child with its own combination never goes to its parent's device (`agent_hub.operations.placement.device_for`): not as the balanced choice, not as the fallback, and also not for a task whose children otherwise stay with their parent - a test workgroup (ADR-112) or a task that holds a dedicated Mac (ADR-325) - or for a parent whose runner takes no remote child.
+- It goes only to another device that announces the program's runtime and `capacity.move`; that device's runner starts it from its device state entry, which names the program and the model.
+- Without such a device the `subagent.request` is denied with `model_not_allowed` and no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
+- The rule can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.
