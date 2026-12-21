@@ -246,6 +246,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Before, develop 6d9ffc6, four runs: first push 115.1-140.5 ms, median 119.4-131.4 ms, slowest 123.8-152.7 ms, 10 of 10 over in every case; the entity checks 2,000 statements (32-37 ms per push), the sample insert one statement per sample (52-69 ms), `metric_latest` one per entity (10-14 ms).
   - Entity checks set-based only (36817083), three runs: first push 82.1-102.9 ms, median 83.9-96.7 ms, slowest 92.7-119.1 ms, 0 or 1 of 10 over.
   - With the set-based writes as well (03749af), two runs: first push 38.8-52.9 ms, median 39.4-45.6 ms, slowest 42.3-50.8 ms, 0 of 10 over in every case; the checks 2 statements (slowest 4.4 ms), the sample insert one statement (slowest 14.2 ms), `metric_latest` one (slowest 8.8 ms).
+  - With the claim of fresh work VMs as well (49ef647), two runs: first push 40.8-65.5 ms, median 41.4-46.0 ms, slowest 45.0-77.8 ms, 0 of 10 over.
+  - Two devices in parallel, 20 rounds of 100 samples each (50 new, 50 known work VMs; scratch, 1 core): develop 6d9ffc6 median 32.6-33.2 ms, slowest 46.1-63.2 ms; 49ef647 median 15.5-18.5 ms, slowest 45.1-52.7 ms; 0 over in both, every statement below 40 ms.
+  - Pre-existing on develop and unchanged: two pushes with two metrics items each that both hold a collision of the same two new work VM IDs in opposite item order deadlock on their `metric_latest` rows; PostgreSQL ends one after its `deadlock_timeout` (one upsert of about 1,000 ms) and the hub's retry of the push succeeds (scratch on develop 6d9ffc6 and 49ef647).
 - Repair by #1912: this cell holds on 1 core; not yet measured on 4 cores or in CI, and the other cells of this entry are unchanged, so the call stays a violation until a run of CI decides.
 - Volume test run 10 on 539a5dc: 0 of 20, 60.9 ms, 8.0 ms / 0 of 5, 51.9 ms, 3.3 ms.
 - Volume test run 11 on 539a5dc: 0 of 20, 59.3 ms, 8.6 ms / 0 of 5, 48.7 ms, 3.1 ms.
