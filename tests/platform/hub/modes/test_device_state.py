@@ -30,5 +30,6 @@ def test_the_device_learns_the_modes_of_its_tasks(ops: Ops) -> None:
         ops.scene.writer.id,
         state,
     )
+    assert entry["turns"] is None  # only a mode whose next turn the hub gives has turn rules (`coordinator.turns`)
     assert quiet not in section["tasks"]
     assert _section(ops, ops.scene.other_device) == {"api": 1, "tasks": {}}  # no session of the task there

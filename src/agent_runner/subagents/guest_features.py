@@ -78,6 +78,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   (2026-12-18): the executors cut its answer in the former order (`pulls.readable`), and `without_body_window(answer)`
   leaves the fields out and marks a body or comment that starts later or goes on `truncated`, as such a guest cannot
   ask for the rest, and turns a `comments_next_page` above its former bound of 1000 into null.
+  A guest before `HUB_PULL_STATE` knows no `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417
+  addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -193,7 +195,8 @@ async def answer_for(
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
-    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`), in the order of
+    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_hub_read_at`
+    before `HUB_PULL_STATE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -230,6 +233,7 @@ def older_forms(
         (APP_LOGINS, without_app_logins),
         (MAC_BOOKING, task_scope),
         (READABLE, without_body_window),
+        (HUB_PULL_STATE, without_hub_read_at),
     )
 
 
@@ -514,6 +518,21 @@ READABLE = Change("READABLE-GITHUB-ANSWERS")
 (incident of 2026-12-18, task 01a27edc)."""
 BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "comment_next_offset", "note"})
 """The fields of `READABLE` in a full answer of `github.get_issue` or `github.get_pull_request`."""
+
+
+HUB_PULL_STATE = Change("HUB-PULL-STATE")
+"""The guest change that knows `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417 addendum of
+2026-12-21: the answer came from the hub's state of a core pull request, `github.hubpull`)."""
+
+
+def without_hub_read_at(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `HUB_PULL_STATE` accepts: a result without `hub_read_at`; every
+    other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "hub_read_at" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "hub_read_at"}
+    return out
 
 
 def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:

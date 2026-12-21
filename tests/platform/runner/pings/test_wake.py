@@ -271,12 +271,17 @@ def test_no_wake_is_stored_where_none_is_wanted(
     _run(store_dsn, monkeypatch, body)
 
 
-def test_in_a_task_the_hub_drives_a_stop_wakes_nobody(
+HUB_TURNS = {"answer_turn_end": False, "quiet_operations": ["subagent.stop"], "wake_on_stopped_child": False}
+"""The turn rules the hub sends with the coordinator mode (`agent_hub.coordinator.turns`)."""
+
+
+def test_the_hub_s_turn_rules_keep_a_stop_from_waking_the_session(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
 ) -> None:
-    """ADR-1417: in the working mode `coordinator` the hub's next job is the session's next turn, so neither the end of
-    `subagent.stop` nor the end of the child it stopped wakes the session (task 01a2977e, 2026-12-21 07:43Z); a child
-    the session waits for and an operation it waits for still wake it, and without the mode a stop wakes as before."""
+    """ADR-1417 addendum: with the hub's turn rules of a mode on for the task (the coordinator mode) neither the end of
+    an operation the hub named quiet (`subagent.stop`) nor the end of the child the session stopped wakes the session
+    (task 01a2977e, 2026-12-21 07:43Z); a child the session waits for and an operation it waits for still wake it, and
+    without the rules a stop wakes as before."""
     stop_ping, child_ping, other_ping, read_ping = (f"0193000c-0000-7000-8000-0000000000c{n}" for n in range(1, 5))
 
     async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
@@ -286,13 +291,14 @@ def test_in_a_task_the_hub_drives_a_stop_wakes_nobody(
             assert main is not None
             stop = await drivers.request(conn, main, OWNER, "subagent.stop", {"session_id": CHILD})
             read = await drivers.request(conn, main, OWNER, "github.get_checks", {"repo": "o/r", "ref": "main"})
-            assert not await note.hub_driven(conn, TASK)
+            assert not await note.quiet(conn, TASK, "subagent.stop")
             await conn.execute(
-                "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at)"
-                " VALUES (%s, %s, 1, %s, 'web', now())",
-                (TASK, note.HUB_DRIVEN, CHOOSER),
+                "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at, turns)"
+                " VALUES (%s, 'coordinator', 1, %s, 'web', now(), %s)",
+                (TASK, CHOOSER, json.dumps(HUB_TURNS)),
             )
-            assert await note.hub_driven(conn, TASK)
+            assert await note.quiet(conn, TASK, "subagent.stop")
+            assert not await note.quiet(conn, TASK, "github.get_checks")
             answer = {"state": "pending"}
             assert note.FIELD not in await note.noted(conn, main, answer, note.OPERATION, "subagent.stop")
         await _ping(pool, stop_ping, kind=note.OPERATION, ref=stop)

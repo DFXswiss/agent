@@ -1,0 +1,41 @@
+"""The turn rules of a working mode whose next turn the hub gives (ADR-1417 addendum of 2026-12-21; E-76: the hub
+decides, the device carries it out).
+
+The coordinator's driver gives a job only while the task's main session has ended its turn (`machine.decide`), so every
+turn that starts only to wait holds the next job back. In the second live test (task 01a2977e) the turn-end guard of
+ADR-497 answered a turn end at 07:36Z and the end of `subagent.stop` woke the session at 07:43Z, each a turn that held a
+job back. The hub therefore sends, with the mode's entry of the section `task_modes` (`modes.device_state`), the rules
+of the device for such a task (`of`):
+
+- `answer_turn_end` false: the turn-end guard (`agent_runner.github.moved_target`) answers no turn end of the task; a
+  session that stops early is continued by the hub's next job (a review of its head finds the unfinished work, the job
+  `fix_review` follows);
+- `quiet_operations`: the end of these operations wakes no session of the task (`agent_runner.pings.wake`), and their
+  pending answer names no wake (`agent_runner.pings.note`): they give the session nothing to do;
+- `wake_on_stopped_child` false: the end of a child the session stopped itself wakes no session of the task.
+
+The end of a child the session waits for (its reviewer) and of every other operation wakes the session as before. Every
+other mode gets null: the device does as before.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Any
+
+MODE = "coordinator"
+TURNS: Mapping[str, Any] = MappingProxyType(
+    {
+        "answer_turn_end": False,
+        "quiet_operations": ("browser.close", "mac.release", "subagent.stop", "workvm.release"),
+        "wake_on_stopped_child": False,
+    }
+)
+
+
+def of(mode: str) -> dict[str, Any] | None:
+    """The turn rules the device carries out for a task with `mode` on (module docstring); None: none."""
+    if mode != MODE:
+        return None
+    return {**TURNS, "quiet_operations": list(TURNS["quiet_operations"])}

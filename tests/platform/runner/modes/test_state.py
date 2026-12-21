@@ -38,6 +38,14 @@ def test_store_keeps_replaces_and_clears_the_section(store_dsn: str) -> None:
     with_conn(store_dsn, body)
 
 
+TURNS = {
+    "answer_turn_end": False,
+    "quiet_operations": ["subagent.stop", "browser.close"],
+    "wake_on_stopped_child": False,
+}
+"""The hub's turn rules of the coordinator mode (`agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21)."""
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -56,12 +64,37 @@ def test_store_keeps_replaces_and_clears_the_section(store_dsn: str) -> None:
         {"api": 1, "tasks": {TASK: [entry(changed_at="yesterday")]}},
         {"api": 1, "tasks": {TASK: [entry(changed_at=1)]}},
         {"api": 1, "tasks": {TASK: [entry(driver=[])]}},
+        {"api": 1, "tasks": {TASK: [entry(turns=[])]}},
+        {"api": 1, "tasks": {TASK: [entry(turns={**TURNS, "answer_turn_end": "no"})]}},
+        {"api": 1, "tasks": {TASK: [entry(turns={**TURNS, "wake_on_stopped_child": None})]}},
+        {"api": 1, "tasks": {TASK: [entry(turns={**TURNS, "quiet_operations": "subagent.stop"})]}},
+        {"api": 1, "tasks": {TASK: [entry(turns={**TURNS, "quiet_operations": ["Stop"]})]}},
+        {"api": 1, "tasks": {TASK: [entry(turns={**TURNS, "extra": 1})]}},
+        {"api": 1, "tasks": {TASK: [entry(turns={"answer_turn_end": False})]}},
     ],
 )
 def test_a_malformed_section_fails_the_step(store_dsn: str, bad: object) -> None:
     async def body(conn: AsyncConnection[Any]) -> None:
         with pytest.raises(wire.ResponseInvalid):
             await state.store(conn, {"task_modes": bad})
+
+    with_conn(store_dsn, body)
+
+
+def test_the_hub_s_turn_rules_are_kept_with_the_mode(store_dsn: str) -> None:
+    """The device keeps the turn rules the hub sends (`runner.task_mode.turns`) and carries them out; an entry without
+    them (an older hub) or with null keeps none."""
+
+    async def body(conn: AsyncConnection[Any]) -> None:
+        entries = [entry("coordinator", turns=TURNS), entry(), entry("other", turns=None)]
+        await state.store(conn, section({TASK: entries}))
+        query = "SELECT mode, turns FROM runner.task_mode WHERE task_id = %s ORDER BY mode"
+        cursor = await conn.execute(query, (TASK,))
+        assert await cursor.fetchall() == [
+            ("coordinator", {**TURNS, "quiet_operations": ["browser.close", "subagent.stop"]}),
+            ("other", None),
+            ("test", None),
+        ]
 
     with_conn(store_dsn, body)
 

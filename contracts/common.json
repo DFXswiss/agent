@@ -5483,6 +5483,39 @@
               "type": "null"
             }
           ]
+        },
+        "turns": {
+          "description": "ADR-1417 addendum of 2026-12-21 (agent_hub.coordinator.turns): the turn rules the device carries out for a task with a mode whose next turn the hub gives - answer_turn_end false: the turn-end guard answers no turn end of the task; quiet_operations: the end of these operation types wakes no session of the task; wake_on_stopped_child false: the end of a child the session stopped wakes it not. Null for every other mode; absent from an older hub, which the device reads as null.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "answer_turn_end": {
+                  "type": "boolean"
+                },
+                "quiet_operations": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/operation_type"
+                  },
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "wake_on_stopped_child": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "answer_turn_end",
+                "quiet_operations",
+                "wake_on_stopped_child"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

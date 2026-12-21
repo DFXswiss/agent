@@ -837,6 +837,12 @@ def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
     assert answer.status_code == 200, answer.text
     [mode] = answer.json()["task_modes"]["tasks"][task]
     assert (mode["mode"], mode["driver"]) == ("coordinator", None)
+    # the hub's turn rules of the mode, which the device carries out (ADR-1417 addendum of 2026-12-21)
+    assert mode["turns"] == {
+        "answer_turn_end": False,
+        "quiet_operations": ["browser.close", "mac.release", "subagent.stop", "workvm.release"],
+        "wake_on_stopped_child": False,
+    }
     report = {"step": "woken", "counters": {"runs": 1}, "next_at": None, "at": "2099-01-01T00:00:00.000Z"}
     refused = device.put(f"/v1/device/tasks/{task}/modes/coordinator/driver", json={"driver": report})
     assert refused.status_code == 404

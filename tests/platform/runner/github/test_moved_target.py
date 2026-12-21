@@ -726,19 +726,25 @@ def test_a_subagent_at_work_or_its_finished_work_is_legitimate(
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
-async def mode_on(r: R10, mode: str) -> None:
-    """The working mode `mode` on for the task, as the hub's section `task_modes` stores it (`modes.state.store`)."""
+async def mode_on(r: R10, mode: str, turns: dict[str, Any] | None = None) -> None:
+    """The working mode `mode` on for the task with the hub's turn rules `turns`, as the hub's section `task_modes`
+    stores it (`modes.state.store`)."""
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at)"
-            " VALUES (%s, %s, 1, %s, 'web', now())",
-            (TASK, mode, "01930005-0000-7000-8000-0000000000c1"),
+            "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at, turns)"
+            " VALUES (%s, %s, 1, %s, 'web', now(), %s)",
+            (TASK, mode, "01930005-0000-7000-8000-0000000000c1", None if turns is None else json.dumps(turns)),
         )
 
 
-def test_a_task_the_hub_drives_is_left_to_the_hub(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """In the working mode `coordinator` the hub's next job continues the session (ADR-1417): the check never starts a
-    turn that would only hold that job back (task 01a2977e, 2026-12-21 07:36Z); another mode changes nothing."""
+HUB_TURNS = {"answer_turn_end": False, "quiet_operations": ["subagent.stop"], "wake_on_stopped_child": False}
+"""The turn rules the hub sends with the coordinator mode (`agent_hub.coordinator.turns`)."""
+
+
+def test_a_task_the_hub_gives_its_turns_is_left_to_the_hub(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """When the hub's turn rules of a mode on for the task say so (`answer_turn_end` false, the coordinator mode,
+    ADR-1417), the check never starts a turn that would only hold the hub's next job back (task 01a2977e, 2026-12-21
+    07:36Z); a mode without them, or with `answer_turn_end` true, changes nothing."""
     github = start_github(world=draft_world())
     files = guest(tmp_path)
 
@@ -747,8 +753,9 @@ def test_a_task_the_hub_drives_is_left_to_the_hub(store_dsn: str, start_github: 
         await turn_ends(r, sid, EXCUSE)
         env = r.ok.kit.session_env
         await mode_on(r, "test")
+        await mode_on(r, "monitor", {**HUB_TURNS, "answer_turn_end": True})
         assert await moved_target.legitimate(env, sid) is False
-        await mode_on(r, moved_target.HUB_DRIVEN)
+        await mode_on(r, "coordinator", HUB_TURNS)
         assert await moved_target.legitimate(env, sid) is True
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == "legitimate"
         assert files.prompts == []

@@ -34,9 +34,9 @@ settled): its drafts are not read again.
    `person.request` of the session since the last prompt of a person (a person is asked and has not answered), a
    `task.complete` or a passing `review.verdict` of the task that succeeded in the last turn (`TURN_START`: the
    session's last accepted prompt of a person or of the platform; finished work, also by a subagent), a `test.run` of
-   the task still running, a subagent at work, or the working mode `coordinator` on for the task (`HUB_DRIVEN`: the
-   hub's next job continues the session, and an answer here would only hold that job back); operations that were
-   refused, denied, duplicates, failed or expired count for nothing;
+   the task still running, a subagent at work, or a mode on for the task whose turn rules from the hub say no turn end
+   is answered (`answer_turn_end` false: in the coordinator mode the hub's next job continues the session); operations
+   that were refused, denied, duplicates, failed or expired count for nothing;
 4. GitHub reports no conflict for the session's open pull requests and at least one of them is still a draft
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
@@ -521,18 +521,17 @@ LEGITIMATE = (
     " OR (o.type = 'test.run' AND o.state = ANY(%(running)s))))"
     " OR EXISTS (SELECT 1 FROM runner.session c WHERE c.parent_id = s.id AND c.ended_at IS NULL"
     " AND c.state = ANY(%(working)s))"
-    " OR EXISTS (SELECT 1 FROM runner.task_mode m WHERE m.task_id = s.task_id AND m.mode = %(hub_driven)s)"
+    " OR EXISTS (SELECT 1 FROM runner.task_mode m WHERE m.task_id = s.task_id"
+    " AND m.turns->>'answer_turn_end' = 'false')"
     " FROM runner.session s WHERE s.id = %(session)s"
 )
 """Item 3: a person asked and not answered yet, finished work of the last turn (a completed task or a passing
 verdict, also by a subagent of the task), a test run the task waits for (`operations.records.OPEN`), a subagent at
-work, or a task in the working mode `coordinator` (`HUB_DRIVEN`)."""
-HUB_DRIVEN = "coordinator"
-"""The working mode whose next step after a turn end is the hub's job (ADR-1417): its driver gives a job only while
-the main session has ended its turn (`agent_hub.coordinator.machine.decide`), so an answer of this check would start a
-turn that only holds that job back (task 01a2977e, 2026-12-21 07:36Z). A session of such a task that stops early is
-still continued - by the hub's next job (a review of its head finds the unfinished work, and the job `fix_review`
-follows) - so the check leaves it to the hub (`runner.task_mode`, the hub's section `task_modes`)."""
+work, or a mode on for the task whose turn rules from the hub say the check answers no turn end
+(`runner.task_mode.turns`, `answer_turn_end` false, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21: in
+the coordinator mode the
+hub's next job continues the session, and an answer here would start a turn that only holds that job back, task
+01a2977e, 2026-12-21 07:36Z)."""
 
 
 async def legitimate(env: SessionEnv, session_id: str) -> bool:
@@ -542,7 +541,6 @@ async def legitimate(env: SessionEnv, session_id: str) -> bool:
         "asked": list(ASKED),
         "running": list(op_records.OPEN),
         "working": list(WORKING),
-        "hub_driven": HUB_DRIVEN,
         "session": session_id,
     }
     async with env.transaction() as conn:

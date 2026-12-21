@@ -9,10 +9,13 @@ state the hub's reader already keeps for every pull request of a core repository
 **The read** (`brief`): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<the operation's session>` (one hub
 call). The hub decides whether its state stands in for GitHub's (E-76): it answers the pull request only while its
 reader keeps it fresh, for an open one with GitHub's merge state of its current head, and while the session's task has
-no write whose effect it may not have read yet; else `kept` false. The device carries that out: it takes the answer
-or, for `kept` false, reads GitHub as before - so for every failure of the call (the hub out of reach, a refusal, an
-answer that is not the contract's: `_pull`); nothing waits for the hub. That remaining read of GitHub is the known gap
-of rule E-93 (only the central synchronizer reads GitHub), which this read narrows and does not close.
+no write whose effect it may not have read yet; else `kept` false with its reason. The device carries that out: it
+takes the answer or, for `kept` false, reads GitHub as before - the known gap of rule E-93 (only the central
+synchronizer reads GitHub; KONZEPT part D lists the sessions' own reads), which this read narrows and does not close.
+A hub of before this route answers `404`: it keeps nothing for the device, which reads GitHub as before. Anything else
+fails the operation visibly (E-76, ADR-820 section 4): a hub out of reach, `429` or `5xx` is `hub_unreachable` and
+retried by the pipeline, as `loki.query` does; another refusal and an answer outside the contract (`_pull`) are
+`upstream_error`.
 
 **The answer** is the brief answer of `pulls.get_pull_request` with the hub's facts: `state` `closed` for a merged or
 closed pull request (GitHub's REST word), `mergeable` true or false (null for a closed one), `mergeable_state` the
@@ -29,12 +32,18 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner.github import ops
-from agent_runner.operations.extensions import OperationContext
+from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}"
 WEB = "https://github.com"
+REASONS = frozenset({"not_core", "session", "reader", "not_kept", "stale", "mergeable", "written"})
+"""The reasons of `kept` false (`contracts/api/device-core-pull.response.json`)."""
+NO_ROUTE = 404
+UNREACHABLE = "The platform could not reach the hub for the state of the pull request; try again."
+REFUSED = "The hub refused the read of the pull request's state ({code}); nothing was read."
+BROKEN = "The hub answered the read of the pull request's state with something that is not its contract."
 STATES = {"open": "open", "merged": "closed", "closed": "closed"}
 CI = frozenset({"success", "failure", "pending", "none"})
 
@@ -94,11 +103,19 @@ async def brief(ctx: OperationContext, repo: str, number: int) -> dict[str, Any]
     target = TARGET.format(owner=quote(owner), name=quote(name), number=number, session=ctx.session.id)
     try:
         answer = await sync.client.request("GET", target)
-    except (HubTransportError, HubRefusal):
-        return None
+    except HubTransportError:
+        raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+    except HubRefusal as refused:
+        if refused.status == NO_ROUTE:
+            return None  # a hub of before this route keeps nothing for the device: GitHub, as before
+        if refused.status == 429 or refused.status >= 500:
+            raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+        raise OperationFailed("upstream_error", message=REFUSED.format(code=refused.code)) from None
+    if isinstance(answer, Mapping) and answer.get("kept") is False and answer.get("reason") in REASONS:
+        return None  # the hub's decision: GitHub answers
     facts = _pull(answer, number) if isinstance(answer, Mapping) else None
     if facts is None:
-        return None
+        raise OperationFailed("upstream_error", message=BROKEN)
     open_ = facts["state"] == "open"
     return {
         "number": number,

@@ -1,7 +1,8 @@
 """U-RUN-github (ADR-1417 addendum of 2026-12-21): a brief `github.get_pull_request` of a core pull request the hub
 keeps for the operation's session is answered from the hub without a request to GitHub (`agent_runner.github.hubpull`);
-an answer `kept` false, a hub out of reach or absent, a malformed answer and a repository without owner or name read
-GitHub as before. Against the GitHub double and a real PostgreSQL."""
+an answer `kept` false, a hub of before the route and a repository without owner or name read GitHub as before; a hub
+out of reach, a refusal and an answer outside the contract fail the read visibly. Against the GitHub double and a real
+PostgreSQL."""
 
 from __future__ import annotations
 
@@ -14,7 +15,8 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import hubpull
 from agent_runner.github.executors import EXECUTORS
-from agent_runner.operations.extensions import OperationContext
+from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.kit import ALICE, RELEASED_WG, Env
@@ -142,16 +144,7 @@ def test_the_hub_s_facts_in_github_s_words(
     [
         {"kept": False, "reason": "stale"},
         {"kept": False, "reason": "written"},  # the hub may not have read the task's own push yet
-        HubTransportError("unreachable"),
-        HubRefusal(404, "not_found"),  # a hub without the route
-        {"kept": True, "pull": {**PULL, "number": 2}},  # another pull request
-        {"kept": True, "pull": {**PULL, "head": {"ref": "feature", "sha": "x"}}},
-        {"kept": True, "pull": {**PULL, "head": "feature"}},  # no object
-        {"kept": True, "pull": {**PULL, "mergeable": None}},  # an open one without its merge state
-        {"kept": True, "pull": {**PULL, "as_of": "yesterday"}},
-        {"kept": True, "pull": {**PULL, "as_of": "2026-12-21T17:00:00"}},  # a time without its zone
-        {"kept": True},
-        [],
+        HubRefusal(404, "not_found"),  # a hub of before the route
     ],
 )
 def test_what_the_hub_does_not_answer_comes_from_github(
@@ -165,6 +158,58 @@ def test_what_the_hub_does_not_answer_comes_from_github(
         assert asked_github(github)
 
     with_env(store_dsn, github, body)
+
+
+RETRIED, BROKEN = ("hub_unreachable", True), ("upstream_error", False)
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (HubTransportError("unreachable"), RETRIED),
+        (HubRefusal(503, "unavailable"), RETRIED),
+        (HubRefusal(429, "rate_limited"), RETRIED),
+        (HubRefusal(403, "forbidden"), BROKEN),
+        ({"kept": False, "reason": "unknown"}, BROKEN),  # a reason outside the contract
+        ({"kept": True, "pull": {**PULL, "number": 2}}, BROKEN),  # another pull request
+        ({"kept": True, "pull": {**PULL, "head": {"ref": "feature", "sha": "x"}}}, BROKEN),
+        ({"kept": True, "pull": {**PULL, "head": "feature"}}, BROKEN),  # no object
+        ({"kept": True, "pull": {**PULL, "mergeable": None}}, BROKEN),  # open, no merge state
+        ({"kept": True, "pull": {**PULL, "as_of": "yesterday"}}, BROKEN),
+        ({"kept": True, "pull": {**PULL, "as_of": "2026-12-21T17:00:00"}}, BROKEN),  # no zone
+        ({"kept": True}, BROKEN),
+        ([], BROKEN),
+    ],
+)
+def test_a_hub_that_cannot_answer_fails_the_read_visibly(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch, answer: Any, expected: tuple[str, bool]
+) -> None:
+    code, retryable = expected
+    """E-76 (ADR-820 section 4): only the hub's `kept` false sends the read to GitHub; a hub out of reach is retried by
+    the pipeline, a refusal or an answer outside the contract fails the operation - never a silent read of GitHub."""
+    use(monkeypatch, answer)
+
+    async def body(env: Env) -> None:
+        with pytest.raises(OperationFailed) as failed:
+            await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": REPO, "number": 1}))
+        assert (failed.value.code, failed.value.retryable) == (code, retryable)
+        assert not asked_github(github)
+
+    with_env(store_dsn, github, body)
+
+
+def test_an_older_guest_gets_the_answer_without_hub_read_at() -> None:
+    """HOT-23: a guest before `HUB_PULL_STATE` validates against contracts without `hub_read_at` and would refuse the
+    answer: `answer_for` leaves the field out for it (`without_hub_read_at`), every other answer stays as it is."""
+    result = {"number": 1, "brief": True, "hub_read_at": NOW}
+    answer = {"operation_id": "o", "status": "succeeded", "result": result}
+    assert guest_features.without_hub_read_at(answer) == {**answer, "result": {"number": 1, "brief": True}}
+    assert answer["result"] == result  # the answer itself is left as it is
+    other = {"operation_id": "o", "status": "succeeded", "result": {"number": 1, "brief": True}}
+    assert guest_features.without_hub_read_at(other) == other
+    assert guest_features.without_hub_read_at({"status": "pending"}) == {"status": "pending"}
+    assert (guest_features.HUB_PULL_STATE, guest_features.without_hub_read_at) in guest_features.older_forms()
+    assert guest_features.HUB_PULL_STATE.name == "HUB-PULL-STATE"
 
 
 def test_without_a_hub_or_a_repository_name_github_answers(
