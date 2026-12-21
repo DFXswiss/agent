@@ -34,6 +34,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
 - No ruleset or branch rule of `develop` requires a status check.
 - Neither `runbooks/ci-rules/develop.json` nor `runbooks/ci-rules/develop-merge-queue.json` exists any more, and no session or person applies such a rule to `develop` again.
 - A person can always merge a pull request into `develop` by hand, and GitHub does not block that merge on a check.
+- This covers the `develop` rulesets of the other repositories that [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 2 names as well (`app`, `wallet-api`, `front-api` and the API repository): no instruction applies a required status check, `agent/approval` included, to a `develop` branch; their `staging` and `main` rules stay as ADR-871 decided.
 - The merge queue ruleset of `develop` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1471](1471-a-merge-queue-on-develop.md) section 5) is not applied: a required merge queue would also block a person's direct merge.
 - Unchanged: what the hub requires before its own automatic merge (decision 1, `lifecycle` of `.github/pr-guard.json`), the gate `ci after review 1` (decision 2), the release gate of `staging` -> `main`, the rule for `staging` (decision 6) and the rules against deletion and forced pushes and the pull request rule of the existing rulesets.
 - `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires a status check or a merge queue.

@@ -36,7 +36,7 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.**
    In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it - never on `develop` of DFXswiss/agent, ADR-1921 correction of 2026-12-21 -, the A38 guard's
+   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it - never on a `develop` branch, ADR-1921 correction of 2026-12-21 -, the A38 guard's
    status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
    `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11).
    The merge method follows the rulesets: the device reads the methods a base allows and the hub orders a merge commit when allowed, else a squash (DFXswiss/agent: a squash).
