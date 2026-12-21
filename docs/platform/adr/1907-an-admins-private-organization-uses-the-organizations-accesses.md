@@ -107,10 +107,17 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
 - The decision costs about 0.09 ms per candidate with warm signature checks and about 0.19 ms right after a restart (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization alike; that cost is not changed here.
   The pull request #1942 (the dates of a reading parsed by their places, the signature checks made at the write and by a job outside the request), merged before this one, makes it cheaper: with it a new task of a private organization holds 100 ms at 3 admin organizations of 60 released subscriptions each (180 candidates), also at the volume of V7 (`docs/platform/hub-call-inventory.md`, V7).
-  #1942 is no full repair: at 1,000 candidates - a private organization whose admin organizations together release 1,000 subscriptions, as 5 of 200 - the decision still passes 100 ms, right after a start before the job `subscriptions.warm_signatures` has run and in single warm requests.
-  That case is part of the known violations V6, V7 and V33 of the calls that run the decision, kept as they are by the owner's decision of 2026-12-21 (option D on #1942); their repair is option C, the precomputed candidate lists of a pull request of its own (#1963).
-  So what holds now: switching `admin_private_accesses` on keeps the bound for a private organization whose admin organizations together release as few subscriptions as measured (180); between that and 1,000 nothing is measured, and at 1,000 it does not hold.
-  For such a volume option C (#1963) is the condition.
+  #1942 is no full repair: at 1,000 candidates - a private organization whose admin organizations together release 1,000 subscriptions, as 5 of 200 - `POST /v1/tasks` of its new task does not hold 100 ms, neither right after a start before the job `subscriptions.warm_signatures` has run nor with every signature check made by that job before.
+  Warm, on this pull request merged locally with #1942 at 3f6dc25 (one-core work VM, `verdict.warm` over all 1,000 records first, 20 single requests per run timed at the client, six runs): 3 of 120 requests at 100 ms or more (100.5, 105.3 and 120.5 ms).
+  The slowest per run took 99.1, 120.5, 96.2, 100.5, 94.4 and 99.5 ms, the median per run 76 to 80 ms; inside them the decision took 49 to 50 ms at the median and up to 66.0 ms, the default access kind (`agents.defaults._pooled`) about 5 ms and up to 8.3 ms.
+  A review measured the same way 6 of 40 at 100 ms or more (112.8 to 158.6 ms).
+  Without the warm-up the decision took 101.3 and 97.3 ms and the call 163.3 and 155.7 ms (the slowest of 20, two runs).
+  What holds: with #1942 the calls that run the decision hold 100 ms for a private organization at 180 candidates (3 of 60, also at the volume of V7); at 1,000 they do not; between them nothing is measured.
+- This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.
+  No decision of the owner covers it; it is neither held nor granted.
+  It is recorded in `docs/platform/hub-call-inventory.md` under the calls that run the decision (V6, V7, V33) with its figures and its cause, the decision's cost per candidate (the verdict of each record).
+  Its repair is option C, the precomputed candidate lists of a pull request of its own (#1963).
+  Until that repair is merged, the switch must not be on in an environment where a private organization reaches that volume (Consequences).
 
 ### 8. The private organization's own views and the hold by urgency
 
@@ -130,4 +137,33 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
 - Roll-out: hub first; an older runner does not announce `model.admin_private`, so its device gets no such order and nothing changes for the sessions on it, also with the switch on (section 4); a device serves the private organization's sessions on X's subscriptions from its runner's update on.
   Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
-  Within 100 ms the switch is on only for private organizations below the volume section 7 names; beyond it the calls that run the decision stay the known violations V6, V7 and V33 until option C (#1963) is merged.
+- When the switch may be on: it holds for a whole environment, so it may be on in an environment only while no private organization there has more than 180 candidates: further subscriptions released for it and its admin organizations together (the measured volume that holds, section 7).
+  Until option C (#1963) is merged, no other figure lets it be on.
+  The figure of an environment is the first row of the read-only statement below, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
+  It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any decision sees.
+  This pull request has no figure of production: the person who changes the switch's line checks the figure of that environment before the line changes.
+
+```sql
+WITH pairs AS (
+  SELECT DISTINCT o.id AS private_org, a.org_id AS admin_org
+  FROM hub.org o
+  JOIN hub.org_member p ON p.org_id = o.id AND p.kind = 'user' AND p.removed_seq IS NULL
+  JOIN hub.org_member a ON a.principal_id = p.principal_id AND a.kind = 'user' AND a.role = 'admin'
+    AND a.removed_seq IS NULL AND a.org_id <> o.id
+  WHERE o.private AND NOT EXISTS (
+    SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.kind = 'user' AND m.removed_seq IS NULL
+      AND m.principal_id <> p.principal_id)
+), served AS (
+  SELECT private_org, private_org AS org FROM pairs
+  UNION SELECT private_org, admin_org FROM pairs
+)
+SELECT s.private_org, count(DISTINCT c.id) AS candidates
+FROM served s
+JOIN hub.subscription_use u ON u.orgs ? s.org::text OR u.pool
+JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary
+WHERE u.pool OR c.owner_id = s.org OR EXISTS (
+  SELECT 1 FROM hub.org_member m WHERE m.principal_id = c.owner_id AND m.org_id = s.org AND m.removed_seq IS NULL)
+GROUP BY s.private_org
+ORDER BY candidates DESC
+LIMIT 5;
+```
