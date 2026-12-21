@@ -39,8 +39,8 @@ GitHub call in the request path):
   request out of draft again; a timeline that did not read: `facts_unavailable`), Review 1 not clean `review1_missing`,
   Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
   with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
-- the hub cannot write for the organization now (`writes_for`: the merge executor's writer is not handed over for it,
-  `merging.policy.hands_over`, `hand_over_orgs`): `hub_writer_unavailable`.
+- the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
+  coordinator role, `prflow.live.WRITER`, ADR-1759 section 7): `hub_writer_unavailable`.
 
 A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
 (`ready_target: {refused}`), so the session reads `ready_rule=<reason>`. An accepted one records one `ready` intent of
@@ -65,9 +65,8 @@ from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.device.features import READY_HUB
-from agent_hub.merging import policy
 from agent_hub.merging.executor import LEASE_SECONDS
-from agent_hub.prflow import plan
+from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
 
@@ -242,12 +241,57 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     return None
 
 
-def writes_for(org: UUID) -> bool:
-    """The hub's writer can write for `org` now (module docstring), from memory only."""
-    if not policy.hands_over():
+READIED_BEFORE = (
+    "SELECT i.head_sha, r.ran_at FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r"
+    " ON r.org_id = i.org_id AND r.key = i.key AND r.outcome = 'done'"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.kind = 'ready' AND i.mode = 'hub' AND i.head_sha <> %s"
+    " ORDER BY r.ran_at DESC LIMIT 1"
+)
+"""The newest hub Ready written for another head of the pull request than `head_sha` (`core_pull_intent_pull`, the
+run's unique key)."""
+SEEN_READY = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change d WHERE d.repo_id = %(repo)s AND d.number = %(number)s"
+    " AND d.kind = 'draft' AND d.to_value = 'false' AND d.at >= %(ran)s AND d.at < COALESCE((SELECT min(h.at)"
+    " FROM hub.core_pull_change h WHERE h.repo_id = %(repo)s AND h.number = %(number)s AND h.kind = 'head'"
+    " AND h.at >= %(ran)s), 'infinity'))"
+)
+"""The reader saw the pull request out of draft after the hub's Ready was written and before it saw a newer head
+(`core_pull_change_cycle` for the draft changes, `core_pull_change_head` for the head changes): then the head the hub
+readied left draft, and a later push is a person's or a session's own, never the race of `revert`."""
+REVERT: Final[Literal["draft_hold"]] = "draft_hold"
+"""The kind of the compensation intent (`revert`), which `prflow.live.GitHubWriter` writes as
+`convertPullRequestToDraft` through `pull.lifecycle`, as its own `draft_hold`."""
+
+
+def revert(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, now: datetime) -> bool:
+    """The compensation of a Ready that reached a newer head (ADR-1298: no unreviewed head may leave draft; Review 1 of
+    #1939). GitHub's `markPullRequestReadyForReview` takes no expected head, so a push between the job's revalidation
+    and its write marks the newer head ready. When the reader's row shows the pull request open and out of draft at
+    `head_sha`, a hub Ready of an older head of it was written (`READIED_BEFORE`) and the reader never saw that older
+    head out of draft before the newer head came (`SEEN_READY`), the hub records one `draft_hold` intent of the mode
+    `hub` for exactly `head_sha` (key of the readied head and the new one, so once), which `prflow.ready` writes back
+    to draft through the organization's `pull.lifecycle` writer; the new head then needs its own reviews. Whether it was
+    recorded now (auto-merge tells the task then, `automerge.store._reverted`). At most three indexed statements, only
+    for a link whose state marks another head readied than its current one."""
+    pull = pull_store.read_pull(connection, repo_id, number)
+    if pull is None or pull.view.state != "open" or pull.view.draft or pull.view.head_sha != head_sha:
         return False
-    found = policy.hand_over_orgs()
-    return found is None or str(org).lower() in found
+    readied = connection.execute(READIED_BEFORE, (repo_id, number, head_sha)).fetchone()
+    if readied is None:
+        return False
+    seen = connection.execute(SEEN_READY, {"repo": repo_id, "number": number, "ran": readied[1]}).fetchone()
+    if seen is not None and seen[0]:
+        return False
+    key = plan.intent_key(pull.full_name, number, head_sha, REVERT, f"revert:{readied[0]}")
+    intent = plan.Intent(REVERT, key, head_sha, {"origin": "revert", "readied_head": str(readied[0])})
+    return bool(pull_store.record_new(connection, pull, [intent], now, mode=MODE))
+
+
+def writes_for(org: UUID) -> bool:
+    """The hub can write Ready for `org` now (module docstring): the organization has an available writer of the
+    coordinator role (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759 section 7: `pull.lifecycle`), from memory
+    only. Never the merge executor's `merge` token (E-93)."""
+    return live.WRITER[0].writer_of(org) is not None
 
 
 def decide(

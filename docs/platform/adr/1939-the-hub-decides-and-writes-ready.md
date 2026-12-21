@@ -18,7 +18,8 @@ The owner's rule of 2026-12-21: „sowas hat nichts auf einem runner software ve
 The runner decided Ready in `agent_runner.github.ready_rule` (`check`, `need_of`, `hold_of`): a person's draft hold as ADR-1905 reads it, Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base.
 It ran in the pre-check and the executor of `github.update_pull_request` and in `automerge.ready`, which carried out the hub's auto-merge order `ready` with the merge account.
 A change of that rule needed a runner release (ADR-1882, ADR-1932 item RG-01).
-The hub keeps almost every fact the rule needs: its reader's facts of each head (`hub.core_pull_facts`, `prflow.facts.FactsAssessor`), the Review 2 model it decided (`automerge.rules.policy.decide`), a person's draft hold, the links of each task (`hub.pr_link`, `hub.core_pull_task`), and one writer of the one App of DFX Agent (`merging.github_writer.AppWriter`, ADR-1660 section 7).
+The hub keeps almost every fact the rule needs: its reader's facts of each head (`hub.core_pull_facts`, `prflow.facts.FactsAssessor`), the Review 2 model it decided (`automerge.rules.policy.decide`), a person's draft hold, the links of each task (`hub.pr_link`, `hub.core_pull_task`),
+and the pull request lifecycle writer of the coordinator role per organization (`prflow.live.GitHubWriter` through `prflow.live.OrgWriters`, ADR-1759 section 7: `pull.lifecycle`); the merge executor's protected `merge` token sends nothing but the approved merge (E-93) and writes no Ready.
 Its draft hold (`draft_hold`) is auto-merge's: a first-run review comment newer than a person's hold releases it.
 ADR-1905 reads a person's hold for Ready more strictly - only a person's Ready ends it -, so this change adds that reading to the kept facts (`hubfacts.READY_HOLD`, from the same timeline, no further read).
 ADR-1905 section 1 also leaves the draft events of the account the operation acts as out of the hold, so a session takes its own pull request out of draft again.
@@ -64,19 +65,40 @@ The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each
 cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory
 lock of the key it revalidates the pull request (open, at the intent's head, still a draft) and asks the hub's facts
 again by the same rule (a hold that did not read yet waits), claims it, writes outside every transaction with the
-merge executor's writer (`AppWriter.mark_ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the
-repository), and records `done`, `refused:<code>` or `failed`.
-Before anything is claimed the writer resolves the organization's scope and a token of the write
-(`AppWriter.ready_scope`, no read of GitHub); the pull request's node ID is the central reader's (`hub.core_pull.node_id`,
-migration `20261221230002_core_pull_node_id`, read with every read of the pull request), so the hub reads no GitHub outside its central synchronizer (E-93); while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
-The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no token of the App the merge executor shares.
-The writer is the one the merge executor wires (`merge_executor` on, the shared provider); without it the registration refuses `hub_writer_unavailable` before an intent is recorded.
+organization's writer of the coordinator role (`prflow.live.OrgWriters.writer_of`, the `prflow.live.GitHubWriter`
+that `prflow.live` already writes `pull.lifecycle` with: `ready`, GraphQL `markPullRequestReadyForReview`), and
+records `done`, `refused:<code>` or `failed`.
+The pull request's node ID is the central reader's (`hub.core_pull.node_id`, migration
+`20261221230002_core_pull_node_id`, read with every read of the pull request) and is handed to the writer with the
+write, so the writer reads no GitHub before it (E-93); while one is missing the intent stays unclaimed for the next
+pass.
+The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no token.
+Never the merge executor's writer: its protected `merge` token sends nothing but the approved merge (E-93), and it has
+no Ready method.
+Where no writer of the coordinator role is registered for the organization (`prflow.live.WRITER`; develop registers
+none yet), Ready fails closed and visibly: the registration refuses `hub_writer_unavailable` before an intent is
+recorded, auto-merge tells `ready_writer_unavailable` (section 3), and the job claims nothing.
+
+#### Compensation of a push during the write
+
+GitHub's `markPullRequestReadyForReview` takes no expected head, so a push between the job's revalidation and its
+write marks the newer, unreviewed head ready (against ADR-1298).
+The hub sets such a head back to draft (`readying.revert`, called from auto-merge's report, `automerge.store._reverted`):
+when the link's state marks an older head readied, the reader's row shows the pull request open and out of draft at a
+newer head, a hub Ready of an older head was written (`done`) and the reader saw no draft change to false between that
+write and the first newer head, the hub records one `draft_hold` intent of the mode `hub` for exactly the new head,
+keyed by both heads, so it is recorded once.
+`prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`), after the same
+revalidation (open, at that head, out of draft); the task is told once (`not_ready` with the reason `ready_reverted`,
+audited `pr.auto_merge`): the new head needs its own Review 1 and Review 2.
+A pull request the reader saw leave draft at the readied head before the push is never set back: the push came after
+the Ready, the session's or a person's own.
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
 `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -
 auto-merge's own Ready, or a session's, whose acceptance marks it (`readying.record`) -, the hub tells the task the
 event `not_ready` (code `merge_outdated` or `upstream_error`, audited `pr.auto_merge`) and wants the Ready again under
 a new attempt.
-Every `not_ready` of the hub - also with the reasons `stopped`, `ready_writer_unavailable` and `draft_hold` - is told
+Every `not_ready` of the hub - also with the reasons `stopped`, `ready_writer_unavailable`, `draft_hold` and `ready_reverted` - is told
 only through a watching device that announced `ready.hub`, which words it as the hub's Ready.
 A runner before WP-29b words the event as its own failed call with the merge account (ask an admin for
 `Pull requests: write`, "does not try again"), so through such a device the task is told nothing of it; the event
@@ -139,10 +161,14 @@ There is no feature switch for the removal.
 - No release order: the hub and the runners may be released in any order; until both carry this change, a session on an older runner keeps the device's old Ready rule, and one on a newer runner towards an older hub cannot take a draft out of draft (`hub_outdated`).
 - The hub marks ready only pull requests of the repositories its reader keeps (`hub.core_repo` coordinated); elsewhere a person marks them ready (`not_coordinated`).
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
+- Until a writer of the coordinator role is registered for an organization (`prflow.live.WRITER`), the hub writes no
+  Ready there: every Ready is refused or told `ready_writer_unavailable`, and a person marks the pull request ready.
+- A push in the moment of the hub's Ready leaves the newer head ready until the reader sees it and auto-merge's next
+  report sets it back to draft (section 2); a pull request no link of auto-merge watches is not compensated.
 - A failed Ready is told through auto-merge's answer to the device that watches the link; a pull request no link of auto-merge watches is not told (its session reads the pull request).
 - ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures
   in the pull request): every new statement - the task's own pull request, the mark of its links, the newest
   Ready of a head, the count of its attempts, the device's features (read once per registration) - in fractions of a
-  millisecond; the job's page of pending intents on the partial index `core_pull_intent_hub_ready` grows with the run
+  millisecond; the job's page of pending intents on the partial index `core_pull_intent_hub` grows with the run
   hub Ready intents of its window.
 - `limits.api` 9 follows ADR-1905's 8; merged before #1905, a runner of #1905 would send `merge_target` to a hub that does not know it, so #1905 merges first.

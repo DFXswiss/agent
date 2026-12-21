@@ -65,6 +65,7 @@ never holds a token itself, and no token reaches a device, a session or a work V
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -235,6 +236,8 @@ _ACTIVE = frozenset({"queued", "in_progress", "waiting", "requested", "pending"}
 _RERUN = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 _READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
 _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
+_NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
+"""The form of a node ID the central reader keeps (`hub.core_pull.node_id`)."""
 _ENDED = 409
 """GitHub's answer to a cancellation or re-run of a run that already ended or already runs again: nothing left to do."""
 _NOT_WAITING = 403
@@ -351,7 +354,11 @@ class GitHubWriter:
 
     def _lifecycle(self, write: Write) -> None:
         query = _READY if write.kind == "ready" else _DRAFT
-        answer = self._ok("POST", "/graphql", {"query": query, "variables": {"id": self._node(write)}})
+        # the node ID the central reader keeps, where the write names it (the hub's own Ready of WP-29b, E-93: no read
+        # of GitHub of its own); else read from the pull request as before
+        named = write.detail.get("node_id")
+        node = named if isinstance(named, str) and _NODE_ID.fullmatch(named) else self._node(write)
+        answer = self._ok("POST", "/graphql", {"query": query, "variables": {"id": node}})
         if isinstance(answer, Mapping) and answer.get("errors"):
             raise WriteRefused("graphql_error")
 

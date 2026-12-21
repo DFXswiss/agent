@@ -13,8 +13,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import hubfacts
-from agent_hub.merging import policy
 from agent_hub.operations import readying
+from agent_hub.prflow import live
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
@@ -37,13 +37,31 @@ class Fixed:
         return None if self.found is None else dataclasses.replace(self.found, head_sha=pull.view.head_sha)
 
 
+class EveryOrg(live.OrgWriters):
+    """A writer of the coordinator role for every organization (`on`), or for none."""
+
+    def __init__(self, on: bool) -> None:
+        super().__init__()
+        self.on = on
+
+    def writer_of(self, org: UUID | None) -> live.Writer | None:
+        return live.GitHubWriter(lambda *_: (200, {}), {}) if self.on and org is not None else None
+
+    def available(self) -> bool:
+        return self.on
+
+
+def set_writer(on: bool) -> None:
+    """The hub has a writer of the coordinator role for every organization, or for none (`readying.writes_for`)."""
+    live.WRITER[0] = EveryOrg(on)
+
+
 @pytest.fixture
 def facts(monkeypatch: pytest.MonkeyPatch) -> Any:
     Fixed.found = CLEAN
     monkeypatch.setattr(readying, "FactsAssessor", Fixed)
-    policy.set_hand_over(True)  # the merge executor's writer is handed over for every organization
-    yield Fixed
-    policy.set_hand_over(False)
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])  # the coordinator role's writer of every organization
+    return Fixed
 
 
 def seed(
@@ -184,10 +202,10 @@ def test_without_the_hubs_writer_or_with_a_row_that_names_no_draft_nothing_is_ac
     task, session = ops.session()
     link(ops, task, session)
     seed(ops, task, session)
-    policy.set_hand_over(False)
+    set_writer(False)
     refused = ops.register(ops.request(session, TYPE, ready_target=target())).json()
     assert refused["ready_target"] == {"refused": "hub_writer_unavailable"}
-    policy.set_hand_over(True)
+    set_writer(True)
     ops.desk.execute("UPDATE hub.core_pull SET draft = false")
     # the runner read a draft, the hub's row names none: nothing is decided on it, and nothing is answered accepted
     # without a recorded intent
@@ -403,7 +421,7 @@ def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
     repo = seed(ops, task, session, draft=change.get("draft", True))
     Fixed.found = change.get("found", CLEAN)
     if change.get("writer") is False:
-        policy.set_hand_over(False)
+        set_writer(False)
     with ops.hub.pool.connection() as connection:
         found = readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=ops.hub.clock())
     assert found == outcome
@@ -452,7 +470,7 @@ def test_a_readied_head_without_any_hub_ready_is_wanted_again_where_the_hub_can_
     for the organization now; auto-merge then wants it again."""
     task, session = ops.session()
     repo = seed(ops, task, session, draft=draft)
-    policy.set_hand_over(writer)
+    set_writer(writer)
     with ops.hub.pool.connection() as connection:
         assert readying.failed(connection, repo, 7, HEAD, ops.hub.clock()) == found
 
@@ -614,3 +632,48 @@ def test_auto_merges_ready_without_kept_facts_or_head_records_nothing(ops: Ops, 
             assert decision.state is not None
             assert decision.state.readied == "before"
     assert intents(ops) == []
+
+
+def _change(ops: Ops, repo: UUID, kind: str, *, old: str, new: str, at: Any) -> None:
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, %s, %s, %s, 'read')",
+        new_id(),
+        ops.desk.org,
+        repo,
+        at,
+        kind,
+        old,
+        new,
+    )
+
+
+@pytest.mark.parametrize("seen", [False, True])
+def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: Any, seen: bool) -> None:
+    """Review 1 of #1939 (ADR-1298: no unreviewed head may leave draft): `markPullRequestReadyForReview` takes no
+    expected head. When the hub's Ready of `HEAD` was written and the reader's row then shows a newer head out of
+    draft without the reader ever having seen `HEAD` out of draft before the newer head (one read saw both), the hub
+    records one `draft_hold` intent of the mode `hub` for the newer head (`readying.revert`), once. When the reader saw
+    `HEAD` out of draft first (`seen`), the newer head is a later push and nothing is recorded."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    with ops.hub.pool.connection() as connection:
+        assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
+        key = connection.execute("SELECT org_id, key FROM hub.core_pull_intent").fetchone()
+        assert key is not None
+        connection.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+            (new_id(), key[0], key[1], now),
+        )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    later = now + timedelta(seconds=30)
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=10) if seen else later)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=later)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, now=later) is not seen
+        assert readying.revert(connection, repo, 7, newer, now=later) is False  # once
+        assert readying.revert(connection, repo, 7, HEAD, now=later) is False  # not the reader's head
+    reverts = [row for row in intents(ops) if row[0] == "draft_hold"]
+    assert reverts == ([] if seen else [("draft_hold", "hub", newer, "revert")])

@@ -8359,7 +8359,8 @@
                     {
                       "type": "string",
                       "enum": [
-                        "ready_writer_unavailable"
+                        "ready_writer_unavailable",
+                        "ready_reverted"
                       ]
                     },
                     {

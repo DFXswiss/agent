@@ -1574,6 +1574,7 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
+            _reverted(connection, decision, prefetched.kept.get(key), now)
             _ready_failed(connection, decision, prefetched.kept.get(key), now, device=scope.device)
             _readied(connection, decision, before, prefetched.kept.get(key), now, device=scope.device)
             link = replace(link, state=decision.state)
@@ -1647,6 +1648,28 @@ can (`_readied`, `readying.ORPHANED`)."""
 READY_HELD = "draft_hold"
 """The reason of the `not_ready` tell of a finished draft a person's draft hold keeps a draft (ADR-1905: only a
 person's Ready ends it; the hub reads the hold without bots and apps, `readying.HELD`): told once per head."""
+
+
+READY_REVERTED = "ready_reverted"
+"""The reason of the `not_ready` tell of a pull request the hub set back to draft because its Ready reached a newer head
+than the one it decided (`readying.revert`, ADR-1298): told once; the new head needs its own reviews."""
+
+
+def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
+    """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939): only for a link
+    whose state marks another head readied than its current one, once - the mark is dropped after the look, so a later
+    report never looks again. When the hub recorded the compensation now, the task is told (`NOT_READY` with
+    `READY_REVERTED`, audited)."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    state = decision.state
+    if state is None or kept is None or state.readied is None or state.readied == state.head_key:
+        return
+    if state.head_sha is None:
+        return
+    decision.state = replace(state, readied=None)
+    if readying.revert(connection, kept.repo_id, kept.number, state.head_sha, now=now):
+        decision.events.append((NOT_READY, None, READY_REVERTED, None))
 
 
 def _ready_failed(

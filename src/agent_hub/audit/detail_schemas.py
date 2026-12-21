@@ -2807,7 +2807,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "stopped",
                     ],
                 },
-                {"type": "string", "enum": ["ready_writer_unavailable"]},
+                {"type": "string", "enum": ["ready_writer_unavailable", "ready_reverted"]},
                 {"type": "null"},
             ],
             "code": [

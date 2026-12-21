@@ -1,5 +1,6 @@
 """WP-29b, item RG-01 of ADR-1932: when a pull request may leave draft is the hub's decision (check H3e,
-`agent_hub.operations.readying`), and the hub's own writer marks it ready (`AppWriter.ready`, `agent_hub.prflow.ready`);
+`agent_hub.operations.readying`), and the hub's coordinator-role writer marks it ready (`prflow.live.GitHubWriter`
+through `pull.lifecycle`, `agent_hub.prflow.ready`);
 no runner decides or writes Ready.
 
 The pure parts: the rule of the hub's facts (`refusal_of`), the form of `ready_target`, the answers, the gate of the
@@ -12,18 +13,16 @@ import json
 from typing import Any
 from uuid import UUID
 
-import httpx
 import pytest
 from pydantic import ValidationError
 
 from agent_hub import compat
 from agent_hub.merging import policy
-from agent_hub.merging.github_writer import WRITE, AppWriter
 from agent_hub.operations import readying
 from agent_hub.operations.device_state import API
+from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow.plan import Assessment
-from tests.platform.hub.merging.test_github_writer import REQUEST, GitHub, Tokens
 
 HEAD = "a" * 40
 TAG = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws"
@@ -130,53 +129,33 @@ def test_the_answers() -> None:
     assert readying.refused_field(None) == {}
 
 
-def test_the_hub_writes_only_for_an_organization_its_writer_can_write_for() -> None:
-    """`writes_for` reads memory only: the hand-over of the merge executor and its organizations."""
+def test_the_hub_writes_only_for_an_organization_with_a_writer_of_the_coordinator_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`writes_for` reads memory only: an available writer of the coordinator role for exactly the organization
+    (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759 section 7) - never the merge executor's hand-over or its
+    `merge` token (E-93), which a hand-over for every organization changes nothing about."""
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters()])
+    policy.set_hand_over(True)
     try:
-        policy.set_hand_over(False)
-        assert not readying.writes_for(ORG)
-        policy.set_hand_over(True, writable=lambda: frozenset({str(ORG).upper()}))
-        assert readying.writes_for(ORG)
-        policy.set_hand_over(True, writable=lambda: frozenset({"other"}))
         assert not readying.writes_for(ORG)
     finally:
         policy.set_hand_over(False)
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({ORG: live.GitHubWriter(lambda *_: (200, {}), {})})])
+    assert readying.writes_for(ORG)
+    assert not readying.writes_for(UUID(int=7))
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({ORG: live.Unconfigured()})])
+    assert not readying.writes_for(ORG)
 
 
-def test_the_writer_marks_ready_with_the_write_of_exactly_the_repository() -> None:
-    """`ready_scope` reads nothing of GitHub (the node ID is the central reader's, E-93) and `mark_ready` sends the
-    one mutation with the write of exactly the repository."""
-    github, tokens = GitHub(), Tokens()
-    done = {"data": {"markPullRequestReadyForReview": {"clientMutationId": None}}}
-    github.on("POST", "/graphql", httpx.Response(200, json=done))
-    writer = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
-    assert writer.ready_scope(REQUEST) is None
-    assert github.seen == []
-    assert writer.mark_ready(REQUEST, "PR_7").outcome == "ready"
-    sent = [json.loads(request.content) for request in github.seen]
-    assert len(sent) == 1
-    assert "markPullRequestReadyForReview" in sent[0]["query"]
-    assert sent[0]["variables"] == {"id": "PR_7"}
-    assert tokens.asked[-1] == ("dfxswiss/agent", dict(WRITE))
-    assert not hasattr(writer, "ready")  # Review 1 of #1939: no Ready that reads the node ID itself
+def test_the_merge_executors_writer_writes_no_ready() -> None:
+    """ADR-1759 section 7, E-93: the merge executor's writer sends nothing but the approved merge (and its queue);
+    Ready and the compensation back to draft are the coordinator role's `pull.lifecycle` (`live.GitHubWriter`)."""
+    from agent_hub.merging import github_writer  # noqa: PLC0415
 
-
-def test_the_writer_refuses_what_github_refuses_and_a_lost_answer_is_unclear() -> None:
-    github = GitHub()
-    github.on("POST", "/graphql", httpx.Response(200, json={"errors": [{"type": "UNPROCESSABLE", "message": "x"}]}))
-    writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
-    found = writer.mark_ready(REQUEST, "PR_7")
-    assert (found.outcome, found.code) == ("refused", "graphql_error")
-    lost = GitHub()
-    lost.on("POST", "/graphql", httpx.Response(502))
-    writer = AppWriter(Tokens(), access=lambda _org, _repo: True, transport=httpx.MockTransport(lost))
-    assert writer.mark_ready(REQUEST, "PR_7").outcome == "unclear"
-    outside = GitHub()
-    found_outside = AppWriter(Tokens(), access=lambda _org, _repo: False, transport=httpx.MockTransport(outside))
-    refused = found_outside.ready_scope(REQUEST)
-    assert refused is not None
-    assert (refused.outcome, refused.code) == ("refused", "not_found")
-    assert outside.seen == []
+    for name in ("ready", "ready_scope", "mark_ready", "ready_node"):
+        assert not hasattr(github_writer.AppWriter, name), name
+    assert not hasattr(github_writer, "_READY")
 
 
 def test_the_jobs_outcome_codes_fit_the_run_table() -> None:
@@ -184,7 +163,7 @@ def test_the_jobs_outcome_codes_fit_the_run_table() -> None:
     assert ready_job._refused("http_403") == "refused:http_403"
     assert ready_job._refused("Token-Unclear " + "x" * 80) == "refused:" + ("token_unclear_" + "x" * 80)[:40]
     assert ready_job._refused("") == "refused:unknown"
-    assert ready_job.run_pass(None, None, policy.Unconfigured()) == {}  # type: ignore[arg-type]
+    assert ready_job.run_pass(None, None, live.OrgWriters()) == {}  # type: ignore[arg-type]
 
 
 def test_a_persons_hold_as_adr_1905_reads_it_and_an_unread_hold_never_pass() -> None:
@@ -291,18 +270,3 @@ def test_the_hold_reads_no_person_event_without_its_names_and_no_timeline_that_f
         raise draft_hold.TimelineUnavailable
 
     assert draft_hold.ready_hold(failing()) == draft_hold.UNREAD
-
-
-def test_the_writer_asks_again_while_its_scope_is_not_known() -> None:
-    """`AppWriter.ready_scope` outside the access while the scope is not known yet raises `scope_unknown` (the job
-    asks again on its next pass); once known it is a refusal that will not change."""
-    from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError  # noqa: PLC0415
-
-    unknown = AppWriter(Tokens(), access=lambda _org, _repo: False, known=lambda: False)
-    with pytest.raises(WriterError) as raised:
-        unknown.ready_scope(REQUEST)
-    assert raised.value.code == SCOPE_UNKNOWN
-    known = AppWriter(Tokens(), access=lambda _org, _repo: False, known=lambda: True)
-    refused = known.ready_scope(REQUEST)
-    assert refused is not None
-    assert refused.outcome == "refused"

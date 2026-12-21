@@ -139,7 +139,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " a pull request leaves draft only after a clean Review 2 comment of exactly its current head."
     ),
     "hub_writer_unavailable": (
-        "The hub cannot write to this organization's repositories now (its merge executor's writer is not in place),"
+        "The hub cannot write to this organization's repositories now (no pull request writer is registered for it),"
         " so it marks nothing ready; ask a person."
     ),
     "replayed": "The hub refused this request before; read the pull request again and ask anew.",

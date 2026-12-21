@@ -18,15 +18,16 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   key epoch), the mark of its links' auto-merge states (`readying.MARK`), and the one read of the device's features
   (`features_of`);
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
-  (`ordered`);
+  (`ordered`), and the compensation's `readying.READIED_BEFORE` and `readying.SEEN_READY` (`revert`);
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor);
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
   and the assessor as a whole (`FactsAssessor.assess`).
 
-`readying.decide`, `readying.ordered` and `readying.failed` as a whole and the registration route (`ROUTE`) - an update
-that wants no Ready (the comparison), one accepted and one refused by H3e - are measured and printed, the route not
-asserted (the registration route's own deferral, `test_dispatch_volume.py`); the hub's statement budget of the test
-session (`tests/platform/hub/statement_budget.py`) holds every statement of them to 100 ms all the same.
+`readying.decide`, `readying.ordered`, `readying.failed` and `readying.revert` as a whole and the registration route
+(`ROUTE`) - an update that wants no Ready (the comparison), one accepted and one refused by H3e - are measured and
+printed, the route not asserted (the registration route's own deferral, `test_dispatch_volume.py`); the hub's
+statement budget of the test session (`tests/platform/hub/statement_budget.py`) holds every statement of them to
+100 ms all the same.
 """
 
 from __future__ import annotations
@@ -43,15 +44,15 @@ import pytest
 
 from agent_hub.automerge import hubfacts
 from agent_hub.device.features import features_of
-from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
+from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from tests.platform.hub.conftest import HubDatabase, admin_params
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
-from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, link, seed, target
+from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, EveryOrg, link, seed, target
 from tests.platform.hub.prflow.test_facts import _kept_facts as facts_kept
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.statement_budget import fixture_setup
@@ -174,7 +175,7 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
 def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    policy.set_hand_over(True)
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])  # the coordinator role's writer of every organization
     task, session, repo, wg = seeded
     try:
         statements: dict[str, tuple[str, Any]] = {
@@ -185,6 +186,8 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
             "FACTS": (prflow_facts._FACTS, (repo, 7)),
+            "READIED_BEFORE": (readying.READIED_BEFORE, (repo, 7, HEAD)),
+            "SEEN_READY": (readying.SEEN_READY, {"repo": repo, "number": 7, "ran": ops.hub.clock()}),
         }
         over: list[str] = []
         with ops.hub.pool.connection() as connection:
@@ -219,6 +222,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             figures("readying.decide (accepted, every statement of H3e)", timed(decided))
             now = ops.hub.clock()
             figures("readying.failed", timed(lambda: readying.failed(connection, repo, 7, HEAD, now)))
+            figures("readying.revert", timed(lambda: readying.revert(connection, repo, 7, HEAD, now=now)))
             figures(
                 "readying.ordered (records)",
                 timed(lambda: readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now)),
@@ -238,4 +242,4 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             figures(f"{name} at the hub", hub_time.take())
         assert not over, f"over {BOUND_S * 1000:.0f} ms at {ROWS} rows: {', '.join(over)}"
     finally:
-        policy.set_hand_over(False)
+        monkeypatch.undo()  # the writers of the organizations as before

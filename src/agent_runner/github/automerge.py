@@ -1089,6 +1089,11 @@ TELL_TEXTS: Mapping[str, str] = {
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
 NOT_READY_TEXTS: Mapping[str, str] = {
+    "ready_reverted": (
+        "Pull request {repo}#{number} was set back to draft at head {head}: the hub marked an earlier head ready for"
+        " review, and this newer head reached GitHub before the write (ADR-1298: no unreviewed head leaves draft)."
+        " Post Review 1 and Review 2 of this head; the hub marks it ready once both are clean."
+    ),
     "draft_hold": (
         "Pull request {repo}#{number} is finished at head {head}, but a person set it to draft after its newest Ready"
         " by a person, so the hub does not mark it ready (ADR-1905): only a person's Ready ends that hold. Ask that"
