@@ -27,6 +27,9 @@ SEALED = "A" * 379
 NUMBER = 7
 KEYS: dict[str, str] = {}
 """The test's head key and facts key of each key the hub computes for the kept facts (`kept_facts`, `translate`)."""
+LATEST: dict[str, str] = {}
+"""The facts key the hub computed for a test's facts key at its newest report (`kept_facts`, `device_attempt`): the
+same test key stands for other facts on another head or under other conditions."""
 LINK_ONLY = ("head_key", "facts_key", "named_checks", "criteria")
 """The facts of the contract the hub's build keeps none of: its keys, a link's named checks and `criteria`, which the
 device's attempt checks under the merge lock (decision A)."""
@@ -48,8 +51,10 @@ def sha_of(head_key: str) -> str:
 def hub_keys() -> Iterator[None]:
     """A fresh translation of the hub's keys into the test's keys for each test (`KEYS`)."""
     KEYS.clear()
+    LATEST.clear()
     yield
     KEYS.clear()
+    LATEST.clear()
 
 
 def hub_key(test_key: str) -> str:
@@ -63,6 +68,34 @@ def translate(found: dict[str, Any]) -> dict[str, Any]:
         name: KEYS.get(value, value) if name in ("head_key", "facts_key") and isinstance(value, str) else value
         for name, value in found.items()
     }
+
+
+def device_attempt(
+    checkpoints: Checkpoints, tag: str, *, facts_key: str, method: str = "merge", change_class: str | None = None
+) -> dict[str, Any]:
+    """The attempt a hub before WP-29a ordered a device to carry out on the link `tag` (RG-04): the hub of WP-29a orders
+    none, so the tests that prove how the outcome of such an attempt is taken - a device still holds it across the
+    deploy - write its state as that hub left it, `merging` on the head the link waits on now, with the facts key the
+    hub computed for the test's `facts_key` at its newest report (`LATEST`). The attempt as that hub's order named it,
+    with the test's keys."""
+    desk = checkpoints.outbox.desk
+    attempt = str(uuid7())
+    desk.execute(
+        "UPDATE hub.auto_merge_state SET state = 'merging', reason = NULL, attempt = %s, ordered = %s, method = %s,"
+        " facts_key = %s, class_reason = NULL, reason_detail = NULL, restarted = false, handed = NULL"
+        " WHERE wg_id = %s AND epoch = 1 AND tag = %s",
+        attempt,
+        attempt,
+        method,
+        LATEST[facts_key],
+        desk.wg,
+        tag,
+    )
+    [(head_key,)] = desk.rows(
+        "SELECT head_key FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = 1 AND tag = %s", desk.wg, tag
+    )
+    found = {"id": attempt, "head_key": KEYS.get(head_key, head_key), "facts_key": facts_key, "merge_method": method}
+    return found if change_class is None else {**found, "change_class": change_class}
 
 
 def core(
@@ -178,6 +211,7 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
     decided = hubfacts.facts_of(hubfacts.Kept(UUID(repo), NUMBER, head, facts, True, checks), conditions)
     KEYS[decided.head_key] = str(found["head_key"])
     KEYS[decided.facts_key] = str(found["facts_key"])
+    LATEST[str(found["facts_key"])] = decided.facts_key
     now = desk.hub.clock()
     desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = %s", head, repo, NUMBER)
     # the head's named check as the reader keeps it (`hub.core_check`, E-67); a run of an earlier report of the same

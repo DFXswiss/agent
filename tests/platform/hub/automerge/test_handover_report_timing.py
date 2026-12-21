@@ -176,8 +176,9 @@ def measured(
         requests()
         answer = report()
         stopped = [answer["items"][index]["auto_merge"] for index in positions]
-        # decided again on the same report, now for the device; the queued requests are cancelled
-        assert all(found["attempt"] is not None for found in stopped), stopped
+        # decided again on the same report: they wait, no device is ordered (WP-29a); the queued requests are
+        # cancelled
+        assert all((found["reason"], found["attempt"]) == ("executor_unavailable", None) for found in stopped), stopped
         assert owner.execute(QUEUED_SQL).fetchone() == (0,)
 
     return rt.measure(timer, stop)

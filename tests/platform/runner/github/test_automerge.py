@@ -784,7 +784,7 @@ async def rows(env: Any) -> list[tuple[Any, ...]]:
 ATTEMPT = automerge.Attempt(ATTEMPT_ID, key_of(8), key_of(9), "merge", HEAD)
 """`FULL` as the device reads it (`attempt_of`)."""
 AUTHORED = {"id": AUTHOR_ID, "login": "dev-one"}
-"""The pull request's author (`user`), whom decision D4 compares with the merge account (`duties_hold`)."""
+"""The pull request's author (`user`)."""
 REVIEWER_ONE = 41
 REVIEWER_TWO = 42
 """The posters of the counted Review 1 and Review 2 comments (`Merger.reviews`)."""
@@ -796,7 +796,7 @@ def reviewed(poster: Any) -> dict[str, Any]:
 
 
 def read_as(head: str = HEAD, base: str = "develop", **changes: Any) -> dict[str, Any]:
-    """The pull request as the attempt reads it under the lock (`automerge.still`)."""
+    """The pull request as the merge account's client reads it (`dispatch`, `ready`, `merged_now`)."""
     return pull_data(
         **{
             "head": {"sha": head, "ref": "feature-x", "repo": {"full_name": REPO}},
@@ -808,7 +808,7 @@ def read_as(head: str = HEAD, base: str = "develop", **changes: Any) -> dict[str
 
 
 READING = (ops.READ_CONTENTS, automerge.READS)
-"""The merge account's client that reads the base and `github.merge`'s checks of an attempt."""
+"""The merge account's client that reads the pull request to settle an outcome (`merged_now`)."""
 
 
 class Merger:
@@ -820,16 +820,14 @@ class Merger:
             {
                 ("PUT", f"/repos/{REPO}/pulls/5/merge"): answer or {"merged": True, "sha": MERGE},
                 ("GET", f"/repos/{REPO}/pulls/5"): read_as(),
-                # decision D4 under the lock (`automerge.duties_hold`): the merger's own user, the reviews and the
-                # commits
                 ("GET", "/user"): {"id": MERGER_ID, "login": MERGER_LOGIN},
                 ("ITEMS", f"/repos/{REPO}/pulls/5/reviews"): [],
                 ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
             }
         )
         self.settings = settings
-        # the Review 1 and Review 2 comments the guard counts for the head (`review_rule.facts`), whose posters decision
-        # D4 compares with the merge account (`duties_hold`)
+        # the Review 1 and Review 2 comments the guard counts for the head (`review_rule.facts`), which the Ready rule
+        # reads
         self.reviews = review_rule.Reviews("ok", "clean", reviewed(REVIEWER_ONE), reviewed(REVIEWER_TWO))
         self.reviewed: list[tuple[str, int, str, Any]] = []
         self.opened: list[tuple[str, tuple[str, ...]]] = []
@@ -1254,21 +1252,21 @@ def test_the_merge_accounts_client_is_scoped_to_the_repository(monkeypatch: pyte
     env: Any = SimpleNamespace(context=None)
 
     async def body() -> None:
-        async with automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE) as (client, settings):
+        async with automerge.merger_client(env, TARGET, ORDER, automerge.DISPATCH_TYPE) as (client, settings):
             assert client is SENTINEL
             assert settings is SETTINGS
         async with automerge.merger_client(env, TARGET, ORDER, ops.READ_CONTENTS, automerge.READS) as _found:
             pass
         assert opened == [
-            (automerge.MERGE_TYPE, {"repo": REPO}, {"github_identity": IDENTITY}, frozenset()),
+            (automerge.DISPATCH_TYPE, {"repo": REPO}, {"github_identity": IDENTITY}, frozenset()),
             (ops.READ_CONTENTS, {"repo": REPO}, {"github_identity": IDENTITY}, frozenset(automerge.READS)),
         ]
         scope["data"] = None
         with pytest.raises(ops.NotConnected):
-            await automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE).__aenter__()
+            await automerge.merger_client(env, TARGET, ORDER, automerge.DISPATCH_TYPE).__aenter__()
         scope["value"] = None
         with pytest.raises(ops.NotConnected):
-            await automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE).__aenter__()
+            await automerge.merger_client(env, TARGET, ORDER, automerge.DISPATCH_TYPE).__aenter__()
         assert len(opened) == 2
 
     asyncio.run(body())

@@ -1550,7 +1550,10 @@ async def answered(
     await automerge.acknowledge(env, taken)
     for link, attempt in found["attempt"]:
         # only an older hub orders an attempt (RG-04, WP-29a): it is never carried out, only recorded `outdated` when
-        # the device has no row for it, with no GitHub write; its outcome goes with the next report
+        # the device has no row for it, with no GitHub write; its outcome goes with the next report. A link whose
+        # assignment holds no order in its form records nothing (ADR-820 section 4)
+        if automerge.order_of(link.auto_merge) is None:
+            continue
         try:
             await automerge.unbegun(env, _target(link), attempt.id)
         except Exception as exc:  # this attempt only

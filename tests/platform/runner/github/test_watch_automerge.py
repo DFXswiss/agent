@@ -162,14 +162,14 @@ class World:
                 if path.endswith("/commits"):
                     return [{"sha": world.head, "author": {"id": 3}, "committer": {"id": 3}}]
                 if path.endswith("/reviews"):
-                    return []  # no approval of the merge account (decision D4, `automerge.duties_hold`)
+                    return []  # no approval of the merge account
                 return list(light_answers.answer(path)[key])
 
         async def migration_refusal(*_args: Any, **_kwargs: Any) -> None:
             return None  # `github.merge`'s migration check passes (proved in `merge`'s own tests)
 
         async def facts(*_args: Any, **_kwargs: Any) -> review_rule.Reviews:
-            # the counted review comments of the head, posted by others (decision D4, `automerge.duties_hold`; proved in
+            # the counted review comments of the head, posted by others (the Ready rule's read; proved in
             # `test_automerge.py`)
             return review_rule.Reviews("ok", "clean", {"user": {"id": 41}}, {"user": {"id": 42}})
 

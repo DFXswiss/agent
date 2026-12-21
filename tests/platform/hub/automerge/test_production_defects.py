@@ -26,8 +26,10 @@ from agent_hub.automerge import store
 from agent_runner.github import migration_numbers
 from tests.platform.hub.automerge import test_decision
 from tests.platform.hub.automerge.rules import device_original as automerge
+from tests.platform.hub.automerge.support import device_attempt
 from tests.platform.hub.automerge.test_decision import decided, events, full, merge_item, outcome, ready
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.runner.github import test_automerge as device
 
@@ -264,7 +266,8 @@ def test_the_skipped_canceller_of_a_dfxswiss_app_head_is_no_result(
     found = device_facts(monkeypatch, second=second, runs=runs, workflows=workflows)
     assert (found["review1"], found["review2"], found["checks"]) == ("clean", "clean", checks)
     [decision] = decided(checkpoints, merge_item(found))
-    assert decision["state"] == ("merging" if checks == "success" else "waiting")
+    # every condition holds only with green checks: then for the hub's executor only (WP-29a), not run here
+    assert (decision["state"], decision["reason"] == "executor_unavailable") == ("waiting", checks == "success")
 
 
 def merged_rows(checkpoints: Checkpoints) -> list[dict[str, Any]]:
@@ -276,8 +279,9 @@ def merged_rows(checkpoints: Checkpoints) -> list[dict[str, Any]]:
 def test_every_merge_writes_its_merged_audit_row(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, held_by_the_hub: bool
 ) -> None:
-    """A finished head - both reviews clean on it, a check that ran and passed - is ordered; the device's `merged`
-    outcome of that attempt writes exactly one row `merged` naming the attempt, also when the hub's state no longer
+    """A finished head - both reviews clean on it, a check that ran and passed - holds every condition; the `merged`
+    outcome a device reports of the attempt a hub before WP-29a ordered it writes exactly one row `merged` naming the
+    attempt, also when the hub's state no longer
     holds the attempt when the outcome comes (`held_by_the_hub` false: the state moved on meanwhile, which develop
     answered by dropping the outcome without a row). A repeated report of the merge writes none twice."""
     ready(checkpoints)
@@ -285,8 +289,9 @@ def test_every_merge_writes_its_merged_audit_row(
     found = device_facts(monkeypatch, second=second, runs=APP_CHECKS, merge_runs=[device.run("test")])
     assert (found["review1"], found["review2"], found["checks"]) == ("clean", "clean", "success")
     [answer] = decided(checkpoints, merge_item(found))
-    assert (answer["state"], answer["reason"]) == ("merging", None), answer
-    attempt = dict(answer["attempt"])
+    # every condition holds: the hub orders no device (WP-29a); the attempt a hub before it ordered a device
+    assert (answer["state"], answer["reason"], answer["attempt"]) == ("waiting", "executor_unavailable", None)
+    attempt = device_attempt(checkpoints, TAG, facts_key=str(found["facts_key"]))
     if not held_by_the_hub:
         checkpoints.outbox.desk.execute(
             "UPDATE hub.auto_merge_state SET state = 'waiting', reason = 'outdated', attempt = NULL, method = NULL"
@@ -297,7 +302,7 @@ def test_every_merge_writes_its_merged_audit_row(
     assert decided(checkpoints, merged) == [{"state": "merged", "reason": None, "attempt": None}]
     assert decided(checkpoints, merged) == [{"state": "merged", "reason": None, "attempt": None}]  # once only
     assert [row["attempt"] for row in merged_rows(checkpoints)] == [attempt["id"]]
-    assert [event for event, _reason, _code in events(checkpoints)] == ["ordered", "merged"]
+    assert [event for event, _reason, _code in events(checkpoints)] == ["waiting", "merged"]
     # the hub knows the attempt from the link's own row (`ordered`), not from a read of the audit (ADR-1191 section 6)
     desk = checkpoints.outbox.desk
     assert desk.rows("SELECT state, attempt, ordered::text FROM hub.auto_merge_state") == [

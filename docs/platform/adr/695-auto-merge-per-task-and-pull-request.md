@@ -424,6 +424,13 @@ The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), 
 The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
 The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge; ADR-1660 builds the hub's merge executor, and the device's path ends where it runs).
 
+Status of 2026-12-21 (WP-29a, item RG-04 of the runner logic inventory, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's path has ended.
+The hub orders no device to merge; an attempt goes only to its merge executor (ADR-1660).
+A candidate whose attempt the hub cannot hand over waits with the reason why - `executor_unavailable`, `out_of_scope` or `constraints_unjudged` - and is decided again at its next report.
+The runner's `carry_out`, its checks under the merge lock and its merge call are removed; an attempt an older hub still orders is recorded `outdated` with no GitHub write.
+An attempt a device was ordered before the deploy is still reported and settled (`pending_attempt`, `POST /v1/device/auto-merge-attempts`).
+The minimum runner version does not change (contracts/changes/ADR-695.md, "Only the hub's merge executor merges").
+
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
 The owner decided on 2026-12-14 that two low-risk classes no longer need a person: a pull request whose every changed file

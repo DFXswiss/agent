@@ -109,6 +109,11 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons"). Without facts of the head
 the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
+HAND_OVER = ("executor_unavailable", "out_of_scope", "constraints_unjudged")
+"""The reasons of a candidate whose every condition holds but whose attempt the hub cannot hand to its merge executor
+(`agent_hub.automerge.store._not_handed`, WP-29a, RG-04): no executor to hand over to, or a writer that cannot write
+for the organization now; a repository outside the organization's authorized scope; workgroup merge constraints the
+executor cannot pass. The hub never hands such an attempt to a device; the link is decided again at its next report."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
 CLASSES = ("markdown", "tests", "bugfix", "feature_off")

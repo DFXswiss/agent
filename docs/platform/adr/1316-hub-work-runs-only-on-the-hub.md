@@ -218,6 +218,10 @@ No device publishes them: a device coordinates nothing ([E-88](../KONZEPT.md#e-8
 With the switch `merge_criteria_hub` on, the hub checks them before its merge and refuses loudly with the rule's reason: no current constraints (`merge_criteria`), a protected base, passed verdicts (the hub cannot count them, so never met), or checks and approvals of exactly the head that its own fresh facts do not show.
 The details are in ADR-1660, amendment of 2026-12-19.
 
+Status of 2026-12-21 (WP-29a, item RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's way has ended.
+No device merges an auto-merge attempt or checks `criteria` under the merge lock any more; the hub hands every attempt to its merge executor, which applies the kept constraints.
+A workgroup no person published waits `constraints_unjudged` instead of keeping the device's way, and is decided again at its next report.
+
 ## Consequences
 
 - No behaviour changes with this decision itself; the work packages move the coordination.
