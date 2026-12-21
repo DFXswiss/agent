@@ -270,8 +270,8 @@ The review does not change files.
   The one narrow exception is the owner's decision of 2026-12-17 ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md)), in the owner's words "macht das alles sinn? falls ja dann go".
   While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
   The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
-- **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` on its merge result with the newest `develop` before it lands; `static` stays outside the queue.
-  `platform-pr-check` alone runs on the event `merge_group` of that queue; its first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
+- **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` and `static` on its merge result with the newest `develop` before it lands ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+  `platform-pr-check` and `platform-static` run on the event `merge_group` of that queue; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
   The queue is a ruleset of `develop` of its own ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) section 5): a person turns it on only once the hub's merge enqueues a pull request, since GitHub refuses the direct merge call on a base that requires a merge queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
@@ -605,6 +605,7 @@ The following allocations are upper bounds in runner-minutes, including the upda
 - Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
 - Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
 - Push to `main` — 5 for `check` and 3 for `static`.
+- Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
 The review gate requests the same `check` for a documentation-only change as for a code change.
@@ -624,10 +625,9 @@ The manual `release suites` workflow on `staging` remains the entry point for th
 The repository owner can require these results on direct merges with the additive branch rules for [develop](docs/platform/runbooks/ci-rules/develop.json), [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
 After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
 Retain existing approval rules and check that a missing result blocks a merge.
-The file of develop requires `check` and `static` on a head that is up to date with develop, the owner's decision (ADR-1921); the files of staging and main require no base update, and none enables a merge queue.
-So a head behind develop cannot merge: the task's session takes develop in (`github.merge_base`), and the hub does not bring a branch up to date itself.
-That gives a new head, which gets the reduced review of a merge-only head ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) and whose light checks run again.
-The default CI budget counts per push or update, so each new head stays within its 10 runner-minutes.
+The file of develop requires `check` and `static` (ADR-1921); none of the three files requires a base update (strict is false), and none enables a merge queue.
+The merge result of a pull request with the newest develop is checked by the merge queue of develop instead ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md)), where `check` and `static` both run on `merge_group`.
+Its ruleset, [develop-merge-queue](docs/platform/runbooks/ci-rules/develop-merge-queue.json), is applied by a person only once the hub's merge enqueues, since GitHub refuses the direct merge call on a base that requires the queue.
 A ruleset that requires checks has no bypass actor, so no account merges a head without them.
 
 ## Local CI report (A38)

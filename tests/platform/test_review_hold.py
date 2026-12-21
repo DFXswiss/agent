@@ -117,15 +117,13 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
 def test_a_light_check_has_no_pull_request_trigger_of_an_ordinary_pull_request(name: str) -> None:
     """ADR-902, ADR-957: no label and no event of a pull request starts it, a release pull request's included (it takes
     the result of its head's push run); only a push to develop, staging or main and the gate's dispatch with the head
-    do, and for the required check the merge queue of develop, which a pull request enters only at its merge, after
-    both reviews (ADR-1458)."""
+    do, and for both required checks the merge queue of develop, which a pull request enters only at its merge, after
+    both reviews (ADR-1458, ADR-1921)."""
     on = triggers(name)
-    queue = {"merge_group"} if name == REQUIRED else set()
-    assert set(on) == {"push", "workflow_dispatch"} | queue
+    assert set(on) == {"push", "workflow_dispatch", "merge_group"}
     assert on["push"]["branches"] == ["develop", "staging", "main"]
     assert on["workflow_dispatch"]["inputs"]["head"]["required"] is True
-    if queue:
-        assert on["merge_group"] == {"types": ["checks_requested"], "branches": ["develop"]}
+    assert on["merge_group"] == {"types": ["checks_requested"], "branches": ["develop"]}
     [job] = workflow(name)["jobs"].values()
     # the first step runs for every event of the job and compares event, branch and head in bash, with case
     assert job["steps"][0]["if"] == (

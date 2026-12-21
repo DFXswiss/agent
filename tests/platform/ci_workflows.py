@@ -340,7 +340,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-release-source.yml": {**_cells("PR", "PR", NONE), "digest": "4bed79f870f699be"},
     "platform-release-suites.yml": {**SUITE, "digest": "48e73ae92d0c4cb4"},
     "platform-runner.yml": {**SUITE, "digest": "e447ff13d62041e5"},
-    "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "48187fe0e7023d3f"},
+    "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "4dbc44c2d780180d"},
     "platform-web.yml": {**SUITE, "digest": "b0000bb735628fd5"},
     "test.yml": {**SUITE, "digest": "2be02f2d31243a24"},

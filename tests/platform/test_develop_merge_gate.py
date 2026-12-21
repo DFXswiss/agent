@@ -9,8 +9,9 @@ test fails as soon as the two gates diverge again:
   their jobs (`lifecycle.required_checks`), as auto-merge and every merge of the platform read them;
 - the gate `ci-after-review-1.yml` dispatches every one of them for every pull request after Review 1 (`LIGHT`, no
   path prefix), so a required job never waits for a run that nothing starts;
-- the branch rule of develop that a person applies (`docs/platform/runbooks/ci-rules/develop.json`) requires the same
-  jobs on the up-to-date head;
+- the branch rule of develop that a person applies (`docs/platform/runbooks/ci-rules/develop.json`, not strict) and the
+  merge queue rule for later (`develop-merge-queue.json`) require the same jobs, and both light workflows run on the
+  merge queue's `merge_group`, so the merge result is checked there once the queue is on;
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
 By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before develop: the heavy suites
@@ -34,6 +35,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_GATE = "platform-release-gate.yml"
 REVIEW_GATE = "ci-after-review-1.yml"
 DEVELOP_RULE = ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "develop.json"
+QUEUE_RULE = DEVELOP_RULE.with_name("develop-merge-queue.json")
 GITHUB_ACTIONS = 15368
 """The app ID of GitHub Actions, the source a required status check of the branch rule accepts."""
 
@@ -116,20 +118,51 @@ def test_the_review_gate_dispatches_every_required_light_workflow_for_every_chan
     assert {name: prefixes for name, prefixes in light.items() if prefixes is not None} == {}
 
 
-def test_the_branch_rule_of_develop_requires_the_same_jobs_on_the_up_to_date_head() -> None:
-    rule = json.loads(DEVELOP_RULE.read_text(encoding="utf-8"))
+def _required_contexts(rule: dict[str, Any]) -> list[str]:
+    """The required status checks of a ruleset file: not strict (the merge result is the queue's, ADR-1471), from
+    GitHub Actions only."""
     assert rule["conditions"] == {"ref_name": {"include": ["refs/heads/develop"], "exclude": []}}
     assert not rule.get("bypass_actors")
-    (only,) = rule["rules"]
-    assert only["type"] == "required_status_checks"
-    params = only["parameters"]
-    assert params["strict_required_status_checks_policy"] is True
+    (checks,) = [item for item in rule["rules"] if item["type"] == "required_status_checks"]
+    params = checks["parameters"]
+    assert params["strict_required_status_checks_policy"] is False
     assert params["do_not_enforce_on_create"] is False
     contexts = params["required_status_checks"]
     assert all(check["integration_id"] == GITHUB_ACTIONS for check in contexts)
-    assert sorted(check["context"] for check in contexts) == sorted(
-        name for names in expected_checks().values() for name in names
-    )
+    return sorted(check["context"] for check in contexts)
+
+
+def _expected_contexts() -> list[str]:
+    return sorted(name for names in expected_checks().values() for name in names)
+
+
+def test_the_branch_rule_of_develop_requires_the_same_jobs() -> None:
+    rule = json.loads(DEVELOP_RULE.read_text(encoding="utf-8"))
+    assert [item["type"] for item in rule["rules"]] == ["required_status_checks"]
+    assert _required_contexts(rule) == _expected_contexts()
+
+
+def test_the_merge_queue_rule_of_develop_requires_the_same_jobs_on_the_merge_result() -> None:
+    """The ruleset a person applies once the hub enqueues (ADR-1471 section 5, ADR-1921): one entry at a time, and the
+    same required jobs, which run on `merge_group`."""
+    rule = json.loads(QUEUE_RULE.read_text(encoding="utf-8"))
+    assert [item["type"] for item in rule["rules"]] == ["merge_queue", "required_status_checks"]
+    assert rule["rules"][0]["parameters"] == {
+        "merge_method": "SQUASH",
+        "grouping_strategy": "ALLGREEN",
+        "max_entries_to_build": 1,
+        "min_entries_to_merge": 1,
+        "max_entries_to_merge": 1,
+        "min_entries_to_merge_wait_minutes": 0,
+        "check_response_timeout_minutes": 15,
+    }
+    assert _required_contexts(rule) == _expected_contexts()
+
+
+def test_every_required_light_workflow_runs_on_the_merge_queue_of_develop() -> None:
+    for name in release_gate_workflows(DISPATCHED_TABLES):
+        on = _workflow(name)[True]
+        assert on.get("merge_group") == {"types": ["checks_requested"], "branches": ["develop"]}, name
 
 
 # --- what a dispatch of a feature pull request runs, against what a push runs -----------------------------------------
@@ -185,21 +218,25 @@ def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
     return _run_steps(job["steps"][1:], event, ref, tmp_path / f"{workflow}-{event}-{ref.rsplit('/', 1)[-1]}")
 
 
-def _dispatched_checks(tmp_path: Path) -> set[str]:
+def _checks_of(event: str, ref: str, tmp_path: Path) -> set[str]:
     found: set[str] = set()
     for name in release_gate_workflows(DISPATCHED_TABLES):
-        found |= ran(name, "workflow_dispatch", "refs/heads/feature", tmp_path)
+        found |= ran(name, event, ref, tmp_path)
     return found
 
 
 @pytest.mark.parametrize("branch", ["develop", "staging", "main"])
-def test_a_feature_dispatch_runs_every_check_a_push_runs(tmp_path: Path, branch: str) -> None:
-    pushed: set[str] = set()
-    for name in release_gate_workflows(DISPATCHED_TABLES):
-        pushed |= ran(name, "push", f"refs/heads/{branch}", tmp_path)
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [("workflow_dispatch", "refs/heads/feature"), ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc")],
+)
+def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
+    tmp_path: Path, branch: str, event: str, ref: str
+) -> None:
+    pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
     assert {"platform-lint", "platform-types", "platform-static-web", "platform-web-check"} <= pushed
     assert {"scripts/light_consistency.py web", "scripts/light_consistency.py ui"} <= pushed
-    assert pushed - _dispatched_checks(tmp_path) == set()
+    assert pushed - _checks_of(event, ref, tmp_path) == set()
 
 
 def test_the_model_sees_a_check_that_only_a_push_runs(tmp_path: Path) -> None:

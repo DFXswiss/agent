@@ -303,9 +303,9 @@ LIGHT_GATE = (
 requests take its result, ADR-957); a dispatch whose head is still the branch's tip; a run of the merge queue of develop
 (ADR-1458), which only the workflows of `QUEUE_FILES` name as an event, so it never fires for another light job.
 `startsWith` compares without case; the first step compares the queue's branch with case."""
-QUEUE_FILES = frozenset({"platform-pr-check.yml"})
-"""The light workflows the merge queue of develop runs (ADR-1458): the required check `check` on the merge result of
-every queued pull request. No other workflow may name the event `merge_group`."""
+QUEUE_FILES = frozenset({"platform-pr-check.yml", "platform-static.yml"})
+"""The light workflows the merge queue of develop runs (ADR-1458, ADR-1921): both required checks, `check` and `static`,
+on the merge result of every queued pull request. No other workflow may name the event `merge_group`."""
 QUEUE_TRIGGER = {"types": ["checks_requested"], "branches": ["develop"]}
 """The exact `merge_group` trigger of a workflow of `QUEUE_FILES`: the queue of develop only."""
 RELEASE_GATE = (
@@ -581,7 +581,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     # by hand only (default CI budget, ADR-1065 section 11)
     RELEASE_SUITES_FILE: {"workflow_dispatch": {}},
     "platform-runner.yml": HEAVY_TRIGGER_SET,
-    "platform-static.yml": LIGHT_TRIGGER_SET,
+    "platform-static.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
     "platform-web.yml": HEAVY_TRIGGER_SET,
     "test.yml": HEAVY_TRIGGER_SET,
@@ -2139,7 +2139,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("status", "platform-pr-check.yml"),
             ("check_suite", "platform-release-source.yml"),
             ("check_run", "agent-core-dev.yaml"),
-            ("merge_group", "platform-static.yml"),
+            ("merge_group", "test.yml"),  # only the two light workflows of QUEUE_FILES run on the queue (ADR-1921)
             ("repository_dispatch", "auto-release-pr.yaml"),
             ("deployment_status", "ci-after-review-1.yml"),
         )

@@ -48,6 +48,11 @@ on:
   push:
     # no paths filter: a newer commit that drops every matching change would start no run, so the older run would go on
     branches: [develop, staging, main]
+  # The merge queue of develop (ADR-1458, ADR-1921): `static` is a required check like `check`, so it also runs on the
+  # merge result of each queued pull request (gh-readonly-queue/develop/...), which its first step alone accepts.
+  merge_group:
+    types: [checks_requested]
+    branches: [develop]
 
 permissions:
   contents: read
@@ -61,7 +66,7 @@ concurrency:
 jobs:
   static:
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
-    # the merge queue of develop (ADR-1458; only platform-pr-check names the event merge_group). A
+    # the merge queue of develop (ADR-1458, ADR-1921; both light workflows name the event merge_group). A
     # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
     # would count as passed); that costs seconds of a runner, only in that race.
     if: >-

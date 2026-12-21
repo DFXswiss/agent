@@ -27,7 +27,7 @@ FANOUT = {
     "develop": (CHECK, STATIC, OPEN, SOURCE),
     "staging": (CHECK, STATIC, OPEN, SOURCE, GATE),
     "main": (CHECK, STATIC),
-    "merge_group": (CHECK,),
+    "merge_group": (CHECK, STATIC),  # both required checks run on the merge result (ADR-1921)
 }
 LIMIT = 600
 
@@ -85,7 +85,7 @@ def files() -> dict[str, Any]:
 def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
     spent = {event: seconds(files, event) for event in FANOUT}
     assert all(0 < total <= LIMIT for total in spent.values()), spent
-    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 420}
+    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 540}
     # ADR-1478: the coordinator can start both before Review 1. That same gate checks the dispatch
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
@@ -132,17 +132,15 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("base", "checks", "strict"),
+    ("base", "checks"),
     [
-        # ADR-1921: develop requires both light jobs on a head that is up to date with develop
-        ("develop", ["check", "static"], True),
-        ("staging", ["check", "static", "release source branch"], False),
-        ("main", ["check", "static", "release source branch", "release gate"], False),
+        # ADR-1921: develop requires both light jobs; the merge result is the merge queue's (ADR-1471), not strict's
+        ("develop", ["check", "static"]),
+        ("staging", ["check", "static", "release source branch"]),
+        ("main", ["check", "static", "release source branch", "release gate"]),
     ],
 )
-def test_direct_merge_protection_has_no_queue_and_develop_needs_the_current_base(
-    base: str, checks: list[str], strict: bool
-) -> None:
+def test_direct_merge_protection_has_no_queue_or_base_update(base: str, checks: list[str]) -> None:
     path = ROOT / "docs/platform/runbooks/ci-rules" / f"{base}.json"
     data = json.loads(path.read_text("utf-8"))
     assert data["target"] == "branch"
@@ -152,5 +150,5 @@ def test_direct_merge_protection_has_no_queue_and_develop_needs_the_current_base
     (rule,) = data["rules"]
     assert rule["type"] == "required_status_checks"
     params = rule["parameters"]
-    assert params["strict_required_status_checks_policy"] is strict
+    assert params["strict_required_status_checks_policy"] is False
     assert params["required_status_checks"] == [{"context": name, "integration_id": 15368} for name in checks]
