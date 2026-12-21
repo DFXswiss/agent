@@ -14,6 +14,7 @@ from typing import Any
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
@@ -349,6 +350,20 @@ def _row(table: str) -> dict[str, Any]:
             "at": NOW,
             "review1": None,
             "review2": None,
+        },
+        # the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)
+        "merge_operation": {
+            "operation_id": new(),
+            "wg_id": new(),
+            "task_id": new(),
+            "actor_id": new(),
+            "repo": "o/r",
+            "number": 1,
+            "head_sha": "a" * 40,
+            "epoch": 1,
+            "tag": "t" * 43,
+            "answer": Jsonb({"error": "rights_denied", "reason": "no_grant"}),
+            "at": NOW,
         },
         # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
         "task_supervision": {
