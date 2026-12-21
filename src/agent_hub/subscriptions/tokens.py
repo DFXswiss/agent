@@ -63,15 +63,19 @@ UPSERT = (
     f" VALUES (%s, %s, %s, %s, %s, %s, {', '.join(['%s'] * len(COUNTS))})"
     f" ON CONFLICT (slot, session_id, user_id, access, model_id) DO UPDATE SET {_ADD}"
 )
-RECORD = (
-    "SELECT COALESCE(u.pool, false), c.is_primary AND c.owner_id = %(owner)s,"
-    " COALESCE(u.orgs ?| %(orgs)s::text[], false)"
+_RECORD = (
+    "SELECT COALESCE(u.pool, false), c.is_primary AND c.owner_id = %(owner)s, COALESCE({named}, false)"
     " FROM hub.credential c LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
     " WHERE c.id = %(record)s AND c.kind = 'claude_subscription'"
 )
+RECORD = _RECORD.format(named="u.orgs ? %(org)s")
 """What decides the access kind of a named record: its use names the pool, it is the primary record of the session's
-owner, its use names an organization whose releases serve the session (`orgs`: the session's own, and for an admin's
-private organization those of `agent_hub.subscriptions.shared.serving`, ADR-1907)."""
+owner, its use names the session's organization."""
+RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]")
+"""`RECORD` for a session of an admin's private organization while the switch `admin_private_accesses` is on
+(ADR-1907): its use names one of `orgs`, the organizations whose releases serve the session
+(`agent_hub.subscriptions.shared.serving`). Every other session, and every session while the switch is off, keeps
+`RECORD`."""
 SUM = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
 HOURS = (
     "SELECT floor(extract(epoch FROM u.slot - %(since)s) / 3600)::int AS hour, u.user_id, u.access, sum("
@@ -130,12 +134,18 @@ def record(
 ) -> None:
     """Add the delta of the `usage` item `body` to its row (module docstring). `session`: the session's ID,
     organization, owner, reported access kind and model; `person` the attributed person (None: the session's owner);
-    `orgs` the organizations whose releases serve the session (None: its own, `RECORD`)."""
+    `orgs` the organizations whose releases serve a session of an admin's private organization (`RECORD_SERVED`; None:
+    every other session, `RECORD`)."""
     session_id, org, owner, session_access, session_model = session
     found = None
     if body.subscription_id is not None:
-        names = {"owner": owner, "orgs": [str(org)] if orgs is None else orgs, "record": body.subscription_id}
-        row = connection.execute(RECORD, names).fetchone()
+        if orgs is None:
+            row = connection.execute(
+                RECORD, {"owner": owner, "org": str(org), "record": body.subscription_id}
+            ).fetchone()
+        else:
+            names = {"owner": owner, "orgs": orgs, "record": body.subscription_id}
+            row = connection.execute(RECORD_SERVED, names).fetchone()
         found = None if row is None else (bool(row[0]), bool(row[1]), bool(row[2]))
     access = access_of(found, body.access_origin, session_access, body.cost_basis)
     delta = body.delta

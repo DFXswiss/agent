@@ -22,10 +22,11 @@ hub's walk skips that own subscription when it decides a session's access (`agen
 `duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
 duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
 selection.
-`admin_private` is the switch `admin_private_accesses` (ADR-1907): while it is true the runner and the central relay
-admit an order of a session of an admin's private organization on a subscription released for an organization its
-owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`); false or absent
-(an older hub), they check as before. A device's rows need nothing else: such an organization is one the device is
+`admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
+central relay admit an order of a session of an admin's private organization on a subscription released for an
+organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
+while the switch is off the section is the former one, and without the field (also from an older hub) they check as
+before. A device's rows need nothing else: such an organization is one the device is
 assigned in, so its rows name it already."""
 
 from __future__ import annotations
@@ -68,14 +69,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         for owner in duplicate_owners(request.connection)
         if is_eligible(request.connection, request.device_id, owner)
     ]
-    return {
-        "subscriptions": {
-            "api": api_of(request.config.features),
-            "shared": shared_for(request.connection, request.device_id, orgs, platform),
-            "duplicates": duplicates,
-            "admin_private": request.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
-        }
+    section: dict[str, Any] = {
+        "api": api_of(request.config.features),
+        "shared": shared_for(request.connection, request.device_id, orgs, platform),
+        "duplicates": duplicates,
     }
+    if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
+        # named only while the switch is on: while it is off the section is the former one (ADR-1907)
+        section["admin_private"] = True
+    return {"subscriptions": section}
 
 
 SECTION = Section(("subscriptions",), provide)

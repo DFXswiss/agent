@@ -32,14 +32,14 @@ from agent_hub.billing.outbox import attributed, measured
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import UsageBody
 from agent_hub.subscriptions import tokens
-from agent_hub.subscriptions.shared import serving
+from agent_hub.subscriptions.shared import admin_orgs
 
 SLOT = timedelta(minutes=5)
 SESSION = "SELECT task_id, org_id, owner_id, model_access, model_id FROM hub.session WHERE id = %s"
 """The session of an item: its task (who wrote a prompt of it), organization, owner, access kind and model."""
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 _ADD = ", ".join(f"{name} = hub.subscription_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
-UPSERT = (
+_UPSERT = (
     "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
     f" {', '.join(COUNTS)})"
     " SELECT c.id, c.owner_id, COALESCE(%(person)s::uuid, s.owner_id), s.org_id, s.id, %(slot)s,"
@@ -47,11 +47,15 @@ UPSERT = (
     " FROM hub.credential c JOIN hub.session s ON s.id = %(session)s"
     " WHERE c.id = %(subscription)s AND c.kind = 'claude_subscription'"
     " AND ((c.is_primary AND c.owner_id = s.owner_id) OR EXISTS (SELECT 1 FROM hub.subscription_use u"
-    " WHERE u.credential_id = c.id AND (u.pool OR u.orgs ?| %(orgs)s::text[])))"
+    " WHERE u.credential_id = c.id AND (u.pool OR {named})))"
     f" ON CONFLICT (credential_id, slot, user_id, session_id) DO UPDATE SET {_ADD}"
 )
-"""`orgs`: the organizations whose releases serve the session (`shared.serving`): its own, and for an admin's private
-organization the organizations its owner is an active admin of (ADR-1907)."""
+UPSERT = _UPSERT.format(named="u.orgs ? s.org_id::text")
+"""The row of every session's use: the record's use names the session's organization."""
+UPSERT_SERVED = _UPSERT.format(named="u.orgs ?| %(orgs)s::text[]")
+"""The row of the use of a session of an admin's private organization while the switch `admin_private_accesses` is on
+(ADR-1907): the record's use names one of `orgs`, the organizations whose releases serve the session
+(`shared.serving`). Every other session, and every session while the switch is off, keeps `UPSERT`."""
 
 
 def slot_of(at: datetime) -> datetime:
@@ -68,24 +72,25 @@ def record_usage(item: ItemContext, body: UsageBody) -> None:
     person = attributed(item, task, body.triggered_by)
     slot = slot_of(measured(item, body.at))
     session = (UUID(body.session_id), org, owner, session_access, session_model)
-    # the organizations whose releases serve the session: the one rule of the placement (ADR-1907), asked only for an
-    # item that names a record
-    orgs = [str(org)] if body.subscription_id is None else serving(item.connection, org, owner, on=item.push.admin)
+    # an admin's private organization is served for the organizations its owner is an active admin of (ADR-1907): the
+    # one rule of the placement, asked only while the switch is on and only for an item that names a record
+    admin = [] if body.subscription_id is None else admin_orgs(item.connection, org, owner, on=item.push.admin)
+    orgs = [str(org), *admin] if admin else None
     tokens.record(item.connection, slot=slot, session=session, person=person, body=body, orgs=orgs)
     if body.subscription_id is None:
         return
     delta = body.delta
-    item.connection.execute(
-        UPSERT,
-        {
-            "orgs": orgs,
-            "person": person,
-            "slot": slot,
-            "session": body.session_id,
-            "subscription": body.subscription_id,
-            **{name: getattr(delta, name) for name in COUNTS},
-        },
-    )
+    values = {
+        "person": person,
+        "slot": slot,
+        "session": body.session_id,
+        "subscription": body.subscription_id,
+        **{name: getattr(delta, name) for name in COUNTS},
+    }
+    if orgs is None:
+        item.connection.execute(UPSERT, values)
+    else:
+        item.connection.execute(UPSERT_SERVED, {**values, "orgs": orgs})
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": record_usage}

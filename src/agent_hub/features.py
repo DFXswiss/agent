@@ -227,10 +227,11 @@ ADMIN_PRIVATE_ACCESSES = "admin_private_accesses"
 """An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907,
 `agent_hub.subscriptions.shared.admin_orgs`): a session of a private organization whose owner is its only active user
 member is placed on every subscription the one rule releases for those organizations, the operator's pool they are
-granted included, with the same limits; its use of such a record is kept in `hub.subscription_usage`; the device state
-names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their own
-verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies, the device state names it false and
-the runner and the relay check as before. No route is behind it."""
+granted included, with the same limits and judged by the same figures of the hold by urgency; its use of such a record
+is kept in `hub.subscription_usage`; the private organization's own views (its quotas, its figure) follow; the device
+state names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their
+own verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies: every statement runs as before,
+the device state does not name the field and the runner and the relay check as before. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

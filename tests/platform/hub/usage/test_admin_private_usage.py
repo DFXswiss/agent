@@ -161,4 +161,4 @@ def test_with_the_switch_off_the_use_is_dropped_as_before(meter: Meter) -> None:
     assert _kept(meter) == []
     [(access,)] = meter.rows("SELECT access FROM hub.token_usage WHERE session_id = %s", session)
     assert access != "shared"  # by the runner's or the session's access, as before
-    assert meter.state(meter.low)["subscriptions"]["admin_private"] is False
+    assert "admin_private" not in meter.state(meter.low)["subscriptions"]  # the former section, unchanged
