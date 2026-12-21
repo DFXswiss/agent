@@ -18,6 +18,11 @@ does not speak:
   judged below, so a reconnect with the same old runner does not restart it): its new instructions wait, withheld, and
   its runner takes them in place as soon as it reports the minimum (`agent_hub.sessions.device_state` lists them again).
   Nothing is stopped and nothing replaced.
+- **Monitor work never waits** (Review 2 at 31769a0): the grace is for instructions a person sent, which may wait
+  for the update; a monitor's wake or due run and a notice or open message to the owner's hosted orchestrator
+  (`monitor_work`) do not - the device gets none of them, and two hours without them would raise the monitor's
+  dead-man alert in every release. A resting session with monitor work moves at once, as before this rule, with
+  `runner_not_updated` (`due` with `monitors` for the devices still in the grace, `handle`).
 - **Moved after the grace** (`sweep`, after the device-failure sweep of the same job, every 15 s; the due tasks
   are found without a lock, `due`, with the hub's own prompt routing for all of them at once, and only they take the
   audit lock): each task with a
@@ -240,9 +245,10 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     task = failed._task(connection, task_id)
     if task is None:
         return False
-    # only a device below the minimum for `GRACE` (since its first connection judged below): a device below it for a
-    # shorter time is being updated, and its resting sessions are resumed in place (module docstring)
-    old = devices(connection, now, online_seconds, lock=True, moving=True)
+    old = devices(connection, now, online_seconds, lock=True)
+    # a device below the minimum for less than `GRACE` (since its first connection judged below) is being updated: its
+    # resting sessions are resumed in place, except for monitor work, which never waits for it (module docstring)
+    past = set(devices(connection, now, online_seconds, moving=True))
     live = failed._live(connection, task_id) or []
     newest = failed._newest_main(connection, task_id)
     ended: list[failed.Live] = []
@@ -250,6 +256,8 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     for device_id in sorted({str(item.device_id) for item in live if str(item.device_id) in old}):
         there = [item for item in live if str(item.device_id) == device_id]
         if any(item.state not in QUIET for item in there) or not _pending(connection, task.id, there, now):
+            continue
+        if device_id not in past and not monitor_work(connection, [task.id], now):
             continue
         main = next((item for item in there if item.id == newest), None)
         if task.state == "closed" or main is None:
@@ -297,15 +305,18 @@ RESTING = (
 """The resting sessions on the devices below the minimum (`due`)."""
 
 
-def due(connection: Connection, old: set[str] | list[str], now: datetime) -> list[UUID]:
+def due(connection: Connection, old: set[str] | list[str], now: datetime, *, monitors: bool = False) -> list[UUID]:
     """The tasks due on the devices `old` (module docstring), read without a lock (`sweep`): a resting main session
     there with a pending prompt - the hub's own routing (`prompts.routing` with its count of delivery steps,
     `delivered_count`, and the prompts carried over from earlier main sessions), run once for all such tasks - or with
     monitor work (`monitor_work`), or a resting child there with an open instruction (`remote.placed`, once for all).
-    The same rules `handle` checks again under the audit lock (`_pending`); only these tasks take it."""
+    `monitors`: only the tasks with monitor work (the devices still in `GRACE`, whose other work waits). The same rules
+    `handle` checks again under the audit lock (`_pending`); only these tasks take it."""
     rows = connection.execute(RESTING, (sorted(old),)).fetchall()
     mains = [(str(row[0]), UUID(str(row[1]))) for row in rows if row[2] == 0]
     children = [(str(row[0]), UUID(str(row[1]))) for row in rows if row[2] > 0]
+    if monitors:
+        return sorted(monitor_work(connection, sorted({task for _session, task in mains}), now))
     routed = prompts.routing(connection, sorted({str(task) for _session, task in mains}))
     found = {task for session, task in mains if session in routed and routed[session].pending}
     found |= monitor_work(connection, sorted({task for _session, task in mains}), now)
@@ -320,10 +331,12 @@ def sweep(context: Any) -> int:
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         now = context.clock()
-        old = devices(connection, now, online, moving=True)
+        old = devices(connection, now, online)
         if not old:
             return 0
-        affected = due(connection, set(old), now)
+        past = set(devices(connection, now, online, moving=True))
+        # past the grace every due task; within it only monitor work, which never waits for an update
+        affected = sorted({*due(connection, past, now), *due(connection, set(old) - past, now, monitors=True)})
     moved = 0
     for task_id in affected:
         effects = Effects()

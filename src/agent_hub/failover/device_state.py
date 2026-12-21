@@ -22,9 +22,9 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
   `from_session` = that session and its `cut`, and its row says `model_outdated: false`.
   Not listed either: the successor of a resting session the hub ended `runner_not_updated`
   (`agent_hub.failover.outdated`): its device is online, the session it continues rested and accepted no instruction the
-  runner could hand over (its new prompts were withheld from that device), and that device uploads its final checkpoint
-  when it stops it, so the successor restores as after any end of the session before it, and its row says
-  `runner_not_updated: true`.
+  runner could hand over (its new prompts were withheld from that device); the move waits for the checkpoint of its last
+  turn (`outdated.checkpointed`, at most `outdated.CHECKPOINT_WAIT`), the successor's `context` is that pinned
+  checkpoint, and its row says `runner_not_updated: true`.
 """
 
 from __future__ import annotations

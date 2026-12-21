@@ -4061,6 +4061,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ergänzt am 2026-12-21 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-21): Ein Release oder ein Runner-Rollout beendet keine ruhende Session.
      Sie bleibt zwei Stunden auf ihrem Gerät (`agent_hub.failover.outdated.GRACE`), gezählt ab der ersten Verbindung, die der Hub unter der Mindestversion beurteilt hat, und nimmt ihre zurückgehaltene Anweisung dort an, sobald der Runner die Mindestversion meldet.
      Erst danach zieht der Hub sie um, mit dem eigenen Grund `runner_not_updated` statt `device_failed`, denn das Gerät ist nicht ausgefallen.
+     Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
      Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.

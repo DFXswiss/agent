@@ -105,6 +105,8 @@ The device had not failed: it was online and only waited for its runner's update
 - A resting session on a device below the minimum now stays there for `agent_hub.failover.outdated.GRACE` (two hours).
   The grace counts from the first connection the hub judged below (`device.runner_below_since`, migration `20261221172355_device_runner_below_since`), so a reconnect with the same old runner does not restart it.
   Its new instructions stay withheld, and the runner takes them in place once it reports the minimum: nothing is stopped and nothing replaced.
+- Monitor work does not wait for the grace (Review 2 at 31769a0): a monitor's wake or due run and a notice or open message to the owner's hosted orchestrator (`outdated.monitor_work`) reach no such device, and two hours without them would raise the monitor's dead-man alert in every release.
+  A resting session with monitor work moves at once, as before this amendment, with `runner_not_updated`.
 - Only after the grace does the sweep move it, as section 3 says, with the reason `runner_not_updated` instead of `device_failed`, for the ended sessions and the first transition of the successor.
   `device_failed` stays for a device that is gone (`agent_hub.failover.sweep`).
 - The successor's row says `runner_not_updated: true`, and the device state lists no failover for it: the session it continues rested and accepted no instruction (contracts/changes/RUNNER-NOT-UPDATED.md).

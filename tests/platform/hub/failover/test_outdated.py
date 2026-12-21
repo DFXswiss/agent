@@ -5,12 +5,16 @@ successor waits `device_outdated` until the rescheduling places it. A running tu
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import cast
 from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
+from agent_hub.events import store as events
 from agent_hub.failover import outdated
 from agent_hub.failover import sweep as failed
 from agent_hub.monitor import jobs as monitor_jobs
@@ -553,3 +557,72 @@ def test_without_a_checkpoint_of_the_last_turn_the_move_waits_at_most_the_bound(
     two.online(other)
     assert sweep(two) == 1
     assert mains(two, task)[1][3:] == (other.id, lost)
+
+
+def test_monitor_work_moves_at_once_also_within_the_grace(two: Desk, fleet: Fleet) -> None:
+    """Review 2 at 31769a0, point 1: the grace is for instructions of a person; a monitor's wake (and a due run or a
+    notice of the hosted orchestrator, `monitor_work`) never waits for the update - the device gets none of them, and
+    the monitor's dead-man alert would fire. The resting session with monitor work moves at once, `runner_not_updated`,
+    while a resting session with only a prompt on the same kind of device stays."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    _rest(two, task, lost)
+    now = two.hub.clock()
+    _monitor_on(two, task)
+    two.execute(
+        "INSERT INTO hub.monitor_wake (id, task_id, kind, new_hits, changed_hits, cleared_hits, ordered_at)"
+        " VALUES (%s, %s, 'hits', 1, 0, 0, %s)",
+        new_id(),
+        task,
+        now,
+    )
+    _old(two, device, aged=False)  # within the grace of a release
+    with two.hub.pool.connection() as connection:
+        assert outdated.due(connection, {device.id}, two.hub.clock(), monitors=True) == [UUID(task)]
+    assert sweep(two) == 1
+    found = mains(two, task)
+    assert found[0][1:3] == ("stopped", "runner_not_updated")
+    assert found[1][3:] == (other.id, lost)
+
+
+def test_events_of_a_session_moved_runner_not_updated_are_cut_off(two: Desk) -> None:
+    """Review 2 at 31769a0, point 3: an event the old device stamps after the move of a session ended
+    `runner_not_updated` never reaches the task, one stamped before it and the end of a test run (`LATE_KINDS`) do."""
+    device = two.scene.device
+    task, lost = working(two)
+    _rest(two, task, lost)
+    _old(two, device)
+    _prompted(two, task)
+    assert sweep(two) == 1
+    ended = two.rows("SELECT ended_at FROM hub.session WHERE id = %s", lost)[0][0]
+    header = {"session": lost, "task": task, "scope_id": two.wg, "kind": "session.status"}
+    with two.hub.pool.connection() as connection:
+        before = events.session_device(connection, {**header, "ts": format_time(ended - timedelta(seconds=1))})
+        after = events.session_device(connection, {**header, "ts": format_time(ended + timedelta(seconds=1))})
+        late = events.session_device(
+            connection, {**header, "kind": "test.run", "ts": format_time(ended + timedelta(seconds=1))}
+        )
+        unknown = events.session_device(connection, {**header, "session": uuid7(), "ts": format_time(ended)})
+    assert (before, after, late, unknown) == (device.id, None, device.id, None)
+
+
+def test_a_start_moved_runner_not_updated_before_it_worked_is_no_predecessor(two: Desk, fleet: Fleet) -> None:
+    """Review 2 at 31769a0, point 4: a main session that rested without ever working (`prompt_delivering` -> `idle`)
+    and was moved `runner_not_updated` ran no agent (`derive.NO_AGENT_REASONS`): its successor resumes nothing for a
+    new task, while one that worked is resumed from."""
+    device, other = two.scene.device, two.scene.other_device
+    two.offline(other)
+    task, lost = two.started()
+    two.walk(lost, "vm_assigning", "prompt_delivering", "idle", device=device)
+    two.online(other)
+    _old(two, device)
+    two.hub.clock.advance(int(outdated.CHECKPOINT_WAIT.total_seconds()))
+    two.online(device)
+    two.online(other)
+    _prompted(two, task)
+    assert sweep(two) == 1
+    found = mains(two, task)
+    assert found[0][1:3] == ("stopped", "runner_not_updated")
+    successor = found[1][0]
+    entry = next(item for item in state(fleet, other)["sessions"] if item["session_id"] == successor)
+    assert "resume_from" not in entry
