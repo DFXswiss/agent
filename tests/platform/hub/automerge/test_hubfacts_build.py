@@ -137,6 +137,9 @@ class Rules:
     config: Any = field(default_factory=lambda: dict(CONFIG))
     policy_loads: bool = True
     gate: bool = True
+    gate_lets: bool = False
+    gated: list[dict[str, Any]] = field(default_factory=list)
+    """The keyword arguments of every `gate_passes` call (empty: an ungated call)."""
     light: bool = True
     migrations: Any = "success"
     wording: bool = True
@@ -166,7 +169,11 @@ class Rules:
         async def files(read: Any, repo: str, base_ref: str, paths: Any) -> bool:
             return paths is None
 
-        async def gate_passes(*_: Any) -> bool:
+        async def gate_passes(*_: Any, **named: Any) -> bool:
+            rules.gated.append(named)
+            if named:
+                # a gated repository: the gate holds the head unless the stand-in lets it merge (`gate_lets`)
+                return rules.gate_lets
             return rules.gate
 
         async def light_passes(*_: Any) -> bool:
@@ -644,6 +651,21 @@ def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
     read.answers[f"{base}/commits/{HEAD}/check-runs"] = GitHubAppError("unavailable", 502)
     assert "triage" not in asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True)).facts
     assert build(world()).facts == EXPECTED  # without the mode: no triage, no annotation read
+
+
+def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1938 at ab9f92d: no device merges an auto-merge attempt since WP-29a, so the device's own gate
+    right before its merge call is gone; the build runs agent CI's merge gate with the declared account for a
+    repository of `MERGE_GATE`, and a head it holds has `checks` `failure`, which the merge executor refuses."""
+    assert build(world()).facts == EXPECTED
+    assert rules.gated == [{}]  # an undeclared repository: the gate holds nothing, as before
+    monkeypatch.setattr(hubfacts, "MERGE_GATE", {REPO.lower(): "ci-app[bot]"})
+    rules.gated.clear()
+    held = build(world())
+    assert rules.gated == [{"gated": True, "login": "ci-app[bot]"}]
+    assert held.facts == {**EXPECTED, "checks": "failure"}
+    rules.gate_lets = True
+    assert build(world()).facts == EXPECTED
 
 
 def test_the_rule_modules_are_the_interfaces_names() -> None:

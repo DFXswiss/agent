@@ -71,6 +71,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any, cast
 from uuid import UUID
 
@@ -116,6 +117,15 @@ CLASSES_PATH = ".github/auto-merge.json"
 PROTECTED_KEY = "protected_paths"
 RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy", "text")
 """The rule modules that read through the backbone (`agent_hub.automerge.rules.__init__`, the interface)."""
+MERGE_GATE: Mapping[str, str] = MappingProxyType({})
+"""The repositories (full name, lower case) whose merges need agent CI's merge gate on the hub (spec 16 section 18.1
+step 7), each with the account whose statuses the gate counts (`<slug>[bot]` of the app that posts agent CI's
+statuses), declared by a reviewed change of this module (WP-29a, RG-04; the hub's own setting of MQ-15, which WP-20
+moves to the hub's CI settings). The build runs the gate for exactly these (`_gate_holds`), so their kept facts carry
+`checks` `failure` while the gate holds the head, and the hub's merge executor, which assesses the kept facts
+(`agent_hub.mergepolicy.engine`), refuses such a head; until WP-29a a device's own `merge_gate` of `ci/area.json` gated
+its merge call instead, which no device makes any more. Empty: no repository is gated, as a device without `merge_gate`
+answered."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = "/git/blobs/"
 """The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""
@@ -554,9 +564,14 @@ async def _gate_holds(
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
     rules hold the head (`build`)."""
     held = False
-    if not await rules["gate"].gate_passes(read, repo, number, head):
-        # the hub does not know which repositories the CI controller gates and asks without `gated`, so the gate passes
-        # here; the device's attempt finds a head the gate holds under the merge lock: `outdated`, not counted
+    login = MERGE_GATE.get(repo.lower())
+    if login is None:
+        # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
+        passes = await rules["gate"].gate_passes(read, repo, number, head)
+    else:
+        # a gated repository: the merge executor assesses these facts, so a head the gate holds is never merged (WP-29a)
+        passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
+    if not passes:
         held = True
     if not await rules["gate"].light_passes(read, repo, number, head):
         held = True  # the light-check rule holds the merge as `github.merge` would
@@ -1034,8 +1049,9 @@ def named_checks(names: tuple[str, ...], found: Kept) -> str:
 
 def facts_of(found: Kept, conditions: Conditions) -> Facts:
     """The `conditions.Facts` of the kept facts for a link with its conditions: its named checks (`named_checks`),
-    `criteria` true - the device's attempt checks it under the merge lock (ADR-1316 decision A) -, the hub's head key
-    and facts key."""
+    `criteria` true - the hub's merge executor checks it right before its write with the workgroup's kept constraints
+    (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7; no device checks it since WP-29a) -, the hub's
+    head key and facts key."""
     facts = dict(found.facts)
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)

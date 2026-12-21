@@ -7,7 +7,8 @@ single report within 100 ms while auto-merge hands its links to the hub's merge 
   that hand them over (two per report, `HAND_OVERS_PER_REPORT`) run first, outside the measurement, until every one of
   them waits in the executor's queue; then each measured report reads the executor's requests and leaves them waiting.
 - `STOPPED` such links are handed, then the hand-over ends: each measured report stops all of them (the queued
-  requests are cancelled, nothing is counted against the head, the device gets the order again); before each call,
+  requests are cancelled, nothing is counted against the head, and the link waits `executor_unavailable`, since no
+  device gets an order since WP-29a); before each call,
   outside the measurement, the links' states and the requests are set back to the handed snapshot (`Restore`).
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,

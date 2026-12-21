@@ -17,6 +17,8 @@ Before an operator switches `merge_executor` off or the shared provider is taken
 A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again with a writer for its organization.
 The order: first `merge_criteria_hub` off, which ends the hand-over in every process, so no report hands a new attempt over and each report stops its handed request; then wait until the still running executor has let every marked request go; only then `merge_executor` off or the shared provider away.
 From then on every finished link waits `executor_unavailable` and nothing merges automatically, since no device takes over; a person merges what cannot wait, and switching the executor on again lets the links merge at their next report.
+Agent CI's merge gate (spec 16 §18.1 step 7) holds an automatic merge only for a repository the hub declares in `agent_hub.automerge.hubfacts.MERGE_GATE`, with the account whose statuses count: the hub's facts of a head the gate holds carry `checks` `failure`, and the executor refuses it.
+A device's `merge_gate` of `ci/area.json` gates no automatic merge any more, since no device merges one; before the deploy of WP-29a, an operator names every repository a device's `merge_gate` lists in `MERGE_GATE` by a reviewed change, or such a repository's automatic merges no longer wait for agent CI.
 Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
 The classes are tests only, a bug fix, and a feature behind a switch that stays off on staging and production.
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
@@ -87,7 +89,7 @@ Every pull request is a candidate by default; these settings matter only for the
 ## Markdown-only and tests-only pull requests (per repository)
 
 ADR-695, addendum of 2026-12-14: the classes of the trusted `.github/auto-merge.json` named a pull request whose every changed file is Markdown, or whose every changed file is a test file.
-Since the owner decision of the same day ("merge by default") every pull request is a candidate, and since ADR-1276 only a head in a class merges; the class is recorded in the audit (`change_class`) and named in the merge comment.
+Since the owner decision of the same day ("merge by default") every pull request is a candidate, and since ADR-1276 only a head in a class merges; the class is recorded in the audit (`change_class`); since WP-29a no device merges, so no merge comment names it.
 The conditions of ADR-695 §3 stay the same.
 
 ```json

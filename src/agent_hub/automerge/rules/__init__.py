@@ -37,7 +37,9 @@ its base branch:
   `async def keeps(read, repo: str, number: int, pull: Mapping[str, Any]) -> bool` - the fact `wording`.
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
   `async def light_passes(read, repo: str, number: int, head: str) -> bool` and
-  `async def gate_passes(read, repo: str, number: int, head: str) -> bool` - each false folds `checks` to `failure`.
+  `async def gate_passes(read, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None)
+  -> bool` (`gated` and `login` only for a repository of `hubfacts.MERGE_GATE`) - each false folds `checks` to
+  `failure`.
 - `migrations` (piece 6, `agent_runner.github.migration_numbers`, `automerge.migrations_state`, `migration_files`):
   `async def state(read, repo: str, base_ref: str, statuses: list[dict[str, Any]]) -> str` and
   `async def files(read, repo: str, base_ref: str, paths: list[str] | None) -> bool`.
@@ -45,5 +47,7 @@ its base branch:
 The backbone itself reads the pull request, its files, its reviews with each approver's permission, the check runs
 and statuses of the head and of GitHub's merge commit, the workflow runs, the repository and the rules of the base,
 `.github/auto-merge.json` and the repository activity of the head branch, and applies the pure modules above.
-`criteria` is no fact of the hub (ADR-1316 P5, decision A): the device's attempt checks it under the merge lock.
+`criteria` is no fact of the hub (ADR-1316 P5, decision A): the hub's merge executor checks it right before its write
+with the workgroup's kept constraints (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7); no device
+checks it since WP-29a.
 """

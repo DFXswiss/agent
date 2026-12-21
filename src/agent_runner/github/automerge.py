@@ -158,7 +158,8 @@ class Attempt:
     out of form."""
     change_class: str | None = None
     """The class of the head the hub decided on (`markdown`, `tests`) for a link it merges by its class
-    (`Order.by_class`, module docstring "Classes"): the merge comment names it; None for any other attempt."""
+    (`Order.by_class`, module docstring "Classes"), read for the order's form only: a device of WP-29a writes no merge
+    comment and records the attempt `outdated`; None for any other attempt."""
 
 
 @dataclass(frozen=True)
@@ -173,8 +174,8 @@ class Order:
     pending: str | None = None
     """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
     by_class: bool = False
-    """Neither the setting nor the mode wants the link: the order names its head's class, which the merge comment names
-    (module docstring, "Classes")."""
+    """Neither the setting nor the mode wants the link: an older hub's order names its head's class (module docstring,
+    "Classes"); read for its form only, since a device of WP-29a merges nothing and writes no merge comment."""
     finished: bool = False
     """The hub merges by the owner's rule of 2026-12-14 on its own facts (ADR-1316 P5); read for its form only."""
 

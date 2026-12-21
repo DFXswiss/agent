@@ -32,7 +32,7 @@ LATEST: dict[str, str] = {}
 same test key stands for other facts on another head or under other conditions."""
 LINK_ONLY = ("head_key", "facts_key", "named_checks", "criteria")
 """The facts of the contract the hub's build keeps none of: its keys, a link's named checks and `criteria`, which the
-device's attempt checks under the merge lock (decision A)."""
+hub's merge executor checks with the workgroup's kept constraints (decision A, D-7; no device since WP-29a)."""
 NAMED = "e2e"
 """The named check of the tests' conditions (`{"checks": ["e2e"]}`)."""
 NAMED_RUNS: dict[str, list[dict[str, Any]]] = {

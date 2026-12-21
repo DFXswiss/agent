@@ -172,7 +172,7 @@ def test_only_a_writer_publishes_never_a_session(checkpoints: Checkpoints) -> No
 
 def test_no_device_publishes_them(checkpoints: Checkpoints) -> None:
     """KONZEPT E-88, ADR-1316: a device coordinates nothing, so the hub has no device route for the constraints; a
-    workgroup no person published has no kept row, and its merges keep the device's way."""
+    workgroup no person published has no kept row, and its finished links wait `constraints_unjudged` (WP-29a)."""
     desk = checkpoints.outbox.desk
     pull(checkpoints, 59)
     pinned = request(checkpoints, 59)

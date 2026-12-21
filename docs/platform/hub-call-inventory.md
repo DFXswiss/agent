@@ -611,8 +611,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The same with the 24 states reset outside the timer before every report, so every report decides them anew (develop writes 24 orders, the head 24 waiting rows, each with its audit row), three runs each.
 - Hand-over off: develop 21.3 / 21.1 / 13.5, 28.0 / 22.1 / 13.3, 26.8 / 21.8 / 13.3; head 46.8 / 34.3 / 13.5, 45.2 / 28.1 / 13.2, 20.8 / 20.7 / 13.2.
 - Unjudged: develop 24.2 / 21.3 / 13.6, 21.2 / 20.9 / 13.5, 22.5 / 21.3 / 13.5; head 110.0 / 104.6 / 13.6, 37.7 / 37.1 / 13.4, 41.6 / 23.8 / 13.4.
-- The medians are equal on both sides; the slowest reports vary between runs of the same side (head 20.8 to 46.8 ms in one case), and the one head run over 100 ms did not repeat in the two that followed.
-- The only statements over 100 ms of these runs were the hub's background tasks during the tests' checkpoints (`read_log` up to 904.0 ms, `live.leases` 617.4 ms), outside the report.
+- The medians are equal on both sides; one head report took 110.0 ms, a violation of ADR-1191 section 1.
+- Review 2 of #1938 at ab9f92d measured develop and the head alternately on the same scene with the states reset before every report: develop 1 of 11,400 reports over 100 ms (107.8 ms, its `COMMIT` 130.1 ms); the head 2 of 10,800 (166.0 and 151.5 ms, their `COMMIT` 145.9 and 134.1 ms); the medians equal, the steady report's median at the head 1 to 2 ms above develop's.
+- Both sides break the 100 ms bound in the durable `COMMIT` of the report, so V17 is an open violation on develop and at the head of #1938, and #1938 does not repair it.
+- Cause, found by draft #1959: the report's durable `COMMIT` waits for a flush of the write-ahead log that stalls; the repair is #1959, which awaits a person's decision on the durability of that commit.
 - The measurement is a test outside the repository on the seed of `reasons_timing.py` (`prepare`), not committed, like #1751's.
 - On develop 82805c81 (platform-runner run 50408601991, job 155529333298, GitHub's runners) one of the five reports of `tests/platform/hub/contexts/test_untold_pass_timing.py` took 121.9 ms beside the pass.
 - Cause: every pass after the first still took each of the 401 links past the bound `FOR UPDATE` in a transaction of its own, found its reason audited and committed: 403 durable commits per pass that wrote nothing but row locks, and a report of a link waited for the flush of such a commit beside the flushes of all the others.
