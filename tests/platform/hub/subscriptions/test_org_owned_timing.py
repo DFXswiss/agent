@@ -57,6 +57,44 @@ def _seed(studio: Studio) -> tuple[str, list[str]]:
     return job, ids
 
 
+SAMPLES = 90 * 96
+"""The history samples of one record: 90 days at one per 15 minutes; a transfer leaves them as they are."""
+
+
+def _mirrors(studio: Studio, rid: str, owner: str) -> None:
+    """Every row that names the owner next to the record (`orgowned.MIRRORS`) and 90 days of history samples: the
+    worst case of a moved record."""
+    now = studio.hub.clock()
+    device = studio.scene.device.id
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " VALUES (%s, %s, '[]'::jsonb, false, %s, %s)",
+            (rid, owner, now, device),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s::jsonb, %s)",
+            (rid, owner, f'["{studio.org}"]', now),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+            " VALUES (%s, %s, md5(%s) || md5(%s), %s, 'measured')",
+            (rid, owner, rid, owner, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
+            (rid, owner, now, now, device),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+            " SELECT %s, %s, b, b, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb"
+            " FROM generate_series(%s - interval '90 days', %s, interval '15 minutes') AS b LIMIT %s",
+            (rid, owner, now, now, SAMPLES),
+        )
+
+
 def _header_text(record: dict[str, Any]) -> str:
     return canonical(record["header"]).decode("ascii")
 
@@ -94,6 +132,7 @@ def test_the_routes_of_an_organizations_subscriptions_answer_within_100_ms(desk:
             studio.org_actor, KIND, record_id=rid, version=2, epoch=1, author=admin, key=studio.org_key(1), body=_body()
         )
         studio.execute("UPDATE hub.credential SET owner_id = %s, owner_kind = 'user' WHERE id = %s", admin.id, rid)
+        _mirrors(studio, rid, admin.id)
         studio.execute(
             "UPDATE hub.subscription_transfer_item SET from_owner = %s WHERE credential_id = %s", admin.id, rid
         )

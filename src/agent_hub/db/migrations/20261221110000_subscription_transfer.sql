@@ -37,6 +37,7 @@ CREATE TABLE hub.subscription_transfer_item (
   PRIMARY KEY (transfer_id, credential_id)
 );
 CREATE INDEX subscription_transfer_item_credential ON hub.subscription_transfer_item (credential_id);
+CREATE INDEX subscription_transfer_item_pending ON hub.subscription_transfer_item (to_owner) WHERE state = 'pending';
 
 REVOKE ALL ON hub.subscription_transfer, hub.subscription_transfer_item FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.subscription_transfer, hub.subscription_transfer_item TO {writer};

@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.ids import uuid7
@@ -346,3 +347,31 @@ def test_a_holder_that_reads_no_more_makes_the_rotation_due(desk: Any) -> None:
     )
     assert _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin], [record]).status_code == 200
     assert scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["rotation_due"] is False
+
+
+def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> None:
+    """ADR-1892: the organization (and, on the way back, the user) holds at most `MAX_SUBSCRIPTIONS` records, counting
+    the pending items of its jobs; a job beyond it and an item that would cross it are `size_exceeded`."""
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = uuid7()
+    assert _put(admin, desk.record(admin, KIND, record_id=record_id, body=_body()), 0).status_code == 200
+    job = uuid7()
+    start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [record_id]}
+    assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(records.MAX_SUBSCRIPTIONS):  # the organization is full meanwhile (placeholder rows)
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
+                (uuid7(), studio.org, KIND, b"x" * 28, b"s" * 64, now, now),
+            )
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
+    refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
+    assert refused.json()["error"] == "size_exceeded"
+    second = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [record_id]}
+    over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=second)
+    assert over.json()["error"] == "size_exceeded"
+    assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", record_id) == [("user",)]

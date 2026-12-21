@@ -52,11 +52,20 @@ MIRRORS = (
     "hub.subscription_use",
     "hub.subscription_account",
     "hub.subscription_need",
-    "hub.subscription_sample",
     "hub.mailbox_write",
 )
-"""The tables that keep the owner of a subscription next to its record ID; a transfer moves their rows with the
-record. `hub.subscription_usage` keeps the owner of the time of each use and stays."""
+"""The tables that keep the current owner of a subscription next to its record ID, one row per record; a transfer
+moves their rows with the record. The rows of the past stay as they are, keyed by the record ID: the history samples
+(`hub.subscription_sample`, up to 90 days of them) and the usage (`hub.subscription_usage`) keep the owner of their
+time, so a transfer writes a bounded number of rows (ADR-1191)."""
+
+
+def _held(connection: Connection, owner: UUID) -> int:
+    row = connection.execute(
+        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", (owner, KIND)
+    ).fetchone()
+    return int(cast(tuple[int], row)[0])
+
 
 _ADMIN_ORGS = (
     "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND role = 'admin' AND removed_seq IS NULL"
@@ -179,6 +188,13 @@ def start_transfer(
         unchanged()  # an identical repeat writes nothing
         return transfer_view(connection, org, transfer_id)
     owners = [(record_id, *_item_owners(connection, org, user, direction, record_id)) for record_id in wanted]
+    # the new owner holds at most `MAX_SUBSCRIPTIONS` records: its own and those of its pending items (ADR-1892)
+    target = owners[0][2]
+    pending = connection.execute(
+        "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending'", (target,)
+    ).fetchone()
+    if _held(connection, target) + int(cast(tuple[int], pending)[0]) + len(owners) > MAX_ITEMS:
+        raise HubError("size_exceeded")
     connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
         " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
@@ -325,6 +341,8 @@ def put_item(
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
+    if _held(connection, target) >= MAX_ITEMS:
+        raise HubError("size_exceeded")
     if expected_version != stored.version:
         raise HubError("version_conflict", detail={"expected": stored.version})
     header = records.verify_record(
