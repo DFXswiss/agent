@@ -525,7 +525,8 @@ def org_models(
         (user,),
     ).fetchone()
     # an admin's private organization is served for the organizations its owner is an active admin of as well, as the
-    # decision places its sessions (ADR-1907, `shared.admin_orgs`); `admin` is the caller's reading of the switch
+    # decision places its sessions (ADR-1907, `shared.admin_orgs`); `admin` holds those organizations, none while the
+    # caller's reading of the switch (`admin_on`) is off
     admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
     served = [str(org), *admin]
     granted_to = [found for found in served if platform is not None and platform.operator_subscribed(found)]

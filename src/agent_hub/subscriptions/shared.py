@@ -204,20 +204,34 @@ reading below filters these pairs and adds no condition of its own; each is read
 `hub.org_member` and its index `org_member_principal`."""
 ADMIN_ORGS = "SELECT a.org_id::text" + PAIRS + " AND o.id = %(org)s AND p.principal_id = %(owner)s"
 """`admin_orgs`: the organizations of the pairs of one private organization and its owner."""
+EXECUTOR_OUTSIDE = (
+    " OR NOT EXISTS (SELECT 1 FROM hub.org_member em WHERE em.org_id = {org} AND em.principal_id = e.id"
+    " AND em.kind = 'device' AND em.removed_seq IS NULL)"
+)
+"""Over a central executor `e` (`RELAY_ADMITS`): it is no active device member of the organization `{org}`, so its own
+verified logs do not name it - the relay then refuses such an order (`agent_runner.orgs.book.private_refusal` answers
+`org_not_acting` for the private organization, `agent_runner.model.hosted.admin_orgs` walks only the organizations the
+executor acts in)."""
 RELAY_ADMITS = (
     " AND (dv.kind <> 'platform' OR NOT (%(relay_runner)s = ANY(dv.features)) OR NOT EXISTS (SELECT 1 FROM hub.device e"
     " WHERE e.kind = 'platform' AND e.state = 'active' AND e.certified_seq <= (SELECT max(cc.seq)"
     " FROM hub.central_certificate cc WHERE cc.device_id = e.id)"
-    " AND %(relay)s = ANY(e.features) AND NOT (%(feature)s = ANY(e.features)) AND "
+    " AND %(relay)s = ANY(e.features) AND "
     + runner_version.meets_sql("e")
-    + "))"
+    + " AND (NOT (%(feature)s = ANY(e.features))"
+    + EXECUTOR_OUTSIDE.format(org="o.id")
+    + EXECUTOR_OUTSIDE.format(org="a.org_id")
+    + ")))"
 )
 """Over a device `dv`: the central model relay admits such an order for its sessions as well. A platform device whose
 runner announced `model.relay` has its sessions' model traffic served by the central executors of the relay - any of
 them, a session goes to another one when its executor fails (ADR-538 section 1, `agent_hub.central.relay`) -, and an
 older executor checks the sealed use against the session's own organization only (`sealed_use`, kept as a
 `runner_refused` limit of the record). So such a device counts only while no central executor that announces
-`central.relay` and meets the minimum runner version (`agent_hub.central.store.serving`) lacks `model.admin_private`;
+`central.relay` and meets the minimum runner version (`agent_hub.central.store.serving`) would refuse it: one that lacks
+`model.admin_private`, or that is no active device member of the private organization `o.id` or of the organization
+`a.org_id` (`EXECUTOR_OUTSIDE`) - the relay admits such an order only through its own verified logs, which name only the
+organizations the executor acts in (a newly certified executor before its join, one unassigned from an organization);
 an executor that is offline counts as well, since it takes sessions again once it is back. Only an executor that can
 still serve counts: an active platform device certified at or before its newest central certificate - the condition of
 `agent_hub.central.store.EXECUTORS` and `executors`, read from the projection (`hub.device.state`,

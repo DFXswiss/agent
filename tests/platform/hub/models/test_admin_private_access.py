@@ -117,6 +117,19 @@ def _leaves(keys: Keys, org: str, principal: str, gone: bool = True) -> None:
     )
 
 
+def _joins(keys: Keys, org: str, device: Actor) -> None:
+    """`device` is an active device member of `org` (joined now, or its earlier membership active again)."""
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) SELECT %s, %s, 'device', 'device', 0"
+        " WHERE NOT EXISTS (SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s)",
+        org,
+        device.id,
+        org,
+        device.id,
+    )
+    _leaves(keys, org, device.id, gone=False)
+
+
 def _scene(keys: Keys) -> tuple[str, str, str]:
     """The writer is an active admin of the scene's organization and has a private organization the scene's device
     acts in, whose runner admits such orders; a further subscription of the reader - a member, no admin - is released
@@ -338,8 +351,9 @@ def test_an_older_central_executor_of_the_relay_gets_no_such_order_either(keys: 
     `model.admin_private` checks the sealed use against the session's own organization only (`sealed_use`), and the
     hub would keep its refusal as a limit of the record (`runner_refused`): while any executor of the relay is older,
     the private organization's session on such a device gets no access of the admin's organization, the view promises
-    none, and the organization's own session keeps the record; once the executor announces it, the session is placed
-    on the record. A device outside the relay needs nothing of the executors."""
+    none, and the organization's own session keeps the record; once the executor announces it and is an active device
+    member of both organizations - the relay admits such an order only through its own verified logs - the session is
+    placed on the record. A device outside the relay needs nothing of the executors."""
     private, record, session = _scene(keys)
     ours = _session(keys)
     executor = keys.issuer
@@ -365,10 +379,21 @@ def test_an_older_central_executor_of_the_relay_gets_no_such_order_either(keys: 
     assert not _offered(keys, private)
     assert _served(_decide(keys, ours, T0 + timedelta(seconds=1)), record)
     assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE kind = 'runner_refused'") == [(0,)]
-    # the executor of the relay is updated: its runner admits such orders as well
+    # the executor of the relay is updated: its runner admits such orders - but only through its own verified logs, as
+    # an active device member of both the private organization and the admin's organization (`book.private_refusal`,
+    # `hosted.admin_orgs`); a newly certified executor that has not joined them yet would answer `sealed_use`
     _admits(keys, executor)
+    _joins(keys, keys.org, executor)
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
+    assert not _offered(keys, private)
+    _joins(keys, private, executor)
     assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
     assert _offered(keys, private)
+    _leaves(keys, keys.org, executor.id)
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
+    assert not _offered(keys, private)
+    _leaves(keys, keys.org, executor.id, gone=False)
+    assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
     # only an executor that can still serve the relay counts: one below the minimum runner version, a decertified or
     # removed one and one certified after its newest central certificate take nothing of it
     # (`central.store.serving`, `executors`)
@@ -444,13 +469,36 @@ def test_the_views_promise_an_organization_only_while_a_device_of_the_private_or
 @without_the_switch
 def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(keys: Keys) -> None:
     """The routes read the switch from the request's configuration: off, the private organization's model picker
-    and quotas count nothing of the admin's organization (the device state without the field:
-    `tests/platform/hub/device/test_state.py`)."""
+    and quotas count nothing of the admin's organization, `GET /v1/device/state` names no `subscriptions.admin_private`
+    (the section is the former one), and `GET /v1/sessions/{session}` explains a decision made while the switch was on
+    without the labels of the admin organization's token files."""
+    # the device state of the scene's device, read before the private organization below exists (its rows are no
+    # verified log, which the device state reads)
+    subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
+    assert "admin_private" not in subscriptions
+    assert set(subscriptions) == {"api", "shared", "duplicates"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
     assert not _granted(keys, private)
     assert _granted(keys, keys.org)
+
+
+@without_the_switch
+def test_with_the_switch_off_the_session_route_explains_without_the_admins_organization(keys: Keys) -> None:
+    """`GET /v1/sessions/{session}` reads the switch of the request's configuration (`sessions.routes`): a decision
+    made while the switch was on (the decision's binding, here with every switch) on a token file of the admin's
+    organization is explained without its label while the route's switch is off."""
+    _private, session, _platform = _pool_scene(keys)
+    settings.bind(replace(keys.hub.config, features=Switches("local", frozenset(FEATURES))))
+    try:
+        assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    finally:
+        settings.unbind()
+    response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
+    assert response.status_code == 200, response.text
+    chosen = response.json()["subscriptions"]["decision"]["chosen"]
+    assert chosen.get("label") != "max-01", chosen
 
 
 def test_right_after_a_start_the_routes_read_the_switch_of_their_configuration(keys: Keys) -> None:
