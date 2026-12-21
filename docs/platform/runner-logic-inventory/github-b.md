@@ -5,7 +5,6 @@
 - `src/agent_runner/github/merge_commit.py` | GB-01
 - `src/agent_runner/github/merge_prep.py` | GB-02, GB-03
 - `src/agent_runner/github/migration_numbers.py` | DY-01, GB-04
-- `src/agent_runner/github/moved_target.py` | GB-05, GB-06, GB-07, GB-08
 - `src/agent_runner/github/op_prechecks.py` | none - registry table only
 - `src/agent_runner/github/operator.py` | GB-09, GB-10, GB-11
 - `src/agent_runner/github/operator_audit.py` | GB-12
@@ -103,11 +102,12 @@
 - inputs: the session's final text and drafts (plaintext on the device), the device's operation journal and child sessions, GitHub's `mergeable` / draft state of the task's pull requests, the account's quota (`client.low()` gives `unknown`, asked again next tick).
 - hub knows today: the outcome as audit `runner.alert` `target_moved_idle` with the count; not the inputs.
 - two devices differ: versions with other patterns catch or miss the same sentence; a session is woken on one device and left idle on another.
-- verdict: moves
+- verdict: removed
 - why: a platform rule about session behaviour; the party that reads the turn end and GitHub centrally should judge it and order the answer.
   The device only hands over a prompt it is given.
 - adr538: P4 for the GitHub reads ("the moved-target check"); the reading of the final text is session content (P7); the judgement itself is named by no package
 - risk: medium
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-06  Moved-target check: answer limit and per-device memory
 - where: `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626)
@@ -118,10 +118,11 @@
 - inputs: row `runner.moved_target` of this device; counters since daemon start.
 - hub knows today: the answer count inside the audit detail; nothing else.
 - two devices differ: a session that moves starts at zero answers again; the metric restarts with each daemon.
-- verdict: moves
+- verdict: removed
 - why: the count belongs to the session, not to the device; the hub keeps it with the decision of GB-05.
 - adr538: none
 - risk: low
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-07  Moved-target check: which sessions are checked
 - where: `src/agent_runner/github/moved_target.py` `CANDIDATES`, `run_once` (805-824)
@@ -131,10 +132,11 @@
 - inputs: this device's operation journal (`keeper.CANDIDATES` without the fork exclusion).
 - hub knows today: the hub knows every task's pull-request links (`src/agent_hub/contexts/watch.py` assigns them for the conflict watch) but is not asked here.
 - two devices differ: a task whose pull request was opened on device A and whose session now runs on device B is never checked.
-- verdict: moves
+- verdict: removed
 - why: the hub's link assignment (as for `pr-watch`) should name the sessions to check.
 - adr538: none
 - risk: medium
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-08  Moved-target check: when the answer is handed over
 - where: `src/agent_runner/github/moved_target.py` `_free`, `_answer`, `_register`, `_accepted` (742-802)
@@ -144,10 +146,11 @@
 - inputs: session state, prompt queue, deliverer state, pause state, guest answers - all local.
 - hub knows today: nothing until the prompt's turn produces events.
 - two devices differ: versions differ in when a suspended VM is started for a platform prompt; cost and timing differ per device.
-- verdict: moves
+- verdict: removed
 - why: a platform prompt and the resume it causes should be ordered by the hub (as it already starts sessions for the conflict watch); the device delivers.
 - adr538: none
 - risk: medium
+- done: ADR-1316 P9b (pull request #1970) removed the module: the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (`agent_hub.movedtarget`, contracts/changes/ADR-1316-P9b.md).
 
 ### GB-09  Who connects through the operator's GitHub token
 - where: `src/agent_runner/github/operator.py` `approved`, `for_org` (73-92)

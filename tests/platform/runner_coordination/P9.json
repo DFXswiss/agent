@@ -1,12 +1,11 @@
 {
-  "ceiling": 5,
+  "ceiling": 4,
   "tasks": {
     "github_branch_keeper": "P9"
   },
   "github": {
     "agent_runner.github.keeper": "P9",
     "agent_runner.github.keeper_migrations": "P9",
-    "agent_runner.github.moved_target": "P9",
     "agent_runner.github.pullbatch": "P9"
   }
 }

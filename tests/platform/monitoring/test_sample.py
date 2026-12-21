@@ -40,7 +40,7 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # volume of the work VM slot homes is mounted (HOT-25) + the refused foreign GitHub identities (ADR-628) + the
     # fallback reads and the webhook counts of GitHub's webhooks (ADR-798 addendum 1)
     # + the seven series of the hub client's lanes (c92f3ca0) + the failed wipes of closed tasks (ADR-776)
-    assert len(names) == 115
+    assert len(names) == 114  # ADR-1316 P9b: the moved-target counter left the runner
     assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
     assert 'agent_runner_hub_requests_in_flight{lane="control"} 2' in text
     assert 'agent_runner_hub_connections_max{lane="bulk"} 8' in text

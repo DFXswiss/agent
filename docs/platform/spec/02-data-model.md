@@ -1324,6 +1324,11 @@ board).
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
+- Table: `moved_target_event` [AO] **(new, ADR-1316 P9b)**
+  - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL and `turn_at` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched),
+    `reason` NULL (exactly for `final`), `answers` NULL (`ordered`, `final`), `heads` jsonb NULL (exactly for `ordered`: per open pull request its `core_pull.id`), `device_id` NULL (exactly for `delivered`), `at`
+  - Keys: UNIQUE (`case_id`) WHERE `event` IN (`final`, `ordered`), UNIQUE (`case_id`) WHERE `event` = `delivered`, index (`at`, `id`) WHERE `event` = `found`, index (`session_id`, `at` DESC) WHERE `event` = `ordered`
+  - Notes: the cases of the moved-target check (hub migration `20261221212136_moved_target_event`, `agent_hub.movedtarget`, ADR-497): a main session's guest matched the final text of a turn against the hub's rule (`session.target_moved`), the hub's decision and the delivery of its answer; never the text; append-only (`hub.refuse_change()`, E-66).
 - Table: `task_supervision` [AO] **(new, ADR-1490)**
   - Columns: `id` PK, `org_id`, `task_id`, `session_id`, `event` (`woken`, `delivered`, `escalated`, `cleared`, `resolved`; `resolved` hub migration `20261217214854_core_repo_reconciled`), `key` (SHA-256 of the unfinished heads), `person_at` NULL (the newest input of a person the case is under),
     `heads` jsonb array (per core pull request its `core_pull.id`, head commit and review results), `wake_id` NULL (exactly for `delivered`), `reason` NULL (`no_progress`, `undelivered`, `limit`; exactly for `escalated`), `at`

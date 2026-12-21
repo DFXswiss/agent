@@ -761,6 +761,34 @@ def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_turn_end_the_guest_matched_against_the_hubs_rule_reaches_the_hub_as_its_version(rig: Rig) -> None:
+    """ADR-1316 P9b: the guest names only the version of the hub's moved-target rule the final text matched; the runner
+    carries it as the outbox audit `session.target_moved {rule, at}` and decides nothing. A failed turn, a repeated
+    idle (an ID update) and a value that is no version carry nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        for ended in (
+            state("idle", moved_target=3),
+            state("idle", stop_error="rate_limit", moved_target=5),
+            state("idle", moved_target=True),
+            state("idle", moved_target=0),
+            state("idle", moved_target=4),
+        ):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", state("idle", moved_target=6))  # no turn end: the session is idle
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.target_moved"]
+        assert [item["detail"]["rule"] for item in audits] == [3, 4]
+        assert audits[0]["detail"]["at"] in {record.ts for record in found.guest.records}
+        assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
+
+    run(rig, body)
+
+
 def test_the_tools_at_the_agent_are_a_measured_start_step(rig: Rig) -> None:
     """HOT-09: `session.tools_ready` changes no state and sends nothing; the start logs its own step `tools_ready`
     between `agent_starting` and `prompt_delivering`."""

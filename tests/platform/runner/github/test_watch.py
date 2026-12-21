@@ -924,14 +924,14 @@ def test_the_notice_crypto_binds_the_link_and_refuses_other_forms() -> None:
 def test_the_daemon_tick_runs_the_watch_before_the_keeper(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio  # noqa: PLC0415
 
-    from agent_runner.github import moved_target, tasks  # noqa: PLC0415
+    from agent_runner.github import tasks  # noqa: PLC0415
 
     order: list[str] = []
     stopping = asyncio.Event()
 
     async def step(name: str) -> None:
         order.append(name)
-        if name == "moved":
+        if name == "keeper":
             stopping.set()
 
     async def nap(_seconds: float) -> None:
@@ -940,10 +940,9 @@ def test_the_daemon_tick_runs_the_watch_before_the_keeper(monkeypatch: pytest.Mo
     monkeypatch.setattr(tasks, "deliverer_for", lambda _context: object())
     monkeypatch.setattr(watch, "run_once", lambda _d: step("watch"))
     monkeypatch.setattr(keeper, "run_once", lambda _d: step("keeper"))
-    monkeypatch.setattr(moved_target, "run_once", lambda _d: step("moved"))
     context = SimpleNamespace(stopping=stopping, host=SimpleNamespace(sleep=nap), log=None)
     asyncio.run(tasks.run_keeper(context))
-    assert order == ["watch", "keeper", "moved"]
+    assert order == ["watch", "keeper"]  # the moved-target check left the device (ADR-1316 P9b)
 
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")

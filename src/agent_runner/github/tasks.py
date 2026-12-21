@@ -4,18 +4,17 @@ users at each start (`github.operator_audit`, KOR-47; it ends after one run), th
 branch keeper (`github.keeper`,
 HOT-43): each tick waits `keeper.TICK_S` after the previous tick ended (the first after the start; once a `push` or
 `pull_request` event asks for a round, `events.KEEPER_MIN_S` after the event instead), then runs the round
-of the central conflict watch (`github.watch`, ADR-608; its failure is logged and ends only that round), one round over
-the open pull requests of the tasks and then
-the check of their sessions' turn ends (`github.moved_target`,
-ADR-497: a moved target branch is never a reason to wait); nothing while the device is not enrolled (no deliverer); a
-failing round or check is logged and the loop goes on. The hub's orders "fix merge conflicts" are fetched and handed by
-their own task (`github.autofix.run`, ADR-1088)."""
+of the central conflict watch (`github.watch`, ADR-608; its failure is logged and ends only that round) and one round
+over the open pull requests of the tasks; nothing while the device is not enrolled (no deliverer); a failing round is
+logged and the loop goes on. The check of the sessions' turn ends for a moved target branch (ADR-497) left the device
+with ADR-1316 P9b: the guest applies the hub's rule and the hub decides (`agent_hub.movedtarget`). The hub's orders
+"fix merge conflicts" are fetched and handed by their own task (`github.autofix.run`, ADR-1088)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import approval_gate, autofix, budgets, events, keeper, moved_target, watch
+from agent_runner.github import approval_gate, autofix, budgets, events, keeper, watch
 from agent_runner.github.operator_audit import audit
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.registry import TaskSpec
@@ -38,7 +37,6 @@ async def run_keeper(context: Any) -> None:
             if deliverer is not None:
                 await _watch(context, deliverer)
                 await keeper.run_once(deliverer)
-                await moved_target.run_once(deliverer)
         except Exception as exc:
             context.log.write(f"runner.github keeper_tick_failed error={type(exc).__name__}\n")
             context.log.flush()

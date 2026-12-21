@@ -71,7 +71,7 @@ SPEC_GUEST = {
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
         # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools",
+        " initial_prompt limits profile fs_key tools moved_target_rule",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -236,7 +236,8 @@ SPEC_JOURNAL = {
 }
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
-    "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
+    # contracts/changes/FIX-02.md (a turn a model error ended); moved_target: contracts/changes/ADR-1316-P9b.md
+    "session.state": "harness_version stop_error moved_target",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",

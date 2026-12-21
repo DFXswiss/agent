@@ -25,7 +25,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 
 | Task | Module | Class |
 |---|---|---|
-| `github_branch_keeper` | `github/tasks.py` (watch, keeper, moved target) | P9 |
+| `github_branch_keeper` | `github/tasks.py` (watch, keeper) | P9 |
 | `github_approval_gate` | `github/approval_gate.py` | P10 |
 | `github_events` | `github/events.py` | P12 |
 | `github_operator_users` | `github/operator_audit.py` | P12 |
@@ -165,9 +165,12 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - Under the merge lock the attempt reads only the pull request's head, base and mergeable state and decision D4 (the counted review comments, the reviews, the commits and the merge account's own user; a read GitHub refuses is `refused` `rights_denied`, a transient failure `outdated` and not counted) again (`automerge.still`, `duties_hold`).
   - Its GitHub calls stay on the device until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge, ADR-1660): `P5.json` keeps its one entry `agent_runner.github.automerge` until P6 moves the merge, the Ready marking and the dispatch to the hub.
   - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for text rule and merge (P7, P6), the hub's notices (P4).
-- **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
+- **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
   - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
-  - Moves to: the hub, which only detects and instructs while the session makes every commit itself (decision D-4), with the moved-target text rule applied by the guest from a rule the hub sends (decision D-5); the hub's notices (P4).
+  - Moves to: the hub, which only detects and instructs while the session makes every commit itself (decision D-4); the hub's notices (P4).
+  - The task also runs the watch (P3), which uses the keeper's helpers: the keeper and the task leave with P9a (pull request #1965) once P3 moved the watch.
+  - Moved (P9b, pull request #1970): the moved-target check, `github/moved_target.py`; the guest applies the hub's text rule (`agent_guest.moved_target`, decision D-5) and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
+  - What stays on the device for it is delivery, `execution:session`: the runner fetches the hub's rule (`rules/moved_target.py`, `GET /v1/device/moved-target-rule`), hands it to the guests and carries the guest's match as the outbox audit `session.target_moved`.
 - **Repository overview** (P1, done): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
 - **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
@@ -220,7 +223,7 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 | `github/watch.py` | P3 |
 | `github/automerge.py` | P5 |
 | `github/pull_text.py` | P7 |
-| `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py`, `github/pullbatch.py` | P9 |
+| `github/keeper.py`, `github/keeper_migrations.py`, `github/pullbatch.py` | P9 |
 | `contexts/outcomes.py`, `contexts/obligations.py` | P8 |
 | `github/approval_gate.py`, `agent_cli.a38_guard` | P10 |
 | `ci/github.py`, `ci/setup.py` | P11a |
@@ -244,6 +247,7 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P7** The pull request text rule runs on the hub (`github/pull_text.py`).
 - **P8** Outcomes and obligations come from the hub's state (`contexts/outcomes.py`, `contexts/obligations.py`, the coordination of the task `contexts`).
 - **P9** Branch keeper and moved-target check run on the hub (the task `github_branch_keeper`), as D-4 and D-5 decided.
+  P9b (pull request #1970) moved the moved-target check; P9a (pull request #1965) removes the keeper and the task after P3.
 - **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`), as D-3 decided; it waits for the owner's decision of D-1 for check runs (the merge executor's writer writes only merges).
 - **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/links.py`, `start_gate`, `label_first`, with the hub's write credential; it waits for the owner's decision of D-1 for these writes (the merge executor's writer writes only merges).
 - **P11b** The CI job queue lives on the hub (WP-20, E-78), with a read token per job as D-6 decided.

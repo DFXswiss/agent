@@ -18,9 +18,8 @@ import pytest
 from agent_runner.credentials import acting
 from agent_runner.credentials.cache import _store
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, moved_target
+from agent_runner.github import keeper
 from agent_runner.orgs.db import session as store_session
-from agent_runner.sessions import records
 
 from ..credentials.kit import ALICE, github_body, make_record
 from ..reconcile.rig import CERT_SEQ, DEVICE, pid
@@ -65,10 +64,6 @@ def test_the_keeper_acts_for_nobody_once_the_person_no_longer_writes_in_the_work
         with pytest.raises(keeper.Skip, match="owner_gone"):
             await keeper.keep(deliverer, item(sid))
         assert repo(github).refs["refs/heads/feature"] == head  # the branch did not move
-        async with env.pool.connection() as conn:
-            session = await records.get(conn, sid)
-        assert session is not None
-        assert await moved_target._github(deliverer, session, [item(sid)]) == (moved_target.UNKNOWN, "")
         notice = uuid7()
         assert await keeper.notify(deliverer, sid, notice, "text")
         async with env.pool.connection() as conn:
@@ -104,12 +99,5 @@ def test_the_keeper_uses_no_connection_once_the_task_owner_no_longer_writes_in_t
         with pytest.raises(keeper.Skip, match="owner_gone"):
             await keeper.keep(deliverer, item(sid))
         assert repo(github).refs["refs/heads/feature"] == head  # the branch did not move
-        async with env.pool.connection() as conn:
-            session = await records.get(conn, sid)
-        assert session is not None
-        calls = len(github.journal())
-        # the moved-target check reads with the keeper's identity: it cannot say, and asks GitHub nothing
-        assert await moved_target._github(deliverer, session, [item(sid)]) == (moved_target.UNKNOWN, "")
-        assert len(github.journal()) == calls
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

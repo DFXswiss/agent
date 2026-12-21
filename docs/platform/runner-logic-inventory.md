@@ -2011,25 +2011,28 @@ covers that.
   - Package: WP-27
 - ID: GB-05
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check, measure-decide, fallback
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-07
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, local-state
   - Where: `src/agent_runner/github/moved_target.py` `CANDIDATES`, `run_once` (805-824)
   - Decides: that only main sessions of tasks whose pull request was opened on this device are checked (subagents and pull requests opened elsewhere never).
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-08
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: schedule, admit, retry-policy
   - Where: `src/agent_runner/github/moved_target.py` `_free`, `_answer`, `_register`, `_accepted` (742-802)
   - Decides: when the platform answer is given to the session (not while a person's prompt waits or a credit/model pause holds it), that a suspended session is resumed for it (a VM start), and for which person the turn acts.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-14
   - Risk: medium
   - Verdict: moves
@@ -3457,11 +3460,12 @@ covers that.
   - Package: WP-27
 - ID: GB-06
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, local-state, retry-policy
   - Where: `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626)
   - Decides: that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-16
   - Risk: low
   - Verdict: moves
@@ -4876,6 +4880,8 @@ covers that.
   - Items: none - own process memory
 - Module: `src/agent_guest/metrics.py`
   - Items: none - measures and reports
+- Module: `src/agent_guest/moved_target.py`
+  - Items: none - applies the hub's text rule to a turn's final text and names only the rule's version (ADR-1316 D-5, ADR-820 D-820-5)
 - Module: `src/agent_guest/monitor.py`
   - Items: none - carries out the hub's run; bounds of a contract (ADR-940, ADR-820 section 3)
 - Module: `src/agent_guest/monitorkit/__init__.py`
@@ -5434,8 +5440,6 @@ covers that.
   - Items: GB-02, GB-03
 - Module: `src/agent_runner/github/migration_numbers.py`
   - Items: DY-01, GB-04
-- Module: `src/agent_runner/github/moved_target.py`
-  - Items: GB-05, GB-06, GB-07, GB-08
 - Module: `src/agent_runner/github/op_prechecks.py`
   - Items: none - registry table only
 - Module: `src/agent_runner/github/operator.py`
@@ -6118,6 +6122,8 @@ covers that.
   - Items: MI-33
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/rules/moved_target.py`
+  - Items: none - carries the hub's moved-target rule of the version the device state names to the guests (ADR-1316 P9b)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/sealfile.py`

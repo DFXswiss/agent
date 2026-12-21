@@ -163,6 +163,8 @@ The inventory lists them with their items:
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
+  Status of 2026-12-21 (P9b, pull request #1970): the moved-target check runs as D-5 decided - the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (kind `moved_target`, contracts/changes/ADR-1316-P9b.md); the runner's `github/moved_target.py` is gone.
+  The branch keeper (P9a, pull request #1965) leaves the runner once P3 has moved the watch, which still runs in the same task and uses the keeper's helpers; the hub's auto-fix (ADR-1088) already detects conflicts and instructs the sessions as D-4 decided.
 - P10: the approval gate runs as a job of the hub (its check run `agent/approval` with the write credential of D-1; it moves into the hub process as D-3 says); it waits for the owner's decision D-1.
 - P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); it waits for the owner's decision D-1.
 - P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); a CI job gets its code as D-6 says.
