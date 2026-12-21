@@ -44,7 +44,9 @@ def facts(monkeypatch: pytest.MonkeyPatch) -> Any:
     policy.set_hand_over(False)
 
 
-def seed(ops: Ops, *, draft: bool = True, head: str = HEAD) -> UUID:
+def seed(ops: Ops, task: str | None, *, draft: bool = True, head: str = HEAD) -> UUID:
+    """A coordinated repository with pull request #7 at `head`, linked to `task` by the hub's own record
+    (`hub.core_pull_task`), none for `task` None."""
     repo = new_id()
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private, coordinated)"
@@ -64,6 +66,15 @@ def seed(ops: Ops, *, draft: bool = True, head: str = HEAD) -> UUID:
         draft,
         head,
     )
+    if task is not None:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " VALUES (%s, %s, %s, 7, %s, 'title', now())",
+            new_id(),
+            ops.desk.org,
+            repo,
+            task,
+        )
     return UUID(str(repo))
 
 
@@ -89,7 +100,7 @@ def intents(ops: Ops) -> list[tuple[Any, ...]]:
 def test_a_ready_the_hubs_facts_allow_is_accepted_and_written_by_the_hub(ops: Ops, facts: Any) -> None:
     task, session = ops.session()
     link(ops, task, session)
-    seed(ops)
+    seed(ops, task)
     found = ops.request(session, TYPE, ready_target=target())
     answer = ops.register(found).json()
     assert answer == {"state": "accepted", "ready_target": {"accepted": True}}
@@ -107,13 +118,20 @@ def test_a_ready_the_hubs_facts_allow_is_accepted_and_written_by_the_hub(ops: Op
         ({"found": dataclasses.replace(CLEAN, review2="defects")}, "review2_defects"),
         ({"found": dataclasses.replace(CLEAN, review2="missing")}, "review2_missing"),
         ({"found": dataclasses.replace(CLEAN, holds=("draft_hold:held",))}, "draft_hold"),
+        ({"found": dataclasses.replace(CLEAN, draft_hold="held")}, "draft_hold"),
+        # a person's hold that did not read yet never passes (fail closed, as auto-merge's `draft_hold` exactly none)
+        ({"found": dataclasses.replace(CLEAN, draft_hold="pending")}, "facts_unavailable"),
+        ({"found": dataclasses.replace(CLEAN, draft_hold="unavailable")}, "facts_unavailable"),
+        # ADR-1298 point 1 as develop keeps it: the trusted guard file gives Ready to the A38 guard
+        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=True)}, "guard_owns_ready"),
+        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=None)}, "guard_unreadable"),
     ],
 )
 def test_the_hubs_facts_refuse_with_their_reason(ops: Ops, facts: Any, change: dict[str, Any], reason: str) -> None:
     Fixed.found = change["found"]
     task, session = ops.session()
     link(ops, task, session)
-    seed(ops)
+    seed(ops, task)
     found = ops.request(session, TYPE, ready_target=target())
     answer = ops.register(found).json()
     assert answer == {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": reason}}
@@ -129,7 +147,7 @@ def test_another_tasks_pull_request_an_unknown_repository_and_a_moved_head_are_r
     task, session = ops.session()
     other_task, other_session = ops.session()
     link(ops, other_task, other_session)
-    seed(ops)
+    seed(ops, task)
     refused = ops.register(ops.request(session, TYPE, ready_target=target())).json()
     assert refused["ready_target"] == {"refused": "not_own"}
     link(ops, task, session, tag("pull-8"))
@@ -142,20 +160,24 @@ def test_another_tasks_pull_request_an_unknown_repository_and_a_moved_head_are_r
     assert intents(ops) == []
 
 
-def test_without_the_hubs_writer_nothing_is_accepted_and_a_ready_pull_request_needs_nothing(
-    ops: Ops, facts: Any
-) -> None:
+def test_without_the_hubs_writer_or_with_a_row_that_names_no_draft_nothing_is_accepted(ops: Ops, facts: Any) -> None:
     task, session = ops.session()
     link(ops, task, session)
-    seed(ops)
+    seed(ops, task)
     policy.set_hand_over(False)
     refused = ops.register(ops.request(session, TYPE, ready_target=target())).json()
     assert refused["ready_target"] == {"refused": "hub_writer_unavailable"}
     policy.set_hand_over(True)
     ops.desk.execute("UPDATE hub.core_pull SET draft = false")
-    done = ops.register(ops.request(session, TYPE, ready_target=target())).json()
-    assert done == {"state": "accepted", "ready_target": {"accepted": True}}
-    assert intents(ops) == []  # no draft any more: nothing to write
+    # the runner read a draft, the hub's row names none: nothing is decided on it, and nothing is answered accepted
+    # without a recorded intent
+    disagreed = ops.register(ops.request(session, TYPE, ready_target=target())).json()
+    assert disagreed == {
+        "state": "rejected",
+        "error_code": "rights_denied",
+        "ready_target": {"refused": "facts_unavailable"},
+    }
+    assert intents(ops) == []
 
 
 def announce(ops: Ops, *tokens: str) -> None:
@@ -174,7 +196,7 @@ def test_an_older_runner_without_the_feature_and_the_target_registers_as_before(
     announce(ops, "code.runner_outdated")
     task, session = ops.session()
     link(ops, task, session)
-    seed(ops, draft=draft)
+    seed(ops, task, draft=draft)
     body = ops.request(session, TYPE, ready_target=None)
     assert "ready_target" not in body
     answer = ops.register(body).json()
@@ -194,3 +216,45 @@ def test_a_runner_with_the_feature_must_name_the_target(ops: Ops, facts: Any) ->
     assert ops.register(refused).json() == {"state": "rejected", "error_code": "params_invalid"}
     assert ops.register(ops.request(session, TYPE)).json() == {"state": "accepted"}
     assert intents(ops) == []
+
+
+def test_a_pull_request_the_hubs_own_record_does_not_link_to_the_task_is_refused(ops: Ops, facts: Any) -> None:
+    """The hub checks itself that the plaintext repository and number belong to the session's task
+    (`hub.core_pull_task`), not only by the tag the runner paired with them: a tag of the task with the number of
+    another task's pull request is refused."""
+    task, session = ops.session()
+    other_task, _other_session = ops.session()
+    link(ops, task, session)
+    seed(ops, other_task)
+    refused = ops.register(ops.request(session, TYPE, ready_target=target())).json()
+    assert refused["ready_target"] == {"refused": "not_own"}
+    assert intents(ops) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "outcome"),
+    [
+        ({}, readying.RECORDED),
+        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=True)}, readying.NOT_NOW),
+        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=None)}, readying.NOT_NOW),
+        ({"found": dataclasses.replace(CLEAN, draft_hold="unavailable")}, readying.NOT_NOW),
+        ({"found": None}, readying.NOT_NOW),
+        ({"writer": False}, readying.NO_WRITER),
+        ({"draft": False}, readying.NOT_NOW),
+    ],
+)
+def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
+    ops: Ops, facts: Any, change: dict[str, Any], outcome: str
+) -> None:
+    """`readying.ordered` (auto-merge's Ready): the same rule as H3e - the guard's ownership of Ready, a person's hold
+    exactly `none`, fresh facts, an open draft at the head - and `NO_WRITER` where the hub cannot write (auto-merge then
+    keeps the order of an older runner)."""
+    task, _session = ops.session()
+    repo = seed(ops, task, draft=change.get("draft", True))
+    Fixed.found = change.get("found", CLEAN)
+    if change.get("writer") is False:
+        policy.set_hand_over(False)
+    with ops.hub.pool.connection() as connection:
+        found = readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=ops.hub.clock())
+    assert found == outcome
+    assert intents(ops) == ([("ready", "hub", HEAD, "auto_merge")] if outcome == readying.RECORDED else [])

@@ -566,6 +566,20 @@ async def _gate_holds(
             facts["triage"]["checks"] = "failure"
 
 
+GUARD_OWNS_READY = "guard_owns_ready"
+"""The kept fact of the Ready rule (ADR-1298 point 1, WP-29b of ADR-1939): the trusted `.github/pr-guard.json` on the
+default branch's tip has `lifecycle.enabled` and `lifecycle.auto_ready`, so its A38 guard owns Ready and the platform
+never marks the pull request ready (`agent_hub.operations.readying`). Kept facts built before it lack the key: the rule
+reads them as unread (`guard_unreadable`). It decides nothing of auto-merge and is no part of the facts key
+(`facts_of`)."""
+
+
+def guard_owns_ready(config: Mapping[str, Any]) -> bool:
+    """`GUARD_OWNS_READY` of the trusted file (the device's `ready_rule.guard_owns` before WP-29b)."""
+    lifecycle = config.get("lifecycle")
+    return isinstance(lifecycle, Mapping) and lifecycle.get("enabled") is True and lifecycle.get("auto_ready") is True
+
+
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
@@ -654,6 +668,9 @@ async def build(
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
+    # ADR-1298 point 1, decided by the hub since WP-29b (ADR-1939): the trusted file gives Ready to the A38 guard; a
+    # file that does not read built no facts above (`config_invalid`), so the Ready rule refuses on it (fail closed)
+    facts[GUARD_OWNS_READY] = guard_owns_ready(config)
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
@@ -1032,6 +1049,7 @@ def facts_of(found: Kept, conditions: Conditions) -> Facts:
     `criteria` true - the device's attempt checks it under the merge lock (ADR-1316 decision A) -, the hub's head key
     and facts key."""
     facts = dict(found.facts)
+    facts.pop(GUARD_OWNS_READY, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

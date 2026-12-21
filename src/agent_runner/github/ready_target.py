@@ -84,8 +84,16 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     "not_open": "The pull request is not open.",
     "stale_head": "The pull request's head moved since it was read; read it again and ask for exactly its head.",
     "facts_unavailable": (
-        "The hub has no fresh facts of exactly this head yet (its reader builds them after each change); ask again in"
-        " a minute."
+        "The hub has no fresh facts of exactly this head yet (its reader builds them after each change, also of a"
+        " person's draft hold and of the draft state), so it marks nothing ready; ask again in a minute."
+    ),
+    "guard_unreadable": (
+        "The trusted .github/pr-guard.json of this repository could not be read in the guard's form, so who owns Ready"
+        " is not known; the pull request stays a draft."
+    ),
+    "guard_owns_ready": (
+        "The trusted .github/pr-guard.json of this repository gives Ready to its A38 guard (lifecycle.auto_ready): the"
+        " platform never marks its pull requests ready for review; the guard or a person does."
     ),
     "draft_hold": "A person set this pull request back to draft after its last Ready; it stays a draft.",
     "review1_missing": ready_rule.CODES["review1_missing"],

@@ -10,14 +10,18 @@ own facts of exactly the head:
   ordered a device before.
 
 Every `INTERVAL_SECONDS` one pass (`run_pass`) takes those intents without any row in `hub.core_pull_intent_run`,
-recorded within `store.LIVE_WINDOW`, oldest first, at most `LIMIT`, and carries each out at most once, as
+recorded within `store.LIVE_WINDOW`, oldest first, in pages of `LIMIT` after the last one it read (a cursor of
+`recorded_at` and `id`): it reads the next page while the page was full and fewer than `LIMIT` intents got an outcome,
+at most `PAGES` pages, so intents deferred for want of facts never starve newer ones. It carries each out at most once,
+as
 `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `live.CLAIMED`):
 
 1. In a first transaction, under the advisory lock of the key taken without waiting, the intent is revalidated against
    the reader's newest row (`store.read_pull`): another organization than the intent's is `refused:foreign_org`; a pull
    request that is no longer open at exactly the intent's head, or no draft any more, is `stale`; the hub's facts of
-   exactly that head (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: no
-   person's hold, Review 1 and a clean Review 2) - a refusal is `stale`, no fresh facts leave it for the next pass. The
+   exactly that head (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: the
+   guard does not own Ready, no person's hold, Review 1 and a clean Review 2) - a refusal is `stale`; no fresh facts or
+   a hold that did not read yet leave it for the next pass. The
    organization must have the hub's writer now (`readying.writes_for`), else it waits as well. Then it is claimed.
 2. Outside every transaction the merge executor's writer (`merging.policy.writer`, the one App of DFX Agent through
    the shared provider, ADR-1660 section 7) writes it (`AppWriter.ready`): no call holds a row or a lock a request waits
@@ -52,13 +56,17 @@ MODE = "hub"
 """The mode of the intents this job carries out (`agent_hub.operations.readying.MODE`)."""
 INTERVAL_SECONDS = 10.0
 LIMIT = 50
+PAGES = 10
+"""The most pages of `LIMIT` pending intents one pass reads (`live.PAGES`), so intents deferred for want of fresh facts
+never starve newer ones and a pass still ends."""
 _PENDING = (
     "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id"
     " FROM hub.core_pull_intent i"
-    " WHERE i.recorded_at > %s AND i.kind = 'ready' AND i.mode = 'hub'"
+    " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.kind = 'ready' AND i.mode = 'hub'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
+"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass (as `live._PENDING`)."""
 
 
 def _refusal_of(connection: Any, pull: store.Pull) -> str | None:
@@ -73,7 +81,10 @@ def _refusal_of(connection: Any, pull: store.Pull) -> str | None:
         return live.DEFERRED
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return live.DEFERRED
-    if readying.refusal_of(assessment) is not None:
+    found = readying.refusal_of(assessment)
+    if found == "facts_unavailable":
+        return live.DEFERRED  # a person's hold that did not read yet (`pending`, `unavailable`): read again next pass
+    if found is not None:
         return "stale"
     return None if readying.writes_for(pull.org_id) else live.DEFERRED
 
@@ -155,12 +166,20 @@ def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     write Ready."""
     if not callable(getattr(writer, "ready", None)) or not writer.available():
         return {}
-    with transaction(pool) as connection:
-        rows = connection.execute(_PENDING, (now - store.LIVE_WINDOW, LIMIT)).fetchall()
+    start = now - store.LIVE_WINDOW
+    after: tuple[Any, Any] = (start, UUID(int=0))
     counted: dict[str, int] = {}
-    for row in rows:
-        name = _one(pool, row, now, writer)
-        counted[name] = counted.get(name, 0) + 1
+    handled = 0
+    for _ in range(PAGES):
+        with transaction(pool) as connection:
+            rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
+        for row in rows:
+            name = _one(pool, row, now, writer)
+            counted[name] = counted.get(name, 0) + 1
+            handled += name not in (live.DEFERRED, "locked")
+        if len(rows) < LIMIT or handled >= LIMIT:
+            break
+        after = (rows[-1][7], rows[-1][8])
     if counted:
         LOG.info("prflow.ready %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

@@ -305,3 +305,16 @@ def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psyco
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     gone = replace(pull, repo_id=UUID(int=1))
     assert facts.FactsAssessor().assess(owner, gone) is None
+
+
+def test_the_assessment_carries_the_hold_and_the_guard_s_ownership_of_ready() -> None:
+    """WP-29b (Review 1 of #1939): the Ready rule reads the hold as the facts name it and the guard's ownership of Ready
+    from the kept facts; kept facts that do not name it (built before it) read as unknown, which the rule refuses."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+
+    for state in ("none", "held", "pending", "unavailable"):
+        assert facts.assessment_of(replace(CLASSED, draft_hold=state), NOW).draft_hold == state
+    assert facts.assessment_of(CLASSED, NOW).guard_owns_ready is None
+    assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: True}).guard_owns_ready is True
+    assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: False}).guard_owns_ready is False
+    assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: "yes"}).guard_owns_ready is None

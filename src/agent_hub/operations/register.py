@@ -1157,8 +1157,8 @@ def _answer_work(
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
-        readying.record(connection, decided.readied, decided.operation, now)
-        outcome.body.update(readying.answer(request.type, request.ready_target))
+        if readying.record(connection, decided.readied, decided.operation, now):
+            outcome.body.update(readying.answer(request.type, request.ready_target))
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now

@@ -16,7 +16,8 @@ The owner's rule of 2026-12-21: „sowas hat nichts auf einem runner software ve
 The runner decided Ready in `agent_runner.github.ready_rule` (`check`, `need_of`, `guard_owns`): Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, the guard's ownership of Ready.
 It ran in the pre-check and the executor of `github.update_pull_request` and in `automerge.ready`, which carried out the hub's auto-merge order `ready` with the merge account.
 A change of that rule needed a runner release (ADR-1882, ADR-1932 item RG-01).
-The hub already keeps every fact the rule needs: its reader's facts of each head (`hub.core_pull_facts`, `prflow.facts.FactsAssessor`), the Review 2 model it decided (`automerge.rules.policy.decide`), a person's draft hold, the links of each task (`hub.pr_link`), and one writer of the one App of DFX Agent (`merging.github_writer.AppWriter`, ADR-1660 section 7).
+The hub keeps almost every fact the rule needs: its reader's facts of each head (`hub.core_pull_facts`, `prflow.facts.FactsAssessor`), the Review 2 model it decided (`automerge.rules.policy.decide`), a person's draft hold, the links of each task (`hub.pr_link`, `hub.core_pull_task`), and one writer of the one App of DFX Agent (`merging.github_writer.AppWriter`, ADR-1660 section 7).
+It did not keep whether the trusted `.github/pr-guard.json` gives Ready to the A38 guard (`lifecycle.enabled` and `lifecycle.auto_ready`, develop's `guard_owns_ready`); this change adds it to the kept facts (`hubfacts.GUARD_OWNS_READY`).
 
 ## Decision
 
@@ -24,21 +25,23 @@ The hub already keeps every fact the rule needs: its reader's facts of each head
 
 A runner of this change announces the feature `ready.hub` (`agent_hub.device.features.READY_HUB`). For every `github.update_pull_request` that passed its local checks it names `ready_target` in its registration (`agent_runner.github.ready_target`), only to a hub with `limits.api` 9: `wanted` false, or - for `draft` false on a pull request that is a draft at GitHub - `wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag (as `merge_target` of #1905 names it).
 The hub decides in the registration's transaction (`agent_hub.operations.readying.decide`, a few indexed statements, no GitHub call, ADR-1191):
-the tag is a link of the session's own task (`not_own`), the repository is one whose pull requests the hub's reader keeps (`not_coordinated`), the pull request is open (`not_open`) at exactly that head (`stale_head`), the hub has fresh facts of exactly that head and base (`facts_unavailable`), no person's draft hold (`draft_hold`), Review 1 clean (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's writer can write for the organization now (`hub_writer_unavailable`).
+the tag is a link of the session's own task (`not_own`), the repository is one whose pull requests the hub's reader keeps (`not_coordinated`), the hub's own record links the pull request to that task (`hub.core_pull_task`, `not_own`), the pull request is open (`not_open`) at exactly that head (`stale_head`) and a draft in the reader's row as the runner read it (`facts_unavailable`), the hub has fresh facts of exactly that head and base (`facts_unavailable`), the trusted guard file does not give Ready to the A38 guard (`guard_owns_ready`; kept facts that do not name it `guard_unreadable`, and a file that does not read built no facts), a person's draft hold reads exactly `none` (`held`: `draft_hold`, `pending` or `unavailable`: `facts_unavailable`, as auto-merge's own rule), Review 1 clean (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's writer can write for the organization now (`hub_writer_unavailable`).
 A refusal is `rejected` with `rights_denied` and answers its reason (`ready_target: {refused}`); the session reads `ready_rule=<reason>`.
 A pull request that is no draft any more is accepted with nothing to write.
 Merge conditions (light checks, the text, protected paths) never decide Ready.
+The guard's ownership of Ready is kept as develop has it; the open #1905 withdraws it, and drops it here once both are merged.
+An accepted answer always comes with a recorded intent.
 
 ### 2. The hub writes Ready outside the request path
 
 An accepted Ready records one `ready` intent of the new mode `hub` in `hub.core_pull_intent` (migration `20261221180000_core_pull_intent_hub`), keyed by the pull request, the head and the operation, and answers `ready_target: {accepted: true}`; the device's executor then writes nothing.
-The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each such intent out at most once, like `prflow.live` (its claim and its run rows in `hub.core_pull_intent_run`): under the advisory lock of the key it revalidates the pull request (open, at the intent's head, still a draft) and asks the hub's facts again, claims it, writes outside every transaction with the merge executor's writer (`AppWriter.ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the repository), and records `done`, `refused:<code>` or `failed`.
+The job `prflow.ready` (`agent_hub.prflow.ready`, every 10 seconds) carries each such intent out at most once, like `prflow.live` (its claim and its run rows in `hub.core_pull_intent_run`): pending intents are read in pages with a cursor of `recorded_at` and `id`, so intents deferred for want of facts never starve newer ones; under the advisory lock of the key it revalidates the pull request (open, at the intent's head, still a draft) and asks the hub's facts again by the same rule (a hold that did not read yet waits), claims it, writes outside every transaction with the merge executor's writer (`AppWriter.ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the repository), and records `done`, `refused:<code>` or `failed`.
 The writer is the one the merge executor wires (`merge_executor` on, the shared provider); without it the registration refuses `hub_writer_unavailable` before an intent is recorded.
 
 ### 3. Auto-merge's Ready is the hub's write as well
 
 When auto-merge wants a finished draft ready (`conditions.ready_wanted`), the hub records the same `hub` intent for exactly the head (`automerge.store._readied`, `readying.ordered`) instead of ordering a device; the answer's `ready` stays null.
-When it cannot (no open draft at that head in the reader's row, no writer for the organization) it forgets the Ready and wants it again on the next report.
+`readying.ordered` applies the same rule as H3e (the guard's ownership, a hold exactly `none`, fresh facts). Where the hub cannot write for the organization, a runner that did not announce `ready.hub` gets the `ready` order of before WP-29b, which it judges with its own rule; otherwise, when the hub records nothing, it forgets the Ready and wants it again on the next report.
 A runner of this change ignores an older hub's `ready` order and hands its `readied` notice only when no such order came with it.
 
 ### 4. Nothing of the rule stays on the device

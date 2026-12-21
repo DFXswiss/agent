@@ -135,6 +135,12 @@ class Assessment:
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
     guard configuration enables `workflow_approval`, the local report gate holds and the review rule of Ready holds, as
     the A38 guard approves them; false whenever the engine cannot decide one of them (fail closed)."""
+    draft_hold: str = "none"
+    """The fact `draft_hold` of the head as the hub's facts name it (`none`, `held`, `pending`, `unavailable`): the
+    Ready rule of WP-29b passes only `none` (`agent_hub.operations.readying.refusal_of`)."""
+    guard_owns_ready: bool | None = False
+    """The trusted guard file gives Ready to the A38 guard (`hubfacts.GUARD_OWNS_READY`); None when the kept facts do
+    not name it (the Ready rule refuses `guard_unreadable`, fail closed)."""
 
 
 @dataclass(frozen=True)

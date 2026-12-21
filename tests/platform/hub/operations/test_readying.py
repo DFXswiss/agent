@@ -188,3 +188,54 @@ def test_the_jobs_outcome_codes_fit_the_run_table() -> None:
     assert ready_job._refused("Token-Unclear " + "x" * 80) == "refused:" + ("token_unclear_" + "x" * 80)[:40]
     assert ready_job._refused("") == "refused:unknown"
     assert ready_job.run_pass(None, None, policy.Unconfigured()) == {}  # type: ignore[arg-type]
+
+
+def test_the_guard_owns_ready_and_an_unread_hold_never_passes() -> None:
+    """Review 1 of #1939: develop's rule refused Ready where the trusted guard file gives it to the A38 guard, and
+    fail closed where that file did not read; a person's hold passes only when it read as exactly `none`."""
+    assert readying.refusal_of(assessment(guard_owns_ready=True)) == "guard_owns_ready"
+    assert readying.refusal_of(assessment(guard_owns_ready=None)) == "guard_unreadable"
+    # the guard first, as develop's `ready_rule.check`
+    assert readying.refusal_of(assessment(guard_owns_ready=True, review1="missing")) == "guard_owns_ready"
+    assert readying.refusal_of(assessment(draft_hold="held")) == "draft_hold"
+    for unread in ("pending", "unavailable", "anything"):
+        assert readying.refusal_of(assessment(draft_hold=unread)) == "facts_unavailable"
+    assert readying.refusal_of(assessment(draft_hold="none", guard_owns_ready=False)) is None
+
+
+def test_the_kept_fact_of_the_guard_is_the_device_rule_of_develop() -> None:
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+
+    on = {"lifecycle": {"enabled": True, "auto_ready": True}}
+    assert hubfacts.guard_owns_ready(on)
+    assert not hubfacts.guard_owns_ready({"lifecycle": {"enabled": False, "auto_ready": True}})
+    assert not hubfacts.guard_owns_ready({"lifecycle": {"enabled": True, "auto_ready": False}})
+    assert not hubfacts.guard_owns_ready({})  # no trusted file
+
+
+def test_every_reason_has_its_sentence_on_the_device_and_its_value_in_the_contract() -> None:
+    """The hub's reasons, the contract's enum of `ready_target.refused` and the runner's sentences name the same codes
+    (the runner adds only its own `hub_outdated`)."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from agent_runner.github import ready_target  # noqa: PLC0415
+
+    root = Path(__file__).resolve().parents[4]
+    contract = json.loads((root / "contracts/api/device-operations.response.json").read_text("utf-8"))
+    found: list[list[str]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            props = node.get("properties")
+            target = props.get("ready_target") if isinstance(props, dict) else None
+            if isinstance(target, dict) and "refused" in target.get("properties", {}):
+                found.append(target["properties"]["refused"]["enum"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(contract)
+    assert [set(enum) for enum in found] == [set(readying.REASONS)]
+    assert set(ready_target.REFUSED_SENTENCES) == set(readying.REASONS) | {"hub_outdated"}

@@ -78,6 +78,8 @@ def test_a_hub_ready_is_written_once_for_exactly_its_head(
     [
         {"found": dataclasses.replace(CLEAN, review2="defects")},
         {"found": dataclasses.replace(CLEAN, holds=("draft_hold:held",))},
+        {"found": dataclasses.replace(CLEAN, guard_owns_ready=True)},
+        {"found": dataclasses.replace(CLEAN, guard_owns_ready=None)},
         {"head": NEXT},
         {"draft": False},
     ],
@@ -104,6 +106,9 @@ def test_without_facts_or_a_writer_for_the_organization_it_waits(
     Fixed.found = None
     writer = Writer()
     assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
+    # a person's hold that did not read yet waits as well: never written, never stale
+    Fixed.found = dataclasses.replace(CLEAN, draft_hold="pending")
+    assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
     policy.set_hand_over(False)
     Fixed.found = CLEAN
     assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
@@ -123,3 +128,27 @@ def test_a_refusal_of_github_is_recorded_once(
     assert _runs(owner) == {key: "refused:graphql_error"}
     assert ready.run_pass(hub_pool, clock(), writer) == {}
     assert ready.run_pass(hub_pool, clock(), policy.Unconfigured()) == {}
+
+
+def test_deferred_intents_never_starve_a_newer_one(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More than `LIMIT` intents wait for facts of their head (deferred, no row): the pass reads on with a cursor of
+    `recorded_at` and `id`, so the newer intent of another pull request is written in the same pass."""
+    waiting = _seed(owner)
+    other = _seed(owner, name="invented-org/invented-other")
+
+    class PerRepo:
+        def assess(self, connection: Any, pull: Any) -> Assessment | None:
+            if pull.repo_id == waiting:
+                return None
+            return dataclasses.replace(CLEAN, head_sha=pull.view.head_sha)
+
+    monkeypatch.setattr(ready, "FactsAssessor", PerRepo)
+    for _ in range(ready.LIMIT + 5):
+        _intent(owner, waiting, "ready", clock(), mode="hub")
+    newer = _intent(owner, other, "ready", clock(), mode="hub")
+    writer = Writer()
+    assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": ready.LIMIT + 5, "done": 1}
+    assert _runs(owner) == {newer: "done"}
+    assert [written.repo for written in writer.written] == ["invented-org/invented-other"]

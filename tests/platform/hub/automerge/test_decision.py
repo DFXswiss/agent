@@ -2026,9 +2026,9 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
     by_default(checkpoints)
     recorded: list[tuple[Any, ...]] = []
 
-    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> bool:
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
         recorded.append((number, head_key))
-        return True
+        return readying.RECORDED
 
     monkeypatch.setattr(readying, "ordered", ordered)
     draft = facts(
@@ -2060,18 +2060,26 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
     assert desk.rows("SELECT readied FROM hub.auto_merge_state") == [(hub_key(HEAD),)]
 
 
+@pytest.mark.parametrize(
+    ("outcome", "features"),
+    [
+        ("not_now", []),  # no open draft at the head, or the hub's Ready rule refuses it (the guard, a hold)
+        ("not_now", ["ready.hub"]),
+        ("no_writer", ["ready.hub"]),  # a runner of WP-29b gets no order: it writes no Ready
+    ],
+)
 def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, outcome: str, features: list[str]
 ) -> None:
-    """WP-29b of ADR-1932: when the hub cannot record its own Ready (no open draft at that head in the reader's row, no
-    writer for the organization), no device is ordered, nothing is audited or told as `readied`, and the next report
-    wants it again."""
+    """WP-29b of ADR-1932: when the hub does not record its own Ready, no device of WP-29b is ordered, nothing is
+    audited or told as `readied`, and the next report wants it again."""
     by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", features)
     asked: list[int] = []
 
-    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> bool:
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
         asked.append(number)
-        return False
+        return outcome
 
     monkeypatch.setattr(readying, "ordered", ordered)
     draft = facts(
@@ -2084,6 +2092,25 @@ def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
     [again] = full(checkpoints, merge_item(draft))
     assert again["ready"] is None
     assert len(asked) == 2
+
+
+def test_an_older_runner_keeps_its_ready_order_where_the_hub_cannot_write(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1939: where the hub cannot write for the organization, a runner that did not announce `ready.hub`
+    (version 6 or 7, which judges Ready with its own rule) gets the `ready` order it got before WP-29b, once per head,
+    and the task is told `readied` as before."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", [])
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.NO_WRITER)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] == {"head_key": HEAD}
+    assert first["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
+    [again] = full(checkpoints, merge_item(draft))
+    assert (again["ready"], again["tell"]) == (None, None)  # once per head, as before
 
 
 @pytest.mark.parametrize(

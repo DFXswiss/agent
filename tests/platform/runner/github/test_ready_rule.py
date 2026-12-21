@@ -170,7 +170,7 @@ def test_the_target_and_the_hubs_answer() -> None:
             ready_target.parse(bad)
     assert ready_target.parse_refused({"refused": "review2_missing"}) == "review2_missing"
     with pytest.raises(ValueError, match="decision"):
-        ready_target.parse_refused({"refused": "guard_owns_ready"})
+        ready_target.parse_refused({"refused": "review_head_mismatch"})
     for reason in ready_target.REFUSED_SENTENCES:
         assert ready_target.message(reason).startswith(f"ready_rule={reason}: ")
     assert ready_target.message(None).startswith("ready_rule=replayed: ")
