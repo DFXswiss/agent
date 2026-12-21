@@ -103,9 +103,12 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - The admins' clients, and every device they use, hold the tokens and mailboxes of every subscription of the organization in clear while they use them.
 - A removed admin keeps what it read before the rotation, as every removed reader of every scope.
 
+## Owner decision of 2026-12-21 on the company records
+
+- The owner decided on 2026-12-21 for option A: every admin of DFX may also read the company GitHub records sealed under DFX's credential key.
+- So the organization's `cred` scope stays one key for its company records and its subscriptions; no scope of its own for subscriptions.
+
 ## Open questions for the owner
 
-- Whether admins should also read the company GitHub records, which share the organization's `cred` scope.
-  Recommendation: accept it; a separate scope for subscriptions would double the key handling for no gain, since an admin can already change those records.
 - Whether the KAS login of the mail provider (`credentials set-kas`, a record of a user) should move to the organization too.
   Recommendation: not now; an admin can set a subscription's own mailbox directly, and the KAS login stays with its user.
