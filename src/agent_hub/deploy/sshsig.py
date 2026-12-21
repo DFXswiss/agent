@@ -260,8 +260,7 @@ def parse_sk_key_blob(blob: bytes) -> tuple[bytes, str]:
     if key_type != SK_ECDSA or curve != NISTP256 or pos != len(blob):
         fail("header_invalid")
     found = _ascii(application)
-    if sk_key_blob(point, found) != blob:
-        fail("header_invalid")
+    sk_key_blob(point, found)  # the point's form and a printable application
     return point, found
 
 

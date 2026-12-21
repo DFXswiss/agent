@@ -221,8 +221,10 @@ NEXT: dict[str, str] = {
     "deploy_refused": (
         "The deploy request may not be signed (see `reason`), so nothing was signed or stored. "
         "`request_expired`, `request_superseded`, `request_deployed`: it is no longer open, see "
-        "`agent-platform deploy pending`; `key_signed`: this key signed it already, a second signature needs another "
-        "key; `proposal_signature_invalid`, `request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
+        "`agent-platform deploy pending`; `mailbox_cut`: the target's mailbox holds more entries than this tool reads, "
+        "so a newer proposal or a deployed status could be missed; sign on the approval page; `key_signed`: this key "
+        "signed it already, a second signature needs another key; `proposal_signature_invalid`, "
+        "`request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
         "not pass the checks of the approval page, do not sign it and tell the target's operators; "
         "`key_type_unsupported`: sign with an Ed25519 key (or with an approval passkey in the web client); "
         "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "

@@ -18,6 +18,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw, x25519_public_raw
 from agent_hub.deploy import approval, gate, mailbox, sshsig, vectors
@@ -288,6 +289,30 @@ def test_a_release_proposal_only_on_the_release_target() -> None:
 def test_a_request_without_a_base_links_the_commit() -> None:
     request = gate.parse_request(request_text(base="none"))
     assert approval.compare_url(request).endswith("/commit/0123456789abcdef0123456789abcdef01234567")
+
+
+def test_a_malformed_key_inside_a_signature() -> None:
+    text = request_text()
+    blob = sshsig.blob_of_armored(approver_sig(text))
+    longer = blob.replace(b"\x00\x00\x00\x20", b"\x00\x00\x00\x21", 1)
+    assert refused(lambda: approval.verify_approval(sshsig.armor(longer), text)) == "entry_invalid"
+    point = Authenticator().point
+    good = sshsig.sk_key_blob(point, approval.RP_ID)
+    assert sshsig.parse_sk_key_blob(good) == (point, approval.RP_ID)
+    for bad in (
+        good.replace(b"nistp256", b"nistp384", 1),
+        good + b"\x00",
+        sshsig.sk_key_blob(point, approval.RP_ID).replace(b"\x00\x00\x00\x41\x04", b"\x00\x00\x00\x41\x02", 1),
+    ):
+        with pytest.raises(CryptoError):
+            sshsig.parse_sk_key_blob(bad)
+
+
+def test_a_closed_request_is_not_signable() -> None:
+    box = Box()
+    rid = box.propose(request_text())
+    state = approval.state_of(box.read(), rid, NOW + timedelta(hours=24))
+    assert refused(lambda: approval.check_signable(state, "SHA256:" + "A" * 43)) == "request_expired"
 
 
 def test_refused_codes_are_closed() -> None:

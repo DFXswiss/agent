@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.deploy import mailbox, sshsig, vectors
 from agent_platform import deploy
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import ed25519_public_raw, x25519_public_raw
@@ -316,6 +317,115 @@ def test_sign_refuses_an_unknown_request_a_bad_id_and_another_key_type(
     code, refused = sign(tool, rid, tmp_path / "missing")
     assert (code, refused["error"], refused["reason"]) == (1, "signing_failed", "key_unreadable")
     assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []
+
+
+def test_failures_of_ssh_keygen_and_of_the_org_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Me:
+        def me(self) -> Json:
+            return {"orgs": [{"org_id": "x"}]}
+
+    with pytest.raises(PlatformError) as error:
+        deploy._readable_wgs(Me(), None)  # type: ignore[arg-type]
+    assert error.value.fields["reason"] == "response_invalid"
+    with pytest.raises(PlatformError) as error:
+        deploy.sign_text(str(tmp_path / "missing"), request_text())
+    assert (error.value.code, error.value.fields["reason"]) == ("signing_failed", "ssh_keygen")
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no")
+
+    monkeypatch.setattr("subprocess.run", broken)
+    for call, reason in (
+        (lambda: deploy.key_fingerprint("key"), "key_unreadable"),
+        (lambda: deploy.sign_text("key", request_text()), "ssh_keygen"),
+    ):
+        with pytest.raises(PlatformError) as error:
+            call()
+        assert error.value.fields["reason"] == reason
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(PlatformError) as error:
+        deploy.key_fingerprint("key")
+    assert error.value.fields["reason"] == "ssh_keygen_missing"
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_signature_of_another_key_is_not_stored(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = Device(tool, hub, account)
+    text = request_text()
+    rid = device.propose(text)
+    other = sshsig.sign_ed25519(Ed25519PrivateKey.generate(), text.encode("ascii"), sshsig.NS_PRD)
+    monkeypatch.setattr(deploy, "sign_text", lambda key, found: other)
+    code, refused = sign(tool, rid, make_key(tmp_path))
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "signature_invalid")
+    assert stored_signatures(hub) == []
+
+
+def stored_signatures(hub: HubFake) -> list[str]:
+    return [name for name, _body in state_of(hub).bodies if name == "signature"]
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_cut_mailbox_lists_nothing_and_is_never_signed(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live proposal inside the read part and a newer one past the cut: nothing is offered or stored."""
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    newer = device.propose(request_text())
+    monkeypatch.setattr(deploy, "PAGE", 1)
+    monkeypatch.setattr(deploy, "ENTRY_PAGES", 1)
+    code, answer = tool.run("deploy", "pending")
+    assert (code, answer["requests"], answer["cut"]) == (0, [], [device.id])
+    key = make_key(tmp_path)
+    for request in (rid, newer):
+        code, refused = sign(tool, request, key)
+        assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "mailbox_cut")
+    assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_change_while_confirming_or_signing_is_seen(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mailbox is read again after the confirmation and after `ssh-keygen`: a newer proposal, a deployed status or
+    a cut that arrived meanwhile stores nothing."""
+    device = Device(tool, hub, account)
+    key = make_key(tmp_path)
+    confirm, signer = deploy._confirm, deploy.sign_text
+
+    def superseding(*args: Any) -> bool:
+        device.propose(request_text())
+        return confirm(*args)
+
+    monkeypatch.setattr(deploy, "_confirm", superseding)
+    code, refused = sign(tool, device.propose(request_text()), key)
+    assert (code, refused["reason"]) == (1, "request_superseded")
+    monkeypatch.setattr(deploy, "_confirm", confirm)
+    rid = device.propose(request_text())
+
+    def deploying(*args: Any) -> str:
+        device.deployed(rid)
+        return signer(*args)
+
+    monkeypatch.setattr(deploy, "sign_text", deploying)
+    code, refused = sign(tool, rid, key)
+    assert (code, refused["reason"]) == (1, "request_deployed")
+    monkeypatch.setattr(deploy, "sign_text", signer)
+    other = Device(tool, hub, account, label="Other")
+    rid = other.propose(request_text())
+
+    def cutting(*args: Any) -> bool:
+        monkeypatch.setattr(deploy, "PAGE", 1)
+        monkeypatch.setattr(deploy, "ENTRY_PAGES", 1)
+        other.propose(request_text())
+        return confirm(*args)
+
+    monkeypatch.setattr(deploy, "_confirm", cutting)
+    code, refused = tool.run("deploy", "sign", rid, f"--key={key}", f"--wg={other.wg}", stdin="yes\n")
+    assert (code, refused["reason"]) == (1, "mailbox_cut")
+    assert stored_signatures(hub) == []
 
 
 @pytest.mark.usefixtures("terminal")

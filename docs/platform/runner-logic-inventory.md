@@ -5153,6 +5153,20 @@ covers that.
   - Items: none - format (`KINDS` list)
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
+- Module: `src/agent_runner/crypto/deploy/__init__.py`
+  - Items: none - copy of the hub's deploy package marker (format)
+- Module: `src/agent_runner/crypto/deploy/approval.py`
+  - Items: none - copy of the hub's reader checks of a deploy mailbox, used by `deploy pending` and `deploy sign` (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/gate.py`
+  - Items: none - copy of the hub's port of the deploy gate's request parser (format)
+- Module: `src/agent_runner/crypto/deploy/mailbox.py`
+  - Items: none - copy of the hub's deploy mailbox entry format (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/record.py`
+  - Items: none - copy of the hub's sealed deploy target record format (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/sshsig.py`
+  - Items: none - copy of the hub's SSHSIG format of deploy approvals (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/vectors.py`
+  - Items: none - test vectors only (copy of the hub's deploy mailbox vector section, crypto)
 - Module: `src/agent_runner/crypto/directmessage.py`
   - Items: none - copy of the hub's direct message format (crypto, format)
 - Module: `src/agent_runner/crypto/directmessages/__init__.py`
