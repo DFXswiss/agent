@@ -250,6 +250,30 @@ describe('adding a watcher', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('leaves the focus where it is when the chosen person leaves while the focus is outside the picker', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    const leaving = id(901);
+    more.people = [leaving];
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
+    const choices = await screen.findAllByTestId('task.watchers.add.person.choice');
+    const choice = choices.find((item) => (item.closest('label')?.textContent ?? '').includes(leaving))!;
+    const other = choices.find((item) => item !== choice)!;
+    fireEvent.click(choice);
+    // the focus moves within the picker, then leaves it for the watch button
+    act(() => other.focus());
+    act(() => choice.focus());
+    const toggle = screen.getByTestId('task.watchers.toggle');
+    act(() => toggle.focus());
+    more.people = [];
+    act(() => putReaders(t.store, [{ task_id: TASK, watching: false }]));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.gone')).toBeInTheDocument());
+    // the picker takes no focus it did not have
+    expect(toggle).toHaveFocus();
+  });
+
   it('closes the picker by Cancel and by Escape with the focus back on its opener, and adds nobody', async () => {
     const { t, row } = await world();
     putReaders(t.store, [{ task_id: TASK, watching: false }]);
