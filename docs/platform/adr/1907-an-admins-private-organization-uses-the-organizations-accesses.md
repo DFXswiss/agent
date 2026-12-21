@@ -117,7 +117,9 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
   Without the warm-up the decision took 101.3 and 97.3 ms and the call 163.3 and 155.7 ms (the slowest of 20, two runs).
   What was measured to hold: `POST /v1/tasks` (V7) of a private organization at 180 candidates (3 admin organizations of 60) with #1942, 0 of 160 single requests at 100 ms or more.
   Of them 60 were in the committed timing test (3 runs, the signature checks made by the first requests), 80 at the volume of V7 after the warm-up (4 runs) and 20 at that volume without it (1 run); no state right after a full restart of the hub and its database was measured.
-  `POST /v1/tasks/{task}/prompts` (V6, a follow-up that starts a new main session) and `POST /v1/device/operations` with a `subagent.request` (V33) were measured as requests at that volume as well, with the signature checks made by earlier sessions: 0 of 60 each at 100 ms or more with #1942, slowest 39.9 and 60.4 ms (the committed timing test asserts the bound on each of their requests).
+  `POST /v1/tasks/{task}/prompts` (V6, a follow-up that starts a new main session) and `POST /v1/device/operations` with a `subagent.request` (V33) were measured as requests at that volume as well, the hub's request alone timed.
+  Under the CI `timing` command with #1942, with the signature checks made by earlier sessions: 0 of 60 each at 100 ms or more, slowest 47.4 and 41.4 ms (the committed timing test asserts the bound on each of their requests).
+  Without #1942 that timing file is red: `POST /v1/tasks` took up to 104.1 ms and `POST /v1/tasks/{task}/prompts` up to 110.1 ms under that command, so the bound holds only with #1942 merged first.
   V6, V7 and V33 remain known violations on develop; 180 candidates is the only volume measured to hold for them, and so the threshold of the Consequences.
   At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.

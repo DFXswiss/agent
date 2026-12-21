@@ -303,25 +303,26 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
         keys.hub.clock(),
         keys.bill.scene.other_device.id,
     )
-    desk.online(keys.device)
-    tasks = iter([_ended(keys) for _ in range(TRIES)])
-
-    def followed() -> None:
-        desk.online(keys.device)
-        response = desk.prompt(writer, next(tasks))
-        _ok(response)
-
+    tasks = [_ended(keys) for _ in range(TRIES)]
     _task, parent = ops.session(keys.device)
     desk.set_capacity(
         keys.device,
         {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB)},
     )
-    operations: list[str] = []
+    # the test's own work - the signed prompt events, the operation bodies, the device's heartbeat - is done before the
+    # timed calls, so each figure is the hub's request alone
+    prompts = iter([(task, desk.prompt_event(writer, task)) for task in tasks])
+    bodies = [ops.request(parent, "subagent.request") for _ in range(TRIES)]
+    operations = [str(body["operation_id"]) for body in bodies]
+    pending = iter(bodies)
+    desk.online(keys.device)
+
+    def followed() -> None:
+        task, event = next(prompts)
+        _ok(desk.prompt(writer, task, event))
 
     def requested() -> None:
-        body = ops.request(parent, "subagent.request")
-        operations.append(str(body["operation_id"]))
-        _ok(ops.register(body))
+        _ok(ops.register(next(pending)))
 
     figures = {"POST /v1/tasks/{task}/prompts": _slowest(followed)}
     figures["POST /v1/device/operations (subagent.request)"] = _slowest(requested)
