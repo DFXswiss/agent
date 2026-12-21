@@ -766,7 +766,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.get_pull_request": (
         "repo number brief body_offset github_identity",
         "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks"
-        " body_offset body_next_offset review2_model",
+        " body_offset body_next_offset review2_model hub_read_at",
         "",
         None,
     ),

@@ -2391,6 +2391,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |
 | PUT | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |
 | POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
+| GET | `/v1/device/core-pulls/{owner}/{name}/{number}` | device | plain | not measured |
 | GET | `/v1/device/core-repos` | device | plain | not measured |
 | GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
 | PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M54](#m54) |

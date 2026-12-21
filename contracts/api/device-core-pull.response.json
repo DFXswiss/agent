@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-core-pull.response.json",
+  "title": "GET /v1/device/core-pulls/{owner}/{name}/{number} response",
+  "description": "One pull request of a core repository as the hub's reader keeps it (ADR-1137, ADR-1417 amendment of 2026-12-21, agent_hub.pulls.device_pull), for a device assigned to a workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG: kept true with the pull request while the repository's reader is ok, the state is at most 120 seconds old (as_of) and an open pull request has GitHub's merge state of its current head; else kept false with the reason (not_core: another device or no listed core repository; reader: the reader is not ok or the repository has a read error; not_kept: the hub keeps no such pull request; stale: older than 120 seconds; mergeable: no merge state of the current head or base). pull comes only with kept true, reason only with kept false. The device then reads GitHub as before.",
+  "type": "object",
+  "properties": {
+    "kept": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "not_core",
+        "reader",
+        "not_kept",
+        "stale",
+        "mergeable"
+      ]
+    },
+    "pull": {
+      "$ref": "#/$defs/pull"
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "branch": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "sha": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "ref",
+        "sha"
+      ],
+      "additionalProperties": false
+    },
+    "pull": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "merged",
+            "closed"
+          ]
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "head": {
+          "$ref": "#/$defs/branch"
+        },
+        "base": {
+          "$ref": "#/$defs/branch",
+          "description": "sha: the base commit GitHub computed the merge state for (hub.core_pull.mergeable_base_sha)"
+        },
+        "mergeable": {
+          "description": "GitHub's merge state of the current head: clean or conflict; null for a merged or closed pull request",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "clean",
+                "conflict"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ci": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "none"
+          ]
+        },
+        "as_of": {
+          "description": "the newer of the row's read and the repository's last complete reconciliation",
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "state",
+        "draft",
+        "head",
+        "base",
+        "mergeable",
+        "ci",
+        "as_of"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

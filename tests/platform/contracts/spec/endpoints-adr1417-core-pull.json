@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by the ADR-1417 addendum of 2026-12-21 (fewer GitHub reads): a device reads the hub's state of one pull request of a core repository instead of GitHub; 03-api.md section 6.1.",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/core-pulls/{owner}/{name}/{number}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

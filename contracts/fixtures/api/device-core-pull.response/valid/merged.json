@@ -1,0 +1,20 @@
+{
+  "kept": true,
+  "pull": {
+    "number": 1880,
+    "title": "01a2977e - Coordinator driver records why it waits in start",
+    "state": "merged",
+    "draft": false,
+    "head": {
+      "ref": "coordinator-driver-wait-reason",
+      "sha": "b835626682c4ebbfe7cbade43cfcfab6782dc124"
+    },
+    "base": {
+      "ref": "develop",
+      "sha": "18ef23f8c377a31a888e7e2a725b0da0887276c6"
+    },
+    "mergeable": null,
+    "ci": "success",
+    "as_of": "2026-12-21T17:30:00.000Z"
+  }
+}

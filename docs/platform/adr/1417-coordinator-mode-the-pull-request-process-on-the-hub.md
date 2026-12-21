@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
+Amended 2026-12-21 (addendum "fewer GitHub reads and no turn that only holds a job back"): a brief `github.get_pull_request` of a core pull request comes from the hub's state, and in this mode neither the turn-end guard of ADR-497 nor a quiet wake starts a turn that only waits for the next job.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
@@ -162,6 +163,29 @@ The session does not decide the next step; it ends its turn after each job.
 - Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
+
+## Addendum 2026-12-21: fewer GitHub reads and no turn that only holds a job back (task T4 of the second live test)
+
+The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two causes of delay outside the machine itself.
+
+- **The account's quota.**
+  On 2026-12-21 the GitHub account of the sessions ran out of its quota at least four times; operations waited up to about 25 minutes, review reads among them, and one review was lost because the head moved meanwhile.
+  The sessions read the state the hub's reader already keeps (ADR-1137).
+  - The hub answers `GET /v1/device/core-pulls/{owner}/{name}/{number}` (`agent_hub.pulls.device_pull`, right `device:wg`, read audit `read.device.core_pull`) for a device of a workgroup of the core organization.
+    It answers the pull request's state, draft, title, branches, head, the base commit of its merge state, GitHub's merge state and the CI of its head.
+    It answers only while the newer of the row's read and the repository's last complete reconciliation (ADR-1490) is at most 120 seconds old, the reader is `ok`, and an open pull request has GitHub's merge state of exactly its head (`kept` true).
+    Else it answers `kept` false with the reason, and the device reads GitHub as before.
+  - A brief `github.get_pull_request` of the session takes that answer and makes no request to GitHub (`agent_runner.github.hubpull`); `hub_read_at` names the age of the state, and `mergeable_state`, which the contract marks as display only, is the hub's word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
+  - The device reads GitHub instead while its task has a write to the repository running or finished one since that state (a push, a rebase, a change of the pull request, a dispatch, a merge), as its response cache ends a fresh answer on a write of its own (HOT-52).
+    That is a freshness rule of the device's own cache, no decision of the process (E-76).
+  - Not taken from the hub, and why: `github.list_reviews` answers GitHub's review objects and the platform's verdicts, which the hub does not keep (`hub.core_review` holds the A38 comments only; task T2 changes that operation); `github.get_checks` names every run and status, and with `wait_seconds` it already waits on the hub's webhook feed with a ten-minute fresh window (ADR-798); `github.bundle` fetches Git objects, which only GitHub serves, and its resolution of a commit named by its SHA is already answered from the response cache.
+- **Turns that only wait.**
+  The machine gives a job only while the task's main session has ended its turn (section 3), so every turn that starts only to wait holds the next job back.
+  - The turn-end guard of ADR-497 (`agent_runner.github.moved_target`) answered "The pull request's own GitHub checks have not run yet: they wait for Review 1." at 07:36Z as a wait for the target branch: its pattern of tests left undone matched alone inside the patterns that join it to the moving.
+    The pattern is one group now, and the sentence is a test case.
+  - In a task with this mode the guard leaves the turn end to the hub (`HUB_DRIVEN`): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
+  - In a task with this mode neither the end of `subagent.stop` (nor of `workvm.release`, `browser.close`, `mac.release`) nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`); the ping stays and the session sees it with its next prompt.
+    The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
 
 ## Later
 

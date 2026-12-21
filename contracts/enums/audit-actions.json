@@ -1098,6 +1098,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },

@@ -6827,6 +6827,27 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-pulls/{owner}/{name}/{number}",
+      "name": "device-core-pull",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-pull.request.json",
+      "response": "api/device-core-pull.response.json",
+      "read_resource": "device.core_pull",
+      "streaming": false,
+      "owner": "ADR-1417"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
       "name": "workgroup-pr-involvement",
       "section": "4.6",

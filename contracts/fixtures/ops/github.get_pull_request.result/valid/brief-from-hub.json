@@ -1,0 +1,26 @@
+{
+  "number": 7,
+  "title": "Fix",
+  "body": null,
+  "state": "open",
+  "draft": true,
+  "mergeable": true,
+  "mergeable_state": "draft",
+  "head": {
+    "ref": "fix",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "url": "https://github.com/example-org/example-repo/pull/7",
+  "files": [],
+  "comments": [],
+  "truncated": false,
+  "brief": true,
+  "checks": {
+    "state": "pending"
+  },
+  "hub_read_at": "2026-12-21T17:30:00.000Z"
+}

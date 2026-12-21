@@ -666,6 +666,10 @@
           ],
           "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state; start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
         },
+        "hub_read_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "ADR-1417 amendment of 2026-12-21: only in a brief answer of a pull request of a core repository that the hub's reader kept fresh (GET /v1/device/core-pulls/{owner}/{name}/{number}): the time of the hub's state, at most 120 seconds before the read; the answer then came without a request to GitHub, and mergeable_state is the hub's display word (dirty, draft, unstable, clean; unknown when closed)"
+        },
         "title": {
           "type": "string",
           "maxLength": 1024

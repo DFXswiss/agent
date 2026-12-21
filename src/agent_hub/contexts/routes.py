@@ -15,6 +15,7 @@
 | `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
+| `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -58,7 +59,8 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import core_repos, tasks
+from agent_hub.pulls import core_repos, device_pull, tasks
+from agent_hub.pulls import routes as pull_routes
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -672,6 +674,29 @@ async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str,
         context,
         principal,
         lambda connection, view, _device: tasks.device_list(connection, view, core_org),
+        read=True,
+    )
+
+
+@router.get(
+    "/v1/device/core-pulls/{owner}/{name}/{number}", auth="device", right="device:wg", read_resource="device.core_pull"
+)
+async def get_core_pull(
+    context: Context, principal: ActiveDevice, owner: str, name: str, number: str
+) -> dict[str, Any]:
+    """One pull request of a core repository as the hub's reader keeps it (`pulls.device_pull`, ADR-1417 addendum of
+    2026-12-21): a malformed owner, name or number names nothing (`404 not_found`), as for the org's pull route."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    if not pull_routes.NUMBER_RE.fullmatch(number) or int(number) > pull_routes.NUMBER_MAX:
+        raise HubError("not_found")
+    core_org, now = context.config.core_repos_org, context.clock()
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: device_pull.device_pull(
+            connection, view, core_org, f"{owner}/{name}", int(number), now=now
+        ),
         read=True,
     )
 
