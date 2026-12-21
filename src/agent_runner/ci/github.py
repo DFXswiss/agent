@@ -1229,3 +1229,6 @@ class AppGitHub:
             repository, lambda client: migration_numbers.read_released(client, repository.repo, ref, directory)
         )
         return found
+
+def broken() -> int:
+    return "not an int"
