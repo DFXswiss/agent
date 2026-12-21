@@ -11,7 +11,7 @@ from uuid import UUID
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
-from agent_hub.sessions import prompts, test_rule, work_cap
+from agent_hub.sessions import prompts, review2, test_rule, work_cap
 from agent_hub.sessions.device_state import provide
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -224,6 +224,8 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),
             "work_cap_scopes": work_cap.work_cap_scopes(desk.hub.config.features),
             "report_vm_purpose": True,
+            # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
+            "review2_models": review2.models(),
             "sessions": [],
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},
