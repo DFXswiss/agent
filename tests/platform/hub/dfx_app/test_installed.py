@@ -10,6 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app.tokens import HubTokens
+from agent_hub.github_budgets import hub_meter
 from tests.platform.hub.dfx_app.support import Bindings, GitHub, iso, provider
 
 
@@ -39,6 +40,30 @@ def test_a_repository_of_another_account_counts_not(key: rsa.RSAPrivateKey) -> N
         {},
     )
     assert provider(github, key).installed_repositories() == frozenset({"dfxswiss/agent"})
+
+
+def test_the_app_s_jwt_answers_count_in_the_app_s_bucket_not_the_installation_s(
+    key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a (review finding 1 of afe40ae): the provider's requests with the App's JWT - its reads of
+    `/app...` and the token mint - count in the App's own bucket (`app:<id>`), its read with the installation token
+    in the installation's; the installation's word is the one its own answer named. Red before: every answer of the
+    provider was the installation's."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github = GitHub()
+    listed = github._default("GET", "/installation/repositories")
+    rate = {"x-ratelimit-limit": "15000", "x-ratelimit-remaining": "14000", "x-ratelimit-reset": "1800000600"}
+    github.answers[("GET", "/installation/repositories")] = (listed[0], listed[1], rate)
+    made = provider(github, key)
+    assert made.installed_repositories() is not None
+    found = {item.identity: item for item in meter.drain()}
+    assert set(found) == {made.meter_identity, made.app_meter_identity}
+    own = found[made.meter_identity]
+    assert (own.limit, own.remaining, dict(own.counted)) == (15000, 14000, {"read": 1})
+    jwt_calls = [call for call in github.calls if call.path.startswith("/app")]
+    assert dict(found[made.app_meter_identity].counted) == {"read": len(jwt_calls)}
+    assert found[made.app_meter_identity].limit is None  # the double names no rate of the App: none taken over
 
 
 @pytest.mark.parametrize("status", [401, 404, 502])

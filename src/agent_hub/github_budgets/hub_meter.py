@@ -15,11 +15,16 @@ client measures into this one meter of the hub process, and the job `github_budg
 
 The lanes are those of ADR-1051 by the job a request is for: the pull reader and the reader over the DFX App
 (`pulls.github_app.GitHubApp`, `dfx_app.reader_app.ReaderApp`), whose reads auto-merge, the outcomes and the pull
-request pages wait for, and the DFX App provider's own requests (`dfx_app.provider.DfxAppProvider`: the mints and the
-reads of its roles) are `read`; the merge writer's requests (`merging.github_writer.AppWriter`) are `write`.
+request pages wait for, the DFX App provider's own requests (`dfx_app.provider.DfxAppProvider`: the mints and the
+reads of its roles), the reader of the release facts (`release.facts.Reader`) and the organization installation's own
+client (`github_access._AppHttp`: its token mints and the read of the installed repositories) are `read`; the merge
+writer's requests (`merging.github_writer.AppWriter`) are `write`.
 
-The identity is the credential's (`installation:<id>`, the form of the executors' reports), the resource the one GitHub
-names (`x-ratelimit-resource`; `core` for a REST answer and `graphql` for a GraphQL answer that names none). The meter
+The identity is the credential whose bucket GitHub's answer names, in the form of the executors' reports: an answer to
+a request with an installation token is the installation's (`installation:<id>`, `identity_of`), an answer to a request
+with the App's JWT - a token mint, a read of `GET /app...` - is the App's own (`app:<id>`, `app_identity_of`), so the
+two buckets never mix in one budget's hour or flip its limit. The resource is the one GitHub names
+(`x-ratelimit-resource`; `core` for a REST answer and `graphql` for a GraphQL answer that names none). The meter
 holds only figures in memory, never a token, a header or a body; a hub restart loses at most the last
 `FLUSH_SECONDS`. Nothing of it runs in an Agent API request: the clients run in the hub's jobs, and the job writes one
 transaction per pass (ADR-1191).
@@ -71,10 +76,20 @@ class Taken:
     longest: Mapping[str, int]
 
 
+def _numbered(kind: str, value: object) -> str | None:
+    text = str(value)
+    return f"{kind}:{text}" if text.isdigit() and 0 < len(text) <= 20 and text[0] != "0" else None
+
+
 def identity_of(installation_id: object) -> str | None:
     """`installation:<id>` for an installation's ID, None for anything else (the form of `routes.Identity`)."""
-    text = str(installation_id)
-    return f"installation:{text}" if text.isdigit() and 0 < len(text) <= 20 and text[0] != "0" else None
+    return _numbered("installation", installation_id)
+
+
+def app_identity_of(app_id: object) -> str | None:
+    """`app:<id>` for an App's ID, None for anything else: the App's own bucket, which every answer to a request with
+    the App's JWT carries (its `GET /app...` reads and the token mints, module docstring)."""
+    return _numbered("app", app_id)
 
 
 def resource_of(value: str | None, default: str) -> str:

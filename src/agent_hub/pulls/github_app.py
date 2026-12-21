@@ -23,7 +23,8 @@
 - The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every answer's rate headers (one
   counted request of the lane `read`, a `304` none) and every held request - refused `throttled` by the guard or
   `rate_limited` by GitHub - are measured there, so the installation appears in the capacity view and each hold is a
-  recorded defect.
+  recorded defect; the answer to the token exchange, a request with the App's JWT, counts in the App's own bucket
+  (`app:<id>`), never in the installation's.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
@@ -510,6 +511,14 @@ class GitHubApp:
         permissions = self._permissions
         payload = None if permissions is None else {"permissions": dict(permissions)}
         status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload)
+        # the App's JWT: the answer names the App's own bucket, never the installation's (`hub_meter`)
+        hub_meter.METER.headers(
+            hub_meter.app_identity_of(self._app.app_id),
+            headers,
+            lane=hub_meter.READ,
+            counted=True,
+            default=hub_meter.CORE,
+        )
         if not 200 <= status < 300:
             raise self._refusal(status, headers, body)
         found = _json(body)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-capacity.response.json",
   "title": "GET /v1/platform/github-capacity response",
-  "description": "The consumption of every GitHub credential per hour against the limit GitHub names, and its margin (03-api.md section 4.17, ADR-1914): every identity and resource a central executor reported in the last `hours` hours, the current one included, with its summary and its hours, oldest first. `used` is the highest consumption GitHub named in a window that touched the hour (limit minus the lowest remaining), `margin` the lowest remaining; `counted` and `held` are the requests the executors sent and held per lane, `longest` the longest hold in seconds. A share is a fraction of the limit, rounded to four places.",
+  "description": "The consumption of every GitHub credential per hour against the limit GitHub names, and its margin (03-api.md section 4.17, ADR-1914): every identity and resource a central executor reported or the hub's own GitHub clients measured (ADR-1914 section 2a: an installation, or an App's own bucket for the answers to its JWT) in the last `hours` hours, the current one included, with its summary and its hours, oldest first. `used` is the highest consumption GitHub named in a window that touched the hour (limit minus the lowest remaining), `margin` the lowest remaining; `counted` and `held` are the requests the executors and the hub's own clients sent and held per lane, `longest` the longest hold in seconds. A share is a fraction of the limit, rounded to four places.",
   "type": "object",
   "properties": {
     "hours": {

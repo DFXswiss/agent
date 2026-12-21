@@ -54,6 +54,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - Each of them measures into one meter of the hub process (`agent_hub.github_budgets.hub_meter`): every answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`) and one counted request of its lane.
   Every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`, a `403`/`429` naming it, a GraphQL `RATE_LIMITED`) is a held one with the seconds of the wait.
 - The lanes follow the job a request is for: the readers, the provider and the installation's client are `read`, the merge writer is `write`.
+- The identity is the bucket GitHub's answer names, in the form of the executors' reports: an answer to a request with an installation token counts for the installation (`installation:<id>`), an answer to a request with the App's JWT - every token mint and the provider's reads of `GET /app...` - for the App's own bucket (`app:<id>`).
+  So the two buckets never mix in one budget's `used`, margin and peak share, and the installation's limit never flips between them.
 - The job `github_budgets.hub_meter` writes the meter every 10 seconds in one transaction into the hour and the limit changes (`store.record_hub`), and every hold into the signal of section 4 with `source: hub`.
 - It never writes the minute rows (`hub.github_budget_count`) or a device's word: those make the executors' view, from which the hub hands the executors the floors of their lanes (ADR-1051 section 3), the budget gauges and `GET /v1/platform/github-budgets`; the hub's own requests must not change them.
   GitHub's remaining in an executor's word already shows every consumer of a shared installation, the hub included.

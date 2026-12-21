@@ -345,16 +345,24 @@ class _AppHttp:
             body["repositories"] = [repo.split("/", 1)[1]]
         path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
         answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
-        self._measure(answer)
+        self._measure(answer, app=True)  # the App's JWT: the App's own bucket, never the installation's
         return _minted(answer.json() if answer.status_code == 201 else None, permissions, repo, self._clock())
 
-    def _measure(self, answer: Any) -> None:
+    @property
+    def app_meter_identity(self) -> str | None:
+        """The App's own bucket as the hub's meter names it (`app:<id>`): every answer to a request with its JWT."""
+        from agent_hub.github_budgets.hub_meter import app_identity_of  # noqa: PLC0415 - as the client module above
+
+        return app_identity_of(self._installation.credentials.app_id)
+
+    def _measure(self, answer: Any, *, app: bool = False) -> None:
         """An answer of the installation's own client in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914
-        section 2a): its rate headers and one counted request, a held one for GitHub's rate limit."""
+        section 2a): its rate headers and one counted request, a held one for GitHub's rate limit; with `app` (a
+        request with the App's JWT, the mint) under the App's own bucket, else under the installation."""
         from agent_hub.github_budgets import hub_meter  # noqa: PLC0415 - as the client module above
 
         hub_meter.measure(
-            self.meter_identity,
+            self.app_meter_identity if app else self.meter_identity,
             answer.status_code,
             answer.headers,
             lane=hub_meter.READ,

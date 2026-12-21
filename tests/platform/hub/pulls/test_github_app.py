@@ -746,11 +746,13 @@ def test_every_answer_and_every_hold_of_the_reader_is_in_the_hub_meter(
     )
     assert failure(app).code == "rate_limited"
     assert failure(app).code == "throttled"
-    [taken] = meter.drain()
-    assert (taken.identity, taken.resource) == ("installation:77", "graphql")
+    found = {(item.identity, item.resource): item for item in meter.drain()}
+    taken = found[("installation:77", "graphql")]
     assert (taken.limit, taken.remaining, taken.reset) == (5000, 0, int(NOW) + 900)
     assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 1}, {"read": 2}, {"read": 900})
-    assert meter.known() == [("installation:77", "graphql")]
+    # the token exchange, a request with the App's JWT, counts in the App's own bucket, never the installation's
+    assert dict(found[("app:42", "core")].counted) == {"read": 1}
+    assert set(found) == {("installation:77", "graphql"), ("app:42", "core")}
 
 
 def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(
