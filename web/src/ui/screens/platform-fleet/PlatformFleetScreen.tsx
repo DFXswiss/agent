@@ -1408,6 +1408,8 @@ export function PlatformFleetScreen() {
           info={
             <Info topic={t('platform-fleet.title')} testId="platform-fleet.info">
               <p>{t('platform-fleet.intro')}</p>
+              <p>{t('platform-fleet.live', { seconds: String(POLL_MS / 1000) })}</p>
+              <p>{t('platform-fleet.figure.vms.hint')}</p>
             </Info>
           }
         />
