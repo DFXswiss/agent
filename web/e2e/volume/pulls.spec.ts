@@ -1,12 +1,14 @@
 // Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
-// default workgroup's landing page, the same page by its workgroup, the full list of each (calm pages WP-6, ADR-796),
+// workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
 // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
 // reviews or fixes are pending (ADR-1153), and the "Pull requests" tab of the big task (750 links).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
+// the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
+// (`open-pulls.spec.ts`); the default workgroup's page is `/o/:org/w/:wg/pulls`, and its former sub-pages
+// `/o/:org/pulls/all`, `/people` and `/obligations` are measured through their redirect to it
 export const COVERS = [
-  'route:/o/:org/pulls',
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
   'route:/o/:org/w/:wg/pulls/all',
@@ -19,16 +21,6 @@ export const COVERS = [
   'tab:pulls',
   'list:task.pulls',
 ];
-
-test('route:/o/:org/pulls', async ({ volume }, info) => {
-  await openView(volume, info, {
-    id: 'route:/o/:org/pulls',
-    path: orgPath(volume.data, '/pulls'),
-    ready: (page) => page.getByTestId('pulls.item').first(),
-    // "Link a pull request": the one control that opens the form
-    primary: (page) => page.getByTestId('pulls.link.open'),
-  });
-});
 
 test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
   await openView(volume, info, {

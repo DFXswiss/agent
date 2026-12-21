@@ -35,6 +35,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
@@ -68,13 +69,15 @@ class Repo:
 
 
 def listed(connection: Any) -> list[Repo]:
-    """The listed repositories in a stable order (organization, listing, ID) with their listed branches."""
+    """The listed repositories in effect (`agent_hub.github_access.IN_EFFECT`: a repository a save of the overview
+    setting removed is no longer read, also before the job `pulls.sync_overview` unlists it) in a stable order
+    (organization, listing, ID) with their listed branches."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.full_name, r.alias, r.default_branch, r.read_error, r.reader, r.reconcile_seconds,"
         " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}'),"
         " r.one_review_authors FROM hub.core_repo r"
         " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
-        " WHERE r.unlisted_at IS NULL GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
+        " WHERE r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
     ).fetchall()
     return [
         Repo(

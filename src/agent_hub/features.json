@@ -280,6 +280,22 @@
         "prd": true,
         "local": false
       }
+    },
+    "warm_vm_pool": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "org_subscriptions": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
     }
   }
 }

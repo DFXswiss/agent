@@ -1086,6 +1086,11 @@ machine-id at first boot (cloud-init new instance-id).
   Boundary failure and restart delete the pool.
   Every other number of cores is always cloned on demand.
   Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
+  The pool keeps entries only while the hub's device state names `warm_pool` true (the switch `warm_vm_pool` of `src/agent_hub/features.json`, [ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)).
+  False, and a device state without the field, means no entry: none is started or handed out, every entry is deleted by the next pass while the volume of the slot homes is in place, and an entry whose start ends after the switch went off is deleted instead of becoming ready.
+  Before the first device state after a start the switch starts and deletes nothing; the entries of the earlier daemon go with the restart as above.
+  Log line `runner.workvm warm_pool state=on|off|unknown`, once per change.
+  A value that is no boolean is kept off and logged visibly as `state=unreadable cause=decision_missing` (ADR-820 §5).
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
   scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
   entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl
@@ -1209,7 +1214,8 @@ business (addendum 1).
   `starting`/`running` one has host values and a runtime, a stopped one carries its sizes for the platform overview
   (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
-  workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
+  workgroup, until 15 minutes after its last sample, or no more once that sample is the `deleted` one of section
+  12), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
   The memory inside a
   running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
@@ -1325,7 +1331,10 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
   `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.
 - While the device state carries `report_vm_purpose`, a work VM sample names its purpose (`work`, `test_run`, `ci`) and
-  an ended test or CI VM gets one sample of state `deleted`; the hub records test VMs in `hub.test_vm`.
+  every work VM whose deletion the runner confirmed (its row `deleted`, every scope but `login`, whose session is no
+  hub session; task 01a297b9) gets one sample of state `deleted`, so the overviews drop it at once instead of after
+  their 15 minutes; a VM whose deletion failed (`deleting`) or whose runner went silent gets none and stays until then.
+  The hub records test VMs in `hub.test_vm`.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch
