@@ -382,3 +382,46 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
     assert len(seen) == CLIENTS * TRIES, len(seen)  # every request, the cold first ones included
     assert all(answer == answers[0] for answer in answers)
     assert max(seen) < BOUND, sorted(seen)[-10:]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`CLIENTS` distinct devices of the workgroup - the measured one with its history and `CLIENTS - 1` enrolled
+    devices of their own identity - ask for their state at the same time, `TRIES` times each, from the hub's first
+    request on: no two requests share a read (`agent_hub.device.routes._coalesced_state` joins only one device's
+    requests), and every single request at the hub stays within 100 ms, the cold first ones included."""
+    ops, _child = seeded
+    devices = [ops.device, *(_third(ops) for _ in range(CLIENTS - 1))]
+    assert len({device.id for device in devices}) == CLIENTS
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    clients = [ops.fleet.client(device) for device in devices]
+    failures: list[str] = []
+    start = threading.Barrier(CLIENTS)
+
+    def run(client: Any) -> None:
+        start.wait()
+        for _ in range(TRIES):
+            response = client.get("/v1/device/state")
+            if response.status_code != 200:
+                failures.append(response.text)
+                return
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    gc.collect()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = list(timer.seen)
+    print(
+        f"\nE-87 GET /v1/device/state, {CLIENTS} devices at once: worst {max(seen) * 1000:.1f} ms,"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" every call ms {[round(value * 1000, 1) for value in seen]}"
+    )
+    assert failures == [], failures
+    assert len(seen) == CLIENTS * TRIES, len(seen)
+    assert max(seen) < BOUND, sorted(seen)[-10:]

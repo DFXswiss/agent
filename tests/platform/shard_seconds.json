@@ -528,6 +528,7 @@
   "hub/device/test_pull_epochs.py": 15.0,
   "hub/device/test_signals.py": 2.5,
   "hub/device/test_state.py": 7.7,
+  "hub/device/test_state_coalescing.py": 0.7,
   "hub/device/test_task_ci.py": 2.0,
   "hub/device/test_tasks.py": 6.1,
   "hub/device/test_wraps.py": 4.4,
