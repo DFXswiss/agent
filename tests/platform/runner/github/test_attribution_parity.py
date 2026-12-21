@@ -4,6 +4,7 @@ marker, and no output - also not on an error - may contain it."""
 
 from __future__ import annotations
 
+import dataclasses
 import email.message
 import io
 import json
@@ -220,3 +221,14 @@ def test_by_default_the_policys_repositories_of_the_organization_are_read() -> N
     inline = approval_policy.load().a38_inline
     assert parity.policy_repositories(ORG) == [name for name in inline if name.startswith(f"{ORG}/")]
     assert parity.policy_repositories("someone-else") == []
+
+
+def test_a_pattern_of_the_policy_is_never_read_as_a_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`a38.inline` may hold patterns (`DFXswiss/*`): a pattern names no variable to read, and another owner's
+    repository is not the organization's; only the organization's exact names are returned."""
+    policy = dataclasses.replace(
+        approval_policy.load(), a38_inline=(f"{ORG}/*", f"{ORG}/agent", "someone-else/agent", f"{ORG}/app?")
+    )
+    monkeypatch.setattr(approval_policy, "load", lambda path=None: policy)
+    assert parity.policy_repositories(ORG) == [f"{ORG}/agent"]
+    assert parity.policy_repositories(ORG.lower()) == [f"{ORG}/agent"]
