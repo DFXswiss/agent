@@ -319,6 +319,10 @@ restart) when the runner does not change - green only while the running daemon r
 `current_not_running` -, `images` builds only the images whose bundle changed and records each in
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
 builds it again).
+A work image build the runner refuses with `workvm_image_exists` (an image of the same source tag was built the same day) counts as built when `workvm image list` of the release, with the release's templates, says that the ready work image carries the release's source tag (`state=current`).
+The release then prints `release.images.workvm state=current build=exists image=<name>`, records the release in `components.json` and goes on green, cleanup included.
+Any other refusal, and `workvm_image_exists` while the ready image is of other sources, missing or unreadable, stays red `image_workvm_failed`.
+The golden has no such refusal on the release's path: a build without `--tag` takes the next free version.
 A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
 the record wrong - remove its entry, and the next release builds it.
@@ -535,8 +539,10 @@ The daily backup and the organization exports
   - Meaning: a build failed
     The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
     A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
+    An `output` line `runner.error code=workvm_image_exists` here means that an instance of the image's name exists but the ready work image is not the one of the release's sources (a refusal with a ready image of those sources is green, `build=exists`).
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
     Read the `output` lines first: `image.log` is written only for a failed Lima step.
+    For `workvm_image_exists`, `agent-runner workvm image list` as the runner account names the ready image and the source tag.
 - Line: `reason=workvm_volume_unreadable` (exit 1)
   - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
   - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again
