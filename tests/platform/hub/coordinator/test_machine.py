@@ -107,6 +107,46 @@ def test_the_start_keeps_the_failed_read_and_starts_anew_only_for_a_new_reason_o
     assert step(facts(turn_ended=False), failed).start_read == ()  # observed: none
 
 
+def test_a_silent_wait_names_its_reason() -> None:
+    """Item 6b of the second live test: a step that waits without a job names why; a new reason or code is a new
+    state, a moved failed read alone only updates it, and a job, a new step or `closed` clears it."""
+    pending = facts(review1=clean(1), review2=clean(2), ci="pending", wait=("read_failed", "not_configured", ()))
+    waiting = step(pending, State())
+    assert (waiting.step, waiting.wait_reason, waiting.wait_code, waiting.order) == (
+        machine.CHECKS,
+        "read_failed",
+        "not_configured",
+        None,
+    )
+    assert step(pending, waiting, timedelta(minutes=5)) == waiting  # the same reason: nothing new
+    read = (("read_at", "2026-12-21T16:44:00.000Z"), ("read_status", 500))
+    moved = step(replace(pending, wait=("read_failed", "not_configured", read)), waiting, timedelta(minutes=6))
+    assert moved == replace(waiting, wait_read=read)  # the failed read moved: kept, no new reason
+    later = step(replace(pending, wait=(machine.CHECKS_PENDING, None, ())), moved, timedelta(minutes=7))
+    assert (later.step, later.wait_reason, later.wait_code, later.wait_read) == (
+        machine.CHECKS,
+        "checks_pending",
+        None,
+        (),
+    )
+    assert State.of(later.json(NOW)) == later
+    old = {key: value for key, value in later.json(NOW).items() if not key.startswith("wait_")}
+    assert State.of(old) == replace(later, wait_reason=None)  # a state stored before the wait reasons reads as before
+    closing = step(replace(pending, ci="success", wait=machine.NO_WHY), later, timedelta(minutes=8))
+    assert closing.order is not None
+    assert (closing.order.kind, closing.wait_reason) == ("closing", None)  # a job is the reason now
+    asked = step(pending, waiting, machine.CHECKS_WAIT * 2)
+    assert asked.order is not None
+    assert (asked.step, asked.wait_reason) == (machine.ASKED, None)
+    fixer = step(facts(mergeable="conflict", fixer=True), State())
+    assert (fixer.step, fixer.wait_reason, fixer.order) == (machine.CONFLICT, "auto_fix", None)
+    listing = step(facts(mergeable="conflict", overlap_pending=True), State())
+    assert (listing.step, listing.wait_reason) == (machine.CONFLICT, "conflict_list")
+    assert step(facts(mergeable="conflict", overlap_pending=True), listing, timedelta(minutes=1)) == listing
+    closed = step(facts(open=False), later)
+    assert (closed.step, closed.wait_reason, closed.wait_read) == (machine.CLOSED, None, ())
+
+
 def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:
     state = step(facts(turn_ended=False), State())
     assert (state.step, state.head, state.repo, state.number, state.order) == (machine.OBSERVE, HEAD, REPO, 7, None)
@@ -293,7 +333,8 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
         0,
     )
     handed = delivered(rerun)
-    assert step(facts(**reviewed, rerun=((5, 1),)), handed, timedelta(minutes=10)) == handed
+    waiting = step(facts(**reviewed, rerun=((5, 1),)), handed, timedelta(minutes=10))
+    assert waiting == replace(handed, wait_reason=machine.RERUN_PENDING)  # the re-run has not shown: named, no job
     late = step(facts(**reviewed, rerun=((5, 1),)), handed, machine.RERUN_WAIT + timedelta(seconds=1))
     assert late.order is not None
     assert (late.step, late.order.kind, late.rounds, late.reran) == ("fixing", "fix_checks", 1, ((5, 1),))
@@ -305,7 +346,8 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     assert unread.order.kind == "fix_checks"
     pending = step(facts(**{**reviewed, "ci": "pending"}), handed, timedelta(minutes=2))
     assert (pending.step, pending.reran) == ("checks", ((5, 1),))
-    assert step(facts(**reviewed, rerun=((5, 1),)), pending, timedelta(minutes=3)) == pending  # within the wait
+    within = step(facts(**reviewed, rerun=((5, 1),)), pending, timedelta(minutes=3))
+    assert within == replace(pending, wait_reason=machine.RERUN_PENDING)  # within the wait, named
     green = step(facts(**{**reviewed, "ci": "success"}), pending, timedelta(minutes=4))
     assert green.order is not None
     assert green.order.kind == "closing"
@@ -442,7 +484,10 @@ def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again
     late = replace(rerun, order=replace(rerun.order, delivered_at=NOW + timedelta(minutes=10)))
     back_to_review = step(replace(red, ci="pending"), late, timedelta(minutes=12))
     assert (back_to_review.step, back_to_review.since) == ("review_1", NOW)
-    assert step(red, back_to_review, timedelta(minutes=20)) == back_to_review  # 10 minutes after the re-run's delivery
+    # 10 minutes after the re-run's delivery: still waiting for it, named
+    assert step(red, back_to_review, timedelta(minutes=20)) == replace(
+        back_to_review, wait_reason=machine.RERUN_PENDING
+    )
     given_up = step(red, back_to_review, timedelta(minutes=10) + machine.RERUN_WAIT + timedelta(seconds=1))
     assert given_up.order is not None
     assert (given_up.order.kind, given_up.order.run, given_up.running) == ("fix_checks", 1, None)
@@ -472,7 +517,8 @@ def test_the_re_run_s_wait_counts_from_a_new_job_of_the_review_left_running() ->
     assert (retried.order.kind, retried.tries) == ("review_1", 2)
     handed = replace(retried, order=replace(retried.order, delivered_at=NOW + timedelta(minutes=9)))
     red_again = replace(red, review1=invalid)
-    assert step(red_again, handed, timedelta(minutes=20)) == handed  # 11 minutes after the delivery of the new job
+    # 11 minutes after the delivery of the new job: the re-run is still waited for, named
+    assert step(red_again, handed, timedelta(minutes=20)) == replace(handed, wait_reason=machine.RERUN_PENDING)
     fixing = step(red_again, handed, timedelta(minutes=9) + machine.RERUN_WAIT + timedelta(seconds=1))
     assert fixing.order is not None
     assert (fixing.order.kind, fixing.order.run, fixing.running) == ("fix_checks", 1, None)

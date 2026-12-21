@@ -351,6 +351,8 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert _state(ops, task).step == "done"
     steps = [(row[0], row[3]["step"]) for row in audit_rows(ops.desk, "task.mode_driver")]
     hub = [step for actor, step in steps if actor == "hub"]
+    # a new reason of the wait in `checks` is a row of its own in the same step (item 6b): one entry per step here
+    hub = [found for at, found in enumerate(hub) if at == 0 or found != hub[at - 1]]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
 
@@ -601,6 +603,47 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     assert hub[-2:] == [
         {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD},
         {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": other},
+    ]
+
+
+def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
+    """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
+    auto-merge's read reason, fresh facts name `light_missing` or `checks_pending`; each new reason is audited once."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=901, at=now)
+    _review(ops, repo, 2, "no_defect", comment=902, at=now)
+    _sweep(ops, now)  # no facts built for the head yet
+    state = _state(ops, task)
+    assert (state.step, state.wait_reason, state.order) == ("checks", "not_read_yet", None)
+    _sweep(ops, now + timedelta(minutes=1))  # the same reason: nothing written
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _sweep(ops, now + timedelta(minutes=2))
+    state = _state(ops, task)
+    assert (state.wait_reason, state.wait_code) == ("read_failed", "not_configured")
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60 WHERE id = %s", repo)
+    later = now + timedelta(minutes=3)
+    _checks(ops, repo, "pending", built=later, light_missing=True)
+    _sweep(ops, later)
+    assert _state(ops, task).wait_reason == "light_missing"
+    _checks(ops, repo, "pending", built=later + timedelta(minutes=1))
+    _sweep(ops, later + timedelta(minutes=1))
+    assert _state(ops, task).wait_reason == "checks_pending"
+    _checks(ops, repo, "success", built=later + timedelta(minutes=2))
+    assert _sweep(ops, later + timedelta(minutes=2)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.step, state.order.kind, state.wait_reason) == ("closing", "closing", None)
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    checks = {"mode": "coordinator", "step": "checks"}
+    assert hub[-5:] == [
+        {**checks, "reason": "not_read_yet"},
+        {**checks, "reason": "read_failed", "read_code": "not_configured"},
+        {**checks, "reason": "light_missing"},
+        {**checks, "reason": "checks_pending"},
+        {"mode": "coordinator", "step": "closing", "job": "closing", "head": HEAD},
     ]
 
 

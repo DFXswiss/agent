@@ -59,6 +59,7 @@ Every round after the first is a later head.
 - `coordinator_records` (platform): the steps of the audit action `task.mode_driver` of the mode, and the hooks.
   A row with a `reason` (the hub's reason of `start`, ADR-1417 section 2) counts under `mode_driver_reasons` by its reason, not as a step.
   So do the rows `undelivered` and `session_ended` of a job (ADR-1417, addendum of 2026-12-21); the row of a new job that keeps the step counts as that step once more.
+  So do the reasons of a wait without a job (`checks_pending`, `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, and auto-merge's read reasons in `checks`; ADR-1417, addendum "Every silent wait names its reason").
 
 The reads of A38 comments are lighter than the guard's: a comment counts when its block holds one JSON fence with a head, an integer `defects` and lanes.
 

@@ -13,7 +13,7 @@
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
     "reason": {
-      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it)",
+      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, light_missing, auto_fix, conflict_list or rerun_pending",
       "type": "string",
       "enum": [
         "read_throttled",
@@ -22,7 +22,12 @@
         "not_core",
         "not_read_yet",
         "undelivered",
-        "session_ended"
+        "session_ended",
+        "checks_pending",
+        "light_missing",
+        "auto_fix",
+        "conflict_list",
+        "rerun_pending"
       ]
     },
     "read_code": {

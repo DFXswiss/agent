@@ -1,0 +1,6 @@
+{
+  "mode": "coordinator",
+  "step": "checks",
+  "reason": "read_failed",
+  "read_code": "not_configured"
+}

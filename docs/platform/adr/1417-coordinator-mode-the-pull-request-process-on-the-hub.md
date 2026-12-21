@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
 Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no longer holds the machine, and the hub starts a main session for a job no session can take.
+Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
@@ -190,6 +191,18 @@ A new session took the job at 09:45:52Z (audit seq 16890399).
   The row of every new job names its kind and head (`task.mode_driver {mode, step, job, head}`), also when the step stays the same (a new head that restarts `review_1`).
   A job that stays unconfirmed gets one row with `reason` `undelivered`, a wake one with `reason` `session_ended`, the reason field of the reasons of `start` (section 2).
 - No new rule, refusal or gate: the steps, the waits of section 4 and the jobs are unchanged.
+
+## Addendum 2026-12-21: every silent wait names its reason
+
+Item 6b of the report of the second live test (task #2369): the driver sat about 4 hours in `checks` (10:07Z to 14:12Z) with no reason recorded, while auto-merge read the pull request as `not_read_yet` and `read_failed` `not_configured`.
+The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`pr.auto_merge` rows 17171715 to 17186412).
+
+- A step that waits without a job names why on the state (`wait_reason`, `wait_code`, `wait_read`), as `start` does since section 2's reason of `start`, and each new reason or code is audited once as `task.mode_driver {mode, step, reason, read_code?, read_*?}`; a changed time or count of the same failed read is kept on the state and writes no row.
+- `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head, else `checks_pending`.
+- `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
+- After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).
+- A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
+- No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 
 ## Later
 

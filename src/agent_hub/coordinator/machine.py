@@ -45,6 +45,12 @@ the machine decides on (`_answered`); otherwise the job becomes `overdue` once (
 and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has ended
 (`store.wake`).
 
+**Silent waits** (item 6b of the second live test, 2026-12-21: the driver sat about 4 hours in `checks` with no reason
+recorded): a step that waits without a job names why (`State.wait_reason`, `_waiting`), as `start` does with
+`start_reason`. In `checks` it is auto-merge's read reason of facts the hub cannot decide on, with its code and failed
+read (`Facts.wait`), else `light_missing` or `checks_pending`; in `conflict` it is `auto_fix` or `conflict_list`; after
+the job `rerun` it is `rerun_pending`. A new job or step clears it; a new reason or code is a new state.
+
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
 
@@ -99,6 +105,14 @@ ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 """Why the machine asks the person (`Order.reason` of the job `ask`)."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
+CHECKS_PENDING, LIGHT_MISSING = "checks_pending", "light_missing"
+AUTO_FIX, CONFLICT_LIST, RERUN_PENDING = "auto_fix", "conflict_list", "rerun_pending"
+WAITS = (CHECKS_PENDING, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING)
+"""Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
+auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
+head still run or have not started; `light_missing` - a light workflow the lifecycle requires has no run on the head;
+`auto_fix` - auto-fix (ADR-1088) orders the fix of the conflict; `conflict_list` - the hub's list of the files of both
+sides is not built yet (ADR-1469); `rerun_pending` - the re-run of the job `rerun` has not shown yet (ADR-1467)."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -279,6 +293,10 @@ class Facts:
     """The head branch of the pull request, which a dispatch of the light checks names."""
     base: str = ""
     """The base branch of the pull request, the input `base` of a light workflow that takes it (`light.takes_base`)."""
+    wait: tuple[str | None, str | None, ReadFacts] = (None, None, ())
+    """Why the checks of the head are not decided yet while `ci` is `pending` (`store.facts`, a `Why`): auto-merge's
+    read reason of facts the hub cannot decide on, with its code and failed read, else `light_missing` or
+    `checks_pending`; none otherwise."""
 
     @property
     def labelled(self) -> bool:
@@ -433,6 +451,14 @@ class State:
     """The failed read behind `start_reason` `read_failed` or `read_throttled`, as auto-merge's audit names it
     (`read_status`, `read_at`, `read_remaining`, `read_reset_at`; only those the hub holds); none otherwise. A change of
     these alone is kept, never audited again (`store.step`)."""
+    wait_reason: str | None = None
+    """Why the machine waits in a step without a job (module docstring, "Silent waits"): one of `WAITS` or auto-merge's
+    read reason of facts it cannot decide on; None while it gives or waits for a job, and in `start`
+    (`start_reason`)."""
+    wait_code: str | None = None
+    """The code of `wait_reason` `read_failed` or `read_throttled`, as `start_code`; else None."""
+    wait_read: ReadFacts = ()
+    """The failed read behind `wait_reason` `read_failed` or `read_throttled`, as `start_read`."""
 
     @property
     def waiting(self) -> bool:
@@ -466,6 +492,9 @@ class State:
             "start_reason": self.start_reason,
             "start_code": self.start_code,
             "start_read": dict(self.start_read),
+            "wait_reason": self.wait_reason,
+            "wait_code": self.wait_code,
+            "wait_read": dict(self.wait_read),
         }
 
     @staticmethod
@@ -484,6 +513,9 @@ class State:
             start_reason=value.get("start_reason"),  # a state stored before the reason of `start` has none
             start_code=value.get("start_code"),
             start_read=read_facts_of(value.get("start_read")),
+            wait_reason=value.get("wait_reason"),  # a state stored before the wait reasons has none
+            wait_code=value.get("wait_code"),
+            wait_read=read_facts_of(value.get("wait_read")),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -534,7 +566,18 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     if not facts.open:
         if state.step == CLOSED:
             return state
-        return replace(state, step=CLOSED, order=None, since=now, start_reason=None, start_code=None, start_read=())
+        return replace(
+            state,
+            step=CLOSED,
+            order=None,
+            since=now,
+            start_reason=None,
+            start_code=None,
+            start_read=(),
+            wait_reason=None,
+            wait_code=None,
+            wait_read=(),
+        )
     if state.step == CLOSED:
         state = State()  # reopened: the machine starts over
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
@@ -650,14 +693,14 @@ def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """GitHub reports a conflict for the head (module docstring, point 4)."""
     if facts.fixer:
-        return state if state.step == CONFLICT else _step(state, CONFLICT, now)
+        return _waiting(state if state.step == CONFLICT else _step(state, CONFLICT, now), (AUTO_FIX, None, ()))
     if _fixing(state, CONFLICT):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     if facts.overlap_pending:  # ADR-1469: the hub's list of the files of both sides comes with the next build
         if state.step != CONFLICT:
-            return _step(state, CONFLICT, now)
+            return _waiting(_step(state, CONFLICT, now), (CONFLICT_LIST, None, ()))
         if now - _began(state) <= PREPARE_WAIT:
-            return state
+            return _waiting(state, (CONFLICT_LIST, None, ()))
     paths = {} if facts.overlap is None else {"paths": facts.overlap[0], "overlap": facts.overlap[1]}
     return _round(state, CONFLICT, now, make_id, **paths)
 
@@ -724,8 +767,9 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
     if facts.ci == "failure":
         return _red(facts, state, now, make_id)
     if state.step != CHECKS:
-        return _step(state, CHECKS, now)
-    return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+        return _waiting(_step(state, CHECKS, now), facts.wait)
+    waited = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+    return _waiting(waited, facts.wait) if waited.step == CHECKS else waited
 
 
 def _red(
@@ -754,7 +798,8 @@ def _red(
         rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, **kept)
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)
     if set(facts.rerun) & set(state.reran) and now - _rerun_began(state) <= RERUN_WAIT:
-        return state  # the re-run has not shown yet: the attempts the job named are still the red ones
+        # the re-run has not shown yet: the attempts the job named are still the red ones
+        return _waiting(state, (RERUN_PENDING, None, ()))
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     fixed = _round(state, FIX_CHECKS, now, make_id, run=1 if review else None, comment_id=comment_id, **kept)
@@ -768,7 +813,17 @@ def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:
 
 
 def _step(state: State, step: str, now: datetime) -> State:
-    return replace(state, step=step, since=now, tries=0)
+    """A new step without a job; its wait reason, if any, is set by the caller (`_waiting`)."""
+    return replace(state, step=step, since=now, tries=0, wait_reason=None, wait_code=None, wait_read=())
+
+
+def _waiting(state: State, why: tuple[str | None, str | None, ReadFacts]) -> State:
+    """The machine waits in its step without a job, for `why` (module docstring, "Silent waits"): a new reason or code
+    is a new state, which `store.step` audits once; a changed failed read alone only updates `State.wait_read`."""
+    reason, code, read = why
+    if (state.wait_reason, state.wait_code) == (reason, code):
+        return state if state.wait_read == read else replace(state, wait_read=read)
+    return replace(state, wait_reason=reason, wait_code=code, wait_read=read)
 
 
 def _began(state: State) -> datetime:
@@ -811,4 +866,14 @@ def _ask(state: State, now: datetime, make_id: MakeId, reason: str, **params: An
 def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: int = 0, **params: Any) -> State:
     """A new job of `kind` for the head; it replaces the state's previous one."""
     order = Order(id=make_id(), kind=kind, head=cast(str, state.head), at=now, **params)
-    return replace(state, step=STEP_OF[kind], since=now, tries=tries, order=order)
+    # a job is the reason now: the wait reason of the step before is cleared
+    return replace(
+        state,
+        step=STEP_OF[kind],
+        since=now,
+        tries=tries,
+        order=order,
+        wait_reason=None,
+        wait_code=None,
+        wait_read=(),
+    )
