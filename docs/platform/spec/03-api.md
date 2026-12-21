@@ -6652,9 +6652,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
-  - Value: 30 min (config `AGENT_RUNNER_SESSION_IDLE_SECONDS`)
+  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820)
 - Item: VM idle → stop
-  - Value: 30 min (config `AGENT_RUNNER_VM_IDLE_SECONDS`)
+  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)

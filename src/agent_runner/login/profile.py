@@ -84,8 +84,8 @@ def apply(
     find_spec: Callable[[str], Any] = importlib.util.find_spec,
     profiler: Callable[[str], object] = profiling_install.ensure,
 ) -> Config:
-    """`config` with the profile's `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` (each unless set explicitly);
-    `platform` installs the extra and its
+    """`config` with the profile's `LOGIN_AUTOMATION` (unless set explicitly; operator root in the guest VMs is the
+    hub's decision, ADR-820); `platform` installs the extra and its
     Chromium for the runner account `user` (resolved like `service install --user`) and, as root, the pinned py-spy
     with its wrapper and sudoers rule (`profiler`, `profiling.install.ensure`)."""
     if profile is None:

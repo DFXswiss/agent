@@ -75,7 +75,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid size is `vm_size_invalid` at once, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
-  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
+  More cores than the hub's cap of the device (`decisions.workvm.max_size`, 1-16, 8 by default; ADR-820) is `limit_exceeded`; without the hub's value the start fails visibly (`decision_missing workvm.max_size`).
   The cores a job needs may come from the script itself (§2.1, ADR-390): `workvm.request` gives the larger of `cpus` and what the declaration of `command` needs; neither gets the default of 1 core (below).
   Default = 1 core when no size is given ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a `workvm.request`, a `test.run` or an implicit start that names neither `cpus` nor a declaration gets 1 core, for every guest.
   The hub names it in the device state (`default_cpus`) and the runner applies it; it never replaces a VM the scope already has, and without the hub's value the start fails visibly.
@@ -1069,7 +1069,7 @@ machine-id at first boot (cloud-init new instance-id).
   not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
 - The organization RAM share is not built (decisions #31): one central queue; the per-task, -organization
   and -owner VM counts bound one organization.
-- Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned clones of **4 cores** (`POOL_CPUS`, 8 GiB) of the
+- Warm pool (stage b, built): the hub's `decisions.pool.workvm` (1 by default, 0…16; ADR-820) started, unassigned clones of **4 cores** (`POOL_CPUS`, 8 GiB) of the
   current image in `runner.workvm_pool` (`starting` → `ready`).
   A request of 4 cores with an empty queue takes the oldest
   `ready` entry: one transaction deletes the entry and inserts the `runner.workvm` row with the same Lima name and
@@ -1578,8 +1578,9 @@ active}], snapshot, result, file}` – `error` and `notice` text or null; `snaps
 action (lines `- <role> "<name>" [ref=eN]` with `value=`, `checked`, `href=` and headings and visible text, at most
 24000 characters, `[…truncated]` at the end when cut); `file` `{path, name, bytes}` or null (download, screenshot).
 A failed action is `ok:false` with `error` (not a tool error).
-`browser_navigate {query}` needs the switch
-`BROWSER_SEARCH_URL` (a URL template with `{q}`; empty = off): while it is off the answer is `ok:false` with "Automated
+`browser_navigate {query}` needs the hub's
+`decisions.browser.search_url` (a URL template with `{q}`; empty = off, the default; ADR-820): while it is off the
+answer is `ok:false` with "Automated
 search is not switched on: open a search page with url, like a person."
 
 ### 13.5 Events

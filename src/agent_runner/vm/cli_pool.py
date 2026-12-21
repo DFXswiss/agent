@@ -6,9 +6,10 @@ Facts (codes, counts and names of the runner itself; never a token or hash):
     runner.pool size=<n> ready=<n> golden=<version|none> refill=<state> warm=on|off|unknown|unreadable
     runner.capacity budget_mib=... used_mib=... slots_total=... slots_free=... pool_ready=... capacity_low=yes|no
 
-`size` is the warm VMs the device keeps now: the fixed `POOL_SIZE` (1, ADR-009 addendum) while the hub's switch
-`warm_vm_pool` is on, else 0 (ADR-1824); 0 as well while an E2E test holds the pool empty with `TEST_POOL_EMPTY` in
-test mode. `warm` is the switch's state the daemon applied last (`vm.pool.WARM_POOL_KEY` in `runner.sync_state`;
+`size` is the warm VMs the device keeps now: the hub's `decisions.pool.session` (ADR-820) while the hub's switch
+`warm_vm_pool` is on, else 0 (ADR-1824); 0 as well while the hub names `pool.session` 0 (an E2E test holds the
+pool empty so) or no pool or VM size at all. `warm` is the switch's state the daemon applied last
+(`vm.pool.WARM_POOL_KEY` in `runner.sync_state`;
 `unknown` before the daemon saw a device state; `unreadable` for a value that is no boolean, kept off). `refill` is
 `disabled` (held empty), `off` (the hub's switch is off or unreadable: VMs only on demand), `held` (the switch is
 not known yet), `no_golden` (no ready golden), `full` (pool complete), `no_capacity` (no free slot) or `pending` (the

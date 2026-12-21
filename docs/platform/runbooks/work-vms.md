@@ -187,10 +187,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    is a symbolic link; remove the link by hand and run it again.
 
 Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
-`AGENT_RUNNER_WORKVM_MAX_CPUS` (1-12, default 8) caps the cores of one work VM on the device.
-An older device configuration with `AGENT_RUNNER_WORKVM_MAX_SIZE` keeps starting (translated: `standard` 4, `large` 8, `xlarge` 12) and logs `runner.config_translated` at every start: rename the setting to `AGENT_RUNNER_WORKVM_MAX_CPUS` in the device configuration.
-`AGENT_RUNNER_VM_CPUS` / `AGENT_RUNNER_VM_MEMORY_MIB` become `AGENT_RUNNER_VM_POOL_CPUS` the same way when cores and RAM are one row of a class table.
-Otherwise (for example 12 cores with 8 GiB) the runner still starts with a pool of 4 cores and logs `runner.config_size_replaced` at every start: set `AGENT_RUNNER_VM_POOL_CPUS` and remove the two former settings.
+The hub caps the cores of one work VM per device (`decisions.workvm.max_size`, ADR-820; 8 by default): a platform operator sets it with `PUT /v1/platform/decisions` (`{"field": "workvm.max_size", "value": 12, "scope": "device", "device_id": "<device>"}`).
+The size of the session-VM warm pool and the golden is the hub's `decisions.vm_size` likewise.
+An older device configuration with `AGENT_RUNNER_WORKVM_MAX_CPUS`, `AGENT_RUNNER_WORKVM_MAX_SIZE`, `AGENT_RUNNER_VM_POOL_CPUS`, `AGENT_RUNNER_VM_CPUS` or `AGENT_RUNNER_VM_MEMORY_MIB` keeps starting: the values are not read, the daemon names them once at its start (`runner.config_moved`) and reports `runner.alert config_moved`; set the value at the hub and remove the variable.
 `AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.
 Work VMs share the RAM
 budget with the workgroup VMs through the device's one admission (05-runner.md §3.8): the kind with the fewest active

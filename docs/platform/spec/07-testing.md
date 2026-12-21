@@ -519,7 +519,7 @@ and the agent tool.
   - Pass criterion: 20 first tasks in new orgs, runner device: p95 `first_working_at − created_at` < 10 s, max < 10 s; plus 10 runs "new workgroup in an existing org" with the same bounds
 - ID: PERF-02
   - Name: Time to working, clone fallback
-  - Pass criterion: pool held empty (the runner's pool is fixed at 1; the suite holds it empty with `AGENT_RUNNER_TEST_POOL_EMPTY=1` in test mode, ADR-009 addendum), 10 runs: max < 10 s and p95 < 10 s
+  - Pass criterion: pool held empty (the suite holds it empty with the hub's decision `pool.session` 0 of the runner device, ADR-820), 10 runs: max < 10 s and p95 < 10 s
 - ID: PERF-03
   - Name: Event latency
   - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
