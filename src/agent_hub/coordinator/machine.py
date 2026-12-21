@@ -65,7 +65,8 @@ review comment the hub posts for a review run is recorded by `writes.record_revi
 seam). Without the writer the jobs are those of ADR-1417. A label or closing comment the hub could not write (an
 outcome other than `done` and `stale`) is given back to the session once, as the job `write_back` (`_given_back`) -
 except a closing comment whose outcome is `unclear`, which may be on GitHub already and is never posted twice; a
-review comment it could not post is no result of the run, so the run's wait goes on as without one. A new head starts a
+review comment it could not post is no result of the run, so the run's wait goes on as without one. A claimed write
+whose outcome was never recorded is ended `unclear:no_outcome` after `CLAIM_WAIT` (`_settled`). A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 """
 
@@ -124,6 +125,10 @@ WRITE_KINDS = (LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT)
 """The GitHub writes the hub makes itself (module docstring, "The hub's own writes"); never code, push or deletion."""
 DONE_WRITE, STALE_WRITE = "done", "stale"
 """The outcomes of a hub write that need nothing from the session (module docstring)."""
+NO_OUTCOME = "unclear:no_outcome"
+CLAIM_WAIT = timedelta(minutes=10)
+"""How long a claimed write may go without its recorded outcome (the call is bounded far below it): after it the
+machine ends it `NO_OUTCOME` (`_settled`), so it is never left open."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
 ReadFacts = tuple[tuple[str, str | int], ...]
@@ -640,6 +645,7 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The steps of the head (module docstring, points 4 to 6, and "Carry-over")."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
+    state = _settled(state, now)
     back = _given_back(facts, state, now, make_id)
     if back is not None:
         return back
@@ -793,6 +799,20 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
     )
     writes = tuple(replace(write, back=True) if write.id == found.id else write for write in state.writes)
     return replace(state, order=order, writes=writes)
+
+
+def _settled(state: State, now: datetime) -> State:
+    """A write claimed more than `CLAIM_WAIT` ago without its recorded outcome - the hub stopped after the call, or
+    the transaction that records it failed - is ended `NO_OUTCOME`: it may have reached GitHub, so it is never written
+    again, and `_given_back` treats it as every other unclear write (Review 1 of #1950)."""
+    if not any(_unsettled(write, now) for write in state.writes):
+        return state
+    writes = tuple(replace(write, outcome=NO_OUTCOME) if _unsettled(write, now) else write for write in state.writes)
+    return replace(state, writes=writes)
+
+
+def _unsettled(write: Write, now: datetime) -> bool:
+    return write.claimed_at is not None and write.outcome is None and now - write.claimed_at > CLAIM_WAIT
 
 
 def _back_wanted(write: Write) -> bool:

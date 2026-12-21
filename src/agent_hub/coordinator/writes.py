@@ -27,10 +27,11 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
   (`texts.review_record`): T2 calls `record_review` with the run, the head, the reviewer's session, its passes, its
   model fields and the auto-merge class it confirmed, once the reviewer reported a complete pass of both lanes without
   a defect and with nothing set aside. It records the write only while the task's current job is that review run of
-  exactly that head, the session is a subagent of the task whose recorded model is the model number (KONZEPT E-80),
-  the pull request's author is DFX Agent's App - the A38 guard counts only the author's review comments, so a comment
-  of the hub on another author's pull request would count for nothing - and the executor can write for the
-  organization; else it answers why (`REFUSALS`) and the session posts as before.
+  exactly that head and is not a scoped Review 1 (ADR-1476, whose record names its scope), the session is a subagent
+  of the task whose recorded model is the model number (KONZEPT E-80), the pull request's author is DFX Agent's App -
+  the A38 guard counts only the author's review comments, so a comment of the hub on another author's pull request
+  would count for nothing - and the executor can write for the organization; else it answers why (`REFUSALS`) and the
+  session posts as before.
 - `run_pass` (the job `coordinator.writes`, every `INTERVAL_SECONDS`): the tasks with the mode whose state holds a write
   not claimed yet, at most `LIMIT` a pass, each pass going on after the last task of the one before (`_after`, as
   `jobs.sweep` takes its tasks), each write at most once, as `prflow.live` carries out its writes:
@@ -43,7 +44,9 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
      run and head is ended `refused:record_invalid`), and the write is claimed (`claimed_at`);
   2. outside every transaction the executor writes it (ADR-1191 section 3);
   3. a second transaction records the outcome on the write, when the state still holds it (a new head dropped it).
-  A claimed write is never written again, whatever its outcome; the history of the mode's row keeps every state.
+  A claimed write is never written again, whatever its outcome; one whose outcome was never recorded (the hub stopped
+  after the call, or the second transaction failed) is ended `unclear:no_outcome` by the machine after
+  `machine.CLAIM_WAIT` (`machine._settled`). The history of the mode's row keeps every state.
 """
 
 from __future__ import annotations
@@ -93,6 +96,7 @@ _FIELD = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/@+()-]{0,63}")
 REFUSALS = (
     "not_coordinated",
     "not_current",
+    "scoped",
     "not_clean",
     "not_reviewer",
     "not_app_author",
@@ -201,6 +205,10 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
     order, kind = state.order, machine.REVIEW_1 if run == 1 else machine.REVIEW_2
     if run not in (1, 2) or state.head != head or order is None or order.kind != kind or order.head != head:
         return "not_current"
+    if order.scope is not None:
+        # a scoped Review 1 (ADR-1476) names its scope and its own prompt in its record, which the hub's record of
+        # the fixed prompt does not: the session posts it as before (Review 1 of #1950)
+        return "scoped"
     if passes < 1 or (confirmed is not None and confirmed not in CLASSES):
         return "not_clean"
     if not all(isinstance(field, str) and _FIELD.fullmatch(field) for field in model):

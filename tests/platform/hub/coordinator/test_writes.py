@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from psycopg.types.json import Jsonb
 
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
@@ -273,6 +274,43 @@ def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops
     [(kind, _target, body)] = writer.calls
     assert kind == "comment"
     assert body == texts.review_record(review, REPO, NUMBER, "develop")
+    # a scoped Review 1 (ADR-1476) names its scope in its record: the session posts it
+    scope = machine.Scope(machine.SCOPED, "e" * 40, 401, now, files=("a.py",))
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,scope}', %s) WHERE task_id = %s"
+        " AND mode = 'coordinator'",
+        Jsonb(scope.json()),
+        task,
+    )
+    assert record() == "scoped"
+
+
+def test_a_record_the_guard_would_not_count_is_never_posted(
+    ops: Ops, writer: Writer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task, author=writes.app_author())
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    reviewer = _child(ops, task, MODEL[2])
+    with transaction(ops.hub.pool) as connection:
+        found = writes.record_review(
+            connection,
+            UUID(task),
+            run=1,
+            head=HEAD,
+            session_id=reviewer,
+            passes=1,
+            model=MODEL,
+            confirmed=None,
+            now=now,
+        )
+    assert found is None
+    monkeypatch.setattr(texts, "review_record", lambda *_args: "not a record")
+    assert _pass(ops, now, writer) == {"refused:record_invalid": 1}
+    assert writer.calls == []
+    assert _state(ops, task).writes[0].outcome == "refused:record_invalid"
 
 
 # --- the coordination executor's writer ---------------------------------------------------------------------------

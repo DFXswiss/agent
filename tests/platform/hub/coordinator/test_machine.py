@@ -367,6 +367,30 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
 
 
+def test_a_claim_without_its_outcome_is_ended_unclear_after_the_wait() -> None:
+    """Review 1 of #1950: a write claimed without a recorded outcome is never left open - after `CLAIM_WAIT` the
+    machine ends it `unclear:no_outcome`; the label goes back to the session, the closing comment is never posted
+    twice."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    claimed = replace(labelled, writes=(replace(label, claimed_at=NOW),))
+    assert step(found, claimed, timedelta(minutes=5)) == claimed  # within the wait: the outcome may still come
+    back = step(found, claimed, machine.CLAIM_WAIT + timedelta(seconds=1))
+    assert back.order is not None
+    assert (back.order.kind, back.order.outcome, back.writes[0].outcome) == (
+        machine.WRITE_BACK,
+        machine.NO_OUTCOME,
+        machine.NO_OUTCOME,
+    )
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = delivered(step(facts(**reviewed), State()))
+    [comment] = closing.writes
+    lost = replace(closing, writes=(replace(comment, claimed_at=NOW),))
+    ended = step(facts(**reviewed), lost, machine.CLAIM_WAIT + timedelta(seconds=1))
+    assert (ended.step, ended.order, ended.writes[0].outcome) == ("done", closing.order, machine.NO_OUTCOME)
+
+
 def test_a_state_without_writes_keeps_its_stored_form() -> None:
     """A state and a job of a task without the hub's writes are stored as before (no `writes`, no `hub` key)."""
     state = delivered(step(facts(), State()))
