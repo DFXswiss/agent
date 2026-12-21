@@ -107,9 +107,19 @@ describe('adding a watcher', () => {
       return { task_id: TASK, user_id: (body as { user_id: string }).user_id, watching: true };
     });
     mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    // the landing view lists nobody to choose: the picker opens on request (calm pages C3/C6)
+    const opener = await screen.findByTestId('task.watchers.add.open');
+    expect(opener).toHaveTextContent('Add a watcher');
+    expect(opener).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('task.watchers.add.person')).toBeNull();
+    expect(screen.queryByTestId('task.watchers.add.person.choice')).toBeNull();
+    expect(screen.queryByTestId('task.watchers.add.submit')).toBeNull();
+    fireEvent.click(opener);
     // the shared searchable picker of a person: one radio choice per person, the writer left out
     const picker = await screen.findByTestId('task.watchers.add.person');
     const choices = within(picker).getAllByTestId('task.watchers.add.person.choice');
+    // the picker's first control takes the focus
+    await waitFor(() => expect(choices[0]).toHaveFocus());
     expect(choices).toHaveLength(1);
     expect(picker).toHaveTextContent(admin!);
     // one person: no search, nothing hidden
@@ -126,9 +136,13 @@ describe('adding a watcher', () => {
     await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Watchers: 7'));
     expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`).map((call) => call.body)).toEqual([{ user_id: admin }]);
     expect(screen.getByTestId('task.watchers.add.live')).toHaveTextContent(/now watches #9 Fix the login\./);
-    // the choice is cleared, the picker keeps the focus
-    expect(within(picker).getByTestId('task.watchers.add.person.choice')).not.toBeChecked();
-    expect(within(picker).getByTestId('task.watchers.add.person.choice')).toHaveFocus();
+    // the picker closes, its opener stays and takes the focus (never the body)
+    expect(screen.queryByTestId('task.watchers.add.person')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.open')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    // opened again, nobody is chosen
+    fireEvent.click(screen.getByTestId('task.watchers.add.open'));
+    expect(await screen.findByTestId('task.watchers.add.person.choice')).not.toBeChecked();
     // more watchers than shown: the way to the full list
     expect(screen.getByTestId('task.watchers.all')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/watchers`);
     expect(screen.getByTestId('task.watchers.all')).toHaveTextContent('Show all 7 watchers');
@@ -143,10 +157,13 @@ describe('adding a watcher', () => {
       throw new HubError('quota_exceeded', 413);
     });
     mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
     const choice = await screen.findByTestId('task.watchers.add.person.choice');
     fireEvent.click(choice);
     fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
     const refused = await screen.findByTestId('task.watchers.add.refused');
+    // a refusal keeps the picker open
+    expect(screen.getByTestId('task.watchers.add.panel')).toBeInTheDocument();
     expect(refused).toHaveAttribute('data-reason', 'quota');
     expect(refused).toHaveTextContent(/was not added\./);
     expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`).map((call) => call.body)).toEqual([{ user_id: admin }]);
@@ -162,25 +179,73 @@ describe('adding a watcher', () => {
     putReaders(t.store, [{ task_id: TASK, watching: false }]);
     more.people = Array.from({ length: 30 }, (_, n) => id(800 + n));
     t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
-    t.client.on(`POST /v1/tasks/${TASK}/watchers`, (body) => ({
-      task_id: TASK,
-      user_id: (body as { user_id: string }).user_id,
-      watching: true,
-    }));
+    t.client.on(`POST /v1/tasks/${TASK}/watchers`, () => {
+      throw new HubError('forbidden', 403);
+    });
     mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    // 31 people who read the workgroup, and none of them listed until the picker is opened
+    fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
     const picker = await screen.findByTestId('task.watchers.add.person');
-    // 31 people: at most 20 shown, a search, and the note of how many match
+    // at most 20 shown, a search, and the note of how many match; the search takes the focus
     expect(within(picker).getAllByTestId('task.watchers.add.person.choice')).toHaveLength(20);
     expect(within(picker).getByTestId('task.watchers.add.person.more')).toHaveTextContent('Showing 20 of 31');
     const search = within(picker).getByTestId('task.watchers.add.person.search');
+    await waitFor(() => expect(search).toHaveFocus());
     fireEvent.click(within(picker).getAllByTestId('task.watchers.add.person.choice')[0]!);
     // a search that matches nobody hides the chosen person; "Add" still adds the choice
     fireEvent.change(search, { target: { value: 'nobody of that name' } });
     expect(within(picker).queryAllByTestId('task.watchers.add.person.choice')).toHaveLength(0);
     fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
-    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`)).toHaveLength(1));
-    // the picker keeps the focus: its search, as no choice is shown
+    await screen.findByTestId('task.watchers.add.refused');
+    expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`)).toHaveLength(1);
+    // refused, the picker stays and keeps the focus: its search, as no choice is shown
     await waitFor(() => expect(search).toHaveFocus());
+  });
+
+  it('closes the picker by Cancel and by Escape with the focus back on its opener, and adds nobody', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    more.people = Array.from({ length: 30 }, (_, n) => id(800 + n));
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const opener = await screen.findByTestId('task.watchers.add.open');
+    fireEvent.click(opener);
+    fireEvent.click((await screen.findAllByTestId('task.watchers.add.person.choice'))[0]!);
+    fireEvent.click(screen.getByTestId('task.watchers.add.cancel'));
+    expect(screen.queryByTestId('task.watchers.add.panel')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.open')).toHaveFocus());
+    // opened again: nothing is chosen; Escape closes it
+    fireEvent.click(screen.getByTestId('task.watchers.add.open'));
+    const search = await screen.findByTestId('task.watchers.add.person.search');
+    expect(
+      screen.getAllByTestId('task.watchers.add.person.choice').every((item) => !(item as HTMLInputElement).checked),
+    ).toBe(true);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(screen.getByTestId('task.watchers.add.panel')).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByTestId('task.watchers.add.panel')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.open')).toHaveFocus());
+    expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`)).toHaveLength(0);
+  });
+
+  it('keeps the picker open while an addition waits: Escape and Cancel do nothing then', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    const answer = held<unknown>();
+    t.client.on(`POST /v1/tasks/${TASK}/watchers`, async (body) => {
+      await answer.promise;
+      return { task_id: TASK, user_id: (body as { user_id: string }).user_id, watching: true };
+    });
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
+    fireEvent.click(await screen.findByTestId('task.watchers.add.person.choice'));
+    fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
+    fireEvent.keyDown(screen.getByTestId('task.watchers.add.person.choice'), { key: 'Escape' });
+    expect(screen.getByTestId('task.watchers.add.panel')).toBeInTheDocument();
+    expect(screen.getByTestId('task.watchers.add.cancel')).toBeDisabled();
+    await act(async () => answer.resolve(null));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.open')).toHaveFocus());
   });
 
   it('shows no picker to a reader who writes nothing, and none when nobody else reads the workgroup', async () => {

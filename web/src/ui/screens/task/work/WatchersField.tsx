@@ -7,10 +7,13 @@
 // - **Who watches**: the hub's count (`total`) and the first `WATCHERS_SHOWN` people of its list, each named by the
 //   verified directory; "Show all {n} watchers" leads to the full list (`WatchersScreen.tsx`, calm pages C3/C4). A
 //   failed read is said as a failure with "Read again", never as "nobody".
-// - **Add a watcher** (a writer): a person who reads the task's workgroup (`nameable`), chosen in the shared searchable
-//   picker of a person (`PersonPicker` of the merge views on `lists/Picker.tsx`: at most 20 rows shown, a search beyond)
-//   and added with its own button, so the arrow keys never write; the hub judges again.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// - **Add a watcher** (a writer): the button "Add a watcher" opens, on request, the shared searchable picker of a person
+//   (`PersonPicker` of the merge views on `lists/Picker.tsx`: at most 20 rows shown, a search beyond) among the people
+//   who read the task's workgroup (`nameable`) - the landing view lists nobody to choose (calm pages C3/C6). The person
+//   is added with its own button, so the arrow keys never write; the hub judges again. Escape and "Cancel" close the
+//   picker with the focus back on its opener; after an addition the picker closes, the opener takes the focus and the
+//   addition is announced; a refusal keeps the picker open with the focus in it.
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { staleReaders } from '../../../../core/store/slices/readers';
 import { sendErrorCode } from '../../../../core/tasks/send';
@@ -24,6 +27,7 @@ import {
   type WatcherPage,
   WATCHERS_SHOWN,
 } from '../../../../core/work/watchers';
+import { useFocusAfter } from '../../../a11y/focusAfter';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useI18n } from '../../../i18n';
 import { PersonPicker } from '../../../merges/parts';
@@ -258,19 +262,29 @@ function AddWatcher({
   const { t } = useI18n();
   const task = useTaskWords(row);
   const picker = useRef<HTMLSpanElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const focusAfter = useFocusAfter();
   const named = useMemo(() => byName(candidates, (user) => personName(t, directory, user)), [candidates, directory, t]);
   const ordered = useMemo(() => named.map((item) => item.user), [named]);
+  // the picker is opened on request (calm pages C3/C6): the landing view lists nobody to choose
+  const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState('');
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
   /** The picker keeps the focus: the chosen person, else its first control (the search, or the first person - the
    *  picker always shows one, `named` is not empty). */
-  const focusPicker = () =>
-    (
-      picker.current!.querySelector<HTMLElement>('input[type="radio"]:checked') ??
-      picker.current!.querySelector<HTMLElement>('input')!
-    ).focus();
+  const pickerFocus = () =>
+    picker.current!.querySelector<HTMLElement>('input[type="radio"]:checked') ??
+    picker.current!.querySelector<HTMLElement>('input')!;
+  const focusPicker = () => pickerFocus().focus();
+  /** Closes the picker; its opener takes the focus once the picker is gone, never the body. */
+  const close = () => {
+    setOpen(false);
+    setChosen('');
+    setRefused(null);
+    focusAfter(() => opener.current);
+  };
   if (named.length === 0) return null;
   const add = async () => {
     // "Add" is disabled until a person is chosen, and one of the offered people is
@@ -282,55 +296,97 @@ function AddWatcher({
     try {
       await addWatcher(app.tasks, row.task_id, chosen);
       say(t('watching.add.accepted', { person, task }));
-      setChosen('');
+      setPending(false);
       onAdded();
+      // the person is added: the picker closes and its opener, which stays, takes the focus
+      close();
     } catch (failure) {
       const found = pageRefusal(failure);
       const text = t('watching.add.refused', { person, reason: refusedText(t, found, task, person, 'field') });
       setRefused({ reason: found.reason, text });
       say(text);
-    } finally {
       setPending(false);
       focusPicker();
     }
   };
   return (
     <span className="flex flex-col gap-1" data-testid="task.watchers.add">
-      {/* the shared searchable picker of a person (`Picker`, bounded: ADR-086 section 1), sorted by name */}
-      <span ref={picker} className="flex min-w-0 flex-col">
-        <PersonPicker
-          org={row.org_id}
-          candidates={ordered}
-          value={chosen}
-          onChange={setChosen}
-          legend={t('watching.add.label')}
-          search={t('watching.add.search')}
-          testId="task.watchers.add.person"
-        />
-      </span>
-      <span className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="min-h-11 rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text disabled:opacity-50 md:min-h-8"
-          disabled={chosen === ''}
-          aria-disabled={pending || undefined}
-          onClick={() => void add()}
-          data-testid="task.watchers.add.submit"
-        >
-          {t('watching.add.submit')}
-        </button>
-        {pending && <PendingMark testId="task.watchers.add.pending" />}
-      </span>
-      {refused !== null && (
-        <RefusalBox
-          text={refused.text}
-          reason={refused.reason}
-          onDismiss={() => {
-            setRefused(null);
-            focusPicker();
+      {!open ? (
+        <span>
+          <button
+            ref={opener}
+            type="button"
+            className="inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-8"
+            aria-expanded={false}
+            onClick={() => {
+              setOpen(true);
+              // the picker's first control takes the focus once it is there
+              focusAfter(pickerFocus);
+            }}
+            data-testid="task.watchers.add.open"
+          >
+            {t('watching.add.label')}
+          </button>
+        </span>
+      ) : (
+        <span
+          className="flex flex-col gap-1 rounded border border-theme-border p-2"
+          role="group"
+          aria-label={t('watching.add.label')}
+          onKeyDown={(event: KeyboardEvent) => {
+            if (event.key === 'Escape' && !pending) {
+              event.stopPropagation();
+              close();
+            }
           }}
-          testId="task.watchers.add.refused"
-        />
+          data-testid="task.watchers.add.panel"
+        >
+          {/* the shared searchable picker of a person (`Picker`, bounded: ADR-086 section 1), sorted by name */}
+          <span ref={picker} className="flex min-w-0 flex-col">
+            <PersonPicker
+              org={row.org_id}
+              candidates={ordered}
+              value={chosen}
+              onChange={setChosen}
+              legend={t('watching.add.label')}
+              search={t('watching.add.search')}
+              testId="task.watchers.add.person"
+            />
+          </span>
+          <span className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text disabled:opacity-50 md:min-h-8"
+              disabled={chosen === ''}
+              aria-disabled={pending || undefined}
+              onClick={() => void add()}
+              data-testid="task.watchers.add.submit"
+            >
+              {t('watching.add.submit')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text disabled:opacity-50 md:min-h-8"
+              disabled={pending}
+              onClick={close}
+              data-testid="task.watchers.add.cancel"
+            >
+              {t('watching.cancel')}
+            </button>
+            {pending && <PendingMark testId="task.watchers.add.pending" />}
+          </span>
+          {refused !== null && (
+            <RefusalBox
+              text={refused.text}
+              reason={refused.reason}
+              onDismiss={() => {
+                setRefused(null);
+                focusPicker();
+              }}
+              testId="task.watchers.add.refused"
+            />
+          )}
+        </span>
       )}
       <LiveRegion text={said.text} round={said.round} testId="task.watchers.add.live" />
     </span>
