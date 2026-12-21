@@ -286,15 +286,19 @@ def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> 
 
 async def _fleet_overview(context: HubContext, now: datetime, online: int) -> bytes:
     """The answer of `agent_hub.platform.fleet.overview`, encoded (`fleet.encode`, as FastAPI would write it), read in
-    two steps (rule E-87): the listed devices, their agent VMs and their work VMs side by side, each in a transaction
-    of its own on its own pooled connection, so the database reads them at the same time while the hub turns the rows
-    of each into the answer (the VM reads select the listed devices themselves, `fleet.of_devices`); then, in one
-    worker step, `fleet.assemble` (the waiting work starts, the orgs, a cut list's summary) and the encoding. Every
-    statement sees the data committed when it starts (READ COMMITTED), as in one transaction, so the answer is the one
-    `overview` gives."""
-    listed, agent, work = await asyncio.gather(
-        in_transaction(context, lambda c: fleet.devices_of(c, now, online)),
-        in_transaction(context, lambda c: fleet.agent_vms(c, None)),
+    two steps on at most two pooled connections at once (rule E-87): the work VMs (the largest read, which selects the
+    listed devices itself, `fleet.of_devices`) beside the listed devices and then their agent VMs, each side in a
+    transaction of its own, so the database reads both at the same time while the hub turns the rows into the answer;
+    then, in one worker step, `fleet.assemble` (the waiting work starts, the orgs, a cut list's summary) and the
+    encoding. Every statement sees the data committed when it starts (READ COMMITTED), as in one transaction, so the
+    answer is the one `overview` gives."""
+
+    def devices_and_agent_vms(connection: Any) -> tuple[Any, Any]:
+        listed = fleet.devices_of(connection, now, online)
+        return listed, fleet.agent_vms(connection, [device["device_id"] for device in listed[0]])
+
+    (listed, agent), work = await asyncio.gather(
+        in_transaction(context, devices_and_agent_vms),
         in_transaction(context, lambda c: fleet.work_vms(c, None, now)),
     )
     vms = ([*agent[0], *work[0]], agent[1] or work[1])
