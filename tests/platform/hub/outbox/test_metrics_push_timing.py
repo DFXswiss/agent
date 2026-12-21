@@ -31,6 +31,9 @@ SAMPLES, CALLS, HISTORY = 1_000, 10, 20
 GROUPS = CALLS + 2
 BOUND_SECONDS = 0.100
 ROUTE = "POST /v1/device/outbox"
+CHECK_TABLES = ("hub.vm ", "hub.session", "hub.pr_link", "hub.metric_sample", "unnest(")
+"""What the shape text of an entity check names within its shown start (`timing.SQL_SHOWN` characters): the reads of
+VMs, sessions and their pull-request links, and the newest sample of a work VM, before and after this change."""
 SEED = """
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, reachable, state, cpus)
 SELECT 'workvm', 'wvm-e' || lpad(to_hex(g), 3, '0') || lpad(to_hex(v), 4, '0'),
@@ -112,7 +115,7 @@ def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monke
                     f"  {count / CALLS:.0f}x per push, {total / CALLS * 1000:.1f} ms per push, slowest"
                     f" {largest * 1000:.1f} ms: {text[:110]}"
                 )
-                if "hub.vm" in text or "hub.session" in text or ("hub.metric_sample" in text and "SELECT" in text):
+                if text.startswith("SELECT") and any(name in text for name in CHECK_TABLES):
                     checks[f"{name}: {text[:60]}"] = max(checks.get(f"{name}: {text[:60]}", 0.0), largest)
     shown = "\n".join(lines)
     print(f"metrics push at the hub ({GROUPS * SAMPLES} work VMs with {HISTORY} samples each):\n{shown}")
