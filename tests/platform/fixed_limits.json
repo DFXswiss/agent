@@ -1928,7 +1928,12 @@
    "OPENED_MAX": "answer"
   },
   "src/agent_hub/webhooks/deliveries.py": {
-   "MAX_NUMBER": "integer"
+   "MAX_NUMBER": "integer",
+   "MAX_HEADERS": "answer",
+   "MAX_HEADER_VALUE": "size"
+  },
+  "src/agent_hub/webhooks/relay.py": {
+   "PASS_LIMIT": "page"
   },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
