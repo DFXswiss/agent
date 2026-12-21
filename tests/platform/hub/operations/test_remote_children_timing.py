@@ -204,8 +204,8 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
             nodes = _nodes(top["Plan"])
             assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes
             assert "JIT" not in top, top["JIT"]
-            scans = [node for node in nodes if node.get("Relation Name") == "session" and "Seq Scan" in node["Node Type"]]
-            assert scans == [], nodes
+            scans = [node for node in nodes if node.get("Relation Name") == "session" and "Seq" in node["Node Type"]]
+            assert scans == [], nodes  # no table scan of `hub.session`, parallel or not
         live_plan = _nodes(_analyzed(connection, device_state.LIVE_SQL, (device,))["Plan"])
         # by a partial index of the sessions that have not ended: bounded by live sessions, never the device's history
         assert any(node.get("Index Name") in LIVE_INDEXES for node in live_plan), live_plan

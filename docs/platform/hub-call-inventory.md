@@ -237,11 +237,19 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured on 2026-12-21 for #1894 on a work VM with 1 CPU and 2 GiB, PostgreSQL 16, same test file in an isolated clone, before = `develop` 805364c5 (`AGENT_HUB_E87_BEFORE=1`), after = 3e571ba5.
   - `remote.listing`: normal plan 37.8 -> 1.1 ms, generic plan 106.9 ms (over 100 ms) -> 1.1 ms; the former join for the record 46.1 / 52.6 ms.
   - `GET /v1/device/state` at the hub: 186.0 ms with every one of 20 calls over 100 ms -> 134.5 ms with 11 of 20 over (steady calls 81 to 87 ms).
-  - The test times the whole request at the hub and holds every call to 100 ms, the cold first one included, besides `remote.listing`: it stays red while the statement below keeps the request over 100 ms.
-- Statement over 100 ms: the device's session list of the device state (`agent_hub.sessions.device_state.provide`, `device_state.py:378`: `SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth ...`).
-  - Measured 2026-12-21 on the 1-CPU / 2 GiB work VM in the runs above: before 11 times over 100 ms (up to 121.7 ms), after 3 times (up to 113.6 ms); the request 186.0 -> 134.5 ms.
-  - It is on `develop` without #1894 and is not the read #1894 repairs.
-  - Repair: none yet.
+  - The test times the whole request at the hub and holds every call to 100 ms, the cold first one included, besides `remote.listing`.
+- Statement over 100 ms: the device's session list of the device state (`agent_hub.sessions.device_state.provide`: `SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth ...`).
+  - Measured 2026-12-21 on the 1-CPU / 2 GiB work VM in the runs above: before 11 times over 100 ms (up to 121.7 ms), after the repair of `remote_children` alone 3 times (up to 113.6 ms); the request 186.0 -> 134.5 ms.
+  - Cause (`auto_explain`): one row read, but the planner judged the device's live sessions by its whole history (300,000 sessions, one running: 4,107 rows estimated); with the statement's per-row subqueries that estimate chose a parallel plan (Gather Merge, 2 workers) and its compilation (JIT, 268 ms of compile time over the processes), 90 to 151 ms per call, 20 of 20 calls logged over 40 ms.
+  - Repair: #1894 reads the list in two statements of the request's one repeatable-read snapshot: the IDs of the device's live sessions (`device_state.LIVE_SQL`, a partial index of live sessions), then the rows by those IDs with every former condition and the same order (`device_state.SESSIONS_SQL`); the planner then knows the rows it reads, no parallel plan and no JIT.
+- Measured by #1894 on 2026-12-21, work VM with 1 CPU and 2 GiB, PostgreSQL 16, `tests/platform/hub/operations/test_remote_children_timing.py` (308,102 sessions), before = `develop` 086600da (`AGENT_HUB_E87_BEFORE=1`), after = c7a78484 (develop 086600da merged), alternately in two rounds, every one of 20 calls:
+  - `GET /v1/device/state` at the hub: before 171.8 / 283.0 ms, 20 of 20 calls over 100 ms in both rounds (steady 132 to 164 ms); after 21.0 / 17.7 ms, the cold first call the slowest, 0 over 100 ms (steady 8.6 to 13.5 ms).
+  - The session list: before `provide`'s one statement over 100 ms 7 / 12 times (up to 105.7 / 186.1 ms); after the live IDs at most 2.1 ms (generic plan 1.6 ms), the rows at most 1.0 ms (generic plan 0.1 ms); their executed plans have no parallel workers and no JIT, and the rows equal those of the former statement.
+  - `remote.listing`: before 41.9 / 43.0 ms, generic plan 109.7 / 138.3 ms; after 1.7 / 1.5 ms, generic plan 0.7 / 0.7 ms.
+  - With the volume of `tests/platform/hub/models/test_review_child_timing.py` (review children of their own combination, 50,000 production-log queries) on c7a78484: `GET /v1/device/state` at most 23.1 ms, 21.3 ms with review children (hub-measured at most 22.6 ms, 72 to 77 statements), 0 over 100 ms.
+  - Concurrent clients on the same 1-CPU VM, 10 requests each, after: 1 client worst 22.1 ms, 2 clients 31.4 ms, 4 clients 58.9 ms, 0 over 100 ms; 8 clients worst 167.4 ms, 10 of 80 over 100 ms (the 8 cold first calls at once 158.9 to 167.4 ms, then 107.8 and 110.0 ms), no statement over 100 ms: about 9 ms of work per request queue on the one CPU.
+    A machine with more cores decides this cell.
+- Not measured: the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py` (5.4 million transitions, 12 million audit rows) is a heavy suite and was not run for #1894; its row of `KNOWN_OVER` stays.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
 
 ### V2

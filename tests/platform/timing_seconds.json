@@ -57,7 +57,7 @@
   "hub/openpulls/test_openpulls_timing.py": 13.7,
   "hub/operations/test_central_transfers_timing.py": 136.4,
   "hub/operations/test_dispatch_volume.py": 51.7,
-  "hub/operations/test_remote_children_timing.py": 32.4,
+  "hub/operations/test_remote_children_timing.py": 33.1,
   "hub/outbox/test_test_vm_timing.py": 19.5,
   "hub/placement/test_density_timing.py": 120.6,
   "hub/prflow/test_live_timing.py": 4.8,
