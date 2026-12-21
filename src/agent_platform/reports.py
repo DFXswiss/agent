@@ -15,11 +15,17 @@ are the days of this machine.
   pages.
 
 **Pages.** The hub's page is shorter the more workgroups of the scope you read (`agent_hub.reports.view.page_days`: 92
-days up to 43 workgroups, 3 at 1,000, 1 at 2,000). The tool reads at most `PAGES_MAX` pages of one report - every
-day of the longest sprint (366 days) while a page holds at least 19 days, up to 209 workgroups. Where the hub's pages
-are shorter still, the answer says so plainly: `complete` false, `next_from` the first day missing and `continue` the
-command that reads on from there; a complete answer has `complete` true. The figures of a joined report are those of
-its last page (the topic's sums then start at that page's first day, as the hub computes them per page).
+days up to 43 workgroups, 3 at 1,000, 1 at 2,000). The tool reads at most `PAGES_MAX` pages of one report, the first
+included - every day of the longest sprint (366 days) while a page holds at least 19 days, up to 209 workgroups.
+Where the hub's pages are shorter still, the answer says so plainly: `complete` false, `next_from` the first day
+missing and `continue` the command that reads on from there; a complete answer has `complete` true.
+
+**Joined figures.** A joined report says what one page over all the days read would say. A sprint's figures are the
+state now, the same on every page. A topic's are joined (`_topic_joined`): created against resolved sums `created`
+and `resolved` over the pages (`net` their difference) and carries `created_sum` and `resolved_sum` on from page to
+page; the cumulative flow's `open` is that of the last begun day read, and every begun day holds a band for every
+status that any page holds (count 0 where its page had none), in the hub's order. An incomplete answer covers the days
+read.
 
 The hub's refusals keep their form (`hub_refused` with `hub_error`).
 """
@@ -37,11 +43,13 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 
 PAGES_MAX = 20
-"""The most pages of one report read (module docstring, "Pages"): 20 pages of at least 19 days hold the longest sprint
-(366 days)."""
+"""The most pages of one report read, the first included (module docstring, "Pages"): 20 pages of at least 19 days
+hold the longest sprint (366 days)."""
 WINDOW_DEFAULT = 30
 """The days of a topic's report without `--from` and `--to` (`agent_hub.reports.view.WINDOW_DEFAULT`)."""
 SPRINT_KINDS = ("burndown", "burnup")
+CATEGORIES = ("todo", "inProgress", "completed")
+"""The order of the cumulative flow's bands (`agent_hub.reports.projection.CATEGORIES`)."""
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -59,24 +67,87 @@ def _get(account: Account, path: str, params: dict[str, str | None]) -> dict[str
     return _object(_object(account.call("GET", path + ("?" + urlencode(query) if query else ""))).get("report"))
 
 
-def _joined(
-    account: Account, path: str, params: dict[str, str | None], command: str
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """`(report, completeness)`: the pages of a report from `params` on, at most `PAGES_MAX`, joined (module docstring,
-    "Pages"); `command` is the command that reads on, without `--from`."""
-    first = found = _get(account, path, params)
-    days = list(found.get("days") or [])
-    for _ in range(PAGES_MAX - 1):
-        following = found.get("next_from")
+def _pages(account: Account, path: str, first: dict[str, Any], params: dict[str, str | None]) -> list[dict[str, Any]]:
+    """The pages of a report from its `first` page on, at most `PAGES_MAX` in all (module docstring, "Pages"); every
+    following page is asked with `params` and the `next_from` of the page before."""
+    pages = [first]
+    while len(pages) < PAGES_MAX:
+        following = pages[-1].get("next_from")
         if not isinstance(following, str):
             break
-        found = _get(account, path, {**params, "from": following})
-        days += list(found.get("days") or [])
-    following = found.get("next_from")
-    report = {**found, "days": days, "from": first.get("from"), "next_from": following}
+        pages.append(_get(account, path, {**params, "from": following}))
+    return pages
+
+
+def _completeness(pages: list[dict[str, Any]], command: str) -> dict[str, Any]:
+    """`complete`, and for an incomplete answer `continue`: `command` (without `--from`) from the first day missing."""
+    following = pages[-1].get("next_from")
     if not isinstance(following, str):
-        return report, {"complete": True}
-    return report, {"complete": False, "continue": f"{command} --from {following}"}
+        return {"complete": True}
+    return {"complete": False, "continue": f"{command} --from {following}"}
+
+
+def _days(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [_object(day) for page in pages for day in page.get("days") or []]
+
+
+def _joined(pages: list[dict[str, Any]], days: list[dict[str, Any]]) -> dict[str, Any]:
+    """One report of `pages`: the last page's fields, every day, the first page's `from`."""
+    return {**pages[-1], "days": days, "from": pages[0].get("from"), "next_from": pages[-1].get("next_from")}
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def _band_order(band: dict[str, Any]) -> tuple[int, str]:
+    category = band.get("category")
+    return (CATEGORIES.index(category) if category in CATEGORIES else len(CATEGORIES)), str(band.get("status_id") or "")
+
+
+def _topic_joined(pages: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """The pages of a topic's report joined so that they say what one page over all their days would say (module
+    docstring, "Joined figures")."""
+    days = _days(pages)
+    if name == "created-resolved":
+        created = resolved = 0
+        joined_days = []
+        for page in pages:
+            carried = (created, resolved)
+            for item in page.get("days") or []:
+                day = _object(item)
+                if day.get("created_sum") is not None:
+                    day = {
+                        **day,
+                        "created_sum": _count(day["created_sum"]) + carried[0],
+                        "resolved_sum": _count(day.get("resolved_sum")) + carried[1],
+                    }
+                joined_days.append(day)
+            figures = _object(page.get("figures") or {})
+            created += _count(figures.get("created"))
+            resolved += _count(figures.get("resolved"))
+        return {
+            **_joined(pages, joined_days),
+            "figures": {"created": created, "resolved": resolved, "net": created - resolved},
+        }
+    # the cumulative flow: the bands of every page, and `open` of the last begun day
+    seen = {
+        (band.get("category"), band.get("status_id")): band
+        for day in days
+        for band in (_object(item) for item in day.get("bands") or [])
+    }
+    keys = sorted(seen, key=lambda key: _band_order(seen[key]))
+    joined_days = []
+    for day in days:
+        if day.get("bands") is None:
+            joined_days.append(day)
+            continue
+        counts = {(band.get("category"), band.get("status_id")): band.get("count") for band in day["bands"]}
+        bands = [{"category": key[0], "status_id": key[1], "count": _count(counts.get(key))} for key in keys]
+        joined_days.append({**day, "bands": bands})
+    opens = [_object(page.get("figures") or {}).get("open") for page in pages]
+    begun = [value for value in opens if value is not None]
+    return {**_joined(pages, joined_days), "figures": {"open": begun[-1] if begun else None}}
 
 
 def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: str | None = None) -> dict[str, Any]:
@@ -84,8 +155,9 @@ def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: 
     zone = querydays.machine_zone()
     path = _path(org, "sprints", segment(uuid_argument(sprint)), "reports", kind)
     command = f"agent-platform report {kind} --org {org} --sprint {sprint}"
-    report, completeness = _joined(account, path, {"tz": zone, "from": start}, command)
-    return {"org_id": org, "tz": zone, **completeness, "report": report}
+    params: dict[str, str | None] = {"tz": zone, "from": start}
+    pages = _pages(account, path, _get(account, path, params), params)
+    return {"org_id": org, "tz": zone, **_completeness(pages, command), "report": _joined(pages, _days(pages))}
 
 
 def velocity(
@@ -103,16 +175,12 @@ def topic_report(
     zone = querydays.machine_zone()
     path = _path(org, "topics", segment(uuid_argument(topic)), "reports", name)
     first = _get(account, path, {"tz": zone, "from": start, "to": end})
-    following = first.get("next_from")
-    if not isinstance(following, str):
-        return {"org_id": org, "tz": zone, "complete": True, "report": first}
     # the window's last day: the one asked, or the end of the default window the hub chose
     last = end or (date.fromisoformat(str(first.get("from"))) + timedelta(days=WINDOW_DEFAULT - 1)).isoformat()
+    pages = _pages(account, path, first, {"tz": zone, "from": None, "to": last})
     short = "flow" if name == "cumulative-flow" else "created"
     command = f"agent-platform report {short} --org {org} --topic {topic} --to {last}"
-    rest, completeness = _joined(account, path, {"tz": zone, "from": following, "to": last}, command)
-    report = {**rest, "days": [*(first.get("days") or []), *rest["days"]], "from": first.get("from")}
-    return {"org_id": org, "tz": zone, **completeness, "report": report}
+    return {"org_id": org, "tz": zone, **_completeness(pages, command), "report": _topic_joined(pages, name)}
 
 
 def _command(tree: Tree, group: Any, name: str, run: Any, text: str, **options: Any) -> Any:

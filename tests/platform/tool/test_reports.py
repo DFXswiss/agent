@@ -89,26 +89,96 @@ def test_a_report_cut_by_the_bound_says_so_and_how_to_go_on() -> None:
 def test_a_topic_window_longer_than_a_page_is_joined() -> None:
     """The hub cuts a topic's window to its page; the tool reads the rest of the window, also of the default one."""
 
+    def day(name: str, created: int | None, resolved: int | None, created_sum: int | None) -> dict[str, Any]:
+        resolved_sum = None if created_sum is None else resolved
+        return {
+            "day": name,
+            "created": created,
+            "resolved": resolved,
+            "created_sum": created_sum,
+            "resolved_sum": resolved_sum,
+        }
+
+    pages: dict[str, dict[str, Any]] = {
+        "2026-10-24": {
+            "days": [day("2026-10-24", 2, 1, 2)],
+            "next_from": "2026-11-10",
+            "figures": {"created": 2, "resolved": 1, "net": 1},
+        },
+        "2026-11-10": {
+            "days": [day("2026-11-10", 3, 1, 3), day("2026-11-11", None, None, None)],
+            "next_from": None,
+            "figures": {"created": 3, "resolved": 1, "net": 2},
+        },
+    }
+
     def answer(path: str) -> Any:
         start = path.split("from=")[1].split("&", maxsplit=1)[0] if "from=" in path else "2026-10-24"
-        following = {"2026-10-24": "2026-11-10", "2026-11-10": None}[start]
-        return {"report": {"days": [{"day": start}], "from": start, "next_from": following, "figures": {"n": start}}}
+        return {"report": {**pages[start], "from": start}}
 
     hub = Hub(answer)
     found = reports.topic_report(hub, ORG, TOPIC, "created-resolved")  # type: ignore[arg-type]
-    assert [day["day"] for day in found["report"]["days"]] == ["2026-10-24", "2026-11-10"]
+    assert [(d["day"], d["created_sum"], d["resolved_sum"]) for d in found["report"]["days"]] == [
+        ("2026-10-24", 2, 1),
+        ("2026-11-10", 5, 2),
+        ("2026-11-11", None, None),
+    ]
     assert (found["complete"], found["report"]["from"], found["report"]["figures"]) == (
         True,
         "2026-10-24",
-        {"n": "2026-11-10"},
+        {"created": 5, "resolved": 2, "net": 3},
     )
     assert hub.calls[1].endswith("&from=2026-11-10&to=2026-11-22")  # the default window: 30 days from its first
     endless = Hub(lambda path: {"report": {"days": [{"day": "x"}], "from": "2026-11-01", "next_from": "2026-11-02"}})
     cut = reports.topic_report(endless, ORG, TOPIC, "cumulative-flow", start="2026-11-01", end="2026-12-31")  # type: ignore[arg-type]
-    assert len(endless.calls) == reports.PAGES_MAX + 1
-    assert (cut["complete"], cut["continue"]) == (
+    assert len(endless.calls) == reports.PAGES_MAX  # the first page included
+    assert len(cut["report"]["days"]) == reports.PAGES_MAX
+    assert (cut["complete"], cut["continue"], cut["report"]["figures"]) == (
         False,
         f"agent-platform report flow --org {ORG} --topic {TOPIC} --to 2026-12-31 --from 2026-11-02",
+        {"open": None},
+    )
+
+
+def test_the_cumulative_flow_of_joined_pages_holds_every_band() -> None:
+    """A status that only a later page holds gets a band of 0 on the earlier days, in the hub's order; `open` is that
+    of the last begun day, also when the last page has none begun."""
+
+    def band(category: str, status: str | None, count: int) -> dict[str, Any]:
+        return {"category": category, "status_id": status, "count": count}
+
+    pages: dict[str, dict[str, Any]] = {
+        "2026-11-01": {
+            "days": [{"day": "2026-11-01", "bands": [band("completed", None, 1), band("todo", None, 2)]}],
+            "next_from": "2026-11-02",
+            "figures": {"open": 2},
+        },
+        "2026-11-02": {
+            "days": [{"day": "2026-11-02", "bands": [band("todo", "s1", 1), band("other", None, "x")]}],  # type: ignore[arg-type]
+            "next_from": "2026-11-03",
+            "figures": {"open": 1},
+        },
+        "2026-11-03": {"days": [{"day": "2026-11-03", "bands": None}], "next_from": None, "figures": {"open": None}},
+    }
+
+    def answer(path: str) -> Any:
+        start = path.split("from=")[1].split("&", maxsplit=1)[0]
+        return {"report": {**pages[start], "from": start}}
+
+    found = reports.topic_report(Hub(answer), ORG, TOPIC, "cumulative-flow", start="2026-11-01", end="2026-11-03")  # type: ignore[arg-type]
+    keys = [("todo", None), ("todo", "s1"), ("completed", None), ("other", None)]
+    assert [
+        (d["day"], None if d["bands"] is None else [(b["category"], b["status_id"], b["count"]) for b in d["bands"]])
+        for d in found["report"]["days"]
+    ] == [
+        ("2026-11-01", [(*keys[0], 2), (*keys[1], 0), (*keys[2], 1), (*keys[3], 0)]),
+        ("2026-11-02", [(*keys[0], 0), (*keys[1], 1), (*keys[2], 0), (*keys[3], 0)]),
+        ("2026-11-03", None),
+    ]
+    assert (found["complete"], found["report"]["figures"], found["report"]["from"]) == (
+        True,
+        {"open": 1},
+        "2026-11-01",
     )
 
 
