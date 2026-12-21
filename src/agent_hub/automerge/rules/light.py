@@ -4,9 +4,9 @@
 compared with it by `tests/platform/hub/automerge/rules/test_light_parity.py`.
 
 The light checks of a pull request are those its repository's trusted `.github/pr-guard.json` names (`light_of`): the
-workflows and checks the `lifecycle` requires, which need a run on the head, and the other light workflows of
-`workflow_approval.workflows`, judged when they ran. `refusal` answers the refusal text `github.merge` names, None when
-every light check passed on the head.
+workflows and checks the `lifecycle` requires, which need a run on the head (in DFXswiss/agent `platform-pr-check` and
+`platform-static`, ADR-1921), and the other light workflows of `workflow_approval.workflows`, judged when they ran.
+`refusal` answers the refusal text `github.merge` names, None when every light check passed on the head.
 """
 
 from __future__ import annotations

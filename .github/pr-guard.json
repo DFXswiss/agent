@@ -30,7 +30,8 @@
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [
-      ".github/workflows/platform-pr-check.yml"
+      ".github/workflows/platform-pr-check.yml",
+      ".github/workflows/platform-static.yml"
     ],
     "ignored_workflows": [
       ".github/workflows/ci-after-review-1.yml",
@@ -46,6 +47,9 @@
     "required_checks": {
       ".github/workflows/platform-pr-check.yml": [
         "check"
+      ],
+      ".github/workflows/platform-static.yml": [
+        "static"
       ]
     }
   }

@@ -5,8 +5,9 @@
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
 # (on pushes platform-static takes the web tests of tests/platform/light-consistency.json; no PostgreSQL, browser,
-# Docker or internet), in a few minutes; lint, format and types of the platform's Python are platform-static.yml (its
-# paths). Web and E2E static checks run here for PRs and in platform-static on long-lived pushes. When
+# Docker or internet), in a few minutes; lint, format and types of the platform's Python are platform-static.yml, the
+# second required check (ADR-1921). Web and E2E static checks run here for PRs and in platform-static on long-lived
+# pushes. When
 # the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on every push run and every run of the merge queue of develop (ADR-1458)
@@ -54,7 +55,7 @@ on:
   # The merge queue of develop (ADR-1458): GitHub checks each queued pull request on its merge result with the newest
   # develop (and the entries ahead of it) on a branch gh-readonly-queue/develop/..., and merges it only when this
   # required check passed there, so two pull requests that pass `check` alone cannot turn `check` on develop red
-  # together (platform-static stays outside the queue, ADR-1458 section 5).
+  # together (platform-static runs on the queue too, ADR-1921).
   merge_group:
     types: [checks_requested]
     branches: [develop]
@@ -71,7 +72,7 @@ concurrency:
 jobs:
   check:
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
-    # the merge queue of develop (ADR-1458; only platform-pr-check names the event merge_group). A
+    # the merge queue of develop (ADR-1458, ADR-1921; both light workflows name the event merge_group). A
     # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
     # would count as passed); that costs seconds of a runner, only in that race.
     if: >-
@@ -144,8 +145,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
-      # A feature PR may have no static job, so its check always includes the web and E2E static checks.
-      # Every long-lived push runs both jobs. Use the other runner for this work on that event only.
+      # On a feature PR check runs the web and E2E static checks; on a long-lived push static runs them.
+      # Every event runs both jobs, so the work sits on the runner with time to spare for that event.
       - name: The static checks of the web client and the E2E harness
         run: |
           if [ "$GITHUB_EVENT_NAME" != push ]; then

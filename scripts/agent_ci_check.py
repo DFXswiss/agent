@@ -20,10 +20,10 @@ and start only on a person's manual command.
    merges the base into the head (`git merge --no-ff`), as GitHub checks out `refs/pull/<n>/merge` for a pull
    request's run; a change that does not merge fails the check there.
 2. **Scope** (`scope`): the files the pull request changes since its merge base. A suite whose GitHub workflow would
-   not run for them passes at once, naming why: `static` and `web` by the paths the gate of ADR-902 dispatches
-   `platform-static.yml` for and the former `paths` of `platform-web.yml` (`STATIC_PATHS`, `WEB_PATHS`), `legacy` by
-   the rule `legacy_needed` (the one the job `scope` of `test.yml` applied until that suite became manual-only,
-   ADR-863). `platform` runs what
+   not run for them passes at once, naming why: `static` and `web` by the paths the gate of ADR-902 dispatched
+   `platform-static.yml` for until ADR-1921 and the former `paths` of `platform-web.yml` (`STATIC_PATHS`,
+   `WEB_PATHS`), `legacy` by the rule `legacy_needed` (the one the job `scope` of `test.yml` applied until that
+   suite became manual-only, ADR-863). `platform` runs what
    `scripts/ci_plan.py platform` selects, as the job `plan` does.
 3. **Tools** (`tools`): what GitHub's runner image has and the CI image does not - PostgreSQL 16, Node.js of
    `web/.nvmrc`, Rust (`rustup`, the OPAQUE binding needs 1.85), a virtual environment with the package - and an
@@ -101,8 +101,9 @@ STATIC_PATHS = (
     ".agent/migrations.json",
     ".github/workflows/platform-static.yml",
 )
-"""The paths for which the gate `ci-after-review-1.yml` dispatches `platform-static.yml` (its `LIGHT` table: the
-`paths` that workflow's pull_request trigger had until ADR-902; a test keeps both equal)."""
+"""The paths for which the gate `ci-after-review-1.yml` dispatched `platform-static.yml` until ADR-1921 (the `paths`
+that workflow's pull_request trigger had until ADR-902); since ADR-1921 the gate dispatches it for every change, and
+only this platform check keeps the paths (`tests/platform/test_agent_ci_check.py` pins them)."""
 MARKDOWN_PATHS = ("*.md",)
 """Every Markdown file (`*` crosses `/`, as in `fnmatch`): `make platform-lint` checks its layout (ADR-1040), so the
 check `static` runs for a change of Markdown files alone, beyond the paths of the gate."""
