@@ -41,6 +41,7 @@ His words: "macht das alles sinn? falls ja dann go".
 - A merge group is no CI before Review 1: only a pull request whose head already passed Review 1, Review 2 and its light checks enters the queue, so ADR-902's hold stays as it is.
 - The release build checks of the web client run in every merge group run, like in a push run of `develop`: the merge result is the commit `develop` gets.
 - `platform-static.yml` names no `merge_group` trigger: its check `static` is no required check, the queue waits only for required checks, and the push run of `develop` checks the merged commit anyway; it keeps the same job condition and first step as `platform-pr-check`.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` is a required check now, so `platform-static.yml` names the same `merge_group` trigger, and the queue's ruleset of section 5 requires `check` and `static`.
 - The concurrency group stays `platform-pr-check-${{ github.ref }}`: the ref of a merge group is its own queue branch, so each queue entry has a group of its own.
 
 ### 2. The cancellers leave the queue alone (ADR-1458)
@@ -120,6 +121,7 @@ JSON
 - The 15 minutes of `check_response_timeout_minutes` cover the 7-minute limit of `check` on `merge_group` and time waiting for a runner (replacing the 30 minutes of ADR-1458 section 4).
 - `integration_id` 15368 is GitHub Actions, so only the workflow's check run satisfies `check`.
 - `check` is then also required on the head of every pull request into `develop`, which ADR-902 and the hub already require.
+- Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the ruleset requires `static` beside `check` (both on `merge_group`); ADR-1921 gives the full ruleset.
 
 The same in the web: Settings -> Rules -> Rulesets -> New ruleset -> New branch ruleset.
 Name `develop merge queue`, enforcement status Active, target branches: Add target -> Include by pattern `develop`.
@@ -148,3 +150,4 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 - **A bypass of the queue for the merge account**: the hub's merges would keep their speed, but they would skip the check of the merge result, which this decision is about.
 - **The device enqueues the hub's merge**: forbidden by E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the hub enqueues itself (ADR-1660 section 4).
 - **`static` as a second required check**: the gate starts it only for its paths, so a pull request without them could never enter the queue.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the gate now starts `static` for every pull request and the branch rule of develop requires it, and `platform-static.yml` runs on `merge_group`, so `static` is the queue's second required check.

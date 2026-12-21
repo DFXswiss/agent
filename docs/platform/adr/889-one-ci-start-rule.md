@@ -5,7 +5,8 @@ amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy
 [ADR-655](655-full-suite-after-review-1.md) and [ADR-817](817-ci-never-queues-for-hours.md); its start parts (rules 1 to
 3, the label and draft conditions of the light checks, the exemption of the control workflows) are superseded by
 [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no run that takes a runner and no platform check starts on a pull
-request before a Review 1 comment names its current head; the label `ci` no longer starts anything by itself
+request before a Review 1 comment names its current head; the label `ci` no longer starts anything by itself.
+Amended by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision of 2026-12-21) for rule 4: the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -221,6 +222,7 @@ No heavy GitHub job is required: `.github/pr-guard.json` names only `platform-pr
 `platform-web` left `workflow_approval`.
 The branch protection and rulesets of GitHub are settings outside this
 repository: if they name `web` (platform-web) or any job of a heavy suite as required, a person removes it there.
+Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `.github/pr-guard.json` requires `static` of `platform-static` beside `check` of `platform-pr-check`, and the gate dispatches both for every change.
 
 ### 2. The platform CI controller
 
