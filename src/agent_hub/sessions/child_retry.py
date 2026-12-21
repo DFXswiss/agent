@@ -112,11 +112,9 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     if row is None:
         return None
     fresh, first, parent_device, parent_state, setting, program = row
-    if not fresh or parent_state in ENDING:
-        return None
-    if program is not None and _logs_read(connection, task.id):
-        # ADR-775 section 3: a task that read production logs gets no session of another program, so a review child
-        # of the second program gets no next attempt either; it ends with its reason
+    # ADR-775 section 3: a task that read production logs gets no session of another program, so a review child of the
+    # second program gets no next attempt either; it ends with its reason
+    if not fresh or parent_state in ENDING or (program is not None and _logs_read(connection, task.id)):
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
         return None  # an older runner does not follow the chain: the refusal ends the child as before

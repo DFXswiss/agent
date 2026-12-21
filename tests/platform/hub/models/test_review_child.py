@@ -268,9 +268,7 @@ def _attempts_of(keys: Keys, first: str) -> list[tuple[str, str | None]]:
     """`(session, device)` of the attempts of the chain of `first` (`agent_hub.sessions.child_retry`)."""
     return [
         (str(row[0]), None if row[1] is None else str(row[1]))
-        for row in keys.rows(
-            "SELECT id, device_id FROM hub.session WHERE retry_of = %s ORDER BY created_at, id", first
-        )
+        for row in keys.rows("SELECT id, device_id FROM hub.session WHERE retry_of = %s ORDER BY created_at, id", first)
     ]
 
 
