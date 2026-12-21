@@ -33,6 +33,11 @@ import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/worknav';
 
+/** The title of a new form, when it is enabled (a captured task's title is fixed). */
+const TITLE = '[data-testid="tickets.capture.title"]:not(:disabled)';
+/** Any enabled control, the first of which takes the focus when the title cannot. */
+const CONTROL = 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), a[href]';
+
 /** Whether the owner's capture still waits for an answer: its request or the writes after its capture. */
 const waiting = (draft: CaptureDraft | null) => draft?.state === 'sending' || draft?.state === 'writing';
 
@@ -91,10 +96,26 @@ export default function CreateDialog({
   useEffect(() => {
     if (done !== null) shown.current?.focus();
   }, [done]);
-  // "Create another": the new form's first field takes the focus the button had, never the page's body
+  // a new form ("Create another", "Start a new task", the answer a waiting dialog followed) takes the focus the button
+  // had, never the page's body: its title, or - for a captured task, whose title is fixed - the first enabled control
   useEffect(() => {
-    if (round > 0) body.current?.querySelector<HTMLElement>('[data-testid="tickets.capture.title"]')?.focus();
+    if (round === 0) return;
+    const box = body.current!;
+    (box.querySelector<HTMLElement>(TITLE) ?? box.querySelector<HTMLElement>(CONTROL))?.focus();
   }, [round]);
+  // a submit disables the form's fields, so the focus on one of them would fall to the page's body: while it runs the
+  // focus waits on the dialog's line that says so, and once it ends it goes back to the title or the first enabled
+  // control
+  const pending = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const box = body.current!;
+    if (busy) {
+      const now = document.activeElement;
+      if (!box.contains(now) || now!.matches(':disabled')) pending.current!.focus();
+    } else if (document.activeElement === pending.current) {
+      (box.querySelector<HTMLElement>(TITLE) ?? box.querySelector<HTMLElement>(CONTROL))?.focus();
+    }
+  }, [busy]);
   const name = (wg: string) => names.get(wg) || t('shell.sidebar.unnamed');
   return (
     <Sheet
@@ -104,6 +125,9 @@ export default function CreateDialog({
       busy={holding || waiting(draft)}
     >
       <div ref={body} className="contents" data-testid="work.create.body">
+        <p ref={pending} tabIndex={-1} className="sr-only" role="status" data-testid="work.create.busy">
+          {busy ? t('worknav.create.busy') : ''}
+        </p>
         {done !== null ? (
           <>
             <p role="status" data-testid="work.create.done">
@@ -216,6 +240,8 @@ export default function CreateDialog({
               onKeep={onKeep}
               onClosed={(task) => {
                 setHolding(false);
+                // the form unmounts with this render and cannot say that its submit ended
+                setBusy(false);
                 if (task === null) return onClose();
                 // the capture is done: nothing is left to finish - the owner lets the kept request go here, since the
                 // form unmounts in this render before its own effect could tell it

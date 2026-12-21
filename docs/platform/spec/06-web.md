@@ -5274,6 +5274,9 @@ open pull request and monitoring pages that already use it.
   buttons wait, "Close anyway" and "Back to the form" do not.
   After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
   the focus to the first field of the new form.
+  The focus never falls to the page's body in the dialog: while a submit runs it waits on the dialog's line "Your
+  capture is being sent." (read by screen readers, not shown), and every new form - also after "Start a new task" or an
+  answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
 

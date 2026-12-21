@@ -2623,6 +2623,10 @@ of work management").
      The dialog of "Create" ignores Escape while a capture is on its way, a request whose answer was lost is kept or a
      captured task waits for "Save" - after a refusal nothing was captured and Escape closes it -, and "Create
      another" gives the focus to the first field of the new form.
+     The focus never falls to the page's body in the dialog: while a submit runs (its fields disabled) it waits on the
+     dialog's line that says the capture is being sent, and every new form - "Create another", "Start a new task", the
+     answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task,
+     whose title is fixed.
      A request whose answer was lost may have captured the task: its "Cancel" first says so ("Try again" sends the
      same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one
      per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
@@ -3095,7 +3099,7 @@ three; a package that adds another names it in its pull request.
   - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
 - Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:99`, `:113`, `:118`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:133`)
   - For: driven by the request's own steps from the moment it goes, also after the form went, the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:311`) offers a lost request or a captured task whose writes failed when its dialog opens, in the organization it was made in, and says a capture still on its way
-- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:39`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:44`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
 - Added: `keepCapture` (`web/src/ui/work/HeaderWork.tsx:298`), the rule of "Create" that takes a step of a request only into a draft of that request
 - Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
 - Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)

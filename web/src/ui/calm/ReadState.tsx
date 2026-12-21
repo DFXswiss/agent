@@ -1,8 +1,11 @@
 // The state of a hub read while its answer is not there, and a failed re-read beside the answer a page still shows
 // (06-web.md section 9): "Loading", or the failure with its reason in words (`useReason`, never the raw code) and the
-// error page's "Reload". Shared by the pages that read one answer at a time - the cost monitoring, the device
-// capacity charts of the monitoring page and the topics of work management (WM-18); each names the sentence of its
-// failure, its loading text and the prefix of the test IDs (`<prefix>.failed`, `<prefix>.reload`, `<prefix>.loading`).
+// error page's "Reload". Shared by the pages that read one answer at a time - the cost monitoring and its AI value
+// overview (`screens/costs/parts.tsx`, `screens/costs/value/parts.tsx`), the open pull requests
+// (`screens/open-pulls/OpenPullsScreen.tsx`), the monitoring page's device capacity and runner charts
+// (`screens/monitoring/CapacityCharts.tsx`, `RunnerUsageScreen.tsx`, `RunnerHoursChart.tsx`) and the topics of work
+// management (`screens/topics/`, WM-18); each names the sentence of its failure, its loading text and the prefix of the
+// test IDs (`<prefix>.failed`, `<prefix>.reload`, `<prefix>.loading`).
 // When "Reload" read again and the failure goes while the focus is in it, the focus moves to the heading of the page
 // that replaced it (`focusHeadingAfter`), never to the body.
 import { useLayoutEffect, useRef } from 'react';

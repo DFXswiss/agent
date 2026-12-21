@@ -1651,6 +1651,13 @@ describe('"Create"', () => {
       await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
     };
     const posts = () => t.client.of('POST /v1/tasks').length;
+    /** After each step the dialog shows: the focus is inside the dialog, never on the page's body. */
+    const focusInside = () => {
+      const shown = screen.queryByTestId('work.create.dialog');
+      if (shown === null) return;
+      expect(document.activeElement).not.toBe(document.body);
+      expect(shown.contains(document.activeElement)).toBe(true);
+    };
     /** The await point `here`, the owner's draft `state` there (null: nothing handed over yet). */
     const at = async (here: Point, state: 'sending' | 'writing' | null) => {
       if (here !== point) return;
@@ -1670,6 +1677,7 @@ describe('"Create"', () => {
         // nothing went out: a blank form, nothing said or offered
         expect(await screen.findByTestId('tickets.capture')).toBeInTheDocument();
         expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+        focusInside();
         return;
       }
       // opened again while the request is on its way: said calmly - no form, no retry, no "Start a new task", nothing
@@ -1683,6 +1691,7 @@ describe('"Create"', () => {
       expect(screen.queryByTestId('work.create.resume')).toBeNull();
       fireEvent.keyDown(screen.getByTestId('work.create.sending'), { key: 'Escape' });
       expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+      focusInside();
     };
     if (point === 'during the sealing') {
       // the submit runs up to its first await (the sealing) and the dialog goes in the same turn
@@ -1735,6 +1744,7 @@ describe('"Create"', () => {
           ? post.reject(new HubError('unavailable', 503))
           : post.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] }),
     );
+    focusInside();
     const landed = outcome !== 'refused' && outcome !== 'lost';
     if (landed) {
       // the type follows the capture also when the dialog went
@@ -1747,6 +1757,7 @@ describe('"Create"', () => {
             ? put.reject(new HubError('unavailable', 503))
             : put.resolve({ task: taskRow(t, { task_id: id, issue_type: 'story' }) }),
       );
+      focusInside();
     }
     const typed = landed && outcome !== 'type refused' && outcome !== 'type lost';
     if (typed && coded) {
@@ -1760,6 +1771,7 @@ describe('"Create"', () => {
             ? write.reject(new HubError('unavailable', 503))
             : write.resolve(accepted()),
       );
+      focusInside();
     }
     if (mode === 'stays open') {
       // every answer came while the dialog was open: it says the outcome itself, then the dialog goes
@@ -1771,6 +1783,7 @@ describe('"Create"', () => {
         );
       else if (!typed) expect(await screen.findByTestId('tickets.capture.work-error')).toBeInTheDocument();
       else expect(await screen.findByTestId('tickets.capture.fields-error')).toBeInTheDocument();
+      focusInside();
       await away();
     }
     // every answer of the first submit is in: a later request is answered at once
@@ -1783,6 +1796,8 @@ describe('"Create"', () => {
       act(() => setActiveOrg(t.store, t.org));
       await open();
     }
+    // the dialog shows what the answer left: the focus is in it, also on a captured task whose title is fixed
+    focusInside();
     if (outcome === 'captured' || outcome === 'refused') {
       // nothing is kept: a blank form; a dialog that waited for the answer says how it ended
       expect(screen.queryByTestId('work.create.resume')).toBeNull();
@@ -1833,6 +1848,7 @@ describe('"Create"', () => {
     await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    focusInside();
     // the type only when it was not written; the values always again
     expect(fieldsWrites()).toBe(typed ? 1 : 2);
     expect(valueWrites()).toBe(typed ? 2 : 1);
