@@ -158,10 +158,10 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
                     ? // nothing to choose: no count and no word about the arrow keys
                       t('worknav.search.options.none')
                     : // the count in the plural form of the language ("1 result", "2 results")
-                    t(
-                      `worknav.search.options.${new Intl.PluralRules(locale).select(options.length) === 'one' ? 'one' : 'other'}`,
-                      { count: formatNumber(options.length, locale) },
-                    );
+                      t(
+                        `worknav.search.options.${new Intl.PluralRules(locale).select(options.length) === 'one' ? 'one' : 'other'}`,
+                        { count: formatNumber(options.length, locale) },
+                      );
   const [said, setSaid] = useState('');
   useEffect(() => {
     if (searching) return;
