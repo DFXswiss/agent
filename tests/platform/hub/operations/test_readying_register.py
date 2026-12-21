@@ -135,14 +135,11 @@ def test_a_ready_the_hubs_facts_allow_is_accepted_and_written_by_the_hub(ops: Op
         ({"found": dataclasses.replace(CLEAN, review1="missing")}, "review1_missing"),
         ({"found": dataclasses.replace(CLEAN, review2="defects")}, "review2_defects"),
         ({"found": dataclasses.replace(CLEAN, review2="missing")}, "review2_missing"),
-        ({"found": dataclasses.replace(CLEAN, holds=("draft_hold:held",))}, "draft_hold"),
-        ({"found": dataclasses.replace(CLEAN, draft_hold="held")}, "draft_hold"),
-        # a person's hold that did not read yet never passes (fail closed, as auto-merge's `draft_hold` exactly none)
-        ({"found": dataclasses.replace(CLEAN, draft_hold="pending")}, "facts_unavailable"),
-        ({"found": dataclasses.replace(CLEAN, draft_hold="unavailable")}, "facts_unavailable"),
-        # ADR-1298 point 1 as develop keeps it: the trusted guard file gives Ready to the A38 guard
-        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=True)}, "guard_owns_ready"),
-        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=None)}, "guard_unreadable"),
+        # a person's hold as ADR-1905 reads it (`ready_hold`)
+        ({"found": dataclasses.replace(CLEAN, ready_hold="held")}, "draft_hold"),
+        # a person's hold that did not read yet, or facts built before the fact, never pass (fail closed)
+        ({"found": dataclasses.replace(CLEAN, ready_hold="unavailable")}, "facts_unavailable"),
+        ({"found": dataclasses.replace(CLEAN, ready_hold=None)}, "facts_unavailable"),
         # the approval policy did not load: no Review 2 model was decided, so no Review 2 counts (develop's code)
         ({"found": dataclasses.replace(CLEAN, review2_model_read=False)}, "review_unreadable"),
         ({"found": dataclasses.replace(CLEAN, review2_model_read=None)}, "review_unreadable"),
@@ -349,9 +346,8 @@ def test_a_ready_that_ended_without_the_write_is_found(
     ("change", "outcome"),
     [
         ({}, readying.RECORDED),
-        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=True)}, readying.NOT_NOW),
-        ({"found": dataclasses.replace(CLEAN, guard_owns_ready=None)}, readying.NOT_NOW),
-        ({"found": dataclasses.replace(CLEAN, draft_hold="unavailable")}, readying.NOT_NOW),
+        ({"found": dataclasses.replace(CLEAN, ready_hold="held")}, readying.NOT_NOW),
+        ({"found": dataclasses.replace(CLEAN, ready_hold="unavailable")}, readying.NOT_NOW),
         ({"found": dataclasses.replace(CLEAN, review2_model_read=False)}, readying.NOT_NOW),
         ({"found": None}, readying.NOT_NOW),
         ({"writer": False}, readying.NO_WRITER),

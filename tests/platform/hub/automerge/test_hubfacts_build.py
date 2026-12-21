@@ -141,6 +141,7 @@ class Rules:
     migrations: Any = "success"
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
+    ready_hold: str = "none"
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -173,7 +174,9 @@ class Rules:
             return rules.light
 
         async def guarded(*_: Any) -> Any:
-            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies)
+            return SimpleNamespace(
+                draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+            )
 
         async def keeps(*_: Any) -> bool:
             return rules.wording
@@ -229,7 +232,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
-    "guard_owns_ready": False,
+    "ready_hold": "none",
     "review2_model_read": True,
 }
 
@@ -654,26 +657,16 @@ def test_the_rule_modules_are_the_interfaces_names() -> None:
     assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")
 
 
-@pytest.mark.parametrize(
-    ("lifecycle", "owned"),
-    [
-        ({"enabled": True, "auto_ready": True}, True),
-        ({"enabled": True, "auto_ready": False}, False),
-        ({"enabled": False, "auto_ready": True}, False),
-        (None, False),
-    ],
-)
-def test_the_kept_fact_of_the_guard_s_ownership_of_ready(rules: Rules, lifecycle: Any, owned: bool) -> None:
-    """WP-29b (Review 1 of #1939): the hub keeps whether the trusted guard file gives Ready to the A38 guard, as the
-    device's Ready rule read it; a file that does not read builds no facts at all (`config_invalid`), so the Ready rule
-    has none to pass on."""
-    config = dict(CONFIG)
-    if lifecycle is None:
-        config.pop("lifecycle")
-    else:
-        config["lifecycle"] = {**CONFIG["lifecycle"], **lifecycle}
-    rules.config = config
-    assert build(world()).facts[hubfacts.GUARD_OWNS_READY] is owned
+@pytest.mark.parametrize("hold", ["none", "held", "unavailable"])
+def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: str) -> None:
+    """WP-29b after ADR-1905: the hub keeps a person's hold as the Ready rule reads it (`rules.guard.guarded`,
+    `draft_hold.ready_hold`), whatever the trusted guard file's `lifecycle.auto_ready` says - no fact of the guard's
+    ownership of Ready is built any more."""
+    rules.ready_hold = hold
+    rules.config = {**CONFIG, "lifecycle": {**CONFIG["lifecycle"], "enabled": True, "auto_ready": True}}
+    built = build(world()).facts
+    assert built[hubfacts.READY_HOLD] == hold
+    assert hubfacts.WITHDRAWN_GUARD_OWNS_READY not in built
 
 
 def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:

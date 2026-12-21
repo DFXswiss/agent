@@ -34,13 +34,13 @@ Line numbers refer to b4a8ee6.
 - risk: high
 - moved: WP-29b (#1939, 2026-12-21).
   The hub decides Ready from its own facts - a link of the session's own task (its tag and the hub's own
-  `hub.core_pull_task`), the trusted guard file not giving Ready to the A38 guard (`guard_owns_ready`, kept as develop
-  has it until #1905 withdraws it; `guard_unreadable` fail closed), a person's draft hold read as exactly `none`,
+  `hub.core_pull_task`), no person's draft hold as ADR-1905 reads it (`hubfacts.READY_HOLD`: only a person's Ready
+  ends a person's `convert_to_draft`; whoever asks, also where the trusted guard file sets `lifecycle.auto_ready`),
   Review 1 and a clean Review 2 of exactly the head with the Review 2 model it decided - at the registration of
   `github.update_pull_request` (check H3e, `agent_hub.operations.readying`, `ready_target` in plaintext from the
   runner) and for auto-merge's Ready (`agent_hub.automerge.store._readied`); its own writer marks the draft ready
   outside the request path (`agent_hub.prflow.ready` with the merge executor's `AppWriter.ready`).
-  `ready_rule.check`, `need_of`, `guard_owns`, `refusal` and `permit` and `automerge.ready` are gone; the device names
+  `ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` and `automerge.ready` are gone; the device names
   the target only (`ready_target.py`) and `ready_shapes` refuses every Ready write of a runner.
   The check is gated on the runner feature `ready.hub`, so hub and runners may be released in any order: an older
   runner registers as before and keeps its own old rule until it is updated; the hub's minimum runner version is

@@ -317,7 +317,7 @@
         },
         "ready_target": {
           "type": "object",
-          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), guard_unreadable (the hub's facts do not tell whether the trusted .github/pr-guard.json gives Ready to the A38 guard), guard_owns_ready (it does: lifecycle.enabled and lifecycle.auto_ready, so the platform never marks the pull request ready), draft_hold (a person's draft hold), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands)",
+          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands)",
           "properties": {
             "refused": {
               "type": "string",
@@ -327,8 +327,6 @@
                 "not_open",
                 "stale_head",
                 "facts_unavailable",
-                "guard_unreadable",
-                "guard_owns_ready",
                 "draft_hold",
                 "review_unreadable",
                 "review1_missing",

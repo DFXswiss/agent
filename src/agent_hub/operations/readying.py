@@ -190,8 +190,8 @@ def refusal_of(assessment: plan.Assessment) -> str | None:  # noqa: PLR0911 - on
     name it yet, `facts_unavailable`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition."""
-    if assessment.ready_hold == "held":
-        return "draft_hold"
+    if assessment.holds or assessment.ready_hold == "held":
+        return "draft_hold"  # auto-merge's person's hold (`holds`) refuses as well: never less strict than auto-merge
     if assessment.ready_hold != "none":
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.review2_model_read is not True:

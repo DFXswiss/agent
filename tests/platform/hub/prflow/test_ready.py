@@ -90,9 +90,7 @@ def test_a_hub_ready_is_written_once_for_exactly_its_head(
     "change",
     [
         {"found": dataclasses.replace(CLEAN, review2="defects")},
-        {"found": dataclasses.replace(CLEAN, holds=("draft_hold:held",))},
-        {"found": dataclasses.replace(CLEAN, guard_owns_ready=True)},
-        {"found": dataclasses.replace(CLEAN, guard_owns_ready=None)},
+        {"found": dataclasses.replace(CLEAN, ready_hold="held")},
         {"found": dataclasses.replace(CLEAN, review2_model_read=False)},
         {"head": NEXT},
         {"draft": False},
@@ -120,9 +118,11 @@ def test_without_facts_or_a_writer_for_the_organization_it_waits(
     Fixed.found = None
     writer = Writer()
     assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
-    # a person's hold that did not read yet waits as well: never written, never stale
-    Fixed.found = dataclasses.replace(CLEAN, draft_hold="pending")
-    assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
+    # a person's hold that did not read yet (or facts built before the Ready rule's hold) waits as well: never
+    # written, never stale
+    for unread in ("unavailable", None):
+        Fixed.found = dataclasses.replace(CLEAN, ready_hold=unread)
+        assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
     policy.set_hand_over(False)
     Fixed.found = CLEAN
     assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}

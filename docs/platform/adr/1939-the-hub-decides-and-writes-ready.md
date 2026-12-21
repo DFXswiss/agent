@@ -13,11 +13,17 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 ## Context
 
 The owner's rule of 2026-12-21: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
-The runner decided Ready in `agent_runner.github.ready_rule` (`check`, `need_of`, `guard_owns`): Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, the guard's ownership of Ready.
+The runner decided Ready in `agent_runner.github.ready_rule` (`check`, `need_of`, `hold_of`): a person's draft hold as ADR-1905 reads it, Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base.
 It ran in the pre-check and the executor of `github.update_pull_request` and in `automerge.ready`, which carried out the hub's auto-merge order `ready` with the merge account.
 A change of that rule needed a runner release (ADR-1882, ADR-1932 item RG-01).
 The hub keeps almost every fact the rule needs: its reader's facts of each head (`hub.core_pull_facts`, `prflow.facts.FactsAssessor`), the Review 2 model it decided (`automerge.rules.policy.decide`), a person's draft hold, the links of each task (`hub.pr_link`, `hub.core_pull_task`), and one writer of the one App of DFX Agent (`merging.github_writer.AppWriter`, ADR-1660 section 7).
-It did not keep whether the trusted `.github/pr-guard.json` gives Ready to the A38 guard (`lifecycle.enabled` and `lifecycle.auto_ready`, develop's `guard_owns_ready`); this change adds it to the kept facts (`hubfacts.GUARD_OWNS_READY`).
+Its draft hold (`draft_hold`) is auto-merge's: a first-run review comment newer than a person's hold releases it.
+ADR-1905 reads a person's hold for Ready more strictly - only a person's Ready ends it -, so this change adds that reading to the kept facts (`hubfacts.READY_HOLD`, from the same timeline, no further read).
+One difference to ADR-1905 stays: the hub does not know the GitHub user account a session acts as, so a
+`convert_to_draft` of that user account holds like a person's (ADR-1905 let such a session take its own pull request
+out of draft again); a bot's or an app's event, the platform's App included, holds nothing, and a person's Ready ends
+the hold.
+ADR-1905 withdrew the refusal where the trusted `.github/pr-guard.json` gives Ready to the A38 guard (`guard_owns_ready`): who asks is no condition, and the hub keeps no fact of it.
 
 ## Decision
 
@@ -36,16 +42,16 @@ pull requests the hub's reader keeps (`not_coordinated`; the hub ties pull reque
 task without a tie is `not_coordinated` when the plaintext repository is no coordinated one of the organization, else
 `not_own`), the pull request is open (`not_open`) at exactly that head
 (`stale_head`) and a draft in the reader's row as the runner read it (`facts_unavailable`), the hub has fresh facts of
-exactly that head and base (`facts_unavailable`), the trusted guard file does not give Ready to the A38 guard
-(`guard_owns_ready`; kept facts that do not name it `guard_unreadable`, and a file that does not read built no facts),
-a person's draft hold reads exactly `none` (`held`: `draft_hold`, `pending` or `unavailable`: `facts_unavailable`, as
-auto-merge's own rule), the approval policy loaded when the facts were built, so the Review 2 model of the base was
+exactly that head and base (`facts_unavailable`; a trusted guard file that does not read built no facts), no person's
+draft hold as ADR-1905 reads it (`hubfacts.READY_HOLD` exactly `none`: a person's `convert_to_draft` newer than a
+person's Ready is `draft_hold`, a review comment never ends it, a bot's or an app's event holds nothing; a timeline
+that did not read, or kept facts built before the fact, `facts_unavailable`), the approval policy loaded when the facts were built, so the Review 2 model of the base was
 decided (`review_unreadable` otherwise, as develop's rule; kept fact `hubfacts.REVIEW2_MODEL_READ`), Review 1 clean
 (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's
 writer can write for the organization now (`hub_writer_unavailable`).
 A refusal is `rejected` with `rights_denied` and answers its reason (`ready_target: {refused}`); the session reads `ready_rule=<reason>`.
 Merge conditions (light checks, the text, protected paths) never decide Ready.
-The guard's ownership of Ready is kept as develop has it; the open #1905 withdraws it, and drops it here once both are merged.
+Who asks is no condition (ADR-1905): `lifecycle.auto_ready` of the trusted guard file refuses nothing.
 An accepted answer always comes with a recorded intent.
 
 ### 2. The hub writes Ready outside the request path
@@ -80,7 +86,7 @@ meanwhile), `readying.failed` finds no failure.
 ### 3. Auto-merge's Ready is the hub's write as well
 
 When auto-merge wants a finished draft ready (`conditions.ready_wanted`), the hub records the same `hub` intent for exactly the head (`automerge.store._readied`, `readying.ordered`) instead of ordering a device; the answer's `ready` stays null.
-`readying.ordered` applies the same rule as H3e (the guard's ownership, a hold exactly `none`, fresh facts).
+`readying.ordered` applies the same rule as H3e (no person's hold as ADR-1905 reads it, fresh facts, the reviews).
 Where the hub cannot write for the organization, a runner that did not announce `ready.hub` gets the `ready` order of
 before WP-29b, which it judges with its own rule.
 A runner that announced `ready.hub` writes no Ready: there the head stays marked readied and the task is told once per
@@ -91,7 +97,7 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 ### 4. Nothing of the rule stays on the device
 
-`ready_rule.check`, `need_of`, `guard_owns`, `refusal`, `permit` and `automerge.ready` are removed; `ready_rule` keeps only the texts of the codes a device still gives (`new_pull_not_draft`, `ready_not_permitted`).
+`ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, `refusal`, `permit` and `automerge.ready` are removed; `ready_rule` keeps only the texts of the codes a device still gives (`new_pull_not_draft`, `ready_not_permitted`).
 `ready_shapes` stays as the backstop: no permit for a Ready write is ever set, and `markPullRequestReadyForReview` left the allowlist of mutations, so the GitHub client refuses every Ready write of a runner.
 
 ### 5. Any release order (ADR-1932)

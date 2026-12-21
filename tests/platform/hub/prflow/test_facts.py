@@ -307,17 +307,18 @@ def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psyco
     assert facts.FactsAssessor().assess(owner, gone) is None
 
 
-def test_the_assessment_carries_the_hold_and_the_guard_s_ownership_of_ready() -> None:
-    """WP-29b (Review 1 of #1939): the Ready rule reads the hold as the facts name it and the guard's ownership of Ready
-    from the kept facts; kept facts that do not name it (built before it) read as unknown, which the rule refuses."""
+def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
+    """WP-29b (Review 1 of #1939, ADR-1905): the assessment carries auto-merge's hold as the facts name it and the
+    Ready rule's hold from the kept facts; kept facts that do not name it (built before it) read as unknown, which
+    the rule refuses."""
     from agent_hub.automerge import hubfacts  # noqa: PLC0415
 
     for state in ("none", "held", "pending", "unavailable"):
         assert facts.assessment_of(replace(CLASSED, draft_hold=state), NOW).draft_hold == state
-    assert facts.assessment_of(CLASSED, NOW).guard_owns_ready is None
-    assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: True}).guard_owns_ready is True
-    assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: False}).guard_owns_ready is False
-    assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: "yes"}).guard_owns_ready is None
+    assert facts.assessment_of(CLASSED, NOW).ready_hold is None
+    for state in ("none", "held", "unavailable"):
+        assert facts.assessment_of(CLASSED, NOW, {hubfacts.READY_HOLD: state}).ready_hold == state
+    assert facts.assessment_of(CLASSED, NOW, {hubfacts.READY_HOLD: "pending"}).ready_hold is None
     assert facts.assessment_of(CLASSED, NOW).review2_model_read is None
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: True}).review2_model_read is True
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: False}).review2_model_read is False

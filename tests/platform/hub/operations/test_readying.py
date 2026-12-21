@@ -190,30 +190,45 @@ def test_the_jobs_outcome_codes_fit_the_run_table() -> None:
     assert ready_job.run_pass(None, None, policy.Unconfigured()) == {}  # type: ignore[arg-type]
 
 
-def test_the_guard_owns_ready_and_an_unread_hold_never_passes() -> None:
-    """Review 1 of #1939: develop's rule refused Ready where the trusted guard file gives it to the A38 guard, and
-    fail closed where that file did not read; a person's hold passes only when it read as exactly `none`."""
-    assert readying.refusal_of(assessment(guard_owns_ready=True)) == "guard_owns_ready"
-    assert readying.refusal_of(assessment(guard_owns_ready=None)) == "guard_unreadable"
-    # the guard first, as develop's `ready_rule.check`
-    assert readying.refusal_of(assessment(guard_owns_ready=True, review1="missing")) == "guard_owns_ready"
-    assert readying.refusal_of(assessment(draft_hold="held")) == "draft_hold"
-    for unread in ("pending", "unavailable", "anything"):
-        assert readying.refusal_of(assessment(draft_hold=unread)) == "facts_unavailable"
-    assert readying.refusal_of(assessment(draft_hold="none", guard_owns_ready=False)) is None
+def test_a_persons_hold_as_adr_1905_reads_it_and_an_unread_hold_never_pass() -> None:
+    """ADR-1905 as merged into WP-29b: who asks is no condition (no `guard_owns_ready`), a person's hold refuses
+    `draft_hold` as ADR-1905 reads it (`ready_hold`), and a hold that did not read - or kept facts built before the
+    fact - never passes. Auto-merge's own `draft_hold` (a review comment may release it) does not decide Ready."""
+    assert readying.refusal_of(assessment(ready_hold="held")) == "draft_hold"
+    assert readying.refusal_of(assessment(ready_hold="held", review1="missing")) == "draft_hold"  # the hold first
+    for unread in ("unavailable", None, "anything"):
+        assert readying.refusal_of(assessment(ready_hold=unread)) == "facts_unavailable"
+    # a review comment released auto-merge's hold, a person's hold still stands: refused
+    assert readying.refusal_of(assessment(draft_hold="none", ready_hold="held")) == "draft_hold"
+    assert readying.refusal_of(assessment(draft_hold="pending", ready_hold="none")) is None
+    assert "guard_owns_ready" not in readying.REASONS
+    assert "guard_unreadable" not in readying.REASONS
     # Review 2 of #1939: no Review 2 model decided (the approval policy did not load) refuses, as develop's rule
     assert readying.refusal_of(assessment(review2_model_read=False)) == "review_unreadable"
     assert readying.refusal_of(assessment(review2_model_read=None)) == "review_unreadable"
 
 
-def test_the_kept_fact_of_the_guard_is_the_device_rule_of_develop() -> None:
-    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+def _event(kind: str, actor_type: str = "User", actor_id: int = 7) -> dict[str, Any]:
+    actor = {"type": actor_type, "login": f"user{actor_id}", "id": actor_id}
+    return {"event": kind, "actor": actor, "created_at": "2026-12-21T10:00:00Z", "id": actor_id}
 
-    on = {"lifecycle": {"enabled": True, "auto_ready": True}}
-    assert hubfacts.guard_owns_ready(on)
-    assert not hubfacts.guard_owns_ready({"lifecycle": {"enabled": False, "auto_ready": True}})
-    assert not hubfacts.guard_owns_ready({"lifecycle": {"enabled": True, "auto_ready": False}})
-    assert not hubfacts.guard_owns_ready({})  # no trusted file
+
+def test_the_hold_of_the_ready_rule_reads_the_timeline_as_adr_1905() -> None:
+    """`draft_hold.ready_hold` (newest first): a person's `convert_to_draft` newer than a person's Ready holds, a
+    person's Ready ends every older hold, a bot's or an app's event holds nothing, an entry that does not read where
+    it could hide a hold - or a timeline that does not read - is `unavailable`."""
+    from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415
+
+    held, ready = _event("convert_to_draft"), _event("ready_for_review")
+    assert draft_hold.ready_hold([]) == "none"
+    assert draft_hold.ready_hold([held]) == "held"
+    assert draft_hold.ready_hold([ready, held]) == "none"
+    assert draft_hold.ready_hold([held, ready]) == "held"
+    assert draft_hold.ready_hold([_event("convert_to_draft", "Bot"), ready, held]) == "none"
+    assert draft_hold.ready_hold([{"event": "commented"}, held]) == "held"
+    assert draft_hold.ready_hold([{"event": "convert_to_draft", "actor": None}]) == "unavailable"
+    assert draft_hold.ready_hold(["x"]) == "unavailable"
+    assert draft_hold.ready_hold(None) == "unavailable"
 
 
 def test_every_reason_has_its_sentence_on_the_device_and_its_value_in_the_contract() -> None:
