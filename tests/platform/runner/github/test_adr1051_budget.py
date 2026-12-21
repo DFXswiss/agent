@@ -180,13 +180,62 @@ def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> Non
     budget.shared = shared(3000, floors={"read": 1000, "background": 3000})
     assert budget.hold("background", None, now) is None
     budget.shared = shared(2999, floors={"read": 1000, "background": 3000})
-    assert budget.hold("background", None, now) == 3500.0
+    assert budget.hold("background", None, now) == 400.0  # until the hub's view runs out (`Budget.recheck`)
     assert budget.hold("read", "s", now) is None
     budget.shared = shared(1000, floors={"read": 1000, "background": 3000})
     assert budget.hold("read", "s", now) is None
     budget.shared = shared(999, floors={"read": 1000, "background": 3000})
-    assert budget.hold("read", "s", now) == 3500.0
+    assert budget.hold("read", "s", now) == 400.0
     assert budget.low(now)
+
+
+# -- a hold below a floor of the hub ends with the view that named the floor (incident of 2026-12-21) -----------------
+
+
+def test_a_read_below_the_hub_s_floor_is_asked_again_with_the_next_view_not_at_the_reset() -> None:
+    """On 2026-12-21 a Review 1 subagent's checkout waited from 12:42 to 12:56:49 UTC, the reset of the DFX App
+    installation, on one view of the hub's floors, which are decided anew every ten seconds and fall with the time left
+    in the window. Red on the old state: the hold was the reset, 840 s away."""
+    now = 2760.0  # 12:42 in a window that ends at 12:56 (3600)
+    budget = local(1000, reset=3600.0)
+    budget.shared = shared(1000, reset=3600.0, until=now + 60.0, floors={"read": 1100, "background": 3000})
+    wait = budget.hold("read", "s", now)
+    assert wait == 60.0  # not 840: the next view decides
+    later = now + wait
+    budget.shared = shared(990, reset=3600.0, until=later + 60.0, floors={"read": 950, "background": 3000})
+    assert budget.hold("read", "s", later) is None  # the floor fell below the remaining: the read goes
+
+
+def test_without_a_view_of_the_hub_a_floor_holds_to_the_reset() -> None:
+    """The daemon's own floors are fixed shares of the limit, and the remaining only falls within a window: asking
+    again before the reset would find the same."""
+    now = 2760.0
+    assert local(1000, reset=3600.0).hold("read", "s", now) == 840.0
+    stale = local(1000, reset=3600.0)
+    stale.shared = shared(1000, reset=3600.0, until=now, floors={"read": 1100, "background": 3000})
+    assert stale.hold("read", "s", now) == 840.0  # a view that ran out names no floor
+
+
+def test_a_view_about_to_run_out_ends_the_hold_with_it_and_never_waits_past_the_reset() -> None:
+    """The pipeline adds its own margin before it checks again, so a short hold makes no busy loop."""
+    now = 3590.0
+    budget = local(100, reset=3600.0)
+    budget.shared = shared(100, reset=3600.0, until=now + 1.0, floors={"read": 500, "background": 3000})
+    assert budget.hold("read", "s", now) == 1.0
+    budget.shared = shared(100, reset=3600.0, until=now + 60.0, floors={"read": 500, "background": 3000})
+    assert budget.hold("read", "s", now) == 10.0  # the reset is nearer than the view's end
+    assert budget.recheck(3.0, now) == 3.0  # never longer than the wait it caps
+
+
+def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_holds_to_the_local_reset() -> None:
+    """The floors are then the daemon's own (`Budget.floors`), so the recheck of the hub's floors does not apply."""
+    now = 3610.0
+    budget = local(1000, reset=7200.0)
+    budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={})
+    assert budget.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert budget.hold("read", "s", now) == 7200.0 - now
+    budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={"read": 2000, "background": 4000})
+    assert budget.hold("read", "s", now) == 40.0  # the hub's floors of the following window: the next view decides
 
 
 def test_without_the_hub_reads_keep_the_write_reserve_of_15_percent_background_40() -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import secrets
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -199,7 +199,7 @@ def account(monkeypatch: pytest.MonkeyPatch) -> Account:
         found.rotated = made
         return made
 
-    monkeypatch.setattr("agent_platform.orgsubs.secrets.token_bytes", token)
+    monkeypatch.setattr(cast(Any, orgsubs).secrets, "token_bytes", token)
     return found
 
 
@@ -241,8 +241,8 @@ def test_an_interrupted_transfer_goes_on_with_its_pending_items(account: Account
     with pytest.raises(PlatformError):
         orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
     [job] = account.hub.jobs
-    resume = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=job, back=False)
-    resumed = orgsubs.transfer(account, resume, None)  # type: ignore[arg-type]
+    again = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=job, back=False)
+    resumed = orgsubs.transfer(account, again, None)  # type: ignore[arg-type]
     assert {item["state"] for item in resumed["items"]} == {"done"}
     assert set(account.hub.owners.values()) == {account.org}
 
@@ -293,15 +293,15 @@ def test_refused_arguments_and_a_missing_key(account: Account) -> None:
         args = SimpleNamespace(org=account.org, domain=domain, dry_run=True, job=None, back=False)
         with pytest.raises(PlatformError):
             orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
-    neither = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=None, back=False)
+    no_domain = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=None, back=False)
     with pytest.raises(PlatformError):
-        orgsubs.transfer(account, neither, None)  # type: ignore[arg-type]
-    back_without_job = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=None, back=True)
+        orgsubs.transfer(account, no_domain, None)  # type: ignore[arg-type]
+    no_job = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=None, back=True)
     with pytest.raises(PlatformError):
-        orgsubs.transfer(account, back_without_job, None)  # type: ignore[arg-type]
+        orgsubs.transfer(account, no_job, None)  # type: ignore[arg-type]
     with pytest.raises(PlatformError):
         orgsubs.org_rotate(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
-    by_domain = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
-    nothing = orgsubs.transfer(account, by_domain, None)  # type: ignore[arg-type]
+    none_left = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
+    nothing = orgsubs.transfer(account, none_left, None)  # type: ignore[arg-type]
     assert nothing["subscriptions"] == []
     assert account.hub.jobs == {}
