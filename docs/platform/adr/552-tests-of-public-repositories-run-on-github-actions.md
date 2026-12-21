@@ -116,6 +116,7 @@ both checks in `required_checks` of `.github/pr-guard.json` (since 4 December, C
 `platform-static` and `platform-web` run only for changes of their paths and so cannot be required workflows of
 every pull request: a required workflow that a path filter skips would hold every other pull request in draft; they
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push.
+Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` runs for every change now and is a required workflow of every pull request into `develop`.
 The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
@@ -223,6 +224,7 @@ The adopters that still run the guard keep the two steps above.
 The sentences
 above about `test` and `platform-runner` among the required workflows of `.github/pr-guard.json` were stale before
 this addendum: its `lifecycle` names `platform-pr-check` alone, which auto-merge (ADR-695) requires.
+Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `lifecycle` names `platform-pr-check` and `platform-static`, and the gate dispatches `platform-static` for every change, so it is a required workflow of every pull request into `develop`.
 
 ## Addendum 2026-12-12: the excerpts reach the session only
 
