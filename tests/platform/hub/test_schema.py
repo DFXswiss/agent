@@ -1743,6 +1743,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claimed", BOOL),
         # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
         ("changed_at", TS),
+        # the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)
+        ("review2_model", T),
     ],
     "core_check": [
         ("id", U),

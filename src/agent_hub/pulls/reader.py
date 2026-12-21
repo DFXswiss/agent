@@ -17,10 +17,11 @@ pass at a time. A pass:
    branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
    facts no longer give under the current waiver list (the one just read, else the one this process or the database
    keeps), whose current head has a valid Review 2 row whose model was never read (`store.Stored.unmodelled`, once
-   per pull request after migration `20261221172108_core_review_model`), and every one the hub holds open that
-   GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`). The waiver comparison rests on
-   the stored row, not on a change of the list: a changed list written to the database while its re-reads were lost
-   (a restart) or failed still finds every stale row at the next reconciliation;
+   per pull request after migration `20261221172108_core_review_model`), whose runs were counted under another
+   Review 2 model than the policy names for its base now (`store.Stored.review2_model`), and every one the hub holds
+   open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`). The waiver comparison
+   rests on the stored row, not on a change of the list: a changed list written to the database while its re-reads
+   were lost (a restart) or failed still finds every stale row at the next reconciliation;
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -55,7 +56,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -278,6 +279,14 @@ class Reader:
         counting_base: str | None = None
         changed = False
         waiver: tuple[str, ...] = ()
+        known: dict[str, str | None] = {}
+
+        def models(base: str) -> str | None:
+            """The policy's Review 2 model of a base, read once per base and reconciliation."""
+            if base not in known:
+                known[base] = store.review2_model(repo.full_name, base)
+            return known[base]
+
         while True:
             first = cursor is None
             answer = await self.app.graphql(
@@ -306,7 +315,7 @@ class Reader:
                 waiver = self._waiver(repo)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base, waiver):
+                if _differs(stored.get(listed.number), listed, counting_base, waiver, models):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
@@ -429,14 +438,24 @@ class Reader:
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
 
 
-def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | None, waiver: tuple[str, ...]) -> bool:
+def _differs(
+    stored: store.Stored | None,
+    listed: Listed,
+    counting_base: str | None,
+    waiver: tuple[str, ...],
+    model_of: Callable[[str], str | None] = lambda base: None,
+) -> bool:
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
     stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`), or its head has a Review 2 row whose model was never read (`Stored.unmodelled`)."""
+    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), or its
+    runs were counted under another Review 2 model than the one the policy names for its base now (`model_of`,
+    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program)."""
     if stored is None or stored.state != "open" or stored.unmodelled:
         return True  # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once
-    if stored.counted != derive.counts(stored.base, stored.head, counting_base):
+    # the runs rest on another model of the policy than the current one: count them again under it
+    remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)
+    if remodelled or stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
     derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):

@@ -889,6 +889,11 @@ def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeyp
         assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == results.TaskVerdicts(
             found, complete=True
         )
+        # more registered verdicts than are read (Review 1 of #1947 on 0482dd2): the newest are read, never silently
+        monkeypatch.setattr(results, "VERDICTS_READ", 1)
+        cut = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert ([item.operation_id for item in cut.found], cut.complete) == ([first], False)
+        monkeypatch.setattr(results, "VERDICTS_READ", 1000)
         answer[0] = []  # the hub registered none: complete and empty
         empty = results.TaskVerdicts([], complete=True)
         assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == empty

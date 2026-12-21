@@ -236,6 +236,30 @@ def test_a_review_2_row_from_before_the_model_is_read_once_more(scene: Scene, mo
     assert "pull" not in scene.operations()[count:]  # read for its model once, never again
 
 
+def test_a_changed_review_2_model_of_the_policy_reads_an_unchanged_pull_request_again(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1947 on 0482dd2: the runs of a pull request are counted under the policy's Review 2 model of its
+    base, which a release may change; the reconciliation reads an unchanged pull request with a Review 2 comment once
+    more when its stored model (`hub.core_pull.review2_model`) is another one, and never again after that."""
+    scene.run()
+    scene.run(30)
+    assert scene.pull(11, "merge_ready, review2_model") == (True, None)
+    monkeypatch.setattr(store, "review2_model", lambda repo, base: "another-model")  # a release changed the model
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1  # read once, although GitHub reports it unchanged
+    assert scene.pull(11, "merge_ready, review2_result, review2_model") == (False, None, "another-model")
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]  # counted under the current model: not read again
+    monkeypatch.setattr(store, "review2_model", lambda repo, base: reviews.NUMBER)  # the model of its Review 2
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1
+    assert scene.pull(11, "merge_ready, review2_result, review2_model") == (True, "no_defect", reviews.NUMBER)
+
+
 def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:
     changed = scene.run()
     assert changed == {UUID(ORG)}

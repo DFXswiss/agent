@@ -178,13 +178,14 @@ The second live test of the mode (2026-12-21, #1880) found three defects of Revi
   A valid Review 2 of another model is no Review 2 of the head, as ADR-1153 decision 3 counts it, so the machine orders Review 2 again with the model its job names.
   A row written before the column has no model until the reader reads its pull request again (`hub.core_review.model_read` false); until then its model is unknown, and the machine and the supervision hold their decision on the head instead of acting on data not read yet (`store.review2_unread`).
   A reconciliation reads every open pull request whose head has such a row once more, also when GitHub reports it unchanged (`hub.core_review.model_read`, `pulls.reader._differs`), so the old rows and the pull requests' stored runs follow the new counting.
+  The row of a pull request keeps the policy's model its runs were counted under (`hub.core_pull.review2_model`); when a release changes that model for a base, a reconciliation reads each open pull request with a Review 2 comment once more, so `review2_result` and `merge_ready` follow the policy.
   The hub's supervision of unfinished pull-request work (ADR-1490) counts a Review 2 the same way (`supervision.facts.review2_of`), so a head with only a Review 2 of another model stays unfinished there too.
   The reader's runs of a core pull request count it the same way (`pulls.store.counted_review`), so `review2_result`, `merge_ready` and the overview no longer show such a head as ready to merge.
 - `github.list_reviews` showed no verdict of head `bf04fbf`, although two were recorded: it read only the `review.verdict` rows of the device that ran it.
   The review subagents ran on another device (ADR-631 section 7), so their rows were elsewhere.
   It now also lists every verdict of the session's task that ran on another device of its workgroup, from the hub's registration of the task's operations and their signed results (`results.task_verdicts`), as `github.push` and `github.rerun` attribute commits and pull requests.
   A verdict of another task on another device stays out of the answer, as before.
-  When the hub cannot be read or a registered verdict does not open, the answer says so with `truncated`, never as a silent gap.
+  When the hub cannot be read, the task has more verdicts than are read (the newest 1000), or a registered verdict does not open, the answer says so with `truncated`, never as a silent gap.
 - The hub still cannot start the review subagents itself (section 6, "Review runs"; section "Later").
   A child session starts only from a `subagent.request` whose prompt is the parent device's sealed `operation.params` event, which the hub cannot write (end-to-end encryption).
   The child's device (`agent_runner.subagents.remote.placed`) starts only from such an event.

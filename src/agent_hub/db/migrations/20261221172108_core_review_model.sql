@@ -21,6 +21,22 @@
 -- a flag, no personal data; the history trigger copies the whole row (`hub.keep_row()`), so it needs no change. The
 -- previous hub code names its columns in its INSERT and UPDATE, so it runs unchanged and leaves them null and false.
 
+-- `hub.core_pull.review2_model`: the Review 2 model of the approval policy the pull request's runs were counted under
+-- (`agent_hub.pulls.store.write_pull`; null without a Review 2 comment or a model of the policy). The policy's model of
+-- a base changes with a release (a changed policy, the preferred model's program accepted), and a reconciliation then
+-- reads every open pull request with a Review 2 comment once more whose stored model is another one
+-- (`agent_hub.pulls.reader._differs`), so its runs, `review2_result`, `merge_ready` and its class follow the policy.
+-- Null for every existing row, so each open pull request with a Review 2 comment of a base the policy names a model
+-- for is read once after this migration, together with the read of `model_read` below. The previous hub code names
+-- its columns, so it runs unchanged and leaves the column null.
+
+ALTER TABLE hub.core_pull
+  ADD COLUMN review2_model text
+  CONSTRAINT core_pull_review2_model CHECK (
+    review2_model IS NULL
+    OR (char_length(review2_model) BETWEEN 1 AND 128 AND review2_model ~ '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$')
+  );
+
 ALTER TABLE hub.core_review
   ADD COLUMN model text
   CONSTRAINT core_review_model CHECK (

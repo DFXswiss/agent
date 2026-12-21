@@ -292,6 +292,12 @@ class Stored:
     """The current head has a valid Review 2 row whose model was never read (`hub.core_review.model_read` false: written
     before migration `20261221172108_core_review_model`): the reconciliation reads the pull request once more, so its
     runs and `merge_ready` count the base's model (`reader._differs`)."""
+    review2_seen: bool = False
+    """The pull request has a Review 2 comment (`review2_count` above 0): its runs depend on the policy's model."""
+    review2_model: str | None = None
+    """The policy's Review 2 model the stored runs were counted under (`hub.core_pull.review2_model`, written by
+    `write_pull`): a reconciliation reads the pull request once more when the policy names another model for its base
+    now (a release that changes the policy or accepts the preferred model's program, `reader._differs`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -319,7 +325,8 @@ def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
         " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
         " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
-        " AND v.result <> 'invalid' AND NOT v.model_read) FROM hub.core_pull p WHERE p.repo_id = %s",
+        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model"
+        " FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo.id,),
     ).fetchall()
     found: dict[int, Stored] = {}
@@ -350,7 +357,7 @@ _PULL_COLUMNS = (
     " closed_at, review_decision, mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current,"
     " mergeable_pending_since, ci, ci_counts, review1_count, review1_result, review1_head_sha, review1_on_head,"
     " review2_count, review2_result, review2_head_sha, review2_on_head, comments, comment_id, comment_author,"
-    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq"
+    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model"
 )
 _COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
 _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
@@ -517,7 +524,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     ]
     first, second = rules.reviews(review_comments)
     last_review2 = newest_review2(reviewed)
-    if last_review2 is not None and not counted_review(last_review2, review2_model(repo.full_name, pull.base)):
+    # the policy's model the runs were counted under, kept with the row (`Stored.review2_model`, `reader._differs`)
+    model = None if last_review2 is None else review2_model(repo.full_name, pull.base)
+    if last_review2 is not None and not counted_review(last_review2, model):
         second = replace(second, result=None, head=None)  # the newest Review 2 names another model: none counts
     ci, counts = _ci(pull.checks)
     facts = derive.Facts(
@@ -574,6 +583,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "comment_id": None if newest is None else newest.comment_id,
         "comment_author": None if newest is None else newest.author,
         "comment_at": None if newest is None else newest.at,
+        "review2_model": model,
         **derived.columns(),
         "read_at": now,
         "written_by": cause,

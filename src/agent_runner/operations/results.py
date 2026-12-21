@@ -244,6 +244,8 @@ async def _attested(
 
 
 VERDICT_TYPE = "review.verdict"
+VERDICTS_READ = device_api.MAX_OPERATIONS
+"""At most the newest registered verdicts of a task `task_verdicts` opens; more make its answer incomplete."""
 
 
 @dataclass(frozen=True)
@@ -263,19 +265,22 @@ async def task_verdicts(context: Any, pool: Any, task_id: str, *, wg_id: str, st
     `github.list_reviews` read only this device's rows, so a verdict of a review subagent the hub placed on another
     device (ADR-631 section 7) or of an earlier session of the task on another device was missing from its answer
     (second live test of the coordinator mode, 2026-12-21: two verdicts of head `bf04fbf` not listed). A hub that
-    cannot be read, or a registered verdict whose signed result this device cannot fetch or open, adds nothing and
-    makes the answer incomplete (`TaskVerdicts.complete` False), which the caller shows."""
-    attested = await device_api.task_operations(context, task_id, (VERDICT_TYPE,))
-    if attested is None:
+    cannot be read, more registered verdicts than `VERDICTS_READ` (the newest are read), or a registered verdict whose
+    signed result this device cannot fetch or open, adds nothing and makes the answer incomplete
+    (`TaskVerdicts.complete` False), which the caller shows."""
+    every = await device_api.task_operations(context, task_id, (VERDICT_TYPE,))
+    if every is None:
         return TaskVerdicts([], complete=False)
-    if not attested:
+    if not every:
         return TaskVerdicts([], complete=True)
+    attested = every[-VERDICTS_READ:]  # oldest first: the cut keeps the newest
     await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
         found = await _attested(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=(VERDICT_TYPE,)
         )
-    return TaskVerdicts(found, complete=len(found) == len({item.operation_id for item in attested}))
+    read_all = len(every) == len(attested) and len(found) == len({item.operation_id for item in attested})
+    return TaskVerdicts(found, complete=read_all)
 
 
 async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[str, str | None]) -> None:
