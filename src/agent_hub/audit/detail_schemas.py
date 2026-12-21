@@ -4279,9 +4279,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "reason": [
-                {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
+                {
+                    "type": "string",
+                    "enum": [
+                        "read_throttled",
+                        "read_failed",
+                        "not_tied",
+                        "not_core",
+                        "not_read_yet",
+                        "undelivered",
+                        "session_ended",
+                    ],
+                }
             ],
             "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
+            "job": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "review_1",
+                        "review_2",
+                        "fix_review",
+                        "fix_checks",
+                        "rerun",
+                        "conflict",
+                        "closing",
+                        "ask",
+                    ],
+                }
+            ],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
         },
         "required": ["mode", "step"],
     },

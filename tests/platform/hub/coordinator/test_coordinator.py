@@ -317,6 +317,94 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
 
 
+def _main_sessions(ops: Ops, task: str) -> list[tuple[Any, ...]]:
+    """The task's main sessions, oldest first: ID, state and the reason of the first transition."""
+    found = ops.desk.rows(
+        "SELECT s.id::text, s.state, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
+        " AND t.seq = 1) FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at, s.id",
+        task,
+    )
+    return cast(list[tuple[Any, ...]], found)
+
+
+def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """The second live test of the mode (2026-12-21): a device handed the job and went away without reporting it, and
+    the driver waited silently. Every new job is audited with its kind and head; after `DELIVERY_WAIT` the job is
+    audited `undelivered` once and told again; once the task's newest main session ended, the hub starts one main
+    session for the job (ADR-1517's start), which takes it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.kind == "review_1"
+    jobs_audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert jobs_audited[-1] == {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD}
+    assert _sweep(ops, now + machine.DELIVERY_WAIT) == 0  # within the wait: nothing
+    later = now + machine.DELIVERY_WAIT + timedelta(seconds=1)
+    published.clear()
+    assert _sweep(ops, later) == 1  # overdue: told again
+    assert _hinted(published) == [str(ops.device.id)]
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.id, state.order.overdue, state.order.woken) == (order.id, True, None)
+    assert _sweep(ops, later + timedelta(minutes=1)) == 0  # once
+    undelivered = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "reason": "undelivered"}
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == undelivered
+    _session(ops, session, "stopping")
+    assert _sweep(ops, later + timedelta(minutes=2)) == 0  # not ended yet: no start
+    assert len(_main_sessions(ops, task)) == 1
+    _session(ops, session, "stopped")
+    _sweep(ops, later + timedelta(minutes=3))
+    sessions = _main_sessions(ops, task)
+    assert sessions[0][0] == session
+    assert len(sessions) == 2
+    assert sessions[1][2] == "platform_open_pull"
+    woken = _state(ops, task).order
+    assert woken is not None
+    assert (woken.id, str(woken.woken)) == (order.id, sessions[1][0])
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == {**undelivered, "reason": "session_ended"}
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", sessions[1][0])
+    _sweep(ops, later + timedelta(minutes=4))
+    assert len(_main_sessions(ops, task)) == 2  # one start per job
+    _session(ops, sessions[1][0], "idle")
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), sessions[1][0])
+    [job] = _jobs(ops)  # the started session takes the same job
+    assert (job["id"], job["session_id"]) == (str(order.id), sessions[1][0])
+    _review(ops, repo, 1, "no_defect", comment=601, at=later)
+    assert _sweep(ops, later + timedelta(minutes=5)) == 1  # its result counts as the delivery
+    assert _state(ops, task).order.kind == "review_2"  # type: ignore[union-attr]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == {"mode": "coordinator", "step": "review_2", "job": "review_2", "head": HEAD}
+
+
+def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
+    """Gap 2 of the second live test: a new head that goes from `review_1` to `review_1` in one decision is audited
+    with the new job's head, although the step stays the same."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task).order
+    assert first is not None
+    _post(ops, str(first.id), session)
+    other = "d" * 40
+    _set(ops, repo, head_sha=other)
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-2:] == [
+        {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD},
+        {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": other},
+    ]
+
+
 def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> None:
     now = _now(ops)
     task, session = _on(ops)

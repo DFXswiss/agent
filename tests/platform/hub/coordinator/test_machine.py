@@ -107,6 +107,44 @@ def test_review_1_is_ordered_retried_once_and_then_asked() -> None:
     assert step(facts(), delivered(asked), timedelta(days=1)) == delivered(asked)  # asked: waits for a person
 
 
+def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
+    """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
+    `DELIVERY_WAIT`; then a review comment of its run posted after the job counts as its delivery, else it is
+    overdue."""
+    ordered = step(facts(), State())
+    order = ordered.order
+    assert order is not None
+    assert (order.overdue, order.woken) == (False, None)
+    answered = facts(review1=clean(1, NOW + timedelta(minutes=5)))
+    assert step(answered, ordered, machine.DELIVERY_WAIT) == ordered  # within the wait: nothing
+    moved = step(answered, ordered, machine.DELIVERY_WAIT + timedelta(seconds=1))
+    assert moved.order is not None
+    assert (moved.step, moved.order.kind, moved.order.run) == ("review_2", "review_2", 2)  # decided on
+    older = facts(review1=Review(machine.INVALID, 5, NOW - timedelta(minutes=1)))  # from before the job: no result
+    overdue = step(older, ordered, machine.DELIVERY_WAIT + timedelta(seconds=1))
+    assert overdue.order is not None
+    assert (overdue.step, overdue.order.id, overdue.order.overdue, overdue.waiting) == (
+        "review_1",
+        order.id,
+        True,
+        True,
+    )
+    assert step(older, overdue, timedelta(hours=3)) == overdue  # overdue once; the job stays the same
+    assert State.of(overdue.json(NOW)) == overdue
+    woken = replace(overdue, order=replace(overdue.order, woken=UUID(int=9)))
+    assert State.of(woken.json(NOW)) == woken
+    old = {key: value for key, value in order.json().items() if key not in ("overdue", "woken")}
+    assert Order.of(old) == order  # a job stored before the delivery wait reads as before
+    fix = step(facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW + timedelta(minutes=1))), State())
+    fixed = step(facts(), fix, machine.DELIVERY_WAIT * 2)  # a fix job's result is a new head: no answer read here
+    assert fixed.order is not None
+    assert (fixed.order.kind, fixed.order.overdue, fixed.waiting) == (
+        "fix_review",
+        True,
+        True,
+    )
+
+
 def test_an_invalid_record_after_the_job_starts_the_run_again_at_once() -> None:
     ordered = delivered(step(facts(), State()))
     older = facts(review1=Review(machine.INVALID, 5, NOW - timedelta(minutes=1)))

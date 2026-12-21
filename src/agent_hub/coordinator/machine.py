@@ -35,6 +35,13 @@ from the start of its wait, never ordered a second time (`State.running`); the j
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
+**An unconfirmed job** (second live test of the mode, 2026-12-21: a device went away after it handed a job without
+reporting it, and point 3 held the machine for over an hour): a job not confirmed within `DELIVERY_WAIT` no longer holds
+it silently. When the head carries the job's result - a review comment of its run posted after the job - that counts as
+the delivery and the machine decides on (`_answered`); otherwise the job becomes `overdue` once (`Order.overdue`), which
+the hub audits and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has
+ended (`store.wake`).
+
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
 
@@ -104,6 +111,9 @@ PREPARE_WAIT = timedelta(minutes=10)
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
+DELIVERY_WAIT = timedelta(minutes=15)
+"""How long a job may stay unconfirmed (`Order.delivered_at` None) before the hub treats it as overdue (module
+docstring, "An unconfirmed job"): the job's result counts as its delivery, else the job is offered again."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
 
@@ -294,10 +304,18 @@ class Order:
     light: tuple[str, ...] = ()
     branch: str | None = None
     base: str | None = None
+    overdue: bool = False
+    """The job stayed unconfirmed for `DELIVERY_WAIT` (module docstring, "An unconfirmed job"): set once, audited once
+    `undelivered` by the hub (`store.step`), which tells the device again."""
+    woken: UUID | None = None
+    """The main session the hub started for this job because the task's newest main session had ended
+    (`store.wake`); at most one per job."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
+            "overdue": self.overdue,
+            "woken": None if self.woken is None else str(self.woken),
             "id": str(self.id),
             "kind": self.kind,
             "head": self.head,
@@ -323,7 +341,10 @@ class Order:
         labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         scope = value.get("scope")  # none in a job written before ADR-1476
+        woken = value.get("woken")  # neither in a job written before the delivery wait (2026-12-21)
         return Order(
+            overdue=value.get("overdue") is True,
+            woken=None if woken is None else UUID(woken),
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
             light=tuple(value.get("light") or ()),  # nor before ADR-1478
             branch=value.get("branch"),
@@ -494,9 +515,32 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
+    if state.waiting:
+        state = _unconfirmed(facts, state, now)
     if not facts.turn_ended or state.waiting or state.step == ASKED:
         return state
     return _head(facts, state, now, make_id)
+
+
+def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
+    """A job the device has not confirmed as delivered (module docstring, "An unconfirmed job"): within
+    `DELIVERY_WAIT` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
+    time, so its step's wait and the freshness of an invalid record count from there), else the job is `overdue`
+    once."""
+    order = cast(Order, state.order)  # `waiting`: the state holds a job
+    if now - order.at <= DELIVERY_WAIT:
+        return state
+    if _answered(facts, order):
+        return replace(state, order=replace(order, delivered_at=order.at, overdue=True))
+    return state if order.overdue else replace(state, order=replace(order, overdue=True))
+
+
+def _answered(facts: Facts, order: Order) -> bool:
+    """The head carries the result of the job: a review comment of its run posted after the job (`review_1`,
+    `review_2`). A fix job's result is a new head, which starts the head's steps anyway; the other jobs leave nothing
+    the hub reads."""
+    review = {REVIEW_1: facts.review1, REVIEW_2: facts.review2}.get(order.kind)
+    return review is not None and review.at >= order.at
 
 
 def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
