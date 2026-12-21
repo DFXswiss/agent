@@ -755,6 +755,45 @@ def test_every_answer_and_every_hold_of_the_reader_is_in_the_hub_meter(
     assert set(found) == {("installation:77", "graphql"), ("app:42", "core")}
 
 
+def test_a_rate_limited_exchange_is_a_wait_on_the_app_s_bucket_not_the_installation_s(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a (review finding of 6e16ea5): the token exchange is a request with the App's JWT, so a `403`
+    of GitHub's rate limit on it is a held read of the App's own bucket (`app:42`) and nothing of the installation
+    (`installation:77`); red before, when the exchange's hold went through the installation's identity."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github.queue(
+        TOKEN_PATH,
+        httpx.Response(403, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(NOW) + 600)}),
+    )
+    assert failure(app).code == "rate_limited"
+    found = {(item.identity, item.resource): item for item in meter.drain()}
+    assert set(found) == {("app:42", "core")}
+    taken = found[("app:42", "core")]
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 1}, {"read": 1}, {"read": 600})
+
+
+def test_the_guard_s_refusal_of_an_exchange_counts_in_the_app_s_bucket(
+    app: GitHubApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard's check right before the exchange (`token`) refuses a request with the App's JWT: its hold counts in
+    the App's own bucket as well (review finding of 6e16ea5)."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    app.guard.hold(NOW + 300)
+    with pytest.raises(GitHubAppError) as error:
+        asyncio.run(app.token())
+    assert error.value.code == "throttled"
+    [taken] = meter.drain()
+    assert (taken.identity, taken.resource, dict(taken.held), dict(taken.longest)) == (
+        "app:42",
+        "core",
+        {"read": 1},
+        {"read": 300},
+    )
+
+
 def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(
     app: GitHubApp, github: GitHub, clock: Clock
 ) -> None:

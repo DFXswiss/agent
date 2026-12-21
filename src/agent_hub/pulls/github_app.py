@@ -23,8 +23,8 @@
 - The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every answer's rate headers (one
   counted request of the lane `read`, a `304` none) and every held request - refused `throttled` by the guard or
   `rate_limited` by GitHub - are measured there, so the installation appears in the capacity view and each hold is a
-  recorded defect; the answer to the token exchange, a request with the App's JWT, counts in the App's own bucket
-  (`app:<id>`), never in the installation's.
+  recorded defect; the token exchange, a request with the App's JWT, counts in the App's own bucket (`app:<id>`),
+  never in the installation's - its answer, its rate limit and the guard's refusal before it alike.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
@@ -488,20 +488,26 @@ class GitHubApp:
         except httpx.DecodingError:
             raise GitHubAppError("invalid_answer") from None
 
-    def _held(self, resource: str, until: float | None, now: float) -> None:
-        """A request held for the quota, measured (`hub_meter`, ADR-1914 section 2a)."""
+    def _app_identity(self) -> str | None:
+        """The App's own bucket in the hub's meter (`app:<id>`): every request with the App's JWT, the exchange."""
+        return hub_meter.app_identity_of(self._app.app_id)
+
+    def _held(self, resource: str, until: float | None, now: float, *, app: bool = False) -> None:
+        """A request held for the quota, measured (`hub_meter`, ADR-1914 section 2a): the installation's, or with `app`
+        a request with the App's JWT (the exchange), the App's own bucket."""
         wait = 0.0 if until is None else until - now
-        hub_meter.METER.held(getattr(self, "meter_identity", None), resource, lane=hub_meter.READ, seconds=wait)
+        identity = self._app_identity() if app else getattr(self, "meter_identity", None)
+        hub_meter.METER.held(identity, resource, lane=hub_meter.READ, seconds=wait)
 
     def _refusal(
-        self, status: int, headers: httpx.Headers, body: bytes, resource: str = hub_meter.CORE
+        self, status: int, headers: httpx.Headers, body: bytes, resource: str = hub_meter.CORE, *, app: bool = False
     ) -> GitHubAppError:
         now = self._clock()
         until = _hold_until(status, headers, body, now)
         message = _rest_message(body)
         if until is not None:
             self.guard.hold(until)
-            self._held(resource, until, now)
+            self._held(resource, until, now, app=app)
             return GitHubAppError("rate_limited", status, reset_at=until, message=message)
         return GitHubAppError(_code(status), status, message=message)
 
@@ -513,14 +519,10 @@ class GitHubApp:
         status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload)
         # the App's JWT: the answer names the App's own bucket, never the installation's (`hub_meter`)
         hub_meter.METER.headers(
-            hub_meter.app_identity_of(self._app.app_id),
-            headers,
-            lane=hub_meter.READ,
-            counted=True,
-            default=hub_meter.CORE,
+            self._app_identity(), headers, lane=hub_meter.READ, counted=True, default=hub_meter.CORE
         )
         if not 200 <= status < 300:
-            raise self._refusal(status, headers, body)
+            raise self._refusal(status, headers, body, app=True)  # a rate limit here is a wait on the App's bucket
         found = _json(body)
         if permissions is not None and _minted(found, permissions, None, now) is None:
             # not exactly the asked token (`github_access._minted`): no installation token, other or missing
@@ -541,17 +543,17 @@ class GitHubApp:
         while another one's exchange was refused with a rate limit sends nothing: it is refused `throttled`."""
         async with self._lock:
             if self._token is None or self._clock() >= self._token.renew_at:
-                self._admitted()
+                self._admitted(app=True)  # the refused request would be the exchange, with the App's JWT
                 self._token = await self._exchange()
             return self._token.value
 
-    def _admitted(self, resource: str = hub_meter.CORE) -> None:
+    def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False) -> None:
         """Refuse `throttled` while the guard holds every query (the last check before a request is sent); the refused
-        request is measured as held (`hub_meter`)."""
+        request is measured as held (`hub_meter`) - with `app` (the exchange) in the App's own bucket."""
         now = self._clock()
         if not self.guard.admits(now):
             until = self.guard.paused_until(now)
-            self._held(resource, until, now)
+            self._held(resource, until, now, app=app)
             raise GitHubAppError("throttled", reset_at=until)
 
     async def _drop(self, failed: str) -> None:
