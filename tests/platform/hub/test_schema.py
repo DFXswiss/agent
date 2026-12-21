@@ -1446,6 +1446,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ordered_at", TS),
         ("delivered_at", TS),
         ("delivered_by", U),
+        # the model a notice names for a new Review 2 (ADR-1882 decision 8, migration
+        # 20261221221500_core_pull_order_review2): a model number, no personal data
+        ("review2_model", T),
     ],
     # the open pull requests of an organization over time (#1831, migration 20261219191842_core_pull_open_history):
     # one snapshot per organization and slot, and its counts per person and workgroup

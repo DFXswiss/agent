@@ -61,6 +61,22 @@ notices until the hold ends, which is exactly the standstill this guard prevents
 Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's
 row of the pull request).
 
+**Review 2 of another model** (ADR-1882 decision 8, amendment of 2026-12-21; `review2_due`). A head whose Review 2 was
+run with another model than the one the hub decides for its base now is refused at the merge, but a task that finished
+its reviews is idle or ended and learnt it only from that refusal, so its pull request stood open without a word. The
+guard reads it from the hub's own rows: the base names a preferred Review 2 model and the hub decides it now
+(`agent_hub.automerge.rules.policy.decide`, from the release's acceptance), the newest Review 2 record of the current
+head (`hub.core_review`, run 2) is a valid record whose model the reader read and names another model, and no Review 2
+record of the head names the decided one. Then, after rules 1 to 5 and once per pull request and head, it orders at
+once - without waiting for `REPEAT_AFTER` after an earlier order of the head - a `notice` to the session whose turn has
+ended (unless a notice of the head still waits for it undelivered) or a `start` of a new main session of a task that is
+closed or whose session ended, also after a `gave_up` of the head. The order keeps the model in `review2_model`, which
+is the mark of that once, and its notice names the model Review 2 must run with (`agent_hub.notices.pull.text`); the
+repeats of rule "Again" name it as well while the head stays so. It reads only stored rows, so the pass that follows a
+release that changes the decision, and every pass after it, finds the pull requests already in that state; a record
+whose model is unread (`model_read` false) is no ground, and a task in the working mode `coordinator` stays its hub's
+(rule 2).
+
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
 is decided by the next pass, nothing waits (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
@@ -137,7 +153,7 @@ _CANDIDATES = (
     " ORDER BY p.repo_id, p.number LIMIT %s"
 )
 _PULL = (
-    "SELECT p.org_id, r.full_name, p.head_sha, p.labels, p.id FROM hub.core_pull p"
+    "SELECT p.org_id, r.full_name, p.head_sha, p.labels, p.id, p.base FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated"
 )
@@ -174,6 +190,8 @@ class Pull:
     task_id: UUID | None
     pull_id: UUID
     """The hub's row of the pull request (`hub.core_pull.id`), which the audit names."""
+    base: str = ""
+    """The base branch, whose Review 2 model the hub decides (module docstring, "Review 2 of another model")."""
 
 
 @dataclass(frozen=True)
@@ -212,7 +230,55 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
         return None
     found = tasks.responsible(connection, row[0], [(repo_id, number)]).get((repo_id, number))
     task_id = None if found is None else UUID(found["task_id"])
-    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4])
+    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4], str(row[5]))
+
+
+_REVIEWS2 = (
+    "SELECT result, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND run = 2 ORDER BY at DESC, comment_id DESC"
+)
+"""The Review 2 records of the head, the newest first (by the index of `hub.core_review` on repository, number and
+time)."""
+_TOLD_REVIEW2 = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND kind = ANY(%s) AND review2_model IS NOT NULL)"
+)
+"""An order of the head told its session of Review 2 of another model already (by the index `core_pull_order_head`)."""
+
+
+def decided_preferred(repo: str, base: str) -> str | None:
+    """The preferred Review 2 model of the base while the hub decides it now (ADR-1882, `policy.decide`), None where
+    the base names none, the hub decides the base's own model or the policy does not serve the repository or load."""
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        loaded = policy.load()
+    except ValueError:
+        return None
+    rule = loaded.rule.base(base) if loaded.serves(repo) else None
+    if rule is None or rule.review2_preferred is None:
+        return None
+    return rule.review2_preferred if policy.decide(rule)[0] == rule.review2_preferred else None
+
+
+def review2_due(connection: Connection, pull: Pull) -> str | None:
+    """The model a new Review 2 of the pull request's head must run with, None while none is due (module docstring,
+    "Review 2 of another model"): the hub decides the base's preferred model, the newest Review 2 record of the head is
+    a valid one whose model was read and names another model, and no Review 2 record of the head names that one."""
+    model = decided_preferred(pull.repo, pull.base)
+    if model is None:
+        return None
+    rows = connection.execute(_REVIEWS2, (pull.repo_id, pull.number, pull.head_sha)).fetchall()
+    if not rows or any(row[1] == model for row in rows):
+        return None
+    result, named, read = rows[0]
+    return model if result != "invalid" and read and named != model else None
+
+
+def _told_review2(connection: Connection, pull: Pull) -> bool:
+    """Whether an order of the head named Review 2 of another model already (once per pull request and head)."""
+    row = connection.execute(_TOLD_REVIEW2, (pull.repo_id, pull.number, pull.head_sha, [NOTICE, START])).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def _prompt_lock(connection: Connection, task_id: UUID) -> bool:
@@ -257,13 +323,21 @@ def _due(found: tuple[datetime, bool] | None, now: datetime, *, delivered: bool 
 
 
 def _order(
-    connection: Connection, pull: Pull, task: TaskRow, *, kind: str, session: UUID | None, now: datetime
+    connection: Connection,
+    pull: Pull,
+    task: TaskRow,
+    *,
+    kind: str,
+    session: UUID | None,
+    now: datetime,
+    review2_model: str | None = None,
 ) -> None:
-    """Store the order and audit it on the task (module docstring)."""
+    """Store the order and audit it on the task (module docstring); `review2_model` the model its notice names for a
+    new Review 2 ("Review 2 of another model")."""
     connection.execute(
-        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id, kind, session, now),
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " review2_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id, kind, session, now, review2_model),
     )
     detail = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
@@ -381,14 +455,48 @@ def _rule_5(connection: Connection, pull: Pull) -> Step | None:
     return None
 
 
-def _notice(connection: Connection, pull: Pull, task: TaskRow, newest: tuple[Any, ...], now: datetime) -> Step:
+def _notice(
+    connection: Connection,
+    pull: Pull,
+    task: TaskRow,
+    newest: tuple[Any, ...],
+    now: datetime,
+    *,
+    review2_model: str | None = None,
+) -> Step:
     """The notice to a newest main session whose turn has ended; the session the hub started for this head carries
     its notice already (its `start` order). Again (module docstring, "Again") once the newest notice or start of this
     head to this session was handed and is at least `REPEAT_AFTER` old."""
     if not _due(_newest_order(connection, pull, (NOTICE, START), newest[0]), now, delivered=True):
         return Step("told")
-    _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now)
+    _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now, review2_model=review2_model)
     return Step(NOTICE, device=newest[2])
+
+
+def _review2_first(
+    connection: Connection,
+    pull: Pull,
+    task: TaskRow,
+    newest: tuple[Any, ...] | None,
+    now: datetime,
+    *,
+    model: str,
+    online_seconds: int,
+    effects: Effects,
+) -> Step | None:
+    """The first order of a head whose Review 2 names another model (module docstring, "Review 2 of another model"):
+    at once a notice to the session whose turn has ended, or a new main session of a closed task or of one whose
+    session ended; None while a notice of the head still waits undelivered for that session (the told one follows
+    once it was handed)."""
+    if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED:
+        waiting = _newest_order(connection, pull, (NOTICE, START), newest[0])
+        if waiting is not None and not waiting[1]:
+            return None
+        _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now, review2_model=model)
+        return Step(NOTICE, device=newest[2])
+    session = _start(connection, task, now, online_seconds, effects)
+    _order(connection, pull, task, kind=START, session=session, now=now, review2_model=model)
+    return Step(START)
 
 
 def step(
@@ -418,13 +526,43 @@ def step(
     held, newest = _held(connection, task, now)
     if held is not None:
         return held
+    return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+
+
+def _ordered_step(
+    connection: Connection,
+    pull: Pull,
+    task: TaskRow,
+    newest: tuple[Any, ...] | None,
+    now: datetime,
+    *,
+    online_seconds: int,
+    effects: Effects,
+) -> Step:
+    """The order of a pull request no rule leaves alone (module docstring): first the once of a head whose Review 2
+    names another model ("Review 2 of another model"), else a notice to the session whose turn has ended or a
+    takeover, each naming that model while the head stays so."""
+    model = review2_due(connection, pull)
+    if model is not None and not _told_review2(connection, pull):
+        first = _review2_first(
+            connection, pull, task, newest, now, model=model, online_seconds=online_seconds, effects=effects
+        )
+        if first is not None:
+            return first
     if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED:
-        return _notice(connection, pull, task, newest, now)
-    return _takeover(connection, pull, task, now, online_seconds=online_seconds, effects=effects)
+        return _notice(connection, pull, task, newest, now, review2_model=model)
+    return _takeover(connection, pull, task, now, online_seconds=online_seconds, effects=effects, review2_model=model)
 
 
 def _takeover(
-    connection: Connection, pull: Pull, task: TaskRow, now: datetime, *, online_seconds: int, effects: Effects
+    connection: Connection,
+    pull: Pull,
+    task: TaskRow,
+    now: datetime,
+    *,
+    online_seconds: int,
+    effects: Effects,
+    review2_model: str | None = None,
 ) -> Step:
     """A new main session of a closed task or of one whose session ended (module docstring): the first start of this
     head at once; when a session the hub started for this head ended again without a new head, the record `gave_up`
@@ -436,5 +574,5 @@ def _takeover(
     if not _due(newest, now):
         return Step("told")
     session = _start(connection, task, now, online_seconds, effects)
-    _order(connection, pull, task, kind=START, session=session, now=now)
+    _order(connection, pull, task, kind=START, session=session, now=now, review2_model=review2_model)
     return Step(START)

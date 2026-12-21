@@ -77,3 +77,17 @@ What stood in the way:
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-21: the platform brings such a head to a new Review 2 (decision 8)
+
+Decision 8 left the head of a finished task to the refusal at the merge, which only a session that asks for the merge sees.
+A task that had finished its reviews was idle or ended, so its pull request stood open and nobody learnt why.
+
+- The guard of open pull requests ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), `agent_hub.openpulls.store.review2_due`) finds such a head itself, from the hub's stored rows only.
+- A head is due when the hub now decides the base's preferred model and the newest Review 2 record of the head (`hub.core_review`) is a valid record of another model whose model the reader read.
+- No Review 2 record of the head may name the decided model; such a head is never due.
+- Once per pull request and head, and at once, the guard tells the task's idle session with a notice, or starts a new main session of a closed or ended task, as for every unattended pull request.
+- The notice names the model and asks for a new Review 2 of exactly this head with it (`agent_hub.notices.pull.text`).
+- The order keeps that model (`hub.core_pull_order.review2_model`, hub migration `20261221221500_core_pull_order_review2`), which marks the once; the guard's hourly repeats name it too while the head stays so.
+- The guard's job runs every minute and decides from stored rows, so the first pass after a release that changes the decision finds every pull request already in that state, and so does every later pass; no operator step and no command is needed.
+- Its limits: a task in the working mode `coordinator` stays its hub's, a pull request that waits for a named person stays alone, and a record whose model the reader has not read yet is no ground.
