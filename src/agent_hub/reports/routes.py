@@ -48,10 +48,15 @@ def _read(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, 
 
 
 def _count(text: str | None, default: int, minimum: int, maximum: int, pointer: str) -> int:
-    """A count of a query, its length judged first (`agent_hub.workplan.routes._count`)."""
+    """A count of a query, its length judged first (`agent_hub.workplan.routes._count`); a malformed or out-of-range
+    one is `400 request_invalid` at `pointer`, like every other parameter of the reports."""
+    invalid = HubError("request_invalid", detail={"pointers": [pointer]})
     if text is not None and len(text) > len(str(maximum)):
-        raise HubError("request_invalid", detail={"pointers": [pointer]})
-    return parse_count(text, default, minimum, maximum)
+        raise invalid
+    try:
+        return parse_count(text, default, minimum, maximum)
+    except HubError as refused:
+        raise invalid from refused
 
 
 async def _sprint(

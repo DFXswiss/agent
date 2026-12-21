@@ -30,14 +30,36 @@ def test_odd_values_of_every_parameter_are_refused(desk: Desk, value: str) -> No
     board, topic_id = scrum(desk)
     sprint = sprint_of(desk, board)
     for path in (f"/sprints/{sprint}/reports/burndown", f"/sprints/{sprint}/reports/burnup"):
-        assert _status(desk, path, tz=value)[0] == 400
+        assert _status(desk, path, tz=value) == (400, {"pointers": ["/tz"]})
         assert _status(desk, path, **{"from": value}) == (400, {"pointers": ["/from"]})
     for name in ("before", "limit"):
-        assert _status(desk, f"/boards/{board}/reports/velocity", **{name: value})[0] == 400
+        assert _status(desk, f"/boards/{board}/reports/velocity", **{name: value}) == (400, {"pointers": [f"/{name}"]})
     for path in (f"/topics/{topic_id}/reports/cumulative-flow", f"/topics/{topic_id}/reports/created-resolved"):
-        assert _status(desk, path, tz=value)[0] == 400
+        assert _status(desk, path, tz=value) == (400, {"pointers": ["/tz"]})
         assert _status(desk, path, **{"from": value, "to": "2026-11-21"}) == (400, {"pointers": ["/from"]})
         assert _status(desk, path, **{"from": "2026-11-21", "to": value}) == (400, {"pointers": ["/to"]})
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("limit", "21"),
+        ("limit", "0"),
+        ("limit", "x"),
+        ("limit", "007"),
+        ("limit", "1" * 5000),
+        ("before", "0"),
+        ("before", "2002"),
+        ("before", "x"),
+        ("before", "-1"),
+        ("before", "1" * 5000),
+    ],
+)
+def test_a_velocity_parameter_out_of_form_or_range_names_its_pointer(desk: Desk, name: str, value: str) -> None:
+    """03-api.md section 4.6.15: `limit` 1 to 20, `before` 1 to 2001; any other value, malformed or out of range, is
+    `400 request_invalid` at its pointer."""
+    board, _ = scrum(desk)
+    assert _status(desk, f"/boards/{board}/reports/velocity", **{name: value}) == (400, {"pointers": [f"/{name}"]})
 
 
 @pytest.mark.parametrize(
@@ -72,9 +94,8 @@ def test_windows_and_ids(desk: Desk) -> None:
         400,
         {"pointers": ["/from"]},
     )
-    assert _status(desk, f"/boards/{board}/reports/velocity", limit="21")[0] == 400
-    assert _status(desk, f"/boards/{board}/reports/velocity", before="2002")[0] == 400
-    assert _status(desk, f"/boards/{board}/reports/velocity", before="2001")[0] == 200
+    assert _status(desk, f"/boards/{board}/reports/velocity", before="2001", limit="20")[0] == 200
+    assert _status(desk, f"/boards/{board}/reports/velocity", before="1", limit="1")[0] == 200
     for bad in (new_id(), "x" * 5000, "not-an-id", f"default-{topic_id}", "é"):
         assert _status(desk, f"/sprints/{bad}/reports/burndown")[0] == 404
         assert _status(desk, f"/boards/{bad}/reports/velocity")[0] == 404
