@@ -204,8 +204,10 @@ def sample_select(sample: str) -> str:
 
 def written(sample: str) -> str:
     """`LEFT JOIN LATERAL` of the JSON text of the newest sample `sample` (`fragment_sql`), as `f`, after the sample and
-    the one before it (`prev`) are joined: computed once a row, read by `sample_select`."""
-    return f" LEFT JOIN LATERAL (SELECT {fragment_sql(sample)} AS text) f ON true"
+    the one before it (`prev`) are joined: computed once a row, read by `sample_select`. `OFFSET 0` keeps it a
+    subquery: pulled up, the planner would put the whole text's expression in place of each of the about 30 references
+    to `f.text` and write it that often (measured: the agent VM read from 15 to 174 ms)."""
+    return f" LEFT JOIN LATERAL (SELECT {fragment_sql(sample)} AS text OFFSET 0) f ON true"
 
 
 # --- the samples' JSON, written by the database ---

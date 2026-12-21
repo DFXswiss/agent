@@ -126,6 +126,24 @@ def test_a_written_sample_carries_only_what_the_rules_read(watch: Watch) -> None
     assert None not in left[1 + width : 4 + width]
 
 
+def test_the_database_writes_a_sample_text_once_a_row(watch: Watch) -> None:
+    """The plan keeps the text's subquery (`fleet.written`): a node of its own (`Result`) the join evaluates once a row,
+    never the text's expression put in place of each of its references, which wrote it about 30 times a row (measured
+    on the timing estate: the device read 14 to 21 ms that way, 5 ms with the subquery kept)."""
+    _insert(watch, {}, age=4.5)
+    joined = fleet.newest_sample("vm", "e.id")
+    query = f"EXPLAIN (COSTS OFF) SELECT {fleet.sample_select('s')} FROM (SELECT %s::text AS id) e{joined}"
+    with watch.hub.pool.connection() as connection:
+        kept = [row[0] for row in connection.execute(query, (ENTITY,))]
+        pulled = [row[0] for row in connection.execute(query.replace(" OFFSET 0) f", ") f"), (ENTITY,))]
+
+    def results(plan: list[str]) -> int:
+        return sum(1 for line in plan if line.strip() in ("Result", "->  Result"))
+
+    # the text's own node, beside the one the constant entity of this query has; without the fence it has none
+    assert results(kept) == results(pulled) + 1, (kept, pulled)
+
+
 def test_a_sample_without_one_before_has_no_rates(watch: Watch) -> None:
     _insert(watch, {}, age=4.5)
     columns = _newest(watch)
