@@ -842,7 +842,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_cursor": (
             "cursor",
             "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
-            " step and moved by its steps; derived from hub.audit; not exported, so a restored hub projects again",
+            " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
+            " derived from hub.audit; not exported, so a restored hub projects again",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

@@ -14,7 +14,7 @@ from agent_hub.backup import rebuild as backup_rebuild
 from agent_hub.reports import projection
 from agent_hub.reports.projection import ALL, Row, TaskState, bucket_of, changed
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.reports.support import burnup, later, project
+from tests.platform.hub.reports.support import burnup, later, project, rebuild
 from tests.platform.hub.sprints.support import (
     act,
     capture,
@@ -166,7 +166,7 @@ def test_a_void_or_an_edit_takes_back_from_the_sprint_of_the_log(desk: Desk) -> 
     assert desk.rows("SELECT count(*) FROM hub.report_worklog") == [(3,)]  # every log booked on a sprint, kept
     kept = _tables(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
-        projection.rebuild(connection)
+        rebuild(connection)
     assert _tables(desk) == kept
 
 
@@ -273,7 +273,7 @@ def test_the_rebuild_equals_what_the_job_kept(desk: Desk) -> None:
     assert kept["report_sprint"]
     assert kept["report_topic"]
     with desk.hub.pool.connection() as connection, connection.transaction():
-        applied = projection.rebuild(connection)
+        applied = rebuild(connection)
     assert applied > 0
     assert _tables(desk) == kept
     # the reset deletes the derived rows and starts the cursor again; the job's passes then keep the same tables
@@ -321,7 +321,7 @@ def test_a_move_between_two_topics_of_one_workflow_keeps_the_own_status(desk: De
     assert (bands(second), bands(third)) == ({}, {"inProgress": 1})
     kept = _tables(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
-        projection.rebuild(connection)
+        rebuild(connection)
     assert _tables(desk) == kept
 
 
@@ -354,7 +354,7 @@ def test_a_sub_task_that_follows_its_parent_keeps_its_own_status(desk: Desk) -> 
     assert desk.rows(projected, sub) == [(second, "inProgress", review)]
     kept = _tables(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
-        projection.rebuild(connection)
+        rebuild(connection)
     assert _tables(desk) == kept
 
 

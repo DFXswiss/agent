@@ -5,17 +5,21 @@ Every report figure comes from these tables, and they come from the audit rows a
 to the tables below. Nothing else writes them, so they can be rebuilt from the audit at any time, also for the time
 before this package: the job starts at `seq` 0.
 
-**Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`): one short transaction puts the cursor
-back to `seq` 0, then steps of at most `RESET_ROWS` rows delete the derived rows, each a transaction of its own under
+**Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`), one run at a time (`RESET_LOCK`, a
+second run is refused): a short durable transaction (`_begin`) puts the cursor back to `seq` 0 and sets the marker
+`reset_at`, then steps of at most `RESET_ROWS` rows delete the derived rows, each a transaction of its own under
 `REPORT_LOCK` that does not wait for the disk's flush, so neither the job nor the disk is held for the whole deletion;
-a last short transaction (`_finish`) waits for the flush, so the reset is durable as a whole once it returns. While
-rows are left at `seq` 0 a step of the job skips; a reset stopped half way leaves the job skipping until the reset
-runs again, which deletes the rest. Then the job projects the audit again in its steps, beside the running
-hub - 2,000,000 audit rows in 264 s of steps of at most 22 ms (#1834). The tables are not part of `agent-hub
-rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table it
-rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so every
-writer of the hub would wait that long. `rebuild` computes the same tables in one transaction; tests and the
-measurement at volume compare it with what the job kept, byte for byte.
+a last short transaction (`_finish`) clears the marker and waits for the flush, so the reset is durable as a whole
+once it returns. While the marker is set a step of the job skips, whatever the tables hold - so the job never writes a
+row that a later delete step of the same reset could remove - and logs each pass that a reset has begun and not ended;
+the answers say `projected_at` null and `current` false meanwhile. A reset stopped half way (its process or the
+database ended before `_finish`) leaves the marker, and the next run of the reset deletes the rest and clears it. Then
+the job projects the audit again in its steps, beside the running hub - 2,000,000 audit rows in 264 s of steps of at
+most 22 ms (#1834). The tables are not part of `agent-hub rebuild-projections`
+(`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table it rebuilds for its
+whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so every writer of the hub
+would wait that long. The tests compute the same tables in one transaction (`rebuild` of
+`tests/platform/hub/reports/support.py`) and compare them with what the job kept, byte for byte.
 
 **Why a job and not the writing transaction.** 02-data-model.md section 2 point 3 updates a projection in the
 transaction of its source row. The audit row is appended last, under the global audit lock
@@ -97,6 +101,7 @@ it finds.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -112,11 +117,14 @@ from psycopg.types.json import Jsonb
 from agent_hub.features import WORK_MANAGEMENT, Switches
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.reports")
 ALL = UUID(int=0)
 """The workgroup of the rows that sum every workgroup of a scope."""
 REPORT_LOCK = 906012
-"""The advisory lock of a step of the job, of `reset` and of `rebuild` (tried by a step, waited for by the other
-two)."""
+"""The advisory lock of a transaction of the job and of `reset` (tried by a step, waited for by `reset`)."""
+RESET_LOCK = 906013
+"""The advisory lock of a whole run of `reset`, held by its session and tried: a second reset while one runs is refused
+(`ResetRunning`), and a reset whose connection or process ended frees it."""
 QUARTER = timedelta(minutes=15)
 """The length of a bucket: every offset of a time zone in use since 1979 is a multiple of it, so every day of a reader
 starts at the start of a bucket."""
@@ -619,14 +627,21 @@ docstring, "No wait for the disk")."""
 
 def step(connection: Connection, now: datetime) -> bool:
     """One step of the job (module docstring) in a transaction of its own; whether it moved the cursor. False when
-    another process holds `REPORT_LOCK` or the cursor stands at the head (then it records that it stood there)."""
+    another process holds `REPORT_LOCK`, a reset has begun and not ended (`reset_at`; then it logs that), or the
+    cursor stands at the head (then it records that it stood there)."""
     with connection.transaction():
         locked = connection.execute(_TRY_LOCK, (REPORT_LOCK,)).fetchone()
         if locked != (True,):
             return False
-        after, reached = cursor(connection)
-        if after == 0 and reached is None and _leftover(connection):
-            return False  # a reset is deleting the derived rows (`reset`), or one stopped before it ended
+        found = connection.execute("SELECT seq, reached_at, reset_at FROM hub.report_cursor WHERE id = 1").fetchone()
+        after, reached = (0, None) if found is None else (int(found[0]), found[1])
+        if found is not None and found[2] is not None:
+            LOG.warning(
+                "reports.project skips: a reports-reset began at %s and has not ended; when none runs any more,"
+                " run agent-hub reports-reset again",
+                found[2].astimezone(UTC).isoformat(),
+            )
+            return False
         head = _head(connection)
         if after >= head:
             _store_cursor(connection, after, now, now)
@@ -669,22 +684,6 @@ def run(context: Any) -> int:
     return project_pass(context.pool.connection, context.clock)
 
 
-def _clear(connection: Connection) -> int:
-    """Delete the derived rows under `REPORT_LOCK` (the caller's transaction); the number of rows deleted."""
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (REPORT_LOCK,))
-    deleted = 0
-    for statement in (
-        "DELETE FROM hub.report_task",
-        "DELETE FROM hub.report_topic",
-        "DELETE FROM hub.report_sprint_series",
-        "DELETE FROM hub.report_sprint",
-        "DELETE FROM hub.report_scope_wg",
-        "DELETE FROM hub.report_worklog",
-    ):
-        deleted += connection.execute(statement).rowcount
-    return deleted
-
-
 _TABLE_KEYS = (
     ("report_task", "task_id"),
     ("report_topic", "topic_id, wg_id, bucket"),
@@ -700,14 +699,8 @@ _WAIT_LOCK = (
     " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 )
 """Waits for `REPORT_LOCK` and sets `synchronous_commit` off for the reset step's transaction only: a step lost in a
-crash leaves its rows, which the next run of the reset deletes (module docstring, "Rebuilt anew")."""
-
-
-def _leftover(connection: Connection) -> bool:
-    """Whether a derived table still holds a row: one probe per table."""
-    probes = " OR ".join(f"EXISTS (SELECT 1 FROM hub.{table})" for table, _ in _TABLE_KEYS)
-    found = connection.execute(f"SELECT {probes}").fetchone()
-    return bool(found and found[0])
+crash leaves its rows and the marker `reset_at`, and the next run of the reset deletes them (module docstring,
+"Rebuilt anew")."""
 
 
 def _delete_step(connection: Connection, table: str, key: str, after: tuple[Any, ...] | None) -> list[tuple[Any, ...]]:
@@ -726,61 +719,63 @@ def _delete_step(connection: Connection, table: str, key: str, after: tuple[Any,
 
 
 def reset(connection: Connection, now: datetime) -> int:
-    """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): the cursor back at `seq` 0 without a time it
-    reached the head, then the derived rows deleted in steps of at most `RESET_ROWS`, each its own transaction under
-    `REPORT_LOCK`, and a last transaction that commits durably (`_finish`); a step of the job skips while rows are left
-    at `seq` 0 (`step`), and projects the audit again from there once they are gone. The number of rows deleted."""
+    """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): under `RESET_LOCK` for the whole run, the cursor
+    back at `seq` 0 without a time it reached the head and with the marker `reset_at` (`_begin`), then the derived rows
+    deleted in steps of at most `RESET_ROWS`, each its own transaction under `REPORT_LOCK`, and a last transaction that
+    clears the marker and commits durably (`_finish`). The job does not step while the marker is set (`step`). The
+    number of rows deleted; `ResetRunning` when another reset holds `RESET_LOCK`, which changes nothing."""
     with connection.transaction():
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (REPORT_LOCK,))
-        _store_cursor(connection, 0, now, None)
-    deleted = 0
-    for table, key in _TABLE_KEYS:
-        after: tuple[Any, ...] | None = None
-        while True:
-            keys = _delete_step(connection, table, key, after)
-            deleted += len(keys)
-            if len(keys) < RESET_ROWS:
-                break
-            after = max(keys)
-    _finish(connection)
+        held = connection.execute("SELECT pg_catalog.pg_try_advisory_lock(%s)", (RESET_LOCK,)).fetchone()
+    if held != (True,):
+        raise ResetRunning
+    try:
+        _begin(connection, now)
+        deleted = 0
+        for table, key in _TABLE_KEYS:
+            after: tuple[Any, ...] | None = None
+            while True:
+                keys = _delete_step(connection, table, key, after)
+                deleted += len(keys)
+                if len(keys) < RESET_ROWS:
+                    break
+                after = max(keys)
+        _finish(connection)
+    finally:
+        with connection.transaction():
+            connection.execute("SELECT pg_catalog.pg_advisory_unlock(%s)", (RESET_LOCK,))
     return deleted
+
+
+class ResetRunning(Exception):
+    """Another run of `reset` holds `RESET_LOCK`; this one changed nothing."""
 
 
 _DURABLE_LOCK = (
     "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
     " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'on', true) OFFSET 0) s"
 )
-"""Waits for `REPORT_LOCK` and sets `synchronous_commit` on for the last transaction of `reset` only, whatever the
-server's default."""
+"""Waits for `REPORT_LOCK` and sets `synchronous_commit` on for the first and the last transaction of `reset` only,
+whatever the server's or the role's default."""
 
 
-def _touch(connection: Connection) -> None:
-    """Write the cursor row without changing it: a transaction that wrote nothing would commit without a flush."""
-    connection.execute("UPDATE hub.report_cursor SET stepped_at = stepped_at WHERE id = 1")
+def _begin(connection: Connection, now: datetime) -> None:
+    """The first transaction of `reset`: the cursor at `seq` 0, no time it reached the head, the marker `reset_at` set,
+    committed durably - from its commit on the job does not step, whatever the tables hold."""
+    with connection.transaction():
+        connection.execute(_DURABLE_LOCK, (REPORT_LOCK,))
+        connection.execute(
+            "INSERT INTO hub.report_cursor (id, seq, stepped_at, reached_at, reset_at) VALUES (1, 0, %s, NULL, %s)"
+            " ON CONFLICT (id) DO UPDATE SET (seq, stepped_at, reached_at, reset_at) = (0, EXCLUDED.stepped_at, NULL,"
+            " EXCLUDED.reset_at)",
+            (now, now),
+        )
 
 
 def _finish(connection: Connection) -> None:
-    """The last transaction of `reset`: it writes the cursor row unchanged (a job step that ran after the last delete
-    keeps the cursor it moved) and commits durably, waiting for the flush of the write-ahead log up to its commit -
-    which holds every earlier step of the reset, since the log is flushed in its order. So once `reset` returns, a
-    crash of the database can no longer bring back a deleted row, which would leave the job skipping at `seq` 0
-    (`step`) although the command answered that it reset."""
+    """The last transaction of `reset`, after every delete step: it clears the marker `reset_at` and commits durably,
+    waiting for the flush of the write-ahead log up to its commit - which holds every earlier step of the reset, since
+    the log is flushed in its order. So the job steps again only once every derived row is gone, and once `reset`
+    returns a crash of the database can bring back neither a deleted row nor the marker."""
     with connection.transaction():
         connection.execute(_DURABLE_LOCK, (REPORT_LOCK,))
-        _touch(connection)
-
-
-def rebuild(connection: Connection) -> int:
-    """The projection computed anew from the audit rows up to the cursor, inside the caller's transaction (module
-    docstring, "Rebuilt anew"); the number of rows applied. The cursor stays, so a rebuild of a projection the job kept
-    equals it."""
-    _clear(connection)
-    through, _ = cursor(connection)
-    after, applied = 0, 0
-    while after < through:
-        rows = read_rows(connection, after, min(through, after + SCAN_ROWS))
-        upto = rows[-1].seq if len(rows) == APPLY_ROWS else min(through, after + SCAN_ROWS)
-        apply(connection, rows)
-        applied += len(rows)
-        after = upto
-    return applied
+        connection.execute("UPDATE hub.report_cursor SET reset_at = NULL WHERE id = 1")

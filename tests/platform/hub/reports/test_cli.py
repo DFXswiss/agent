@@ -11,7 +11,7 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_hub.config import ConfigError
-from agent_hub.reports import cli
+from agent_hub.reports import cli, projection
 from tests.platform.hub.reports.support import project
 from tests.platform.hub.sprints.support import in_topic, topic
 from tests.platform.hub.tasks.support import Desk
@@ -55,6 +55,18 @@ def test_a_database_out_of_reach(
     monkeypatch.setattr(cli, "open_pool", unreachable)
     assert cli.reset_command(argparse.Namespace()) == cli.EXIT_UNAVAILABLE
     assert "not reachable" in capsys.readouterr().err
+
+
+def test_a_reset_while_another_runs(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def running(*_args: Any) -> int:
+        raise projection.ResetRunning
+
+    monkeypatch.setattr(cli, "load_config", lambda _environ: desk.hub.config)
+    monkeypatch.setattr(projection, "reset", running)
+    assert cli.reset_command(argparse.Namespace()) == cli.EXIT_RUNNING
+    assert "another reports-reset runs" in capsys.readouterr().err
 
 
 def test_the_command_is_registered() -> None:

@@ -9,7 +9,8 @@
 --
 -- - `hub.report_cursor`: the one row of how far the job read the chain (`seq`), when it last stepped (`stepped_at`,
 --   which every report answers as `projected_at`) and when it last stood at the chain's head (`reached_at`; while it is
---   null - before the job first stood there and after a reset - every report answers `projected_at` null).
+--   null - before the job first stood there and after a reset - every report answers `projected_at` null) and, while a
+--   reset has begun and not ended, the time it began (`reset_at`; the job does not step while it is set).
 -- - `hub.report_task`: per task what the audit said last of it, the state its next row changes.
 -- - `hub.report_topic`: per topic, workgroup and quarter hour (UTC) the state at the end of that quarter: the tasks that
 --   entered the topic and those that reached `completed` in it, both counted since the first row, and the number of
@@ -33,7 +34,8 @@ CREATE TABLE hub.report_cursor (
   id         smallint    PRIMARY KEY CHECK (id = 1),
   seq        bigint      NOT NULL CHECK (seq >= 0),
   stepped_at timestamptz NOT NULL,
-  reached_at timestamptz NULL
+  reached_at timestamptz NULL,
+  reset_at   timestamptz NULL
 );
 
 CREATE TABLE hub.report_task (
