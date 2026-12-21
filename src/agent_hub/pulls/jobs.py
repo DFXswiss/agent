@@ -2,6 +2,8 @@
 
 `pulls.sync_repos` writes the list of the core repositories into the hub's tables at start (`at_start`: the reader of
 ADR-1137 sections 2 and 3 finds the list before the first request) and every 10 minutes (`agent_hub.pulls.sync`).
+`pulls.sync_overview` writes that list every second once it lags the overview setting of the core organization
+(ADR-1516 section 2, `agent_hub.pulls.sync.sync_overview`): the save of the setting no longer writes it (ADR-1191 V51).
 `pulls.read` is the pull reader (ADR-1137 sections 2 and 3, `agent_hub.pulls.reader`): one pass every second.
 
 `pulls.merge_obligations` reads every minute the merges of core pull requests the hub recorded and the core pull
@@ -18,10 +20,12 @@ from __future__ import annotations
 from agent_hub.jobs import Job
 from agent_hub.pulls import history
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
-from agent_hub.pulls.sync import sync_repos
+from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
 
 SYNC_INTERVAL_SECONDS = 600.0
+OVERVIEW_INTERVAL_SECONDS = 1.0
+"""How often `pulls.sync_overview` asks whether the list lags the setting (one statement while it does not)."""
 OBLIGATION_INTERVAL_SECONDS = 60.0
 
 JOBS = (
@@ -34,5 +38,11 @@ JOBS = (
     ),
     Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
     Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
+    Job(
+        "pulls.sync_overview",
+        OVERVIEW_INTERVAL_SECONDS,
+        sync_overview,
+        initial_delay_seconds=OVERVIEW_INTERVAL_SECONDS,
+    ),
     Job("pulls.open_history", history.PASS_SECONDS, history.run_job),
 )

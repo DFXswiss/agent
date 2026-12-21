@@ -343,6 +343,15 @@ def test_the_job_is_registered_to_run_at_start_and_every_ten_minutes() -> None:
     assert job.run is sync.sync_repos
 
 
+def test_the_overview_job_is_registered_to_run_every_second() -> None:
+    """ADR-1191 V51: the list follows a save of the overview setting within a second, written by this job."""
+    [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.sync_overview"]
+    assert job is jobs.JOBS[-1]
+    assert not job.at_start
+    assert job.interval_seconds == job.initial_delay_seconds == 1.0
+    assert job.run is sync.sync_overview
+
+
 def test_new_ids_are_uuid7_of_the_hub_clock() -> None:
     first = sync.new_id(FIXED_NOW)
     assert first[14] == "7"

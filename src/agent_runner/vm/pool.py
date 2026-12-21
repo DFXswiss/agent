@@ -40,11 +40,13 @@ deletion took it; neither has a row, and the startup reconciliation deletes it b
 (`VmManager.reconcile`).
 
 `Pool` keeps `POOL_SIZE` (fixed 1 on every device, `agent_runner.config.POOL_SIZE`, ADR-009 addendum) neutral running
-clones: `refill()` (asynchronous, at most 2 clones in parallel, only while a slot is free, never on the hot path),
-`take(...)` (hot path: the oldest pool VM of the ready golden, only for a placement whose `vm_cpus` are the pool's
-`VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row `assigning` -> `running`) and `purge(...)`
-(pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are deleted, so the pool follows the setting,
-HOT-32).
+clones while the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824;
+`VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
+ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while a
+slot is free, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only for a
+placement whose `vm_cpus` are the pool's `VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row
+`assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are
+deleted, so the pool follows the setting, HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
 sources, the `vm_state` sink, the log, the usage of other runner areas and the host facts of the capacity report), so
@@ -159,6 +161,60 @@ def _not_stopping() -> bool:
 
 def _not_central() -> bool:
     return False
+
+
+def _no_warm_pool() -> bool | None:
+    return False
+
+
+def _readable() -> bool:
+    return False
+
+
+WARM_POOL_FIELD = "warm_pool"
+"""The field of the device state that names whether this device keeps warm reserve VMs (ADR-1824)."""
+WARM_POOL_KEY = "warm_pool"
+"""The `runner.sync_state` key with the state of the hub's `warm_pool` the VM manager applied last (`on`, `off`,
+`unknown` or `unreadable`, `warm_pool_state`; written at each change by `VmManager.refill`, absent before its first
+pass): what `pool status` and `status` report, since they run without the daemon's device state."""
+
+
+def warm_pool_size(size: int, warm: str | None) -> int:
+    """The warm VMs a device keeps by the recorded state of the hub's switch (`WARM_POOL_KEY`): `size` only while it is
+    `on`, none otherwise (ADR-1824)."""
+    return size if warm == "on" else 0
+
+
+def warm_pool_named(desired: Mapping[str, Any] | None) -> bool | None:
+    """Whether the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824): True
+    only for `true`; None while the daemon has no device state yet (after its start: the pool neither fills nor drains
+    until the hub named it, so a restart never throws a warm VM away nor clones one); False for `false`, for a device
+    state without the field (an older hub) and for any other value - then the device creates VMs only on demand; a value
+    that is no boolean is moreover reported (`warm_pool_unreadable`). The hub decides (rule E-76); the device keeps no
+    reserve of its own."""
+    if desired is None:
+        return None
+    return desired.get(WARM_POOL_FIELD) is True
+
+
+def warm_pool_unreadable(desired: Mapping[str, Any] | None) -> bool:
+    """True when the device state names `warm_pool` with a value that is no boolean (ADR-1824, ADR-820 §4 and §5): the
+    device keeps no reserve, as for false, and says so visibly (`warm_pool_state` `unreadable`, logged with
+    `cause=decision_missing`), never as a silent off. An absent field (an older hub) is no such value."""
+    return desired is not None and WARM_POOL_FIELD in desired and not isinstance(desired[WARM_POOL_FIELD], bool)
+
+
+def warm_pool_state(warm: bool | None, unreadable: bool) -> str:
+    """The state of the hub's switch as the device applies it, logged and recorded (`WARM_POOL_KEY`): `on`, `off`,
+    `unknown` (no device state yet) or `unreadable` (a value that is no boolean, kept off; `warm_pool_unreadable`)."""
+    if unreadable:
+        return "unreadable"
+    return "on" if warm is True else "off" if warm is False else "unknown"
+
+
+def warm_pool_fields(state: str) -> dict[str, str | int]:
+    """The fields of the log line of a change of `state`: an unreadable value is a visible `decision_missing`."""
+    return {"state": state, "cause": "decision_missing"} if state == "unreadable" else {"state": state}
 
 
 async def _no_usage() -> Usage:
@@ -344,10 +400,25 @@ class VmEnv:
     central: Callable[[], bool] = _not_central
     """This installation is a central executor now (`central.role.current`, ADR-538 section 1): it runs no session VM,
     so it keeps no warm one (`pool_size`); default: never."""
+    warm_pool: Callable[[], bool | None] = _no_warm_pool
+    """Whether the hub's device state names warm reserve VMs (`warm_pool_named` of the newest device state, ADR-1824):
+    True keeps `VmSettings.pool_size`, False keeps none and gives back the ready ones, None (no device state yet) holds
+    the pool as it is. Default: False, VMs only on demand."""
+    warm_pool_unreadable: Callable[[], bool] = _readable
+    """Whether the newest device state names `warm_pool` with a value that is no boolean (`warm_pool_unreadable`):
+    `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
 
     def pool_size(self) -> int:
-        """The warm VMs to keep now: `VmSettings.pool_size`, none while this installation is a central executor."""
-        return 0 if self.central() else self.settings.pool_size
+        """The warm VMs to keep now: `VmSettings.pool_size` while the hub names warm reserve VMs (`warm_pool`), none
+        otherwise and none while this installation is a central executor."""
+        if self.central() or self.warm_pool() is not True:
+            return 0
+        return self.settings.pool_size
+
+    def pool_unknown(self) -> bool:
+        """True while the device state has not named `warm_pool` yet (`warm_pool` is None) on a device whose pool would
+        otherwise hold VMs: the pool fills nothing and gives nothing back until the hub named it (`Pool.purge`)."""
+        return not self.central() and self.settings.pool_size > 0 and self.warm_pool() is None
 
     # -- helpers shared by pool and lifecycle ------------------------------------------------------------------
 
@@ -860,11 +931,13 @@ class Pool:
     async def purge(self, golden: GoldenRef | None) -> int:
         """Delete pool VMs of another golden, of another size than a new VM or booted with another operator-root value
         than the device's now (ADR-465 addendum: a device switched off never hands out a VM that still gives the runner
-        account root); all when there is no golden or the pool is disabled. A pool VM is free by definition, the claim
-        (`expect`) never takes one a session just took."""
+        account root); all when there is no golden or the pool is disabled - also when the hub's device state names no
+        warm reserve VMs (`VmEnv.warm_pool` False, ADR-1824), but not while it has named nothing yet
+        (`VmEnv.pool_unknown`). A pool VM is free by definition, the claim (`expect`) never takes one a session just
+        took, so a VM `take` moved to `assigning` stays with its workgroup."""
         removed = 0
         settings = self.env.settings
-        disabled = self.env.pool_size() == 0
+        disabled = self.env.pool_size() == 0 and not self.env.pool_unknown()
         wanted = None if golden is None or disabled else await self.pool_disk_gib(golden)
         for row in await records.live(self.env.db, "pool"):
             outdated = golden is None or row.golden_version != golden.version or disabled
@@ -963,9 +1036,12 @@ class Pool:
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
         that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
+
+        None as well while the pool keeps no VM (`VmEnv.pool_size` 0: the hub names no warm reserve VMs, ADR-1824): the
+        session's VM is cloned on demand, and a warm VM left from before goes with the next `purge`.
         """
         env = self.env
-        if cpus is not None and cpus != env.settings.cpus:
+        if (cpus is not None and cpus != env.settings.cpus) or env.pool_size() == 0:
             return None
         while True:
             size = (env.settings.cpus, env.settings.memory_mib)

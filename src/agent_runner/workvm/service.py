@@ -70,6 +70,7 @@ from agent_runner.vm.capacity import (
     physical_memory_mib,
 )
 from agent_runner.vm.lima import LimaError, blocking
+from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
 from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume, work_cap
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
@@ -1124,6 +1125,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         test_rule=lambda: test_rule.of(service.env.desired),
+        warm_pool=lambda: warm_pool_named(service.env.desired),
+        warm_pool_unreadable=lambda: warm_pool_unreadable(service.env.desired),
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         volume_ok=volume_check,

@@ -229,7 +229,7 @@
       "environments": {
         "dev": true,
         "stg": true,
-        "prd": false,
+        "prd": true,
         "local": false
       }
     },
@@ -278,6 +278,14 @@
         "dev": false,
         "stg": false,
         "prd": true,
+        "local": false
+      }
+    },
+    "warm_vm_pool": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
         "local": false
       }
     }
