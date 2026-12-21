@@ -294,7 +294,7 @@ def _facts_of(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
-        wait=wait_of(connection, task_id, kept, triage) if ci == "pending" else machine.NO_WHY,
+        wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
 
@@ -306,10 +306,11 @@ _WHY = (
     " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
     " LEFT JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
-    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title')"
+    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title'){pull}"
     " ORDER BY 1 DESC, ct.number DESC LIMIT 1"
 )
-"""What the hub keeps of the task's pull request when `_PULL` finds none (`start_reason_of`): a listed one first."""
+"""What the hub keeps of the task's pull request when `_PULL` finds none (`start_reason_of`): a listed one first; with
+`{pull}` of exactly one pull request of the task (`wait_of` of each one, addendum "Every open pull request")."""
 
 
 FAILED_READS = ("read_failed", "read_throttled")
@@ -320,13 +321,18 @@ _READ = (("status", "read_status"), ("at", "read_at"), ("remaining", "read_remai
 message stays with the link's state, as in auto-merge's audit."""
 
 
-def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
+def start_reason_of(connection: Connection, task_id: UUID, pull: tuple[UUID, int] | None = None) -> machine.Why:
     """Why the hub keeps no pull request of the task (`State.start_reason`): auto-merge's reason of a link without facts
     (`agent_hub.automerge.reads.reason_of`) - `not_tied` without a pull request the hub tied to the task, `not_core` for
     one in a repository the hub does not coordinate, `read_failed` (`not_configured`, ...) or `read_throttled` while the
     reader cannot read it, `not_read_yet` before it read it - and for `read_failed` and `read_throttled` the failed read
-    from the hub's own records (code, status, time, remaining points, reset time; only those the hub holds)."""
-    row = connection.execute(_WHY, (task_id,)).fetchone()
+    from the hub's own records (code, status, time, remaining points, reset time; only those the hub holds). With
+    `pull` (its repository's row and number) the reason of exactly that pull request of the task."""
+    if pull is None:
+        row = connection.execute(_WHY.format(pull=""), (task_id,)).fetchone()
+    else:
+        query = _WHY.format(pull=" AND ct.repo_id = %s AND ct.number = %s")
+        row = connection.execute(query, (task_id, *pull)).fetchone()
     reason, detail = reads.reason_of(reads.NOT_TIED if row is None else reads.Read(True, *row))
     if reason not in FAILED_READS:
         return reason, None, ()
@@ -335,7 +341,14 @@ def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
     return reason, None if code is None else str(code), read
 
 
-def wait_of(connection: Connection, task_id: UUID, kept: dict[str, Any] | None, triage: bool = False) -> machine.Why:
+def wait_of(
+    connection: Connection,
+    task_id: UUID,
+    kept: dict[str, Any] | None,
+    triage: bool = False,
+    *,
+    pull: tuple[UUID, int] | None = None,
+) -> machine.Why:
     """Why the checks of the head are `pending` (`Facts.wait`, item 6b of the second live test): without facts the hub
     may decide on (`kept` None), auto-merge's read reason of the task's pull request with its code and failed read
     (`start_reason_of`, the same reasons, read in the sweep only and only while the checks are pending); else
@@ -343,8 +356,8 @@ def wait_of(connection: Connection, task_id: UUID, kept: dict[str, Any] | None, 
     of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
     verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
     goes (`going`, ADR-1467); else `checks_pending`."""
-    if kept is None:
-        return start_reason_of(connection, task_id)
+    if kept is None:  # the reason of exactly the pull request decided (`pull`), not of the task's newest
+        return start_reason_of(connection, task_id, pull)
     if kept.get("light_missing") is not False:
         return machine.LIGHT_MISSING, None, ()
     judged = kept.get("triage") if triage else None
@@ -454,7 +467,10 @@ def step(
     for found in others(connection, task_id, switches, now, read[0]) if read is not None else ():
         key = key_of(found.repo, found.number)
         was = machine.State.of(kept.get(key))
-        now_state = _woken(connection, task, machine.decide(found, was, now, lambda: UUID(uuid7())), now, wakes)
+        decided = machine.decide(found, was, now, lambda: UUID(uuid7()))
+        if key not in kept:
+            decided = first_seen(decided)
+        now_state = _woken(connection, task, decided, now, wakes)
         told = _audited(connection, task, was, now_state, now, extra={"number": found.number}) or told
         others_after[key] = kept[key] if key in kept and now_state == was else now_state.json(now)
     if after == before and not swapped and others_after == kept and set(others_after) == stored_keys:
@@ -464,6 +480,18 @@ def step(
     modes.keep_hub_driver(connection, task, MODE, state, now=now, audited=False)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, read[1] if read is not None and told else None)
+
+
+def first_seen(state: machine.State) -> machine.State:
+    """An older open pull request the driver sees for the first time - at the rollout of the addendum "Every open pull
+    request", or when a link to it comes later -, never one that moved to `others` from the task's newest: its closing
+    step may have run before, by the hub or by hand (DFXswiss/agent#1899, comment 7921718825), so it gets no closing
+    job for the head it is seen at (`State.closed_head`, a closing job of this first decision becomes `done`); its
+    reviews and checks are followed as for every pull request, and a new head gets its closing job as always."""
+    order = state.order
+    if order is not None and order.kind == machine.CLOSING:
+        return replace(state, step=machine.DONE, order=None, closed_head=True)
+    return replace(state, closed_head=True)
 
 
 def _woken(

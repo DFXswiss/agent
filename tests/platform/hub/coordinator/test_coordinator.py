@@ -723,6 +723,88 @@ def _restored_and_dropped(
     assert store.OTHERS not in _driver(ops, task)  # closed: dropped
 
 
+def _second_repo(ops: Ops) -> str:
+    """A second listed repository of the hub's state, read by its reader."""
+    second = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-other', now(), 'ok', 60, false)",
+        second,
+        ops.desk.org,
+    )
+    return second
+
+
+def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wait(ops: Ops) -> None:
+    """Review 1 of #1958: an older open pull request the driver sees for the first time (the rollout, or a link that
+    comes later) gets no closing job for its head (its closing step may have run, as on #1899); the wait of each pull
+    request names its own read reason; a newer pull request after a closed one keeps no state of the closed one."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # the older pull request NUMBER: both reviews clean, checks green
+    _review(ops, repo, 1, "no_defect", comment=960, at=now)
+    _review(ops, repo, 2, "no_defect", comment=961, at=now)
+    _checks(ops, repo, "success", built=now)
+    second = _second_repo(ops)
+    _another(ops, task, second, NUMBER + 5, "e" * 40)  # the newest pull request, in another repository
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (older.step, older.order, older.closed_head) == ("done", None, True)  # no second closing job
+    newest = _state(ops, task)
+    assert newest.order is not None
+    assert (newest.number, newest.order.kind) == (NUMBER + 5, "review_1")
+    # the older one gets a new head: it is reviewed and closed as always; its wait names its own reason
+    _set(ops, repo, head_sha="d" * 40)
+    _review(ops, repo, 1, "no_defect", comment=962, at=now, head="d" * 40)
+    _review(ops, repo, 2, "no_defect", comment=963, at=now, head="d" * 40)
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _post(ops, str(newest.order.id), session)
+    _sweep(ops, now + timedelta(minutes=1))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (older.step, older.wait_reason, older.wait_code) == ("checks", "read_failed", "not_configured")
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    checks = {"mode": "coordinator", "step": "checks", "number": NUMBER}
+    assert {**checks, "reason": "read_failed", "read_code": "not_configured"} in hub  # its own, not the newest's
+    # the newest one closes; a newer one after it keeps no state of the closed one
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)
+    _sweep(ops, now + timedelta(minutes=2))
+    assert _state(ops, task).step == "closed"
+    _another(ops, task, second, NUMBER + 6, "f" * 40)
+    _sweep(ops, now + timedelta(minutes=3))
+    assert set(_driver(ops, task)[store.OTHERS]) == {store.key_of(REPO, NUMBER)}  # the closed one is not kept
+
+
+def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) -> None:
+    """Review 1 of #1958: the device's listing orders the tasks by their oldest undelivered job, their own or one
+    under `others`, and the jobs by their time before it cuts to its limit."""
+    now = _now(ops)
+    late, late_session = _on(ops)
+    second = _second_repo(ops)
+    _another(ops, late, second, NUMBER, HEAD)
+    _session(ops, late_session, "idle")
+    _sweep(ops, now + timedelta(minutes=2))  # its own job at `now` + 2 minutes
+    early, early_session = _on(ops)
+    _pull(ops, early)
+    _session(ops, early_session, "idle")
+    _sweep(ops, now)  # its job at `now`
+    # the early task's only undelivered job is one of an older pull request under `others` (written after the last
+    # sweep: a pull request the task does not keep open is dropped from `others` by the next decision)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state || jsonb_build_object('others',"
+        " jsonb_build_object('invented-org/invented-older#7', driver_state)), '{order,delivered_at}',"
+        " '\"2026-12-21T12:00:00.000Z\"'::jsonb) WHERE task_id = %s",
+        early,
+    )
+    with transaction(ops.hub.pool) as connection:
+        [first] = coordinator_notices.listed(connection, ops.device.id, 1)
+        both = coordinator_notices.listed(connection, ops.device.id, 10)
+    kept = machine.State.of(_driver(ops, early)[store.OTHERS]["invented-org/invented-older#7"])
+    assert kept.order is not None
+    assert first["id"] == str(kept.order.id)  # the oldest job, though it is under `others`
+    assert [item["session_id"] for item in both] == [early_session, late_session]
+
+
 def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
     re-run still goes is pending, one without is held (Review 2 of #1944)."""

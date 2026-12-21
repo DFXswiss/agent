@@ -46,7 +46,11 @@ _LISTED = (
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
     f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
     f" WHERE {_UNDELIVERED.format(state='o.value')}))"
-    " ORDER BY tm.driver_state -> 'order' ->> 'at', tm.task_id LIMIT %s"
+    # the task with the oldest undelivered job first, its own or one under `others`
+    f" ORDER BY LEAST(CASE WHEN {_UNDELIVERED.format(state='tm.driver_state')} THEN"
+    " tm.driver_state -> 'order' ->> 'at' END, (SELECT min(o.value -> 'order' ->> 'at') FROM"
+    f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
+    f" WHERE {_UNDELIVERED.format(state='o.value')})), tm.task_id LIMIT %s"
 )
 """The tasks with a job not delivered: of the task's newest pull request or of another open one of it (the addendum
 "Every open pull request")."""
@@ -64,24 +68,24 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests may have a job for
     each; every one is listed, each its own prompt."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
-    found: list[dict[str, Any]] = []
+    found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session in rows:
         for state in _states(value):
             order = state.order
             if order is None or order.delivered_at is not None:
                 continue
-            found.append(
-                {
-                    "id": str(order.id),
-                    "kind": KIND,
-                    "session_id": str(session),
-                    "prompt_id": str(prompt_id(order.id, session)),
-                    "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
-                    "line": LINE,
-                    "covers": [str(order.id)],
-                }
-            )
-    return found[: max(limit, 0)]
+            item = {
+                "id": str(order.id),
+                "kind": KIND,
+                "session_id": str(session),
+                "prompt_id": str(prompt_id(order.id, session)),
+                "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
+                "line": LINE,
+                "covers": [str(order.id)],
+            }
+            found.append((order.at, item))
+    found.sort(key=lambda pair: pair[0])  # the oldest job first, whichever pull request of its task it is of
+    return [item for _at, item in found[: max(limit, 0)]]
 
 
 def outcome(

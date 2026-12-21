@@ -779,7 +779,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-18 by GitHub's runners in the runs above (the CI figures); the work VM figures by #1417 and the repair's figures by #1724, each on a work VM with 4 cores.
 - #1958 (ADR-1417 addendum "Every open pull request") changes the coordinator's statements of both routes: the listing also reads the jobs under the driver state's `others`, the outcome finds a job there.
   On one 1-core work VM with PostgreSQL 16, `tests/platform/hub/coordinator/test_coordinator_timing.py` with each of the 100 tasks keeping an older pull request with an undelivered job under `others`.
-  Max, p99 and median in ms: `GET /v1/device/notices` 10.7, 8.2, 6.9; `held` 2.0, 1.8, 1.4; `delivered` 2.6, 2.6, 2.2; its repetition 1.9, 1.9, 1.4; `delivered` of an older pull request's job 3.1, 2.6, 2.2.
+  Max, p99 and median in ms, with the listing ordered by each task's oldest undelivered job: `GET /v1/device/notices` 13.2, 9.8, 7.6; `held` 1.9, 1.9, 1.5; `delivered` 3.1, 3.0, 2.3; its repetition 2.1, 2.1, 1.5; `delivered` of an older pull request's job 3.3, 2.9, 2.3.
   Not measured on CI yet, so the call stays a violation.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.

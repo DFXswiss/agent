@@ -216,8 +216,10 @@ In this task's own run (task `01a29823`), once DFXswiss/agent#1944 was opened at
 DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and its closing comment was written by hand (comment 7921718825).
 
 - The driver keeps every open pull request of the task until it is merged or closed: the newest one's state stays the driver state's own, every other one's is kept under `others` by `owner/name#number`, and the same machine decides each in the same pass (`store.others`).
-- When a newer pull request becomes the task's, the state of the one before moves to `others`, so it goes on from where it stood and never gets a job a second time (for example a second closing job).
-- Each pull request's jobs reach the session as today, each its own prompt (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
+- When a newer pull request becomes the task's, the state of the one before moves to `others`, so it goes on from where it stood and never gets a job a second time (for example a second closing job); the newer one starts from its own state, its rounds its own.
+- An older open pull request the driver sees for the first time - at the rollout of this addendum, or when a link to it comes later - gets no closing job for the head it is seen at: its closing step may have run before, by the hub or by hand (DFXswiss/agent#1899, comment 7921718825); its reviews and checks are followed, and a new head of it gets its closing job as always.
+- The wait reason of each pull request is its own: auto-merge's read reason of exactly that pull request.
+- Each pull request's jobs reach the session as today, each its own prompt, the oldest job first (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
 - The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
 - A wake (addendum "No silent stall") starts at most one session in a pass: a second job of the same pass finds the session the first one started.
 - A merged or closed pull request besides the newest drops out of `others`.
