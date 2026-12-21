@@ -271,6 +271,7 @@ A change that gives a runner device of the platform - by its role: the code, ins
 to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)).
 So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file.
 Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; fixes of the functions that devices of an organization have under the recorded exception of ADR-538 §6 until D-538-1 (no extension, E-78);
+that exception no longer covers subscriptions (E-95: only the central executor measures and renews them and, among devices, reads an organization's key);
 and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
 ## Runner devices are plain, interchangeable VM hosts (E-78)

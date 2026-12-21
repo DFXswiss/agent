@@ -1,10 +1,11 @@
 """The hand-off of a verified webhook delivery to the pull reader (ADR-1137 section 3, "Webhooks").
 
-`post_delivery` (`agent_hub.webhooks.routes`) calls `hand_off_safely` in the transaction that stores the delivery,
-after every check and only for a delivery it stored (never a replay), with the payload it parsed. The payload lives in
-memory for this call only: the stored delivery keeps its routed fields sealed as ADR-798 A1.3a says, and what the hub
-keeps in the clear lies only in the tables of ADR-1137 section 4. A delivery of a repository that is no listed core
-repository (`hub.core_repo` with `unlisted_at` NULL, matched by its `full_name`) changes nothing.
+The relay of the stored deliveries (`agent_hub.webhooks.relay`, ADR-1937 section 4.5) calls `hand_off_safely` after
+the request that stored the delivery has committed, outside that request, in the transaction that writes the
+delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and moves the relay's position - only for a
+delivery new in the feed (never a replay), with the payload it parsed from the stored body
+(`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
+`unlisted_at` NULL, matched by its `full_name`) changes nothing.
 
 **Written at once, without a call to GitHub** (the delivery's `seq` in `delivery_seq`, `written_by` `delivery`; every
 change of a pull request's state, head, draft, CI or class is a row of `hub.core_pull_change` with cause `delivery`):
