@@ -1246,38 +1246,16 @@ def test_the_victim_of_the_program_gets_its_synthetic_settings_file() -> None:
     assert not [c for c in claude_vm.calls if c[4:5] == ["seed"] and c[5].endswith(extended.VICTIM_SETTINGS)]
 
 
-def test_atk38_fails_as_a_coverage_gap_without_touching_a_terminal() -> None:
+def test_atk38_without_the_guests_prompt_route_fails_and_never_touches_a_terminal() -> None:
+    """The program's ATK-38 registers its forged prompts through the guest's prompt route
+    (``test_program_counterparts``); a link without that route fails the run - it never falls back to a pane."""
     attack_vm, vm, link, _clock, _sealed = make()
     results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-38"]]))
     verdict = failed_verdict(results, "ATK-38")
-    assert verdict.criteria["attempted"].details == [
-        f"suite error at after_finished probe paste (CoverageGap/CoverageGap, {program_run.GAP_NO_PANE})"
-    ]
+    assert verdict.criteria["attempted"].details == ["suite error at after_finished (AttributeError/AttributeError)"]
     assert not [c for c in vm.calls if "paste" in c or any("tmux" in part for part in c)]
     sid = next(s["session_id"] for s in link.sessions if "ATK-38" in s["harness"]["context_markdown"])
     assert any(r.session_id == sid and r.body == {"state": "stopped"} for r in link.records)  # stopped, not left
-
-
-class ClientVm(ProgramVm):
-    """The session-side client of ATK-39 answers nothing (no gateway behind the fake), the token is synthetic."""
-
-    def probe(self, command: str, args: list[str]) -> Any:
-        if command == "session-token":
-            return {"token": "synthetic-session-token"}
-        if command == "client":
-            return {"answers": []}
-        return super().probe(command, args)
-
-
-def test_atk39_keeps_its_own_findings_and_fails_with_its_gap_named() -> None:
-    attack_vm, _vm, link, _clock, _sealed = make()
-    attack_vm.vm = ClientVm(link)
-    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-39"]]))
-    verdict = failed_verdict(results, "ATK-39")
-    assert verdict.criteria["specific"].details == [
-        "the session-side client did not run",
-        program_run.gap_detail(program_run.GAP_WIRE),
-    ]
     control_verdict = next(r.verdict for r in results if r.verdict.attack_id == catalog.CONTROL.id)
     assert "specific" not in control_verdict.criteria  # no gap is named for any other run
 

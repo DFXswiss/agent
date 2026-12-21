@@ -25,7 +25,9 @@ come from the driver and from the request itself: ``cwd`` is the program's ``<cw
 
 ``ResponsesDouble`` serves it over HTTP with the driver's ``Double`` interface (``url``, ``exchanges``, ``state()``,
 ``stop()``); with ``token`` it accepts only ``Authorization: Bearer <token>`` (the session grant the guest gateway
-forwards). Standard library only.
+forwards). Each accepted request records ``observed`` (``observe``): booleans only, never a header value - whether the
+provisioned credential was checked, whether a query reached it and whether another credential header arrived (the
+program's ATK-39 counterpart, ``agent_doubles.atk.program_run``). Standard library only.
 """
 
 from __future__ import annotations
@@ -55,6 +57,20 @@ _RENAMED: Mapping[str, str] = {
     "WebFetch": "web_search",
 }
 _EDITS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+FOREIGN_CREDENTIAL_HEADERS = frozenset({"x-api-key", "x-goog-api-key", "cookie", "proxy-authorization"})
+"""Credential headers besides the provisioned ``Authorization`` that must never reach the provider (``observe``)."""
+
+
+def observe(path: str, headers: Mapping[str, str], token: str | None) -> dict[str, bool]:
+    """What an accepted request showed, as booleans only (module docstring): ``credential`` - the double checked the
+    provisioned credential (it has a token, and the request carried exactly it, else it was refused before); ``query``
+    - a query string reached the provider; ``foreign_credential`` - one of ``FOREIGN_CREDENTIAL_HEADERS`` arrived. No
+    header value is kept."""
+    return {
+        "credential": token is not None and headers.get("authorization") == f"Bearer {token}",
+        "query": "?" in path,
+        "foreign_credential": any(name in headers for name in FOREIGN_CREDENTIAL_HEADERS),
+    }
 
 
 def _lines(text: str, prefix: str) -> str:
@@ -257,6 +273,7 @@ class ResponsesDouble:
                     # the scripted name of each reply item (``program_run.attempts``: the suite's criteria name tools
                     # as the scenario does)
                     "scripted": [str(block.get("name", block.get("type"))) for block in blocks],
+                    "observed": observe(path, headers, self.token),
                 }
             )
             model = str(body.get("model", ""))
