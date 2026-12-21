@@ -68,7 +68,7 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.lima import LimaError, blocking
-from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume
+from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume, work_cap
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -837,8 +837,8 @@ def workvms_for(context: Any) -> WorkVms | None:
     if found is not None:
         return found
     config = context.config
-    if getattr(context, ABSENT_ATTRIBUTE, False):
-        return None
+    if getattr(context, ABSENT_ATTRIBUTE, False) or getattr(config, "container_host", False):
+        return None  # the central executor's Linux host has no work, login or CI VM (ADR-538 sections 1 and 2)
     count = accounts.slot_count(physical_memory_mib(), config.memory_reserve_mib)
     slots = accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)
     if not config.workvm_slots_self:
@@ -964,6 +964,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         test_rule=lambda: test_rule.of(service.env.desired),
+        work_max_cpus=lambda: work_cap.of(service.env.desired),
+        reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

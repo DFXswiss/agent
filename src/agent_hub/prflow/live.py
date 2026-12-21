@@ -1,22 +1,33 @@
 """Step 5 of ADR-1661: the hub carries out the GitHub writes its orchestration recorded (`prflow.live`).
 
-Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on, the hub is PRD's
-(`LIVE_ENVIRONMENTS`; a hub of DEV, STG or a local one writes nothing on GitHub, whatever its switches say) and
-the hub's writer is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub
-(`plan.WRITES`: `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in
-the mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of
-`LIVE_LIMIT` after the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT`
-intents got an outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve
-newer ones. An intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while
-`hub_pr_live` is on, the hub is PRD's and the writer is available (`jobs.sweep`), so a head planned before keeps its
-shadow record and is written from its next change. Each one at most once:
+Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
+is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub (`plan.WRITES`:
+`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in the mode `live`
+within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of `LIVE_LIMIT` after
+the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an
+outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve newer ones. An
+intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is
+on and the pull request's own organization has a writer (`jobs.sweep`, `OrgWriters.writer_of`), so a head planned
+before keeps its shadow record and is written from its next change.
+
+Which repositories the hub may write to is the decision of each organization, never of this module (the owner's
+clarification of 2026-12-19): the hub writes only through the writer its start registered for the intent's own
+organization (`OrgWriters`), over that organization's existing connection or installation and its authorized
+repository scope, in every environment alike. `WRITER` and `run_pass` take only an `OrgWriters`, so no single writer
+can write for every organization. No organization has a writer until the start registers one, so a hub whose
+configuration names none - DEV and STG, which never receive a real DFX credential - writes nothing, and a writer never
+writes for another organization than its own.
+
+Each intent is carried out at most once:
 
 1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
    holds it carries it out) and, holding it, skips the intent when another process claimed or recorded it since the
    pending read. It revalidates the intent against the reader's newest row of the pull request (`store.read_pull`), in
-   a repository still listed and coordinated: an intent of another head than the current one, or of a pull request
-   that is no longer open, is `stale`; a `ci_cancel`, made for exactly a head the pull request left or a closed pull
-   request, is `stale` the other way round, once the pull request is open at that head again. A `ready`,
+   a repository still listed and coordinated: an intent whose repository belongs to another organization than the
+   intent is recorded `refused:foreign_org` (`FOREIGN`) and never written; an intent of another head than the
+   current one, or of a pull request that is no longer open, is `stale`; a `ci_cancel`, made for exactly a head the
+   pull request left or a closed pull request, is `stale` the other way round, once the pull request is open at that
+   head again. A `ready`,
    `draft_hold`, `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks
    the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): Ready needs `ready_allowed`, a draft hold a
    hold, a dispatch or recovery a clean Review 1 and missing light checks, a re-run failed light checks. An
@@ -41,11 +52,12 @@ back to draft. `state_of` is the state each explanation is to carry once that ho
 
 All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's
 decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no
-new App or installation and no copied key. `GitHubWriter`'s one authenticated call (`Call`) is handed to it by the
-hub's start from that App's existing installation, scoped to the writes of this module (commit statuses, Ready and
-draft, the dispatch, re-run and cancel of the light workflows); this module adds no configuration key, environment
-variable or secret of its own and never a second credential. Until the hub's start hands it that call the writer is
-`Unconfigured`: the job reads nothing and writes nothing, and every recorded intent stays as it is. `GitHubWriter`
+new App or installation and no copied key. A `GitHubWriter`'s one authenticated call (`Call`) is handed to it by the
+hub's start from the existing installation of the organization it is registered for, scoped to the writes of this
+module (commit statuses, Ready and draft, the dispatch, re-run and cancel of the light workflows); this module adds no
+configuration key, environment variable or secret of its own and never a second credential. Until the hub's start
+registers an organization's writer the job reads nothing and writes nothing, and every recorded intent stays as it is
+(`OrgWriters` without any organization is not available). A `GitHubWriter`
 never holds a token itself, and no token reaches a device, a session or a work VM. A merge is never written here: a
 `merge_request` goes to the single merge executor (`handoff`, ADR-1660).
 """
@@ -59,6 +71,7 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
@@ -70,13 +83,8 @@ from .facts import FactsAssessor
 from .plan import CONTEXT, WRITES, Assessment
 
 LOG = logging.getLogger("agent_hub.prflow")
-LIVE_ENVIRONMENTS = frozenset({"prd"})
-"""The environments whose hub may make the real GitHub writes of the orchestration: PRD only (the owner's rule of
-2026-12-19: DEV and STG have no real access to the DFX repositories, and the real `dfx-agent` App is PRD's alone). A
-hub of another environment writes nothing, whatever its switches say."""
-ORCHESTRATED_ENVIRONMENTS = frozenset({"prd", "local"})
-"""The environments whose hub runs the orchestration's jobs at all: PRD with the real repositories, and `local` (a hub
-outside the three, its tests among them) with synthetic fixtures only; never DEV or STG, whatever their switches say."""
+ORG_REFUSED = "org_not_authorized"
+"""The refusal of a write whose organization has no registered writer (`OrgWriters`)."""
 LIVE_INTERVAL_SECONDS = 30.0
 LIVE_LIMIT = 100
 LIVE_WINDOW = store.LIVE_WINDOW
@@ -94,6 +102,8 @@ SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 """The explanations `state_of` maps to `success`; a hold, a defect, a failure or an off-route pull request maps to
 `failure` (`FAILURE_MARKS`), everything else to `pending`."""
 FAILURE_MARKS = ("held:", "defects", "failed", "refused", "not_a_route", "back_merge", "conflict")
+FOREIGN = "refused:foreign_org"
+"""The outcome of an intent whose repository belongs to another organization than the intent: never written."""
 DEFERRED = "deferred"
 """The count of an intent the pass left for the next one: no assessment of exactly its head (module docstring)."""
 
@@ -141,7 +151,8 @@ class WriteRefused(Exception):
 
 @dataclass(frozen=True)
 class Write:
-    """One recorded intent to carry out: the repository, the number, the head branch and the head it is for."""
+    """One recorded intent to carry out: the repository, the number, the head branch and the head it is for, and the
+    organization the repository belongs to (None: no organization, which no `OrgWriters` writes for)."""
 
     repo: str
     number: int
@@ -149,6 +160,7 @@ class Write:
     head_sha: str
     kind: str
     detail: Mapping[str, Any]
+    org: UUID | None = None
 
 
 class Writer(Protocol):
@@ -170,9 +182,35 @@ class Unconfigured:
         raise WriteRefused("unconfigured")
 
 
-WRITER: list[Writer] = [Unconfigured()]
-"""The writer of the passes: `Unconfigured` until the hub's start sets a `GitHubWriter` over the call of the agent's one
-GitHub App installation (`dfx-agent`, module docstring); no other credential is ever set here."""
+class OrgWriters:
+    """The writers of the organizations the hub's start registered, each over that organization's own existing
+    connection or installation and its authorized repository scope (module docstring). A write goes only to the writer
+    of its own organization (`Write.org`); one without an organization, of an organization without a registered writer
+    or whose writer is not available is refused (`ORG_REFUSED`) before any call, so no organization's connection ever
+    writes for another organization."""
+
+    def __init__(self, writers: Mapping[UUID, Writer] | None = None) -> None:
+        self._writers = dict(writers or {})
+
+    def writer_of(self, org: UUID | None) -> Writer | None:
+        """The available writer of `org`, None when it has none."""
+        found = None if org is None else self._writers.get(org)
+        return found if found is not None and found.available() else None
+
+    def available(self) -> bool:
+        return any(writer.available() for writer in self._writers.values())
+
+    def write(self, write: Write) -> None:
+        writer = self.writer_of(write.org)
+        if writer is None:
+            raise WriteRefused(ORG_REFUSED)
+        writer.write(write)
+
+
+WRITER: list[OrgWriters] = [OrgWriters()]
+"""The writer of the passes: an `OrgWriters` without any organization until the hub's start registers an
+organization's writer, a `GitHubWriter` over the call of that organization's existing installation (module docstring);
+no other credential is ever set here."""
 
 Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
 """One authenticated call of the agent's one GitHub App installation (`dfx-agent`, scoped to this module's writes):
@@ -258,6 +296,9 @@ class GitHubWriter:
             "ci_dispatch": self._dispatch,
             "ci_recover": self._dispatch,
         }
+        # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
+        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo):
+            raise WriteRefused("manual_retry")
         handler = handlers.get(write.kind)
         if handler is None:
             raise WriteRefused("unknown_kind")
@@ -320,11 +361,14 @@ def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -
 
 def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Write | str:
     """The write of a pending row against the reader's newest row (module docstring, step 1); `stale` when it is
-    stale, `DEFERRED` when the head has no assessment now."""
-    _, repo_id, number, head_sha, kind, _, detail = row[:7]
+    stale, `DEFERRED` when the head has no assessment now, `FOREIGN` when the repository belongs to another
+    organization than the intent."""
+    org, repo_id, number, head_sha, kind, _, detail = row[:7]
     pull = store.read_pull(connection, cast(UUID, repo_id), int(number))
     if pull is None:
         return "stale"
+    if pull.org_id != org:
+        return FOREIGN
     view = pull.view
     at_head = view.state == "open" and view.head_sha == head_sha
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
@@ -335,11 +379,12 @@ def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Wri
         return DEFERRED
     if not allowed:
         return "stale"
-    return Write(pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail))
+    return Write(pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail), pull.org_id)
 
 
 def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor) -> tuple[str | None, Write | None]:
-    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`DEFERRED`, None) for one left
+    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`FOREIGN`, None) for one recorded
+    refused because its repository belongs to another organization, (`DEFERRED`, None) for one left
     for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
     holds its lock or claimed it first."""
     org, key = cast(UUID, row[0]), str(row[5])
@@ -353,7 +398,7 @@ def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assesso
     if found == DEFERRED:
         return DEFERRED, None
     write = found if isinstance(found, Write) else None
-    outcome = "stale" if write is None else CLAIMED
+    outcome = found if isinstance(found, str) else CLAIMED
     connection.execute(_RUN, (uuid7(), org, key, outcome, now))
     return outcome, write
 
@@ -385,10 +430,11 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, writer: Writer, assessor:
     return "locked" if outcome is None else outcome
 
 
-def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None = None) -> dict[str, int]:
+def run_pass(pool: Any, now: datetime, writer: OrgWriters, assessor: Assessor | None = None) -> dict[str, int]:
     """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
-    holds, `deferred` for one left for the next pass, `error` for one whose transaction failed)."""
-    if not writer.available():
+    holds, `deferred` for one left for the next pass, `error` for one whose transaction failed). Only an `OrgWriters`
+    carries writes out, so every write goes through its own organization's writer; any other writer passes nothing."""
+    if not isinstance(writer, OrgWriters) or not writer.available():
         return {}
     deciding = FactsAssessor() if assessor is None else assessor
     counted: dict[str, int] = {}
@@ -412,13 +458,11 @@ def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None
 
 
 def sweep(context: Any) -> dict[str, int]:
-    """The job: one pass while both switches are on and the hub is PRD's (module docstring, `LIVE_ENVIRONMENTS`), with
-    the shadow job's assessor."""
+    """The job: one pass while both switches are on (module docstring), with the shadow job's assessor; the writer of
+    each organization decides where it writes (`OrgWriters`)."""
     from .jobs import ASSESSOR  # noqa: PLC0415 - `jobs` imports this module for its job list
 
     switches = context.config.features
-    if switches.environment not in LIVE_ENVIRONMENTS:
-        return {}
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)):
         return {}
     return run_pass(context.pool, context.clock(), WRITER[0], ASSESSOR[0])

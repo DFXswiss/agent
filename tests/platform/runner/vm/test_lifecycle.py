@@ -84,9 +84,11 @@ def test_clone_path_when_the_pool_is_empty(harness: Harness) -> None:
     assert woken is True
     # KOR-15: every lookup on the clone path names its instance; a full `limactl list --json` inspects every instance
     # of the device (0.17-0.20 s with 67 instances against 0.03 s by name).
+    # The golden is read by its name too, before the clone (`pool.clone_disk_gib`: its real disk, never assumed).
     listed = [argv for argv, _ in calls if argv[0] == "list"]
-    assert listed
-    assert all(argv == ["list", "--json", row.lima_name] for argv in listed)
+    assert ["list", "--json", row.lima_name] in listed
+    golden = f"{PREFIX}golden-{GOLDEN}"
+    assert all(argv in (["list", "--json", row.lima_name], ["list", "--json", golden]) for argv in listed)
 
 
 def test_no_golden_yet_is_capacity_exhausted(harness: Harness) -> None:
@@ -668,7 +670,9 @@ def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
     harness.settings = settings(pool_size=2)
 
     async def body(manager: VmManager) -> tuple[int, int]:
-        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + manager.env.settings.disk_gib
+        # room for exactly one clone of the pool's cores (#1858: the disk the clone really gets, not the setting)
+        clone = manager.env.settings.disk_of(manager.env.settings.cpus)
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + clone
         added = await manager.refill()
         return added, len(await records.live(manager.env.db, "pool"))
 
@@ -1683,3 +1687,79 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
 
     assert harness.run(body) == (["capacity_exhausted", "ok"], 0, 0)
     assert len(harness.live()) == 2
+
+
+GIB = 1024**3
+
+
+@pytest.mark.parametrize(
+    ("golden_gib", "cpus", "booked"),
+    [
+        (15, 1, 15),  # a golden of the 15 GiB images: exactly 15 GiB per core
+        (15, 4, 60),
+        (50, 1, 50),  # a golden of an older build (mixed upgrade): Lima cannot shrink it, its clone holds 50 GiB
+        (50, 4, 60),  # larger cores than the old golden: the cores' disk
+    ],
+)
+def test_a_cold_clone_books_the_disk_it_really_gets(harness: Harness, golden_gib: int, cpus: int, booked: int) -> None:
+    """15 GiB per vCPU (owner decision of 2026-12-19): a fresh clone gets exactly the disk of its cores, but a golden
+    built before the 15 GiB images (larger) gives its clone its own disk - the row and the booking hold that disk,
+    never the cores' smaller one, and Lima is never asked to shrink (`pool.clone_disk_gib`)."""
+    name = harness.add_golden()
+    harness.fake.instances[name]["disk"] = golden_gib * GIB
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> Any:
+        await manager.wait_reconciled()
+        row = await manager.ensure_vm(ORG, WG_A, cpus=cpus)
+        return row, await records.disk_of(manager.env.db, row.id)
+
+    row, disk = harness.run(body)
+    clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
+    assert f'.disk = "{booked}GiB"' in clone
+    assert (row.cpus, disk) == (cpus, booked)
+    assert (row.memory_mib, row.state) == (vm_size.memory_mib(cpus, SETTINGS.vm_class), "running")  # RAM unchanged
+
+
+def _shared_golden(harness: Harness, disk_gib: int) -> str:
+    """A ready golden that is a shared cache (`cache-golden-<tag>`, `image adopt`): outside the runner's prefix."""
+    name = "cache-golden-0123456789ab"
+    harness.fake.add(name)
+    harness.fake.instances[name]["disk"] = disk_gib * GIB
+    harness.sql(
+        "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at, state)"
+        " VALUES ('0123456789ab', %s, '2.1.330', '0.1.0', 'sha256:x', %s, 'ready')",
+        (name, NOW),
+    )
+    return name
+
+
+@pytest.mark.parametrize(("golden_gib", "booked"), [(15, 15), (50, 50)])
+def test_a_shared_golden_cache_is_read_by_its_own_lookup_on_every_path(
+    harness: Harness, golden_gib: int, booked: int
+) -> None:
+    """Review 2 of #1858: a ready golden may be a shared cache outside the runner's prefix, which `Lima.get` refuses
+    (`lima_foreign_instance`). The disk of its clones (`pool.clone_disk_gib`) is read with `Lima.shared`: the pool
+    fills, its purge keeps the warm VM, a session takes it, and a cold clone books the disk it really gets."""
+    golden = _shared_golden(harness, golden_gib)
+    harness.settings = settings(pool_size=1)
+
+    async def body(manager: VmManager) -> Any:
+        await manager.wait_reconciled()
+        added = await manager.refill()
+        ref = await records.ready_golden(manager.env.db)
+        assert ref is not None
+        purged = await manager.pool.purge(ref)
+        pooled = await records.live(manager.env.db, "pool")
+        taken = await manager.ensure_vm(ORG, WG_A)
+        cold = await manager.ensure_vm(ORG, WG_B, cpus=2)
+        return added, purged, [row.id for row in pooled], taken, cold, await records.disk_of(manager.env.db, cold.id)
+
+    added, purged, pooled, taken, cold, cold_disk = harness.run(body)
+    assert (added, purged) == (1, 0)
+    assert taken.id in pooled  # the warm VM of the shared golden was handed out
+    assert cold_disk == max(booked, 30)
+    clones = [argv for argv, _ in harness.fake.calls if argv[0] == "clone"]
+    assert all(argv[-2] == golden for argv in clones)
+    assert not any(argv == ["list", "--json", golden] for argv, _ in harness.fake.calls)  # never `get` by name
+    assert cold.state == "running"

@@ -58,6 +58,8 @@ export interface SimUser {
    * assertion (HUB-03 decision 19, KOR-01 16a); null once replaced.
    */
   recoveryRotation?: string | null;
+  /** The active approval passkeys (ADR-849 section 5), oldest first: b64u credential ID and 65-byte public point. */
+  approvalKeys?: { id: string; point: string }[];
 }
 
 export interface SimOrg {
@@ -256,6 +258,22 @@ export class SimHub {
         return {};
       };
     }
+    if (method === 'GET' && path === '/v1/me/approval-passkeys') {
+      return (_b, user) => ({
+        rp_id: 'hub.example',
+        approval_passkeys: (user!.approvalKeys ?? []).map((key) => ({
+          credential_id: key.id,
+          public_key: key.point,
+          created_at: formatTime(T0),
+        })),
+      });
+    }
+    if (method === 'POST' && path === '/v1/me/approval-passkeys/register/begin') {
+      return (body, user) => this.#approvalBegin(body as Record<string, unknown>, user!);
+    }
+    if (method === 'POST' && path === '/v1/me/approval-passkeys/register/finish') {
+      return (body, user) => this.#approvalFinish(body as Record<string, unknown>, user!);
+    }
     if (method === 'DELETE' && path === '/v1/me/registration') return (_b, user) => this.#abandon(user!);
     const passkey = /^\/v1\/passkeys\/([^/]+)$/.exec(path);
     if (method === 'DELETE' && passkey) return (_b, user) => this.#removePasskey(user!, passkey[1]!);
@@ -332,6 +350,52 @@ export class SimHub {
     this.credentialUser.delete(id);
     for (const session of this.sessions.values()) if (session.credential === id) session.ended = true;
     return {};
+  }
+
+  /** `POST /v1/me/approval-passkeys/register/begin`, as `agent_hub.auth.approval_passkeys.begin`: a fresh assertion of a
+   *  sign-in passkey of the caller over its own `me/recovery/begin` ceremony, then options without any extension, a
+   *  user handle of the key's own and only the caller's approval keys excluded. */
+  #approvalBegin(data: Record<string, unknown>, user: SimUser): unknown {
+    const proof = data.assertion as Record<string, string> | undefined;
+    if (proof === undefined) throw new HubFailure(400, 'header_invalid');
+    const rotate = this.ceremonies.get(proof.ceremony_id!);
+    this.ceremonies.delete(proof.ceremony_id!);
+    if (rotate?.kind !== 'rotate' || rotate.user !== user.id) throw new HubFailure(400, 'ceremony_invalid');
+    if (!user.credentials.has(proof.credential_id!)) throw new HubFailure(400, 'credential_invalid');
+    const ceremony = uuid7(this.now);
+    this.ceremonies.set(ceremony, { kind: 'approval', user: user.id });
+    const name = 'agent.dfx.swiss deploy approval';
+    return {
+      ceremony_id: ceremony,
+      options: {
+        rp: { id: 'hub.example', name: 'agent.dfx.swiss' },
+        user: { id: b64uEncode(random(16)), name, displayName: name },
+        challenge: b64uEncode(random(32)),
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        authenticatorSelection: { residentKey: 'required', userVerification: 'required', requireResidentKey: true },
+        timeout: 300000,
+        attestation: 'none',
+        excludeCredentials: (user.approvalKeys ?? []).map((key) => ({ type: 'public-key', id: key.id })),
+      },
+    };
+  }
+
+  /** `POST /v1/me/approval-passkeys/register/finish`: the ceremony of the caller, never a sign-in passkey's ID, never a
+   *  stored key again; the public point is a fresh P-256 key (the fake authenticator makes no attestation). */
+  async #approvalFinish(data: Record<string, unknown>, user: SimUser): Promise<unknown> {
+    const ceremony = this.ceremonies.get(String(data.ceremony_id));
+    if (ceremony?.kind !== 'approval') throw new HubFailure(400, 'ceremony_invalid');
+    if (ceremony.user !== user.id) throw new HubFailure(403, 'forbidden');
+    this.ceremonies.delete(String(data.ceremony_id));
+    const id = String((data.credential as Record<string, unknown>).id);
+    const keys = (user.approvalKeys ??= []);
+    if (this.credentialUser.has(id) || keys.some((key) => key.id === id)) {
+      throw new HubFailure(400, 'credential_invalid');
+    }
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const point = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    keys.push({ id, point: b64uEncode(point) });
+    return { credential_id: id };
   }
 
   async #creationOptions(user: string, exclude: Iterable<string> = []): Promise<Record<string, unknown>> {

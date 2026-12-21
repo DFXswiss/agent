@@ -73,6 +73,13 @@ The review does not change files.
   the frontend reads only the Agent API; every hub request and statement within 100 ms ([E-87](docs/platform/KONZEPT.md#e-87)).
   Moving the session, a smaller disk image or a binding to the session's device is no solution, and the rule chooses no technology.
   Today's bindings are the gaps V1 to V9 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
+- **Only the central synchronizer reads GitHub; the Agent database is the sole source of GitHub data** ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): a binding rule of the owner for the whole platform, in outline.
+  Only the central, independent background synchronizer reads GitHub; every other service, flow and client takes GitHub facts from the Agent database, and clients (the frontend, the CLI) only through the Agent API.
+  No direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, before, during or after a check, a final authorization, an execution, a retry or a verification.
+  A missing, stale or inconsistent fact is a synchronization blocker shown in the database, never a reason to read.
+  Only the responsible central executors write to GitHub, through the platform's central write operations; the merge executor sends only the approved merge command for the exact checked head and confirms success only through independently synchronized database facts.
+  All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
+  What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects exactly that one (`agent_hub.device.runner_version.MINIMUM`, kept equal by a test).
   When a change makes the hub need something an older runner does not carry out, raise both in the same change.
@@ -114,13 +121,18 @@ The review does not change files.
   A two-key gate for all environments is planned (owner decision 2026-12-12).
   Production is released only after exactly two valid approvals from whitelisted keys (owner decision of 2026-12-14, [ADR-758 correction](docs/platform/adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open).
   Nothing requires the two approvals to come from two different devices or from two different persons.
+  Once [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is accepted and built, the two approvals of this repository's production come before the merge of its release pull request `staging` -> `main` instead, and the target deploys exactly that merge commit (the exception under "Release flow" below).
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
   Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
+  The only other merge into `main` is the hub's executor under the exception of ADR-1821 below, once it is accepted and built; no session and no agent ever merges into `main`.
 - **Release flow** (the same flow as in app, backend, wallet-api and front-api): Every pull request targets `develop`.
   The release path is `develop` -> `staging` -> `main`: a merge into `develop` releases DEV and a merge into `staging` releases STG; `main` holds what may go to production, and production is released only after the two approvals named in the point above.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
   Release pull requests are merged with a merge commit, and only a person merges them.
+  The one narrow exception is the owner's order of 2026-12-19 ([ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md)) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
+  Then the hub's executor merges it once a person with a release grant gave two approvals with two distinct approval keys over its signed release request, and the target deploys only the merge commit those approvals name.
+  Nothing else changes: DEV and STG, every other repository, every other merge condition and every refusal of a session stay as they are.
 - Push the branch to this repository or to a fork of it.
   A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
 - Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication").
@@ -208,13 +220,15 @@ The review does not change files.
   the creation of a branch at an existing commit, such as the tip of `develop`, by the platform, by `git push` or on GitHub's web page, would otherwise put the six cancel checks on the release pull request whose head is that commit.
   So an empty commit, or a forced push to a commit with the same tree, does not cancel the runs of the older commit; they go on until they end or until the next push with a change, the close of the pull request or a newer run of the same target cancels them.
   The close of a pull request into `staging` or `main` starts no canceller run: such a pull request is a release pull request, its close ran on its head (the tip of `develop` or `staging`) and keyed only its own `refs/pull/<n>/merge`, in which no light workflow or heavy suite runs.
-  The newer light push run of such a branch still replaces the older one in its own group (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the older one on the same branch.
+  On a push to `develop`, each light workflow finishes the running check and replaces its pending run with the newest one in that group.
+  Only the release head's own results count.
+  New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
   For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay on the older head.
   No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull request without a conflict and could cancel that newer run instead.
-  The light checks of a release pull request are the push runs of its head's commit (ADR-957): the push of the newer commit runs them and cancels the older push run, with or without a merge conflict.
+  The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces the pending run and a push on `staging` cancels the older run.
   A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
   the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
   The gate dispatches nothing for such a branch.
@@ -223,10 +237,10 @@ The review does not change files.
   Such markers must not be used on a branch of this repository.
   The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
   ADR-1478 amends this sentence narrowly with a second exception, stated at the end of this rule: the light checks of a task in the working mode `coordinator`.
-  How it works here: the light workflows `platform-static` (lint, format, types; its paths) and the required `platform-pr-check` have no pull request trigger for ordinary pull requests; the gate `ci after review 1` runs on the comment, checks it against the current head through the API, runs no code of the pull request and dispatches them for exactly that head (ADR-902, section 1).
+  For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
-  `platform-pr-check` also runs the static checks of the web client and the E2E harness on every run (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On feature PRs `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
   `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
@@ -529,7 +543,10 @@ A test of that kind that is on neither file is added to the list by the change t
 The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on every push run and on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
 A dispatch on develop, staging or main always runs them, since on develop that comparison would compare the tip with itself.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
-The static checks of the web client and the E2E harness (`make platform-static-web`: `npm run lint` and `npm run typecheck` of `web/`, eslint, prettier, tsc, ruff and mypy of `e2e/platform`) are light as well: the required job `check` of `platform-pr-check` runs them on every run, without a condition.
+The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
+On feature PRs and merge groups `check` runs them unconditionally.
+On every push to develop, staging or main the second required job `static` runs them with the web consistency and UI tests alongside the Python checks.
+A manual retry on a release branch includes them in either light job.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
@@ -572,6 +589,34 @@ Choose automatic checks by the risk of the change, the value of early feedback a
 Prioritize fast checks that catch consequential failures and avoid duplicate work.
 Move all work beyond the budget to manually triggered workflows.
 Required checks remain required even when run manually.
+
+The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
+
+- Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static` on matching paths.
+- Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
+- Push to `main` — 5 for `check` and 3 for `static`.
+
+`tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
+The review gate requests the same `check` for a documentation-only change as for a code change.
+The coordinator can start the same light jobs before Review 1 (ADR-1478).
+The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
+On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
+The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change and on every combined release head.
+On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
+The release PR takes both results from its current head.
+
+If a light job needs longer, start just its workflow in Actions with the branch, the full current `head` SHA and `extended` selected.
+The extended limits of 8 minutes for `check` and 9 for `static` require an explicit dispatch.
+No automatic trigger requests them.
+A timeout must be investigated and leaves the check unsatisfied.
+The manual `release suites` workflow on `staging` remains the entry point for the heavy suites including E2E.
+
+The repository owner can require these results on direct merges with the additive branch rules for [develop](docs/platform/runbooks/ci-rules/develop.json), [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
+After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
+Retain existing approval rules and check that a missing result blocks a merge.
+The files require no base update and enable no merge queue.
+The conditional `static` job on feature branches remains subject to the review gate's path filter and the requirement to pass every started check.
 
 ## Local CI report (A38)
 

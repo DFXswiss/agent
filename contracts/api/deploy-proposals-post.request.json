@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-proposals-post.request.json",
+  "title": "POST /v1/deploy-targets/{id}/proposals request",
+  "description": "one sealed mailbox entry (ADR-849 section 3.4): the hub checks its key sets and formats and opens none of its boxes",
+  "type": "object",
+  "properties": {
+    "header": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "target": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "proposal"
+          ]
+        },
+        "ts": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "meta": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "not_after": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+                },
+                "request": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "not_after",
+                "request"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+                },
+                "request": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "fingerprint",
+                "request"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "deployed": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})?$"
+                }
+              },
+              "required": [
+                "deployed"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "enc_alg": {
+          "type": "string",
+          "const": "HPKE-X25519-A256GCM"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "target",
+        "kind",
+        "ts",
+        "meta",
+        "enc_alg"
+      ],
+      "additionalProperties": false
+    },
+    "boxes": {
+      "type": "object",
+      "properties": {
+        "reader": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 64,
+          "maxLength": 87382
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "header",
+    "boxes"
+  ],
+  "additionalProperties": false
+}
