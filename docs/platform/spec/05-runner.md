@@ -180,6 +180,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   - Purpose: §3.1
 - Command: `agent-runner pool status`
   - Purpose: pool VMs and refill state
+  - Since ADR-1824: also the state of the hub's switch `warm_vm_pool` the daemon applied last (`warm=on|off|unknown|unreadable`; `refill=off` while it is off or unreadable, `held` while it is unknown)
 - Command: `agent-runner vm replace VM_ID`
   - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
     from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon`
@@ -260,6 +261,7 @@ CPU and disk.
 - Name: `POOL_SIZE`
   - Default: retired
   - Notes: no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1
+  - Since ADR-1824: whether the device keeps that warm VM at all is the hub's switch `warm_vm_pool`, named in the device state as `warm_pool` (§3.2, ADR-1824), never a setting of the device; the same switch holds the work VM pool of `WORKVM_POOL_SIZE` (13-work-vm.md §7)
 - Name: `MEMORY_RESERVE_MIB`
   - Default: empty = the host's base need, 4 GiB
   - Notes: the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need
@@ -840,6 +842,11 @@ point 9).
 - Pool size: exactly **1** ready pool VM on every device - platform devices and own devices, existing and new ones.
   The size is fixed in the code (`agent_runner.config.POOL_SIZE`), not a setting (§1.3; ADR-009 addendum of
   2026-11-26).
+- Switch ([ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)): the pool keeps its VM only while the hub's device state names `warm_pool` true (the switch `warm_vm_pool` of `src/agent_hub/features.json`).
+  False, and a device state without the field, means no warm VM: no refill, no hand-out, the ready pool VM is deleted at the next refill, and a session's VM is cloned on demand.
+  Before the first device state after a start the pool is held: nothing is cloned and nothing deleted.
+  Log line `runner.vm.warm_pool state=on|off|unknown`, once per change.
+  A value that is no boolean is kept off and logged visibly as `state=unreadable cause=decision_missing` (ADR-820 §5).
 - Refill: asynchronous after every assignment and every 60 s, back up to 1 pool VM, only while capacity allows (§3.4).
   A refill clone never delays a hot-path request.
   The pool follows `VM_POOL_CPUS` (§3.3.2): a pool VM of another size is never assigned and is deleted at the next refill (it is free by definition), then replaced at the pool's size.

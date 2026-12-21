@@ -136,6 +136,10 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "warm_pool": {
+          "type": "boolean",
+          "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
+        },
         "work_max_cpus": {
           "anyOf": [
             {

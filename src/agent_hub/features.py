@@ -217,6 +217,12 @@ agent of an account with a passkey - a local agent and the hosted orchestrator a
 person gave with a fresh passkey assertion for exactly that request; the three routes of `/v1/me/step-confirmations`
 serve the person and the agents. Off, none of the routes exists and the gate is as before: a local agent takes these
 steps with its signed request and an agent paired to a session is refused them; rows stored while it was on stay."""
+WARM_VM_POOL = "warm_vm_pool"
+"""The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
+addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
+`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
+back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+without the field (an older hub) counts as off. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -254,6 +260,7 @@ FEATURES = (
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
     STEP_CONFIRMATION,
+    WARM_VM_POOL,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

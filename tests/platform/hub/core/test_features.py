@@ -69,6 +69,7 @@ ALL = frozenset(
         "hub_pr_live",
         "merge_criteria_hub",
         "step_confirmation",
+        "warm_vm_pool",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -155,6 +156,7 @@ def test_the_features_the_hub_knows() -> None:
         "hub_pr_live",
         "merge_criteria_hub",
         "step_confirmation",
+        "warm_vm_pool",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -199,6 +201,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
     assert features.STEP_CONFIRMATION == "step_confirmation"
     assert features.STEP_CONFIRMATION not in features.KIND_FEATURES.values()
+    assert features.WARM_VM_POOL == "warm_vm_pool"
+    assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -266,8 +270,9 @@ def test_switches_of_an_environment() -> None:
             " pull_supervision,"
             " pulls_stale_by_person, referral, repo_overview,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, work_management, work_vm_one_core, workspace_usage",
+            " urgency_quota_pause, vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
         ),
+        (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
         (changed(("features", "device_capacity_charts"), drop=True), "features misses keys: device_capacity_charts"),
@@ -432,6 +437,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_pr_live",
                 "merge_criteria_hub",
                 "step_confirmation",
+                "warm_vm_pool",
             }
         ),
     )
