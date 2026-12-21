@@ -8,9 +8,9 @@ them trigger by trigger: every automatic event that starts the workflow for the 
 branch `develop` too. A workflow that reaches develop by one event and staging by another (a push to develop and a
 pull request into staging) breaks the rule. Per event:
 
-- `push`: the branch filters `branches` / `branches-ignore` (one string or a list, `filter_entries`) with GitHub's filter
-  patterns (`pattern`; `!` negation, the last matching pattern decides); no branch filter means every branch, a filter
-  of `tags` alone means no branch;
+- `push`: the branch filters `branches` / `branches-ignore` (one string or a list, `filter_entries`) with GitHub's
+  filter patterns (`pattern`; `!` negation, the last matching pattern decides); no branch filter means every branch,
+  a filter of `tags` alone means no branch;
 - `pull_request`, `pull_request_target`, `merge_group`: the same filters against the base branch;
 - `workflow_run`: its `branches` filter against the branch of the run that triggers it, every branch without one;
 - `schedule`, `issue_comment` and every other automatic event without a branch filter: they are not tied to a branch,
