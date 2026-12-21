@@ -626,3 +626,25 @@ def test_a_start_moved_runner_not_updated_before_it_worked_is_no_predecessor(two
     successor = found[1][0]
     entry = next(item for item in state(fleet, other)["sessions"] if item["session_id"] == successor)
     assert "resume_from" not in entry
+
+
+def test_the_check_under_the_lock_keeps_a_task_within_the_grace(two: Desk) -> None:
+    """Review 2 at 721d0c7: `handle` decides again under the lock - a task with only a pending prompt on a device still
+    in the grace stays (`due` can have read it for monitor work that is gone, or for another device past the grace),
+    and the same call moves it once the device is past the grace."""
+    device = two.scene.device
+    window = context(two).config.device_online_seconds
+    task, lost = working(two)
+    _rest(two, task, lost)
+    _old(two, device, aged=False)
+    _prompted(two, task)
+
+    def handled() -> bool:
+        with two.hub.pool.connection() as connection, connection.transaction():
+            return outdated.handle(connection, UUID(task), two.hub.clock(), window, Effects())
+
+    assert not handled()
+    assert mains(two, task) == [(lost, "idle", None, device.id, None)]
+    _aged(two, device)
+    assert handled()
+    assert mains(two, task)[0][1:3] == ("stopped", "runner_not_updated")
