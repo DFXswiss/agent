@@ -89,6 +89,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "work_cap_scopes": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
+    "moved_target_rule_version": lambda: OMIT,  # ADR-1316 P9b: always provided by `agent_hub.movedtarget`
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }

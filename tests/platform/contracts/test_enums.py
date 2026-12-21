@@ -175,6 +175,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
+    " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)

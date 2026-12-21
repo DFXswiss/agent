@@ -604,6 +604,10 @@ def _names_long_id(value: Any, field: str | None = None) -> bool:
     return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
 
 
+MOVED_TARGET_RULE = Change("MOVED-TARGET-RULE")
+"""The guest change that takes the hub's moved-target rule with a session's start and applies it to the final text of
+each turn (`sessions-create.request.json#/properties/moved_target_rule`, ADR-1316 P9b): an older guest refuses the
+field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.rules.moved_target`)."""
 MERGE_REQUESTS = Change("ADR-1905")
 """The guest change that knows the hub's merge request as the result of `github.merge` (`result_github_merge_requested`,
 ADR-1905)."""

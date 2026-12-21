@@ -27,4 +27,7 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
 - `supervision` (`supervision`): the wakes of the hub's supervision of unfinished pull request work to the task's own
   main session once its turn has ended (ADR-1490 section 3, stored in `hub.task_supervision` by
   `agent_hub.supervision.store`), one prompt per wake.
+- `moved_target` (`moved_target`): the answers of the moved-target check to a main session that ended its turn with a
+  moved target branch as its reason (ADR-497, ADR-1316 P9b decision D-5, stored in `hub.moved_target_event` by
+  `agent_hub.movedtarget.store`), one prompt per case; listed only to a runner of version 8 or later.
 """

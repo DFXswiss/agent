@@ -3041,6 +3041,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.model_credential": {"properties": {}, "required": []},
     "read.device.monitor.check": {"properties": {}, "required": []},
     "read.device.monitor.run": {"properties": {}, "required": []},
+    "read.device.moved_target_rule": {"properties": {}, "required": []},
     "read.device.notices": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
@@ -3589,6 +3590,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["fact", "at"],
     },
+    "session.target_moved": {
+        "properties": {
+            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["rule", "at"],
+    },
     "session.context_fallback": {
         "properties": {
             "reason": [
@@ -3722,6 +3738,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["offline_since"],
     },
     "session.interruption_ended": {"properties": {}, "required": []},
+    "session.moved_target": {
+        "properties": {
+            "case_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["ordered", "final", "delivered"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "answers": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+        },
+        "required": ["case_id", "step", "reason", "answers"],
+    },
     "session.model_switched": {
         "properties": {
             "from_access": [{"type": "string", "enum": ["subscription", "api_key", "platform", "operator"]}],

@@ -1300,6 +1300,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the cases of the moved-target check, append-only (ADR-1316 P9b, migration 20261221212136_moved_target_event)
+    "moved_target_event": [
+        ("id", U),
+        ("case_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("event", T),
+        ("rule", INT),
+        ("turn_at", TS),
+        ("reason", T),
+        ("answers", INT),
+        ("heads", J),
+        ("device_id", U),
+        ("at", TS),
+    ],
     # the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)
     "merge_operation": [
         ("operation_id", U),
@@ -3302,6 +3319,8 @@ APPEND_ONLY = (
     # the pinned answer of a session's github.merge, once per operation (ADR-1905, migration
     # 20261221135740_merge_operation)
     "merge_operation",
+    # every step of a case of the moved-target check (ADR-1316 P9b, migration 20261221212136_moved_target_event)
+    "moved_target_event",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",

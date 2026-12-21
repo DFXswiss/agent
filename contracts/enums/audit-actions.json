@@ -454,6 +454,10 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -1087,6 +1091,10 @@
     },
     {
       "action": "read.device.notices",
+      "group": "read"
+    },
+    {
+      "action": "read.device.moved_target_rule",
       "group": "read"
     },
     {

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-moved-target-rule.response.json",
+  "title": "GET /v1/device/moved-target-rule response",
+  "description": "Body of a successful response to GET /v1/device/moved-target-rule (03-api.md section 6.1, ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md): the hub's moved-target text rule (agent_hub.movedtarget.rule.RULE), which the runner hands to the guests of its main sessions; the guest applies it to the final text of each turn and names only the rule's version when the text matches",
+  "$ref": "../guest/objects.json#/$defs/moved_target_rule"
+}
