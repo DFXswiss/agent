@@ -692,9 +692,11 @@ describe('logs, corrections and notes', () => {
     fireEvent.click(within(kept).getByTestId('task.time.log.form.note-kept.close'));
     await waitFor(() =>
       expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
-        '1h logged on #9 Fix the login. The note could not be saved; the log stands without it.',
+        '1h logged on #9 Fix the login. The log stands; whether its note was saved could not be confirmed.',
       ),
     );
+    // only the answer may have been lost: never the claim that the note was not saved
+    expect(screen.getByTestId('task.time.log.live')).not.toHaveTextContent('could not be saved');
     expect(screen.getByTestId('task.time.log.open')).toHaveFocus();
     // the log was sent once
     expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs`)).toHaveLength(1);

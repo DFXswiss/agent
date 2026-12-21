@@ -95,7 +95,7 @@
   "text.work.changed.fields.by": "{by} hat Task „{task}“ geändert: {fields}",
   "text.work.mentioned": "Du wurdest in Task „{task}“ erwähnt",
   "text.work.mentioned.by": "{by} hat dich in Task „{task}“ erwähnt",
-  "text.work.due": "Task „{task}“ ist heute fällig (UTC)",
+  "text.work.due": "Task „{task}“ ist fällig",
   "text.work.due.day": "Task „{task}“ ist am {day} fällig (UTC)",
   "text.work.sprint": "Ein Sprint mit deinem Task „{task}“ hat sich geändert",
   "text.work.sprint.started": "Sprint „{sprint}“ hat begonnen – dein Task „{task}“ ist darin",

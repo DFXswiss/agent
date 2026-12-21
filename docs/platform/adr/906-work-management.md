@@ -2541,7 +2541,7 @@ of work management").
   The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
   The writer is left out of the picker; the hub would skip a person naming themselves.
   After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says "Mentioned" for whom the hub took and "Not mentioned" for whom it skipped; it does not claim that a person was notified, which their preferences decide.
-  A prompt and a Markdown text show a mention as `@<name>`.
+  Every place that shows a prompt's text - the chat, the Claude Code look, the queued prompts - and a Markdown text show a mention as `@<name>`, never its raw form or the person's ID, and a clipped prompt never cuts a mention in half.
 - *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
 - *Settled here because the design left it open.*
   1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said and stays in the form, to be saved again or left, and the log stands without it; a correction starts from the log and its note.
@@ -2964,8 +2964,10 @@ reused element of the web client a file of the package imports it and uses it be
 - Changed (existing elements this package extends):
   - `web/src/core/tasks/tickets.ts:170` (`WorkFields`: `estimate_seconds`, `remaining_seconds`), `web/src/core/tasks/send.ts:161` (`sealWg`: the kind `task.worklog` and a `ref`);
   - `web/src/core/chat/actions.ts:119` (`sendPromptEvent`: the stored event's ID for the mention), `web/src/core/notifications/text.ts:401` (`notificationNames`: the acting person and the sprint), `:209` (`notificationMessage`: the kinds of the registry);
-  - `web/src/ui/task-tabs/chat/ChatComposer.tsx:56` (`useComposer`: the mentions of a sent prompt), `:141` (`ChatComposer`: the picker and the notice), `web/src/ui/task-tabs/terminal/TerminalTab.tsx:145` (`ClaudeCodeView`: the notice of the mentions below the terminal's prompt);
-  - `web/src/ui/chat-items/prompt.tsx:53` (`Prompt`: a mention as `@<name>`), `web/src/ui/screens/notifications/text.tsx:51` (`NotificationMessage`: the changed fields in words);
+  - `web/src/ui/task-tabs/chat/ChatComposer.tsx:56` (`useComposer`: the mentions of a sent prompt), `:145` (`ChatComposer`: the picker and the notice), `web/src/ui/task-tabs/terminal/TerminalTab.tsx:145` (`ClaudeCodeView`: the notice of the mentions below the terminal's prompt);
+  - `web/src/ui/chat-items/prompt.tsx:54` (`Prompt`: a mention as `@<name>`, never cut by the clip), `web/src/ui/screens/notifications/text.tsx:51` (`NotificationMessage`: the changed fields in words);
+  - every other place of a prompt's text reads a mention as `@<name>`: `web/src/ui/claude-items/prompt.tsx:25` (`ClaudePrompt`), `web/src/ui/task-tabs/chat/PromptQueue.tsx:115` (`ClaudeQueueRow`); `web/src/ui/lists/Clipped.tsx:41` (`useClipped`: an optional `boundary`, so a clip cuts no mention in half);
+  - the sub-page of the children (WM-08) uses the shared parts of the sub-pages below instead of its own copies: `web/src/ui/screens/task/work/ChildrenScreen.tsx:189` (`ChildrenScreen`: `TaskOfPage`; its first failed read `FailedRead`, with its own words and test IDs);
   - the end-to-end helper `web/e2e/helpers/whiteboard.ts:80` (`team`: Bob joins through `addReader`);
   - `web/src/core/store/slices/notifications.ts:15` (`NOTIFICATION_KINDS`: the kinds of work management and `prompt.waiting_for_device`, a gap of develop), `web/src/core/store/slices/readers.ts:81` (`isTimeSums`);
   - `web/src/ui/screens/task/work/DetailColumn.tsx:124` (`DETAIL_SECTIONS`), `web/src/ui/screens/task/work/parts.tsx:60` (`DetailItem`: `focusRef`), `web/src/ui/task-tabs/chat/Markdown.tsx:101` (`Markdown`: a mention as the marked name);
@@ -2973,12 +2975,13 @@ reused element of the web client a file of the package imports it and uses it be
 - Added:
   - the event kinds: `web/src/core/work/kinds.ts:26` (`SPRINT_PROFILE`), `:28` (`TASK_WORKLOG`);
   - the registry of the notification kinds: `web/src/core/notifications/work-kinds.ts:88` (`WORK_KINDS`), `:170` (`preferencesOf`), `:179` (`PREFERENCES`);
-  - watchers and mentions: `web/src/core/work/watchers.ts:59` (`parseWatcherPage`), `:68` (`loadWatchers`), `:82` (`setWatching`), `:91` (`addWatcher`), `:99` (`nameable`), `:109` (`byName`), `:124` (`mentionText`), `:134` (`mentionedIn`), `:146` (`mentionParts`), `:168` (`postMentions`);
+  - watchers and mentions: `web/src/core/work/watchers.ts:59` (`parseWatcherPage`), `:68` (`loadWatchers`), `:82` (`setWatching`), `:91` (`addWatcher`), `:99` (`nameable`), `:109` (`byName`), `:124` (`mentionText`), `:135` (`mentionClip`), `:144` (`mentionedIn`), `:156` (`mentionParts`), `:178` (`postMentions`);
   - time: `web/src/core/work/worklogs.ts:119` (`loadWorkLogs`), `:190` (`logWork`), `:215` (`writeNote`), `:230` (`voidWorkLog`), `:284` (`NotesKnown`), `:298` (`loadNotes`), `:341` (`applyLogChange`), `:363` (`mayCorrect`), `:378` (`formatDuration`), `:393` (`parseDuration`);
   - the preferences: `web/src/core/work/preferences.ts:14` (`selectPreferences`), `:35` (`savePreference`), `web/src/ui/settings/sections/work-notifications/index.tsx:29` (`WorkNotificationsSection`);
-  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:68` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`), `:143` (`useNotes`), `:179` (`TimeSection`), `:428` (`LogForm`), `:878` (`LogRow`);
-  - the pages: `web/src/ui/screens/task/work/WatchersScreen.tsx:134` (`WatchersScreen`), `WorkLogsScreen.tsx:170` (`WorkLogsScreen`), `TaskOfPage.tsx:19` (`FailedRead`), `:54` (`TaskOfPage`);
-  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:55` (`MentionPicker`), `:233` (`MentionNotice`), `MentionText.tsx:10` (`MentionText`), `ChatComposer.tsx:249` (`ComposerMentions`: the notice of both prompt inputs);
+  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:68` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`), `:144` (`useNotes`), `:192` (`TimeSection`), `:443` (`LogForm`), `:895` (`LogRow`);
+  - the pages: `web/src/ui/screens/task/work/WatchersScreen.tsx:134` (`WatchersScreen`), `WorkLogsScreen.tsx:174` (`WorkLogsScreen`);
+  - the shared parts of the sub-pages of the task page (also used by the children's sub-page of WM-08): `web/src/ui/screens/task/work/TaskOfPage.tsx:21` (`FailedRead`), `:60` (`TaskOfPage`);
+  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:55` (`MentionPicker`), `:239` (`MentionNotice`), `MentionText.tsx:10` (`MentionText`), `ChatComposer.tsx:253` (`ComposerMentions`: the notice of both prompt inputs);
   - the end-to-end helper of a further reader: `web/e2e/helpers/whiteboard.ts:60` (`addReader`);
   - focus after a commit: `web/src/ui/a11y/focusAfter.ts:8` (`useFocusAfter`).
 - New beside an existing element (`REVIEW.md`, "Deviation"):

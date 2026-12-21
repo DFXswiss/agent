@@ -347,6 +347,39 @@ describe('the full list of the work logs', () => {
     );
   });
 
+  it('reads a failed note again on request, and never counts a note that arrived as unread', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 2), next_before: null, time }));
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      putSealed(t.store, t.wg, [sealed(t.wg, 7, 'task.worklog', id(1), { note: 'read on the second try' })]);
+      return { events: [], next_before: null, head: 7 };
+    });
+    // the note of log 0 arrived by another way (written here, a live frame): read, whatever the read answered
+    putSealed(t.store, t.wg, [sealed(t.wg, 3, 'task.worklog', id(0), { note: 'already here' })]);
+    mountPage(t, 'worklogs');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.time.log.note').map((note) => note.textContent)).toEqual([
+        'already here',
+        'The note could not be read.',
+      ]),
+    );
+    // the search does not cover one note - the one that did not arrive
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'zzz' } });
+    expect(await screen.findByTestId('task.worklogs.page.notes-unread')).toHaveTextContent(/: 1\.$/);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '' } });
+    fail = false;
+    fireEvent.click(await screen.findByTestId('task.time.log.note.retry'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.time.log.note').map((note) => note.textContent)).toEqual([
+        'already here',
+        'read on the second try',
+      ]),
+    );
+    expect(screen.queryByTestId('task.time.log.note.retry')).toBeNull();
+  });
+
   it('says a note that could not be read as a failure, distinct from no note', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 2), next_before: null, time }));
@@ -387,6 +420,38 @@ describe('the task of a sub-page opened directly', () => {
     const error = await screen.findByTestId('task.watchers.page.error');
     fail = false;
     await act(async () => fireEvent.click(within(error).getByRole('button')));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toBeInTheDocument());
+  });
+
+  it("forgets a failed read of one task when the address names another, and reads that task's own", async () => {
+    const { t } = await world(false);
+    const other = '0190f000-0000-7000-8000-0000000000f2';
+    t.client.on(`GET /v1/tasks/${other}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const held = { open: null as null | (() => void) };
+    t.client.on(`GET /v1/tasks/${TASK}`, async () => {
+      await new Promise<void>((resolve) => (held.open = resolve));
+      return { task: stored(t, { time }) };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    const router = createMemoryRouter([{ path: '/o/:org/t/:task/watchers', element: <WatchersScreen /> }], {
+      initialEntries: [`/o/${t.org}/t/${other}/watchers`],
+    });
+    render(
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    await screen.findByTestId('task.watchers.page.error');
+    // another task: its own read, said as loading - never the failure of the task before
+    await act(async () => router.navigate(`/o/${t.org}/t/${TASK}/watchers`));
+    expect(screen.queryByTestId('task.watchers.page.error')).toBeNull();
+    expect(screen.getByTestId('task.watchers.page.loading')).toBeInTheDocument();
+    await waitFor(() => expect(held.open).not.toBeNull());
+    await act(async () => held.open!());
     await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toBeInTheDocument());
   });
 });

@@ -95,7 +95,7 @@
   "text.work.changed.fields.by": "{by} changed task “{task}”: {fields}",
   "text.work.mentioned": "You were mentioned in task “{task}”",
   "text.work.mentioned.by": "{by} mentioned you in task “{task}”",
-  "text.work.due": "Task “{task}” is due today (UTC)",
+  "text.work.due": "Task “{task}” is due",
   "text.work.due.day": "Task “{task}” is due on {day} (UTC)",
   "text.work.sprint": "A sprint with your task “{task}” changed",
   "text.work.sprint.started": "Sprint “{sprint}” started – your task “{task}” is in it",

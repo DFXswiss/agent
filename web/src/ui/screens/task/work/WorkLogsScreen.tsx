@@ -33,6 +33,8 @@ interface Shared {
   readonly statusOf: (id: string) => NoteStatus;
   /** A row the list renders asks for the note of its log. */
   readonly want: (id: string) => void;
+  /** "Read again" of the notes whose read failed. */
+  readonly retryNotes: () => void;
   readonly correct: (log: WorkLog) => boolean;
   readonly changed: (log: WorkLog) => void;
 }
@@ -56,6 +58,7 @@ function Row({ item }: RowProps<WorkLog>) {
         directory={directory}
         correctable={shared.correct(item)}
         onChanged={shared.changed}
+        onRetryNote={shared.retryNotes}
       />
     </ul>
   );
@@ -76,7 +79,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   // batch), and what is still being read, or could not be read, is said above the list
   const [query] = useQueryParam(SEARCH_KEY);
   const searching = query.trim() !== '';
-  const { notes, statusOf } = useNotes(row, searching ? loaded : wanted, loaded);
+  const { notes, statusOf, retry } = useNotes(row, searching ? loaded : wanted, loaded);
   const pending = searching ? loaded.filter((id) => statusOf(id) === 'loading').length : 0;
   const unread = searching ? loaded.filter((id) => statusOf(id) === 'error').length : 0;
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
@@ -108,6 +111,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
     notes,
     statusOf,
     want,
+    retryNotes: retry,
     correct: (log) => mayCorrect(log, userId, writer, admin),
     changed: apply,
   };

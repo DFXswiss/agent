@@ -93,12 +93,16 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     if (disabled) return;
     setSending(true);
     setFailure(null);
-    latest.current = null;
-    setMentions(null);
+    // the notice of the mentions belongs to the last prompt that mentioned someone: a prompt that names nobody keeps it
+    // (and its "Try again"); one that names people replaces it
+    const users = work ? mentionedIn(text) : [];
+    if (users.length > 0) {
+      latest.current = null;
+      setMentions(null);
+    }
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, task.org_id, task.wg_id);
-      const users = work ? mentionedIn(text) : [];
       const sent = await sendPromptEvent(app.tasks, task, text, refs);
       attachments.clear();
       setText('');

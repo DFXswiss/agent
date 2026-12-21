@@ -70,6 +70,20 @@ describe('the mention picker', () => {
     expect(screen.getByTestId('chat.mention.live')).toHaveTextContent(/is mentioned in your prompt\./);
   });
 
+  it('closes by its own button: the blur onto the button and the click leave the picker closed', async () => {
+    const { t, row } = await world();
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    const opener = screen.getByTestId('chat.mention.open');
+    fireEvent.click(opener);
+    const search = await screen.findByTestId('chat.mention.search');
+    // a pointer press on the button: the search loses the focus to it, then the click
+    fireEvent.blur(search, { relatedTarget: opener });
+    fireEvent.click(opener);
+    expect(screen.queryByTestId('chat.mention.panel')).toBeNull();
+    expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it('shows at most eight people with the shared note of how many match, and a search narrows them', async () => {
     const { t, row } = await world();
     // eleven more people who read the workgroup (`nameable` gives them beside the verified log's)
@@ -164,6 +178,25 @@ describe('the mentions of a sent prompt', () => {
     await act(async () => answer.resolve(null));
     await screen.findByTestId('chat.mention.answered');
     await waitFor(() => expect(prompt()).toHaveFocus());
+  });
+
+  it('keeps the mention answer and its Try again when a later prompt names nobody', async () => {
+    const { t, row, admin } = await world();
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.change(prompt(), { target: { value: `Ask ${mentionText('Ada', admin)}` } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    await screen.findByTestId('chat.mention.failed');
+    fireEvent.change(prompt(), { target: { value: 'and another thought' } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(2));
+    await waitFor(() => expect(prompt().value).toBe(''));
+    // the failure of the first prompt's mentions stays, with its Try again
+    expect(screen.getByTestId('chat.mention.failed')).toBeInTheDocument();
+    expect(screen.getByTestId('chat.mention.retry')).not.toHaveAttribute('aria-disabled');
+    expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(1);
   });
 
   it('keeps the focus on Try again after another failure', async () => {

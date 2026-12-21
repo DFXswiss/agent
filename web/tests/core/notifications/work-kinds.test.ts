@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { createI18n } from '../../../src/core/i18n';
 import { notificationMessage, type Names } from '../../../src/core/notifications/text';
 import { fieldsOf, PREFERENCES, preferencesOf, WORK_KINDS } from '../../../src/core/notifications/work-kinds';
 import { NOTIFICATION_KINDS, type NotificationRow } from '../../../src/core/store/slices/notifications';
@@ -191,6 +192,13 @@ describe('the notification kinds of the hub in the web client', () => {
       null,
     ]);
     expect(say('task.due', null)).toEqual(['notifications.text.work.due', { task: 'PAY-2 Checkout' }, null]);
+    // without a day from the hub the sentence names none: never "today"
+    for (const [locale, said] of [
+      ['en', 'Task “PAY-2 Checkout” is due'],
+      ['de', 'Task „PAY-2 Checkout“ ist fällig'],
+    ] as const) {
+      expect(createI18n(locale).t('notifications.text.work.due', { task: 'PAY-2 Checkout' })).toBe(said);
+    }
     expect(say('sprint.state', { by: BY, state: 'started', sprint_id: BY })).toEqual([
       'notifications.text.work.sprint.started',
       { task: 'PAY-2 Checkout', sprint: 'Sprint 7' },

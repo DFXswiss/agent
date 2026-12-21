@@ -6,11 +6,10 @@
 // text in the fragment `#q=`, titles are sealed: D-906-11, case 1), and the order - the rank (the hub's) or the status.
 // The route belongs to work management (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
 // The task's row is read first when the store does not hold it (a link opened directly).
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { StoreState } from '../../../../core/store/store';
-import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
+import { sendErrorCode } from '../../../../core/tasks/send';
 import { CHILDREN_PAGE, loadChildren, selectRowsOf } from '../../../../core/work/children';
 import { taskWords } from '../../../../core/work/label';
 import { rowCategory } from '../../../../core/work/naming';
@@ -19,11 +18,11 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
-import { LoadError } from '../../errors/pages';
 import { useDirectory, useOrgView, useTitles } from '../../tasks/hooks';
 import { useWorkNames } from '../../../work/hooks';
 import { ChildRow } from './TaskChildren';
 import { useTaskWords } from './parts';
+import { FailedRead, TaskOfPage } from './TaskOfPage';
 import '../../../../core/i18n/lazy/tasks';
 import '../../../../core/i18n/lazy/work';
 
@@ -167,7 +166,15 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
         })}
       empty={
         failedFirst ? (
-          <FirstFailed code={read.code} retry={readOn} />
+          // the first page could not be read: the reason in words and "Try again", never a statement about the children
+          <FailedRead
+            textKey="work.page.children.failed"
+            code={read.code}
+            retry={readOn}
+            testId="task.children.page.failed"
+            retryKey="work.page.children.retry"
+            retryTestId="task.children.page.retry"
+          />
         ) : (
           <p className="text-sm text-theme-text-muted" data-testid="task.children.page.empty" data-state={read.status}>
             {read.status === 'loading' ? t('work.page.children.loading') : t('work.page.children.empty')}
@@ -178,60 +185,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
   );
 }
 
-/** The first page could not be read: the reason in words and "Try again", never a statement about the children. */
-function FirstFailed({ code, retry }: { readonly code: string; readonly retry: () => void }) {
-  const { t, error } = useI18n();
-  return (
-    <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" role="alert" data-code={code}>
-      <span data-testid="task.children.page.failed">
-        {t('work.page.children.failed', { reason: error(code).title })}
-      </span>
-      <button
-        type="button"
-        className="min-h-11 rounded border border-theme-border px-4 text-theme-text"
-        onClick={(event) => {
-          // the button goes while the page is read again: the focus waits on the page's search field, never the body
-          event.currentTarget.closest('main')!.querySelector<HTMLElement>('input[type="search"]')!.focus();
-          retry();
-        }}
-        data-testid="task.children.page.retry"
-      >
-        {t('work.page.children.retry')}
-      </button>
-    </p>
-  );
-}
-
+/** The task's row from the store, read once when a link opened this page directly (the shared `TaskOfPage`). */
 export function ChildrenScreen() {
-  const { task } = useParams() as { readonly task: string };
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
-  const [failed, setFailed] = useState<string | null>(null);
-  const load = useCallback(
-    () => loadTask(app.tasks, task).catch((failure: unknown) => setFailed(sendErrorCode(failure))),
-    [app, task],
-  );
-  // the task's row, once, when a link opened this page directly (the task page keeps it in the store)
-  const known = row !== null;
-  useEffect(() => {
-    if (!known) void load();
-  }, [known, load]);
-  if (row !== null) return <ChildrenPage key={row.task_id} row={row} />;
-  if (failed !== null)
-    return (
-      <LoadError
-        code={failed}
-        testId="task.children.page.error"
-        retry={() => {
-          setFailed(null);
-          void load();
-        }}
-      />
-    );
-  return (
-    <p className="p-4" data-testid="task.children.page.loading">
-      {t('task.loading')}
-    </p>
-  );
+  return <TaskOfPage testId="task.children.page">{(row) => <ChildrenPage key={row.task_id} row={row} />}</TaskOfPage>;
 }

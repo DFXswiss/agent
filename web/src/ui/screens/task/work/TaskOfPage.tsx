@@ -1,6 +1,7 @@
-// The task of a sub-page of the task page (`/o/:org/t/:task/...`; WM-17's watchers and work logs): the row from the
-// store, read once when a link opened the page directly; a failed read is said as a failure with "Try again", never
-// as an empty list.
+// The shared parts of the sub-pages of the task page (`/o/:org/t/:task/...`: WM-08's children, WM-17's watchers and
+// work logs). `TaskOfPage`: the task's row from the store, read once when a link opened the page directly; a failed read
+// is said as a failure with "Try again", never as an empty list, and belongs to the task it was for (another address
+// reads its own task). `FailedRead`: a read of the page's list that failed, in words with its retry.
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
@@ -12,20 +13,25 @@ import { LoadError } from '../../errors/pages';
 import '../../../../core/i18n/lazy/watching';
 
 /**
- * A read of a sub-page's list that failed, in words with "Read again" (`ChildrenScreen.tsx` says it the same way): above
- * the list for a further page, instead of the list for the first one - never as an empty list. The button goes while
- * the page is read again: the focus waits on the page's search field, never the body.
+ * A read of a sub-page's list that failed, in words with its retry: above the list for a further page, instead of the
+ * list for the first one - never as an empty list. The button goes while the page is read again: the focus waits on the
+ * page's search field, never the body. `retryKey` and `retryTestId` name the button where a page names it its own way
+ * (the children's "Try again", `task.children.page.retry`).
  */
 export function FailedRead({
   textKey,
   code,
   retry,
   testId,
+  retryKey = 'watching.retry',
+  retryTestId = `${testId}.retry`,
 }: {
   readonly textKey: string;
   readonly code: string;
   readonly retry: () => void;
   readonly testId: string;
+  readonly retryKey?: string;
+  readonly retryTestId?: string;
 }) {
   const { t, error } = useI18n();
   return (
@@ -43,9 +49,9 @@ export function FailedRead({
           event.currentTarget.closest('main')?.querySelector<HTMLElement>('input[type="search"]')?.focus();
           retry();
         }}
-        data-testid={`${testId}.retry`}
+        data-testid={retryTestId}
       >
-        {t('watching.retry')}
+        {t(retryKey)}
       </button>
     </p>
   );
@@ -62,9 +68,11 @@ export function TaskOfPage({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
-  const [failed, setFailed] = useState<string | null>(null);
+  // the failure of a read belongs to its task: another address shows its own task's read, never this failure
+  const [failure, setFailure] = useState<{ readonly task: string; readonly code: string } | null>(null);
+  const failed = failure !== null && failure.task === task ? failure.code : null;
   const load = useCallback(
-    () => loadTask(app.tasks, task).catch((failure: unknown) => setFailed(sendErrorCode(failure))),
+    () => loadTask(app.tasks, task).catch((thrown: unknown) => setFailure({ task, code: sendErrorCode(thrown) })),
     [app, task],
   );
   const known = row !== null;
@@ -78,7 +86,7 @@ export function TaskOfPage({
         code={failed}
         testId={`${testId}.error`}
         retry={() => {
-          setFailed(null);
+          setFailure(null);
           void load();
         }}
       />

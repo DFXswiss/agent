@@ -142,9 +142,14 @@ export function MentionPicker({
         aria-controls={open ? `${id}-panel` : undefined}
         disabled={disabled}
         onClick={() => {
+          // the button closes an open picker (its blur onto the button left it open for this click)
+          if (open) {
+            close();
+            return;
+          }
           // the prompt is mounted beside the button: where its caret stands, the mention goes
           caret.current = field.current!.selectionStart;
-          setOpen((was) => !was);
+          setOpen(true);
         }}
         data-testid="chat.mention.open"
       >
@@ -177,11 +182,12 @@ export function MentionPicker({
             }}
             onKeyDown={onKeyDown}
             onBlur={(event) => {
-              // a click into the list keeps it open; leaving the panel closes it without taking the focus away
+              // a click into the list keeps it open, and so does the press on the picker's own button, whose click
+              // then closes it; leaving the panel elsewhere closes it without taking the focus away
+              const to = event.relatedTarget as Node | null;
               if (
-                !event.currentTarget
-                  .closest('[data-testid="chat.mention.panel"]')
-                  ?.contains(event.relatedTarget as Node | null)
+                to !== opener.current &&
+                !event.currentTarget.closest('[data-testid="chat.mention.panel"]')?.contains(to)
               ) {
                 setOpen(false);
                 setSearch('');

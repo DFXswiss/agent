@@ -135,7 +135,8 @@ export type NoteStatus = 'loading' | 'ready' | 'error';
  * what is new is read: the newest page of notes once, then the notes of logs not asked for before - a log logged,
  * corrected or voided here, a row that came into view -, never the newest page again and never a note twice. The reads
  * go one after the other, so a list that changes while one runs never starts it again. A log whose read failed is said
- * as a failure; it is asked for again when the list changes. `cover` (default `ids`) names the logs whose notes the map
+ * as a failure with "Read again" (`retry`); it is also asked for again when the list changes. A note the store holds
+ * counts as read, whatever a read answered. `cover` (default `ids`) names the logs whose notes the map
  * holds as the store has them - every loaded log of the full list, so its search finds a stored note also of a row not
  * rendered, without a request. The hook belongs to one task: its page is rendered anew for another task (`TaskScreen`,
  * `WorkLogsScreen`).
@@ -145,6 +146,8 @@ export function useNotes(row: DetailSectionProps['row'], ids: readonly string[],
   const key = ids.join(',');
   const [known, setKnown] = useState<NotesKnown | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  // "Read again": a new round asks for the logs whose read failed (they left `asked` when it failed)
+  const [round, setRound] = useState(0);
   // what was asked for (read or on its way), the last answer, and the reads one after the other
   // (an answer after the list is gone sets the state of nothing: React drops it)
   const reads = useRef<{ asked: Set<string>; known: NotesKnown | null; queue: Promise<void> }>({
@@ -167,13 +170,23 @@ export function useNotes(row: DetailSectionProps['row'], ids: readonly string[],
         setFailed((was) => new Set([...was, ...todo]));
       }
     });
-  }, [app, row.org_id, row.wg_id, row.task_id, key]);
-  const statusOf = (id: string): NoteStatus =>
-    known !== null && known.ids.has(id) ? 'ready' : failed.has(id) ? 'error' : 'loading';
+  }, [app, row.org_id, row.wg_id, row.task_id, key, round]);
   const covered = cover.join(',');
   const select = useMemo(() => notesOf(row.wg_id, covered === '' ? [] : covered.split(',')), [row.wg_id, covered]);
   const notes = useStore(select, app.store);
-  return { notes, statusOf };
+  // a note the store holds has arrived, whatever a read of it answered: never "being read" or "could not be read"
+  const statusOf = (id: string): NoteStatus =>
+    typeof notes.get(id) === 'string' || (known !== null && known.ids.has(id))
+      ? 'ready'
+      : failed.has(id)
+        ? 'error'
+        : 'loading';
+  /** "Read again" of a failed note: the logs whose read failed are asked for again. */
+  const retry = useCallback(() => {
+    setFailed(new Set());
+    setRound((was) => was + 1);
+  }, []);
+  return { notes, statusOf, retry };
 }
 
 export function TimeSection({ row, writer, directory }: DetailSectionProps) {
@@ -817,7 +830,7 @@ function RecentLogs({
     if (replaced !== null) focusAfter(() => row$(replaced) ?? row$(log.worklog_id));
   };
   const shownIds = useMemo(() => shown.map((log) => log.worklog_id), [shown]);
-  const { notes, statusOf } = useNotes(row, shownIds);
+  const { notes, statusOf, retry } = useNotes(row, shownIds);
   if (pages.logs.length === 0 && pages.status === 'loading') {
     return (
       <p className="min-h-6 text-sm text-theme-text-muted" data-testid="task.time.logs.loading">
@@ -861,6 +874,7 @@ function RecentLogs({
             directory={directory}
             correctable={mayCorrect(log, me, writer, admin)}
             onChanged={changed}
+            onRetryNote={retry}
           />
         ))}
       </ul>
@@ -887,6 +901,7 @@ export function LogRow({
   directory,
   correctable,
   onChanged,
+  onRetryNote,
 }: {
   readonly row: DetailSectionProps['row'];
   readonly log: WorkLog;
@@ -897,6 +912,8 @@ export function LogRow({
   readonly correctable: boolean;
   /** The hub answered a change of this log: the voided log, or the log that corrects it. */
   readonly onChanged: (log: WorkLog) => void;
+  /** "Read again" of a note whose read failed (`useNotes`' `retry`). */
+  readonly onRetryNote: () => void;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -980,6 +997,14 @@ export function LogRow({
           data-testid="task.time.log.note"
         >
           {noteText}
+        </span>
+      )}
+      {note === null && notesStatus === 'error' && (
+        // a note whose read failed is read again on request
+        <span>
+          <button type="button" className={BUTTON} onClick={onRetryNote} data-testid="task.time.log.note.retry">
+            {t('watching.retry')}
+          </button>
         </span>
       )}
       {correctable && !editing && (
