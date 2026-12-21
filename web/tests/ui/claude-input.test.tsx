@@ -34,7 +34,9 @@ function composer(overrides: Partial<Composer> = {}): Composer {
     work: false,
     mentions: null,
     earlier: [],
+    folded: [],
     tellAgain: vi.fn(),
+    tellFolded: vi.fn(),
     ...overrides,
   };
 }

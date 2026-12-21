@@ -107,6 +107,8 @@
   "mention.skipped": "Not mentioned, they do not read this task: {people}.",
   "mention.failed": "The prompt was sent, but the mentions could not be named to the hub: {reason}",
   "mention.retry": "Try again",
+  "mention.folded.one": "1 earlier mention could not be named to the hub; the prompt was sent.",
+  "mention.folded.other": "{count} earlier mentions could not be named to the hub; the prompts were sent.",
   "preferences.intro": "Choose what the bell tells you about the tasks you read.",
   "preferences.unread": "Your choices could not be read: they are shown once the hub answers.",
   "preferences.saved": "Saved",

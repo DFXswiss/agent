@@ -2572,10 +2572,18 @@ of work management").
       The notice belongs to the last prompt that named people; the failure of an earlier prompt stands above it with
       its own "Try again", also when it arrives only after the later prompt was sent.
       An answer that is no failure shows nothing once a later prompt took the notice.
-      At most three earlier notices stand, in the order of their prompts, each keeping its place while it waits and
-      after its answer; beyond the bound an answered one goes first, then the oldest failure.
-      A later prompt that names people clears the answered ones and keeps the failures (`noticesBefore` and
-      `noticesAfter` of `Mentions.tsx`).
+      At most three earlier notices stand one by one, in the order of their prompts, each keeping its place while it
+      waits and after its answer.
+      Beyond the bound an answered one goes; else the oldest failure moves into one folded line ("{n} earlier mentions
+      could not be named to the hub"), whose one "Try again" names the people of every folded prompt again, each
+      prompt its own request: an answered one leaves the fold, a failed one stays.
+      Only an answered notice is ever dropped, so the page shows at most 3 + 1 lines above the last prompt's notice.
+      A later prompt that names people clears the answered ones and keeps the failures, folded or not
+      (`noticesBefore` and `noticesAfter` of `Mentions.tsx`).
+      The fold has no cap and needs none: it gains at most one entry - the prompt's event and at most 20 people
+      (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, the person sends prompts
+      one at a time, and the fold lives as long as the page's composer; so it holds what the session produced and
+      never loses a failure, and the composer never refuses a prompt for it.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
 - *Calm pages* (invariant 13).

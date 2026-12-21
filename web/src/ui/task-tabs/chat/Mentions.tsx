@@ -16,9 +16,15 @@
 // - **Earlier failures** (`noticesBefore`, `noticesAfter`): the notice belongs to the last prompt that named people. A
 //   failure of an earlier prompt is never dropped: it stands above that notice with its own "Try again" - whether it
 //   was shown before the later prompt was sent or arrived only after it (an answer that is no failure shows nothing
-//   once a later prompt took the notice). At most `EARLIER` of them stand, in the order of their prompts, each keeping
-//   its place while it waits and after its answer; beyond the bound an answered one goes first, then the oldest
-//   failure. A later prompt that names people clears the answered ones and keeps the failures.
+//   once a later prompt took the notice). At most `EARLIER` of them stand one by one, in the order of their prompts,
+//   each keeping its place while it waits and after its answer; beyond the bound an answered one goes, else the oldest
+//   failure moves into one folded line ("{n} earlier mentions could not be named") whose one "Try again" names every
+//   folded prompt's people again, each prompt its own request: an answered one leaves the fold, a failed one stays.
+//   Only an answered notice is ever dropped. A later prompt that names people clears the answered ones and keeps the
+//   failures. The fold has no cap and needs none: it gains at most one entry (a prompt event and at most
+//   `MENTION_MAX` people) per prompt the person sent that named people and whose call failed, prompts are sent one at
+//   a time by the person, and the fold lives as long as the page's composer - so it holds what the session produced
+//   and never loses a failure.
 // - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt
 //   renders exactly as before.
 import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -55,39 +61,54 @@ export type MentionOutcome =
     }
   | FailedMention;
 
-/** The notices of a prompt input: the last prompt's that named people, and the earlier failures (module comment). */
+/** The notices of a prompt input: the last prompt's that named people, the earlier ones shown one by one, and the
+ *  older failures folded into one line (module comment). */
 export interface MentionNotices {
   readonly mentions: MentionOutcome | null;
   /** Oldest prompt first, at most `EARLIER`. */
   readonly earlier: readonly MentionOutcome[];
+  /** The failures older than `earlier`, oldest prompt first, each with its prompt event and its people; never
+   *  dropped: a failure leaves the fold only by its answer. */
+  readonly folded: readonly FailedMention[];
 }
 
-export const NO_NOTICES: MentionNotices = { mentions: null, earlier: [] };
+export const NO_NOTICES: MentionNotices = { mentions: null, earlier: [], folded: [] };
 
-/** The most notices of earlier prompts that stand at once. */
+/** The most notices of earlier prompts shown one by one; older failures stand in one folded line beside them. */
 export const EARLIER = 3;
 
-/** At most `EARLIER` notices: beyond the bound an answered one goes first, then the oldest failure. */
-function bounded(list: readonly MentionOutcome[]): readonly MentionOutcome[] {
-  const kept = [...list];
-  while (kept.length > EARLIER) {
-    const answered = kept.findIndex((outcome) => outcome.status !== 'failed');
-    kept.splice(Math.max(answered, 0), 1);
+/** The order of the prompts (`order`, the place of each prompt event that named people). */
+const byPlace = (order: ReadonlyMap<string, number>) => (a: MentionOutcome, b: MentionOutcome) =>
+  order.get(a.eventId)! - order.get(b.eventId)!;
+
+/** At most `EARLIER` notices one by one: beyond the bound an answered one goes, else the oldest failure moves into the
+ *  fold - a failure is never dropped. */
+function bounded(
+  earlier: readonly MentionOutcome[],
+  folded: readonly FailedMention[],
+  order: ReadonlyMap<string, number>,
+): Pick<MentionNotices, 'earlier' | 'folded'> {
+  const shown = [...earlier];
+  const fold = [...folded];
+  while (shown.length > EARLIER) {
+    const answered = shown.findIndex((outcome) => outcome.status !== 'failed');
+    if (answered >= 0) shown.splice(answered, 1);
+    else fold.push(shown.shift() as FailedMention);
   }
-  return kept;
+  return { earlier: shown, folded: fold.sort(byPlace(order)) };
 }
 
-/** A prompt that names people is sent: its notice starts empty; every failure still standing - the last prompt's own
- *  and the earlier ones - stays with its "Try again", the answered ones go. */
-export function noticesBefore(was: MentionNotices): MentionNotices {
+/** A prompt that names people is sent: its notice starts empty; every failure still standing - the last prompt's own,
+ *  the earlier ones and the folded ones - stays with its "Try again", the answered ones go. */
+export function noticesBefore(was: MentionNotices, order: ReadonlyMap<string, number>): MentionNotices {
   const failed = was.earlier.filter((outcome) => outcome.status === 'failed');
   const own = was.mentions?.status === 'failed' ? [was.mentions] : [];
-  return { mentions: null, earlier: bounded([...failed, ...own]) };
+  return { mentions: null, ...bounded([...failed, ...own], was.folded, order) };
 }
 
-/** The hub's `outcome` for a prompt: the last prompt's notice (`last`), or the earlier notice of its prompt event; a
- *  failure of a prompt whose notice a later prompt took becomes an earlier one, in the order of the prompts (`order`,
- *  the place of each prompt event that named people). */
+/** The hub's `outcome` for a prompt: the last prompt's notice (`last`), the earlier notice of its prompt event, or its
+ *  place in the fold (an answer takes it out of the fold, a failure keeps it there); a failure of a prompt whose
+ *  notice a later prompt took becomes an earlier one, in the order of the prompts (`order`). */
 export function noticesAfter(
   was: MentionNotices,
   outcome: MentionOutcome,
@@ -96,10 +117,15 @@ export function noticesAfter(
 ): MentionNotices {
   const mentions = last ? outcome : was.mentions;
   const at = was.earlier.findIndex((kept) => kept.eventId === outcome.eventId);
-  if (at >= 0) return { mentions, earlier: was.earlier.map((kept, index) => (index === at ? outcome : kept)) };
-  if (last || outcome.status !== 'failed') return { mentions, earlier: was.earlier };
-  const place = (kept: MentionOutcome) => order.get(kept.eventId)!;
-  return { mentions, earlier: bounded([...was.earlier, outcome].sort((a, b) => place(a) - place(b))) };
+  if (at >= 0) return { ...was, mentions, earlier: was.earlier.map((kept, index) => (index === at ? outcome : kept)) };
+  if (was.folded.some((kept) => kept.eventId === outcome.eventId)) {
+    const folded = was.folded.flatMap((kept) =>
+      kept.eventId !== outcome.eventId ? [kept] : outcome.status === 'failed' ? [outcome] : [],
+    );
+    return { ...was, mentions, folded };
+  }
+  if (last || outcome.status !== 'failed') return { ...was, mentions };
+  return { mentions, ...bounded([...was.earlier, outcome].sort(byPlace(order)), was.folded, order) };
 }
 
 /** The most people the list shows at once (a search narrows it). */

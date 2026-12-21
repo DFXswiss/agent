@@ -10,6 +10,7 @@ import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { controlSession, type ControlAction, sendPromptEvent } from '../../../core/chat/actions';
 import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
 import { sendable, sendErrorCode } from '../../../core/tasks/send';
+import { formatNumber } from '../../../core/i18n';
 import { workManagementOn } from '../../../core/work/features';
 import { mentionedIn, postMentions } from '../../../core/work/watchers';
 import { useFocusAfter } from '../../a11y/focusAfter';
@@ -60,8 +61,13 @@ export interface Composer {
   /** The failures of earlier prompts with their "Try again" (then their answers), oldest prompt first, at most
    *  `EARLIER` (`Mentions.tsx`); empty for none. */
   readonly earlier: readonly MentionOutcome[];
+  /** The failures older than `earlier`, folded into one line, oldest prompt first; never dropped. */
+  readonly folded: readonly FailedMention[];
   /** Names the people of a failed mention to the hub again (the same prompt event); settles with the hub's answer. */
   readonly tellAgain: (failed: FailedMention) => Promise<void>;
+  /** "Try again" of the fold: every folded prompt's people again, each prompt its own request (only while none of
+   *  them waits for the hub). */
+  readonly tellFolded: () => void;
 }
 
 /** The state and actions of a prompt input of `task` (its main session `main`). */
@@ -111,11 +117,11 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     setFailure(null);
     // the notice of the mentions belongs to the last prompt that mentioned someone: a prompt that names nobody keeps it
     // (and its "Try again"); one that names people replaces it, and every failure still standing - the last prompt's
-    // own and those kept before - stays beside it with its "Try again" (`noticesBefore`)
+    // own and those kept before, one by one or folded - stays beside it with its "Try again" (`noticesBefore`)
     const users = work ? mentionedIn(text) : [];
     if (users.length > 0) {
       latest.current = null;
-      setNotices(noticesBefore);
+      setNotices((was) => noticesBefore(was, order.current));
     }
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
@@ -160,7 +166,12 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     work,
     mentions: notices.mentions,
     earlier: notices.earlier,
+    folded: notices.folded,
     tellAgain: (failed: FailedMention) => tell(failed.eventId, failed.users, failed.code),
+    // the fold's button offers it only while none of its calls waits for the hub
+    tellFolded: () => {
+      for (const failed of notices.folded) void tell(failed.eventId, failed.users, failed.code);
+    },
   };
 }
 
@@ -271,8 +282,9 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
  * or the failure with "Try again". Both inputs show it - the chat's and the terminal tab's (`ClaudeInput`) - since both
  * send through `useComposer`. The failures of earlier prompts stand above the last prompt's notice in the order of
  * their prompts, each with its own "Try again" (`useComposer`'s `earlier`, the rule in `Mentions.tsx`); each keeps its
- * place by its prompt event. A notice's button goes once the hub answered: the prompt (`prompt`) takes the focus,
- * never the body; after another failure the button stays and keeps it.
+ * place by its prompt event. Older failures stand above them in one folded line with one "Try again" for all of them
+ * (`useComposer`'s `folded`). A notice's button goes once the hub answered: the prompt (`prompt`) takes the focus,
+ * never the body; after another failure the button stays and keeps it - the fold's as well.
  */
 export function ComposerMentions({
   task,
@@ -283,9 +295,44 @@ export function ComposerMentions({
   readonly composer: Composer;
   readonly prompt: () => HTMLElement | null;
 }) {
-  if (composer.mentions === null && composer.earlier.length === 0) return null;
+  const { t, locale } = useI18n();
+  // here, not in the fold's line: the line goes once every folded prompt is answered, the focus must still be moved
+  const focusAfter = useFocusAfter();
+  const fold = useRef<HTMLDivElement>(null);
+  if (composer.mentions === null && composer.earlier.length === 0 && composer.folded.length === 0) return null;
+  const folded = composer.folded.length;
+  const waiting = composer.folded.some((failed) => failed.again);
   return (
     <>
+      {folded > 0 && (
+        <div ref={fold} data-testid="chat.mention.folded" data-events={composer.folded.map((f) => f.eventId).join(' ')}>
+          <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" role="alert">
+            <span data-testid="chat.mention.folded.text">
+              {t(folded === 1 ? 'watching.mention.folded.one' : 'watching.mention.folded.other', {
+                count: formatNumber(folded, locale),
+              })}
+            </span>
+            <button
+              type="button"
+              className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
+              aria-disabled={waiting || undefined}
+              onClick={() => {
+                if (waiting) return;
+                focusAfter(() => {
+                  const button =
+                    fold.current?.querySelector<HTMLElement>('[data-testid="chat.mention.folded.retry"]') ?? null;
+                  if (button === null) return prompt();
+                  return button.getAttribute('aria-disabled') === 'true' ? null : button;
+                });
+                composer.tellFolded();
+              }}
+              data-testid="chat.mention.folded.retry"
+            >
+              {t('watching.mention.retry')}
+            </button>
+          </p>
+        </div>
+      )}
       {composer.earlier.map((outcome) => (
         <OneNotice
           key={outcome.eventId}

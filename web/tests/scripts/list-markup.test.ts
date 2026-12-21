@@ -610,7 +610,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/task-tabs/chat/ChatComposer.tsx': {
     count: 1,
-    reason: 'the mention failures of earlier prompts above the last notice: at most three (`EARLIER` of Mentions.tsx)',
+    reason:
+      'the mention notices of earlier prompts above the last notice: at most three one by one (`EARLIER` of Mentions.tsx) and one folded line for the older failures, 3 + 1',
   },
   'src/ui/task-tabs/chat/LinkedText.tsx': {
     count: 1,

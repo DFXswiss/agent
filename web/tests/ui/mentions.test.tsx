@@ -12,6 +12,7 @@ import Markdown from '../../src/ui/task-tabs/chat/Markdown';
 import {
   EARLIER,
   type MentionNotices,
+  type FailedMention,
   type MentionOutcome,
   NO_NOTICES,
   noticesAfter,
@@ -391,6 +392,10 @@ describe('the mentions of a sent prompt', () => {
     fireEvent.click(screen.getByTestId('chat.composer.send'));
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(1));
     expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(0);
+    // nothing of the mentions shows: no notice, no notice of an earlier prompt, no folded line
+    expect(screen.queryByTestId('chat.mention.notice')).toBeNull();
+    expect(screen.queryByTestId('chat.mention.notice.earlier')).toBeNull();
+    expect(screen.queryByTestId('chat.mention.folded')).toBeNull();
     cleanup();
     mountWork(t, <MentionText text={`Ask ${mentionText('Ada', admin)}`} />);
     expect(screen.queryByTestId('chat.mention.inline')).toBeNull();
@@ -477,8 +482,127 @@ describe.each([
   });
 });
 
+/**
+ * More failures than `EARLIER` (ADR-906 section 10 item 10): `calls` answers each prompt's mention call in turn, `late`
+ * how the held call ends after every prompt was sent; `folded` names the prompts in the folded line, `earlier` those
+ * shown one by one (0 the first); the last prompt's own notice is a failure in each case.
+ */
+const FOLDS: readonly {
+  readonly name: string;
+  readonly calls: readonly Call[];
+  readonly late: 'fail' | null;
+  readonly folded: readonly number[];
+  readonly earlier: readonly number[];
+}[] = [
+  { name: 'five failures in a row', calls: Array(5).fill('fail'), late: null, folded: [0], earlier: [1, 2, 3] },
+  {
+    name: 'seven failures in a row',
+    calls: Array(7).fill('fail'),
+    late: null,
+    folded: [0, 1, 2],
+    earlier: [3, 4, 5],
+  },
+  {
+    name: 'a late failure while three stand',
+    calls: ['held', 'fail', 'fail', 'fail', 'fail'],
+    late: 'fail',
+    folded: [0],
+    earlier: [1, 2, 3],
+  },
+];
+
+describe.each([
+  {
+    input: 'the chat',
+    mount: (_t: WorkWorld, row: ReturnType<typeof stored>) => <ChatComposer task={row} main={null} />,
+  },
+  {
+    input: 'the terminal tab',
+    mount: (t: WorkWorld, _row: ReturnType<typeof stored>) => <TerminalTab orgId={t.org} taskId={TASK} />,
+  },
+])('more failures than the notices shown one by one in $input', ({ input, mount }) => {
+  /** The composer of `input` with the hub's answers by `decide` (the event and the number of the call). */
+  async function failing(decide: { how: (event: string, nth: number) => Call }) {
+    const { t, row, admin } = await world();
+    const hold = held<'ok' | 'fail'>();
+    let call = 0;
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, async (body) => {
+      const how = decide.how((body as { event_id: string }).event_id, call);
+      call += 1;
+      if ((how === 'held' ? await hold.promise : how) === 'fail') throw new HubError('unavailable', 503);
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, mount(t, row));
+    const events = () =>
+      t.client
+        .of(`POST /v1/tasks/${TASK}/prompts`)
+        .map((sent) => (sent.body as { event: { header: { id: string } } }).event.header.id);
+    const send = async (count: number) => {
+      for (let index = 0; index < count; index += 1) {
+        fireEvent.change(prompt(), { target: { value: `prompt ${index} ${mentionText('Ada', admin)}` } });
+        if (input === 'the chat') fireEvent.click(screen.getByTestId('chat.composer.send'));
+        else fireEvent.keyDown(prompt(), { key: 'Enter' });
+        await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(index + 1));
+        await waitFor(() => expect(prompt().value).toBe(''));
+      }
+    };
+    const named = () =>
+      t.client.of(`POST /v1/tasks/${TASK}/mentions`).map((one) => (one.body as { event_id: string }).event_id);
+    return { t, hold, events, send, named };
+  }
+
+  it.each(FOLDS)('never drops a failure, it folds it: $name', async ({ calls, late, folded, earlier }) => {
+    const { hold, events, send } = await failing({ how: (_event, nth) => calls[nth] ?? 'fail' });
+    await send(calls.length);
+    if (late !== null) await act(async () => hold.resolve(late));
+    const fold = await screen.findByTestId('chat.mention.folded');
+    await waitFor(() => expect(fold.dataset.events).toBe(folded.map((index) => events()[index]).join(' ')));
+    expect(within(fold).getByTestId('chat.mention.folded.text')).toHaveTextContent(
+      folded.length === 1
+        ? '1 earlier mention could not be named to the hub; the prompt was sent.'
+        : `${folded.length} earlier mentions could not be named to the hub; the prompts were sent.`,
+    );
+    const kept = screen.getAllByTestId('chat.mention.notice.earlier');
+    expect(kept.map((one) => one.dataset.event)).toEqual(earlier.map((index) => events()[index]));
+    expect(within(screen.getByTestId('chat.mention.notice')).getByTestId('chat.mention.failed')).toBeInTheDocument();
+    // every failed call is somewhere to be tried again: the fold, a notice one by one, or the last notice
+    expect(folded.length + screen.getAllByTestId('chat.mention.failed').length).toBe(calls.length);
+  });
+
+  it('tries the folded prompts again, each its own request: the answered leave the fold, the failed stay', async () => {
+    const decide = { how: (_event: string, _nth: number): Call => 'fail' };
+    const { hold, events, send, named } = await failing(decide);
+    await send(7);
+    const fold = await screen.findByTestId('chat.mention.folded');
+    await waitFor(() => expect(fold.dataset.events).toBe(events().slice(0, 3).join(' ')));
+    // the second folded prompt fails again at once; the first and the third are held, then answered
+    decide.how = (event) => (event === events()[1] ? 'fail' : 'held');
+    const retry = within(fold).getByTestId('chat.mention.folded.retry');
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    expect(named().slice(7)).toEqual(events().slice(0, 3));
+    // waiting: the same button, disabled, with the focus; a second click sends nothing more
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(named()).toHaveLength(10));
+    expect(screen.getByTestId('chat.mention.folded').dataset.events).toBe(events().slice(0, 3).join(' '));
+    await act(async () => hold.resolve('ok'));
+    await waitFor(() => expect(screen.getByTestId('chat.mention.folded').dataset.events).toBe(events()[1]));
+    expect(screen.getByTestId('chat.mention.folded.text')).toHaveTextContent('1 earlier mention could not be named');
+    expect(retry).not.toHaveAttribute('aria-disabled');
+    expect(retry).toHaveFocus();
+    // the last folded prompt is answered: the line goes, the prompt takes the focus, never the body
+    decide.how = () => 'ok';
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByTestId('chat.mention.folded')).toBeNull());
+    await waitFor(() => expect(prompt()).toHaveFocus());
+    expect(named().slice(10)).toEqual([events()[1]]);
+  });
+});
+
 describe('the bound of the earlier failures', () => {
-  const failed = (eventId: string): MentionOutcome => ({
+  const failed = (eventId: string): FailedMention => ({
     status: 'failed',
     eventId,
     users: ['u'],
@@ -494,25 +618,43 @@ describe('the bound of the earlier failures', () => {
   });
   const order = new Map(['a', 'b', 'c', 'd', 'e'].map((id, index) => [id, index]));
   const ids = (notices: MentionNotices) => notices.earlier.map((one) => `${one.eventId}:${one.status}`);
+  const folds = (notices: MentionNotices) => notices.folded.map((one) => `${one.eventId}:${one.again}`);
 
-  it(`keeps at most ${EARLIER}: an answered one goes first, then the oldest failure`, () => {
-    const full: MentionNotices = { mentions: null, earlier: [failed('a'), answered('b'), failed('d')] };
-    expect(ids(noticesAfter(full, failed('c'), false, order))).toEqual(['a:failed', 'c:failed', 'd:failed']);
-    const failures: MentionNotices = { mentions: null, earlier: [failed('b'), failed('c'), failed('d')] };
-    expect(ids(noticesAfter(failures, failed('a'), false, order))).toEqual(['b:failed', 'c:failed', 'd:failed']);
-    expect(ids(noticesBefore({ mentions: failed('e'), earlier: failures.earlier }))).toEqual([
-      'c:failed',
-      'd:failed',
-      'e:failed',
-    ]);
+  it(`shows at most ${EARLIER} one by one: an answered one goes, else the oldest failure is folded, never dropped`, () => {
+    const full: MentionNotices = { mentions: null, earlier: [failed('a'), answered('b'), failed('d')], folded: [] };
+    const after = noticesAfter(full, failed('c'), false, order);
+    expect(ids(after)).toEqual(['a:failed', 'c:failed', 'd:failed']);
+    expect(folds(after)).toEqual([]);
+    const failures: MentionNotices = { mentions: null, earlier: [failed('b'), failed('c'), failed('d')], folded: [] };
+    const late = noticesAfter(failures, failed('a'), false, order);
+    expect(ids(late)).toEqual(['b:failed', 'c:failed', 'd:failed']);
+    expect(folds(late)).toEqual(['a:false']);
+    const next = noticesBefore({ ...failures, mentions: failed('e') }, order);
+    expect(ids(next)).toEqual(['c:failed', 'd:failed', 'e:failed']);
+    expect(folds(next)).toEqual(['b:false']);
+    // a late failure older than the fold's own joins the fold in the order of the prompts
+    expect(folds(noticesAfter(next, failed('a'), false, order))).toEqual(['a:false', 'b:false']);
+  });
+
+  it('takes a folded prompt out of the fold by its answer only, and keeps it after another failure', () => {
+    const was: MentionNotices = {
+      mentions: null,
+      earlier: [failed('c'), failed('d'), failed('e')],
+      folded: [failed('a'), failed('b')],
+    };
+    const trying = noticesAfter(was, { ...failed('a'), again: true }, false, order);
+    expect(folds(trying)).toEqual(['a:true', 'b:false']);
+    expect(folds(noticesAfter(trying, answered('a'), false, order))).toEqual(['b:false']);
+    expect(folds(noticesAfter(trying, failed('a'), false, order))).toEqual(['a:false', 'b:false']);
+    // a prompt that names people keeps the fold
+    expect(folds(noticesBefore(trying, order))).toEqual(['a:true', 'b:false']);
   });
 
   it('clears the answered ones when a prompt names people, and the last notice is not kept unless it failed', () => {
-    expect(noticesBefore({ mentions: answered('c'), earlier: [failed('a'), answered('b')] })).toEqual({
-      mentions: null,
-      earlier: [failed('a')],
-    });
-    expect(noticesBefore(NO_NOTICES)).toEqual(NO_NOTICES);
+    expect(
+      noticesBefore({ mentions: answered('c'), earlier: [failed('a'), answered('b')], folded: [] }, order),
+    ).toEqual({ mentions: null, earlier: [failed('a')], folded: [] });
+    expect(noticesBefore(NO_NOTICES, order)).toEqual(NO_NOTICES);
   });
 });
 

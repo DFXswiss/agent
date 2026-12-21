@@ -107,6 +107,8 @@
   "mention.skipped": "Nicht erwähnt, sie lesen diesen Task nicht: {people}.",
   "mention.failed": "Die Anweisung wurde gesendet, aber die Erwähnungen konnten dem Hub nicht genannt werden: {reason}",
   "mention.retry": "Erneut versuchen",
+  "mention.folded.one": "1 frühere Erwähnung konnte dem Hub nicht genannt werden; die Anweisung wurde gesendet.",
+  "mention.folded.other": "{count} frühere Erwähnungen konnten dem Hub nicht genannt werden; die Anweisungen wurden gesendet.",
   "preferences.intro": "Wähle, was dir die Glocke über die Tasks sagt, die du liest.",
   "preferences.unread": "Deine Auswahl konnte nicht gelesen werden: sie erscheint, sobald der Hub antwortet.",
   "preferences.saved": "Gespeichert",
