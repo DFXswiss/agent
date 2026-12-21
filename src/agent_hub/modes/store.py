@@ -232,12 +232,13 @@ def keep_hub_driver(
     now: datetime,
     audited: bool,
     device: UUID | None = None,
-    why: Mapping[str, str] | None = None,
+    why: Mapping[str, str | int] | None = None,
 ) -> None:
     """Keep the driver state of a mode the hub runs itself (ADR-1417 section 2: `coordinator`) on the mode's row, which
     the caller holds `FOR UPDATE` while the mode is on. `audited`: the change is audited `task.mode_driver` with the
     state's step - a new step by the hub, as a device's new step is (`store_driver`), or a device's report of a job it
-    handed (`device`) by that device - and `why`, why the driver waits (`reason`, `read_code`), when given."""
+    handed (`device`) by that device - and `why`, why the driver waits (`reason` and the failed read's `read_*`) or
+    which job the row is about (`job`, `head`), when given."""
     connection.execute(
         "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = %s", (Jsonb(state), task.id, name)
     )

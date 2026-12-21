@@ -4,8 +4,9 @@
 request (`Facts`, None while the task has none) and the stored driver state (`State`). A state that carries an order
 not delivered yet (`Order.delivered_at` None) is the one job the session is to get next (`agent_hub.notices`).
 Without facts the machine stays in `start` with `why`, auto-merge's reason why the hub keeps no pull request of the
-task (`State.start_reason`, `State.start_code`): a new reason is a new state; the first observed head and `closed`
-clear it.
+task (`State.start_reason`, `State.start_code`) and the failed read behind it (`State.start_read`): a new reason or
+code is a new start, a changed failed read alone only updates `State.start_read`; the first observed head and `closed`
+clear them.
 
 The order of the steps is today's process of the harness rules, moved unchanged from the model to the hub:
 
@@ -118,6 +119,9 @@ RERUN_WAIT = timedelta(minutes=15)
 it give the job `fix_checks`."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
+ReadFacts = tuple[tuple[str, str | int], ...]
+"""A failed read of the hub's reader as `(name, value)` pairs sorted by name, with auto-merge's audit names
+(`read_status`, `read_at`, `read_remaining`, `read_reset_at`, `contracts/audit/pr.auto_merge.json`)."""
 
 
 @dataclass(frozen=True)
@@ -423,7 +427,12 @@ class State:
     """Why the machine stays in `start` while the hub keeps no pull request of the task: auto-merge's reason of a link
     without facts (`agent_hub.automerge.reads.READ_REASONS`, `store.start_reason_of`); None in every other step."""
     start_code: str | None = None
-    """The code of `start_reason` `read_failed` (for example `not_configured`), as auto-merge names it; else None."""
+    """The code of `start_reason` `read_failed` or `read_throttled` (for example `not_configured`, `rate_limited`), as
+    auto-merge names it; else None."""
+    start_read: ReadFacts = ()
+    """The failed read behind `start_reason` `read_failed` or `read_throttled`, as auto-merge's audit names it
+    (`read_status`, `read_at`, `read_remaining`, `read_reset_at`; only those the hub holds); none otherwise. A change of
+    these alone is kept, never audited again (`store.step`)."""
 
     @property
     def waiting(self) -> bool:
@@ -456,6 +465,7 @@ class State:
             "running_since": None if self.running_since is None else format_time(self.running_since),
             "start_reason": self.start_reason,
             "start_code": self.start_code,
+            "start_read": dict(self.start_read),
         }
 
     @staticmethod
@@ -473,6 +483,7 @@ class State:
             running_since=None if value.get("running_since") is None else parse_time(value["running_since"]),
             start_reason=value.get("start_reason"),  # a state stored before the reason of `start` has none
             start_code=value.get("start_code"),
+            start_read=read_facts_of(value.get("start_read")),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -498,21 +509,32 @@ def runs_of(value: object) -> Runs:
 MakeId = Callable[[], UUID]
 
 
-Why = tuple[str | None, str | None]
-"""Why the hub keeps no pull request of the task and its code (`State.start_reason`, `State.start_code`)."""
+def read_facts_of(value: object) -> ReadFacts:
+    """The failed read as the driver state keeps it (`State.start_read`, a flat object); none for a state stored before
+    it or a value of another shape."""
+    if not isinstance(value, Mapping):
+        return ()
+    return tuple(sorted((str(key), item) for key, item in value.items() if isinstance(item, (str, int))))
 
 
-def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why = (None, None)) -> State:
-    """The next driver state (module docstring); without facts the start with `why`, why the hub has none."""
+Why = tuple[str | None, str | None, ReadFacts]
+"""Why the hub keeps no pull request of the task, its code and the failed read behind it (`State.start_reason`,
+`State.start_code`, `State.start_read`)."""
+NO_WHY: Why = (None, None, ())
+
+
+def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why = NO_WHY) -> State:
+    """The next driver state (module docstring); without facts the start with `why`, why the hub has none: a new reason
+    or code is a new start, a changed failed read alone only updates `State.start_read`."""
     if facts is None:
-        reason, code = why
+        reason, code, read = why
         if state.step == START and (state.start_reason, state.start_code) == (reason, code):
-            return state
-        return State(rounds=state.rounds, start_reason=reason, start_code=code)
+            return state if state.start_read == read else replace(state, start_read=read)
+        return State(rounds=state.rounds, start_reason=reason, start_code=code, start_read=read)
     if not facts.open:
         if state.step == CLOSED:
             return state
-        return replace(state, step=CLOSED, order=None, since=now, start_reason=None, start_code=None)
+        return replace(state, step=CLOSED, order=None, since=now, start_reason=None, start_code=None, start_read=())
     if state.step == CLOSED:
         state = State()  # reopened: the machine starts over
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:

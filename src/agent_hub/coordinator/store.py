@@ -18,8 +18,9 @@
   `task.mode_driver {mode, step}` by the hub, last in the transaction - both through the record's own writer
   (`agent_hub.modes.store.keep_hub_driver`). The hub deletes nothing (E-66): the row's history keeps every earlier
   state (`hub.keep_row`). While the hub keeps no pull request of the task, the state names why (`start_reason_of`,
-  auto-merge's reasons of a link without facts), and a new reason is audited `task.mode_driver {mode, step, reason,
-  read_code?}`, so a task that stays in `start` says why (second live test of the mode, 2026-12-21).
+  auto-merge's reasons of a link without facts, with `read_failed` and `read_throttled` GitHub's error and the account's
+  quota, E-88), and a new reason or code is audited `task.mode_driver {mode, step, reason, read_*?}`, so a task that
+  stays in `start` says why (second live test of the mode, 2026-12-21); a changed time or count alone is no new row.
   Every new job is audited with its kind and head (`job`, `head`), also when it keeps the step (a new head that
   restarts `review_1`), and a job that stays unconfirmed for `supervision.rules.DELIVERY_BOUND` gets one row
   `undelivered` and is told to the device again (second live test of the mode, 2026-12-21).
@@ -267,15 +268,27 @@ _WHY = (
 """What the hub keeps of the task's pull request when `_PULL` finds none (`start_reason_of`): a listed one first."""
 
 
+FAILED_READS = ("read_failed", "read_throttled")
+"""The reasons whose failed read the state and the audit keep (`State.start_code`, `State.start_read`): GitHub's error
+and the account's quota, never a silent wait (E-88)."""
+_READ = (("status", "read_status"), ("at", "read_at"), ("remaining", "read_remaining"), ("reset_at", "read_reset_at"))
+"""`reads.reason_of`'s detail by auto-merge's audit names (`contracts/audit/pr.auto_merge.json`); GitHub's free-text
+message stays with the link's state, as in auto-merge's audit."""
+
+
 def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
     """Why the hub keeps no pull request of the task (`State.start_reason`): auto-merge's reason of a link without facts
-    (`agent_hub.automerge.reads.reason_of`) and its detail's `code` - `not_tied` without a pull request the hub tied to
-    the task, `not_core` for one in a repository the hub does not coordinate, `read_failed` (`not_configured`, ...) or
-    `read_throttled` while the reader cannot read it, `not_read_yet` before it read it."""
+    (`agent_hub.automerge.reads.reason_of`) - `not_tied` without a pull request the hub tied to the task, `not_core` for
+    one in a repository the hub does not coordinate, `read_failed` (`not_configured`, ...) or `read_throttled` while the
+    reader cannot read it, `not_read_yet` before it read it - and for `read_failed` and `read_throttled` the failed read
+    from the hub's own records (code, status, time, remaining points, reset time; only those the hub holds)."""
     row = connection.execute(_WHY, (task_id,)).fetchone()
     reason, detail = reads.reason_of(reads.NOT_TIED if row is None else reads.Read(True, *row))
-    code = detail.get("code")  # kept only for `read_failed` (`State.start_code`)
-    return reason, None if code is None or reason != "read_failed" else str(code)
+    if reason not in FAILED_READS:
+        return reason, None, ()
+    code = detail.get("code")
+    read = tuple(sorted((name, detail[key]) for key, name in _READ if detail.get(key) is not None))
+    return reason, None if code is None else str(code), read
 
 
 def in_ms(now: datetime) -> datetime:
@@ -348,7 +361,7 @@ def step(
     now = in_ms(now)
     before = machine.State.of(row[0])
     read = facts(connection, task_id, switches, now)
-    why = start_reason_of(connection, task_id) if read is None else (None, None)
+    why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     task = TaskRow(*row[1:])
     if online_seconds is not None and effects is not None and read is not None:
@@ -361,12 +374,14 @@ def step(
     if overdue:
         detail = {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED}
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
+    # audited once per new reason or code: a moving time or count of the same failed read is kept, never audited again
     new_reason = (after.start_reason, after.start_code) != (before.start_reason, before.start_code)
     new_job = _new(old, order)
     audited = after.step != before.step or (after.start_reason is not None and new_reason) or new_job
-    reason: dict[str, str] = {"reason": after.start_reason} if after.start_reason is not None else {}
+    reason: dict[str, str | int] = {"reason": after.start_reason} if after.start_reason is not None else {}
     if after.start_code is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
         reason["read_code"] = after.start_code
+    reason.update(after.start_read)
     if new_job:
         reason.update(_job(cast(machine.Order, order)))
     modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=audited, why=reason)

@@ -213,32 +213,64 @@ def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None
     ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
     _sweep(ops, _now(ops))
     assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_failed", "not_configured")
+    # throttled with a failed read (E-88): GitHub's code, status, time and the quota, never GitHub's message
     ops.desk.execute(
-        "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(), read_failure = 'rate_limited',"
-        " read_failure_at = now() WHERE id = %s",
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL,"
+        " reader_reset_at = '2026-12-21T08:00:00Z', read_failure = 'rate_limited', read_failure_status = 403,"
+        " read_failure_words = 'API rate limit exceeded for installation', read_failure_at = '2026-12-21T07:40:00Z',"
+        " read_failure_remaining = 0, read_failure_reset_at = '2026-12-21T07:59:00Z' WHERE id = %s",
         repo,
     )
     _sweep(ops, _now(ops))
-    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_throttled", None)  # no code
+    throttled = {
+        "read_at": "2026-12-21T07:40:00.000Z",
+        "read_remaining": 0,
+        "read_reset_at": "2026-12-21T08:00:00.000Z",  # the reader's own reset wins, as in auto-merge's reason
+        "read_status": 403,
+    }
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code) == ("read_throttled", "rate_limited")
+    assert dict(state.start_read) == throttled
+    # the same throttle with a later reset: kept on the state, no new audit row
+    ops.desk.execute("UPDATE hub.core_repo SET reader_reset_at = '2026-12-21T08:10:00Z' WHERE id = %s", repo)
+    _sweep(ops, _now(ops))
+    assert dict(_state(ops, task).start_read)["read_reset_at"] == "2026-12-21T08:10:00.000Z"
+    _sweep(ops, _now(ops))  # nothing changed: nothing written
+    # a failed read of another code: a new row
     ops.desk.execute(
-        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL, read_failure = NULL,"
-        " read_failure_at = NULL, coordinated = false WHERE id = %s",
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL,"
+        " read_failure = 'unavailable', read_failure_status = 503, read_failure_at = '2026-12-21T08:20:00Z',"
+        " read_failure_remaining = 4000, read_failure_reset_at = NULL WHERE id = %s",
         repo,
     )
     _sweep(ops, _now(ops))
-    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("not_core", None)
+    failed = {"read_at": "2026-12-21T08:20:00.000Z", "read_remaining": 4000, "read_status": 503}
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code, dict(state.start_read)) == ("read_failed", "unavailable", failed)
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_failure = NULL, read_failure_status = NULL, read_failure_words = NULL,"
+        " read_failure_at = NULL, read_failure_remaining = NULL, coordinated = false WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.start_reason, state.start_code, state.start_read) == ("not_core", None, ())
     ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
     _pull(ops, task, repo=repo)
     _sweep(ops, _now(ops))
-    assert (_state(ops, task).step, _state(ops, task).start_reason) == ("observe", None)
+    state = _state(ops, task)
+    assert (state.step, state.start_reason, state.start_read) == ("observe", None, ())
     audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    start = {"mode": "coordinator", "step": "start"}
     assert audited == [
-        {"mode": "coordinator", "step": "start", "reason": "not_read_yet"},
-        {"mode": "coordinator", "step": "start", "reason": "read_failed", "read_code": "not_configured"},
-        {"mode": "coordinator", "step": "start", "reason": "read_throttled"},
-        {"mode": "coordinator", "step": "start", "reason": "not_core"},
+        {**start, "reason": "not_read_yet"},
+        {**start, "reason": "read_failed", "read_code": "not_configured"},
+        {**start, "reason": "read_throttled", "read_code": "rate_limited", **throttled},  # once, at the transition
+        {**start, "reason": "read_failed", "read_code": "unavailable", **failed},
+        {**start, "reason": "not_core"},
         {"mode": "coordinator", "step": "observe"},
     ]
+    assert not any("message" in str(key) for row in audited for key in row)
 
 
 def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:

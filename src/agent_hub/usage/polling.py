@@ -9,7 +9,10 @@ The devices that may poll for the owner are the
 **eligible** devices of the owner (`agent_hub.credentials.eligibility`: active, member of the org, assigned to a
 workgroup in which the owner has access while the owner is an active member - exactly the devices that can decrypt the
 owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS` of a
-connection that has not ended). Of these,
+connection that has not ended). An organization that owns subscriptions (ADR-1892) is an owner as well: its devices are
+those that hold its credential key (`eligibility.holds`: its active devices assigned to one of its workgroups, and its
+platform devices once its key is sealed for the platform key), so the central executor measures and renews them like a
+user's. Of these,
 the device with the smallest ID polls. The answer is computed on every read, so the duty moves to the next device as
 soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
 online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.
@@ -57,12 +60,15 @@ def subscription_kinds(switches: Switches) -> tuple[str, ...]:
 # The eligibility rule of agent_hub.credentials.eligibility (_ELIGIBLE) for every owner of a subscription credential,
 # with whether each device is online, a platform device and a central executor that measures; a test compares the
 # rule with `_ELIGIBLE`. Device IDs compare as canonical text (= byte order).
-_ELIGIBLE_OWNERS = (
-    "SELECT DISTINCT a.user_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
-    " EXISTS (SELECT 1 FROM hub.device_presence dp WHERE dp.device_id = d.device_id AND dp.disconnected_at IS NULL"
+_ONLINE = (
+    " EXISTS (SELECT 1 FROM hub.device_presence dp WHERE dp.device_id = {device} AND dp.disconnected_at IS NULL"
     " AND dp.last_heartbeat_at > %(since)s) AS online"
-    " FROM hub.wg_device d"
+)
+_USER_ELIGIBLE = (
+    "SELECT a.user_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    + _ONLINE.format(device="d.device_id")
+    + " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
     " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
     " JOIN hub.wg_access a ON a.wg_id = d.wg_id AND a.revoked_seq IS NULL AND NOT a.inherited"
@@ -71,27 +77,65 @@ _ELIGIBLE_OWNERS = (
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
     " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = ANY(%(kinds)s::text[])"
-    " WHERE d.unassigned_seq IS NULL AND {owner}"
+    " WHERE d.unassigned_seq IS NULL"
+)
+_ORG_ELIGIBLE = (
+    # the devices that hold an organization's credential key (ADR-1892, `eligibility.holds`): its active devices
+    # assigned to one of its workgroups, and its platform devices once the key is sealed for the platform key
+    "SELECT w.org_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    + _ONLINE.format(device="d.device_id")
+    + " FROM hub.wg_device d"
+    " JOIN hub.wg w ON w.id = d.wg_id"
+    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " JOIN hub.credential c ON c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[])"
+    " WHERE d.unassigned_seq IS NULL"
+    " UNION SELECT m.org_id, m.principal_id, true, m.principal_id = ANY(%(central)s::uuid[]),"
+    + _ONLINE.format(device="m.principal_id")
+    + " FROM hub.org_member m"
+    " JOIN hub.device dv ON dv.id = m.principal_id AND dv.kind = 'platform' AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " JOIN hub.credential c ON c.owner_id = m.org_id AND c.kind = ANY(%(kinds)s::text[])"
+    " WHERE m.removed_seq IS NULL AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap k WHERE k.user_id = m.org_id)"
+)
+_ELIGIBLE_OWNERS = (
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.online FROM ("
+    + _USER_ELIGIBLE
+    + " UNION "
+    + _ORG_ELIGIBLE
+    + ") x WHERE {owner}"
 )
 """The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
 `20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume
 of `tests/platform/hub/models/test_program_quota_timing.py`) on every quota push (ADR-1191). `{owner}` is the owner's
-condition: the owners a device can poll for (`OWNERS`, from `_CANDIDATES`) or one (`ONE_OWNER`). The read of one owner
-is a statement of its own, so the
-server keeps one plan for it; with `owner IS NULL OR ...` it planned the join of nine tables anew on every push."""
-ONE_OWNER = "a.user_id = %(owner)s::uuid"
+condition on `x.owner_id`, which the server pushes into each branch of the union: the owners a device can poll for
+(`OWNERS`, from `_CANDIDATES`) or one (`ONE_OWNER`). An owner is a user (`_USER_ELIGIBLE`) or, for the subscriptions
+an organization owns (ADR-1892), an organization (`_ORG_ELIGIBLE`). The read of one owner is a statement of its own,
+so the server keeps one plan for it; with `owner IS NULL OR ...` it planned the join of nine tables anew on every
+push."""
+ONE_OWNER = "x.owner_id = %(owner)s::uuid"
 _CANDIDATES = (
-    "SELECT DISTINCT o.user_id FROM hub.wg_device od JOIN hub.wg_access o"
+    "SELECT o.user_id FROM hub.wg_device od JOIN hub.wg_access o"
     " ON o.wg_id = od.wg_id AND o.revoked_seq IS NULL AND NOT o.inherited"
     " JOIN hub.credential oc ON oc.owner_id = o.user_id AND oc.kind = ANY(%(kinds)s::text[])"
-    " WHERE od.device_id = %(device)s::uuid AND od.unassigned_seq IS NULL ORDER BY o.user_id"
+    " WHERE od.device_id = %(device)s::uuid AND od.unassigned_seq IS NULL"
+    " UNION SELECT w.org_id FROM hub.wg_device od JOIN hub.wg w ON w.id = od.wg_id"
+    " JOIN hub.credential oc ON oc.owner_id = w.org_id AND oc.kind = ANY(%(kinds)s::text[])"
+    " WHERE od.device_id = %(device)s::uuid AND od.unassigned_seq IS NULL"
+    " UNION SELECT m.org_id FROM hub.org_member m"
+    " JOIN hub.credential oc ON oc.owner_id = m.org_id AND oc.kind = ANY(%(kinds)s::text[])"
+    " WHERE m.principal_id = %(device)s::uuid AND m.removed_seq IS NULL"
+    " AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap k WHERE k.user_id = m.org_id)"
+    " ORDER BY 1"
 )
 """The owners a device can poll for, read first (`poll_owners`): only an owner the device is eligible for can elect it
 - the device is then one of the owner's rows, which needs the owner's own access to a workgroup the device is assigned
 to and a subscription credential -, so the election runs for these owners alone (`OWNERS`), not for every owner of
 every device, and not at all without one (ADR-1191: the election over every owner and device, a join of nine tables,
 took up to 22 ms of `GET /v1/device/state` on one core); the answer is the same."""
-OWNERS = "a.user_id = ANY(%(owners)s::uuid[])"
+OWNERS = "x.owner_id = ANY(%(owners)s::uuid[])"
 # Per owner: with an eligible central executor only the online central executors and devices of an organization are
 # candidates, without one every online eligible device; the candidate with the smallest ID polls.
 _POLL = (

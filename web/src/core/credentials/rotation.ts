@@ -73,7 +73,8 @@ function replayLosses(log: VerifiedLog, owner: string): [number, string][] {
     const ownerChanged = (p: string) =>
       p === owner || before.principals.get(p)?.parent === owner || state.principals.get(p)?.parent === owner;
     let gone: string[];
-    if (changed === null || [...changed].some(ownerChanged)) {
+    // an organization's readers are its admins and their agents too (ADR-1892): asked again after every entry
+    if (changed === null || state.org === owner || [...changed].some(ownerChanged)) {
       const after = credReaders([state], owner);
       gone = [...credReaders([before], owner)].filter((principal) => !after.has(principal));
       readers = after;
