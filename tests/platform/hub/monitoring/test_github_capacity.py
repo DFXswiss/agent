@@ -173,6 +173,27 @@ def test_an_idle_report_keeps_no_report_row_and_the_hours_stay_the_same(watch: W
     assert [row[:2] for row in _hours(watch)] == [(12500, 3990), (12500, 3990)]
 
 
+def test_two_reporters_of_one_device_keep_the_lower_remaining_in_a_new_hour(watch: Watch) -> None:
+    """Review 1 of 3e3dd5c: one device carries two reporters of one budget (the CI controller and its runner's daemon),
+    in one window that spans two hours. The controller named 100 remaining in the first hour, the daemon keeps
+    repeating its idle 4000. In the next hour the daemon's word comes first and is kept (the device's first word in
+    the hour), the controller's 100 after it is not (nothing counted, not lower than the device's word): the kept
+    word carries the device's merged word, so the hour keeps 100. Red on 3e3dd5c: the hour showed 4000 remaining."""
+    _hour(watch, 0)
+    window = item(watch, 4000, reset_in=4000)  # resets in the next hour
+    controller = {**window, "remaining": 100, "counted": {"write": 0, "read": 5, "background": 0}}
+    controller_idle = {**controller, "counted": {"write": 0, "read": 0, "background": 0}}
+    daemon_idle = window
+    report(watch, watch.shared, controller)
+    report(watch, watch.shared, daemon_idle)
+    _hour(watch, 1)
+    report(watch, watch.shared, daemon_idle)  # the device's first word in the new hour, kept
+    report(watch, watch.shared, controller_idle)  # not kept: nothing counted, not lower than the device's word
+    assert [row[:2] for row in _hours(watch)] == [(6750, 100), (6750, 100)]
+    [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
+    assert budget["hours"][-1]["used"] == 6650
+
+
 def test_each_report_adds_to_its_hour_and_the_view_names_peak_p95_and_margin(watch: Watch) -> None:
     _hour(watch, 0)
     # hour 1: two reports, the lower remaining and the summed counts win

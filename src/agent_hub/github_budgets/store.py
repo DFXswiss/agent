@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -439,9 +439,12 @@ PRIOR_WORDS = (
 
 def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     """Whether the fold needs a budget of a report (ADR-1914 section 2b): requests counted or held, a breakdown, or a
-    word the hours do not have yet - the device's first word on the budget, another limit, a new window, a lower
-    remaining (consumption, also of other consumers) or the device's first word in this hour. An idle budget whose word
-    did not move is folded by nothing, so the kept reports grow with use, not with time."""
+    word the hours do not have yet - the device's first word on the budget, another limit, a new window, a remaining
+    lower than the device's word (consumption, also of other consumers) or the device's first word in this hour. An
+    idle budget whose word did not move is folded by nothing, so the kept reports grow with use, not with time. The
+    comparison is with the device's merged word (`hub.github_budget_word`, the lowest remaining of all its reporters
+    within a window), so a kept budget carries that merged word (`_merged_word`): a report that is not kept never
+    names a lower remaining than the fold already has."""
     if any(item.counted.values()) or any(item.held.values()) or item.calls or item.session_calls:
         return True
     if prior is None:
@@ -456,11 +459,26 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     )
 
 
+def _merged_word(item: Item, prior: tuple[Any, ...] | None) -> Item:
+    """A kept budget with the device's merged word of its window, as `WORD_UPSERT` keeps it: within the window of the
+    device's word the lower remaining of the two with the item's limit, otherwise the item's own word. One device can
+    carry two reporters of one budget (the CI controller and its runner's daemon): the device's first word in an hour,
+    kept for the fold, then names the lowest remaining GitHub named to the device in that window, also when the
+    reporter that saw it reports only later and is not kept (Review 1 of 3e3dd5c)."""
+    if prior is None:
+        return item
+    _limit, remaining, reset_at, _received = prior
+    if item.reset != reset_at.timestamp() or item.remaining <= remaining:
+        return item
+    return replace(item, remaining=int(remaining))
+
+
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
     """Store one report of `device` (module docstring): in the request only what the executors' view needs and what
     ADR-1051 wrote before - each budget's word, the minutes and the windows' sessions, the latter two one statement
     each for all budgets - and, when the fold needs any of its budgets (`_needed`), those budgets in one row of
-    `hub.github_budget_report` (`REPORT_INSERT`). The hours, the changes of the limit, the breakdown and the defects of
+    `hub.github_budget_report` (`REPORT_INSERT`), each with the device's merged word of its window (`_merged_word`),
+    read before this report's words. The hours, the changes of the limit, the breakdown and the defects of
     its holds are written by the job `github_budgets.fold` (`fold`, ADR-1914 section 2b), out of the request (ADR-1191:
     a report at the contract's maximum that wrote them itself took up to 151 ms on a 1-core work VM)."""
     prior: dict[tuple[str, str], tuple[Any, ...]] = {}
@@ -468,7 +486,11 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
         names = sorted({(item.identity, item.resource) for item in items})
         found = connection.execute(PRIOR_WORDS, ([n[0] for n in names], [n[1] for n in names], device)).fetchall()
         prior = {(row[0], row[1]): tuple(row[2:]) for row in found}
-    needed = [item for item in items if _needed(item, prior.get((item.identity, item.resource)), now)]
+    needed = [
+        _merged_word(item, prior.get((item.identity, item.resource)))
+        for item in items
+        if _needed(item, prior.get((item.identity, item.resource)), now)
+    ]
     words: list[_Word] = []
     windows: dict[tuple[str, str, datetime], set[str]] = {}
     for item in items:
