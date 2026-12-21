@@ -66,8 +66,12 @@ registration runs in one transaction:
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
      or head is a release branch or could not be read - a person merges releases;
-   - H3d sessions never merge (ADR-1433, `releases.session_refusal`): every other `github.merge` is `denied` with
-     `rights_denied`, whatever the session's profile - the hub merges (`agent_hub.automerge`), else a person;
+   - H3d a session's merge is the hub's merge request (ADR-1905, the owner's decision of 2026-12-21, superseding the
+     session refusal of ADR-1433): a `github.merge` whose registration names no `merge_target` is `rejected` with
+     `runner_outdated` (a runner before it would merge on the device: fail closed); an accepted one asks the hub's
+     merge request of the person the session acts for, the task owner, under that person's grant
+     (`agent_hub.merging.requests.for_task`), and answers it as `merge_request` (step 5) - the hub's executor alone
+     merges, after it revalidated everything at exactly the pinned head;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -189,6 +193,7 @@ from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
+from agent_hub.merging import requests as merge_requests
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
@@ -276,6 +281,9 @@ class RegistrationRequest(Strict):
     the pull request's head (ADR-1145, H3b)."""
     merge_release: releases.ReleaseFacts | None = None
     """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3c)."""
+    merge_target: releases.MergeTarget | None = None
+    """For a `github.merge` that passed the local checks: the pull request and head the hub's merge request pins (H3d,
+    ADR-1905)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
     dispatch_pull: dispatch.DispatchFacts | None = None
@@ -304,6 +312,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
         if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
+        if self.merge_target is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/merge_target"]})
         if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -605,6 +615,8 @@ def _replay(
             switches=switches,
         )
         body.update(dispatch.answer(found))
+        # H3d (ADR-1905): the answer the first registration pinned; nothing is asked again
+        body.update(_merge_replayed(connection, request, session))
     refused = dispatch.replayed_refusal(
         request.type,
         request.dispatch_pull,
@@ -698,7 +710,7 @@ def _type_refusal(connection: Connection, request: RegistrationRequest, device: 
         refused = reviews.refusal(
             request.type, request.review_once, announced=announced(connection, device, REVIEW_ONCE)
         )
-    return refused or releases.refusal(request.type, request.merge_release)
+    return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 
 
 def _refusal(
@@ -728,10 +740,7 @@ def _refusal(
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
         return "rejected", refused_type
-    # H3d: sessions never merge (ADR-1433), before the limits of H4
-    exceeded = releases.session_refusal(request.type) or _limits(
-        connection, request, task, parent, now=now, subagent_limits=subagent_limits
-    )
+    exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
     return None if exceeded is None else ("denied", exceeded)
 
 
@@ -1113,12 +1122,56 @@ def _answer_work(
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
+        outcome.body.update(_merge_answer(connection, request, task, now=now))
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
         )
         if ordered is not None:
             outcome.body["mac_booking"] = ordered
+
+
+MERGE_ANSWER = "merge_request"
+"""The field of the hub's answer to an accepted `github.merge` (H3d, ADR-1905)."""
+
+
+def _merge_target(request: RegistrationRequest) -> merge_requests.Target | None:
+    """The `merge_target` of a `github.merge` in the form `merge_requests.for_task` takes; None for every other type."""
+    found = request.merge_target
+    if request.type != releases.MERGE_TYPE or found is None:
+        return None
+    return merge_requests.Target(found.repo, found.number, found.head_sha, found.pull.epoch, found.pull.tag)
+
+
+def _merge_answer(
+    connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime
+) -> dict[str, Any]:
+    """H3d (module docstring, ADR-1905): an accepted `github.merge` asks the hub's merge request of the task owner - the
+    person the session acts for (`_asker`, KONZEPT E-72) - for exactly its `merge_target` of the session's own task,
+    with the operation's ID as the request's idempotency key, pins the answer with the operation
+    (`merge_requests.for_task`) and answers it as `merge_request`: the request, or its refusal `{error, reason?}`.
+    Empty for every other type. The device executes nothing of it: its executor returns this answer
+    (`agent_runner.github.merge_answer`)."""
+    target = _merge_target(request)
+    if target is None:
+        return {}
+    answer = merge_requests.for_task(
+        connection, _asker(task), task.wg_id, task.id, target, operation=UUID(request.operation_id), now=now
+    )
+    return {MERGE_ANSWER: answer}
+
+
+def _merge_replayed(connection: Connection, request: RegistrationRequest, session: _Session) -> dict[str, Any]:
+    """The answer an accepted `github.merge` pinned (`merge_requests.pinned`), for a repetition of its registration:
+    never asked again, also after a grant arrived meanwhile; a repetition that names another target is
+    `409 id_conflict`. Empty for every other type (no read, no lock)."""
+    if request.type != releases.MERGE_TYPE:
+        return {}
+    target = _merge_target(request)
+    if target is None:
+        raise HubError("id_conflict")  # an accepted `github.merge` named its target (H3d): this names none
+    found = merge_requests.pinned(connection, UUID(request.operation_id), session.task_id, target)
+    return {} if found is None else {MERGE_ANSWER: found}
 
 
 def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:

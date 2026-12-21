@@ -47,9 +47,26 @@ the merge writer, the coordination writes and the approval check - takes its tok
   sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints. Every
   answer's rate headers (one counted request of the lane `read`, a `304` none) and every held request go into the
   hub's meter as well (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): an answer to a request with an
-  installation token under the installation, one to a request with the App's JWT (the mints, `GET /app...`) under the
-  App's own bucket (`app:<id>`), so the installation appears in the capacity view, the two buckets never mix and each
-  hold is a recorded defect.
+  installation token under that installation (the head read installation's under its own, `_meter_of`), one to a
+  request with the App's JWT (the mints, `GET /app...`) under the App's own bucket (`app:<id>`), so the installation
+  appears in the capacity view, the buckets never mix and each hold is a recorded defect.
+
+- **Head read installation** (ADR-1778 section 9, behind the switch `head_read_installation`): the organization may
+  authorize, on its company record that holds the App, one more installation of the same App on another GitHub
+  account for exactly one read, the branch head the central builds read
+  (`PUT /v1/github-identities/{id}/head-read-installation`, `binding.HEAD_READ_BOUND`). The provider's own
+  installation, its account and every operation above stay as they are. In the job `dfx_app.verify`, after the
+  provider's own verification passed and only while the switch `head_read_installation` is on, `verify_head_read`
+  reads that authorization (none: nothing is kept), refuses an ambiguous one, the provider's own installation or
+  account (`head_read_same_as_primary`), and requires with the App JWT that GitHub names it as an installation of
+  this App on exactly the authorized account (by its ID, of type Organization), not suspended, granting the one
+  operation `heads.read` (metadata and contents at read), and reads the repositories its account's owners selected
+  for it with a token of metadata at read. `head_client` then gives a
+  client of `heads.read` only, for the provider's organization only, only for a repository of that account that GitHub
+  reports, with the same exact mint, echo check and path rules as every other client, and only while that
+  verification is at most `VERIFY_SECONDS` old (`head_read_stale`). Any refusal - also a removed authorization or a
+  refusal of the provider's own binding - ends it and drops its tokens at once; no other operation, role or writer
+  ever reaches it.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -231,6 +248,22 @@ class Verified:
     permissions: Mapping[str, str]
 
 
+HEAD_OPERATION = "heads.read"
+"""The one operation of the head read installation (module docstring, "Head read installation")."""
+
+
+@dataclass(frozen=True)
+class HeadRead:
+    """A passed verification of the head read installation: the installation, its account as GitHub names it, the
+    permissions it grants, the repositories its account's owners selected for it and when it was verified."""
+
+    installation_id: int
+    account: Account
+    permissions: Mapping[str, str]
+    repos: frozenset[str]
+    at: float
+
+
 @dataclass(frozen=True)
 class Answer:
     """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
@@ -281,6 +314,7 @@ class DfxAppProvider:
         tenant: str,
         origin: str,
         binding: Callable[[str, int], Binding | None],
+        head_read: Callable[[str, int], Binding | None] | None = None,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
@@ -294,6 +328,12 @@ class DfxAppProvider:
         self.approval_names = frozenset(name.lower() for name in identity.approval_names)
         self.tenant = tenant
         self._binding = binding
+        self._head_binding = head_read
+        self._head: HeadRead | None = None
+        self._head_refusal: str | None = None
+        self._refusals = 0
+        """How often the provider's own binding was refused (`_refuse`): a head read check that saw it change is
+        dropped (`verify_head_read`)."""
         self._account: Account | None = None
         self._clock = clock
         self._http = httpx.Client(
@@ -360,25 +400,42 @@ class DfxAppProvider:
 
     # --- the calls -------------------------------------------------------------------------------------------------
 
-    def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False) -> None:
+    def _meter_of(self, app: bool, installation: int | None) -> str | None:
+        """The meter's identity of a request: the App's own bucket for one with the App's JWT (`app`), else the
+        installation whose token it carries - `installation`, the head read installation's for its requests, or the
+        provider's own - so two installations never share a word in the capacity view."""
+        if app:
+            return self.app_meter_identity
+        if installation is None or installation == self._app.installation_id:
+            return self.meter_identity
+        return hub_meter.identity_of(installation)
+
+    def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
         if not self.guard.admits(now):
             until = self.guard.paused_until(now)
-            self.held(resource, until, now, app=app)
+            self.held(resource, until, now, app=app, installation=installation)
             raise DfxAppError("throttled", reset_at=until)
 
-    def held(self, resource: str, until: float | None, now: float, *, app: bool = False) -> None:
+    def held(
+        self, resource: str, until: float | None, now: float, *, app: bool = False, installation: int | None = None
+    ) -> None:
         """A request held for the quota, measured in the hub's meter (`hub_meter`, lane `read`, ADR-1914 section 2a):
-        the installation's, or with `app` one with the App's JWT, the App's own (`app_meter_identity`); the reader over
-        this provider (`reader_app.ReaderApp`) measures its holds here too."""
+        the installation's (`_meter_of`), or with `app` one with the App's JWT, the App's own (`app_meter_identity`);
+        the reader over this provider (`reader_app.ReaderApp`) measures its holds here too."""
         wait = 0.0 if until is None else until - now
-        identity = self.app_meter_identity if app else self.meter_identity
-        hub_meter.METER.held(identity, resource, lane=hub_meter.READ, seconds=wait)
+        hub_meter.METER.held(self._meter_of(app, installation), resource, lane=hub_meter.READ, seconds=wait)
 
     def _observe(
-        self, headers: httpx.Headers, *, counted: bool = True, resource: str = hub_meter.CORE, app: bool = False
+        self,
+        headers: httpx.Headers,
+        *,
+        counted: bool = True,
+        resource: str = hub_meter.CORE,
+        app: bool = False,
+        installation: int | None = None,
     ) -> None:
-        identity = self.app_meter_identity if app else self.meter_identity
+        identity = self._meter_of(app, installation)
         hub_meter.METER.headers(identity, headers, lane=hub_meter.READ, counted=counted, default=resource)
 
         def number(name: str) -> int | None:
@@ -439,20 +496,22 @@ class DfxAppProvider:
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
         app: bool = False,
+        installation: int | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
-        """One request; `app` marks one with the App's JWT, whose answer the meter takes as the App's own bucket."""
+        """One request; `app` marks one with the App's JWT, whose answer the meter takes as the App's own bucket, and
+        `installation` the installation whose token it carries when that is not the provider's own (`_meter_of`)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
-        self._admitted(resource, app=app)
+        self._admitted(resource, app=app, installation=installation)
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
         status, answer_headers, body = self._exchange(method, path, headers, json, params)
-        self._observe(answer_headers, counted=status != 304, resource=resource, app=app)
+        self._observe(answer_headers, counted=status != 304, resource=resource, app=app, installation=installation)
         now = self._clock()
         until = _hold_until(status, answer_headers, body, now)
         if until is not None and status in (403, 429):
             self.guard.hold(until)
-            self.held(resource, until, now, app=app)
+            self.held(resource, until, now, app=app, installation=installation)
             raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
         return status, answer_headers, body
 
@@ -466,7 +525,10 @@ class DfxAppProvider:
         with self._lock:
             self._verified = None
             self._refusal = code
+            self._refusals += 1
             self._tokens.clear()
+            # the head read installation acts only under the organization's binding of the App: it ends with it
+            self._head, self._head_refusal = None, code
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
@@ -600,6 +662,13 @@ class DfxAppProvider:
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
+            # a token of the head read installation, also of a client made before: only while its verification holds,
+            # is fresh and names this very installation (module docstring, "Head read installation")
+            if (
+                key.installation_id != self._app.installation_id
+                and self._current_head().installation_id != key.installation_id
+            ):
+                raise DfxAppError("head_read_mismatch")
             kept = self._tokens.get(key)
             if kept is not None and self._clock() < kept.renew_at:
                 return kept.value
@@ -608,7 +677,7 @@ class DfxAppProvider:
             name = _repo_parts(repo)[1]
             status, _headers, body = self._send(
                 "POST",
-                f"/app/installations/{self._app.installation_id}/access_tokens",
+                f"/app/installations/{key.installation_id}/access_tokens",
                 f"Bearer {app_jwt(self._app, self._clock())}",
                 json={"repositories": [name], "permissions": dict(permissions)},
                 app=True,
@@ -660,46 +729,205 @@ class DfxAppProvider:
                 account = self._account
                 if self._refusal is not None or account is None:
                     return None
-            status, _headers, body = self._send(
-                "POST",
-                f"/app/installations/{self._app.installation_id}/access_tokens",
-                f"Bearer {app_jwt(self._app, self._clock())}",
-                json={"permissions": {"metadata": "read"}},
-                app=True,
-            )
-            minted = _json(body) if status == 201 else None
-            if not isinstance(minted, dict):
-                return None
-            token, until = minted.get("token"), _expires(minted.get("expires_at"))
-            if (
-                not isinstance(token, str)
-                or _TOKEN_RE.fullmatch(token) is None
-                # exactly the asked permissions and a valid expiry, as `_token` requires: a widened token is never used
-                or minted.get("permissions") != {"metadata": "read"}
-                or until is None
-                or until - RENEW_MARGIN_SECONDS <= self._clock()  # the margin of `_token`, on every path alike
-            ):
-                return None
-            owner = account.login.lower()
-            found: set[str] = set()
-            for page in range(1, MAX_INSTALLED // 100 + 1):
-                status, _headers, body = self._send(
-                    "GET", "/installation/repositories", f"token {token}", params={"per_page": 100, "page": page}
-                )
-                data = _json(body) if status == 200 else None
-                repos = data.get("repositories") if isinstance(data, dict) else None
-                if not isinstance(repos, list):
-                    return None
-                for repo in repos:
-                    name = repo.get("full_name") if isinstance(repo, dict) else None
-                    if isinstance(name, str) and name.lower().partition("/")[0] == owner:
-                        found.add(name.lower())
-                if len(repos) < 100:
-                    break
-            del token
-            return frozenset(found)
+            return self._installed(self._app.installation_id, account.login)
         except DfxAppError:
             return None
+
+    def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
+        """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
+        (`installed_repositories`); None for an answer that is not complete or a token that is not exactly the asked
+        one. A failed request raises its `DfxAppError`."""
+        status, _headers, body = self._send(
+            "POST",
+            f"/app/installations/{installation_id}/access_tokens",
+            f"Bearer {app_jwt(self._app, self._clock())}",
+            json={"permissions": {"metadata": "read"}},
+            app=True,
+        )
+        minted = _json(body) if status == 201 else None
+        if not isinstance(minted, dict):
+            return None
+        token, until = minted.get("token"), _expires(minted.get("expires_at"))
+        if (
+            not isinstance(token, str)
+            or _TOKEN_RE.fullmatch(token) is None
+            # exactly the asked permissions and a valid expiry, as `_token` requires: a widened token is never used
+            or minted.get("permissions") != {"metadata": "read"}
+            or until is None
+            or until - RENEW_MARGIN_SECONDS <= self._clock()  # the margin of `_token`, on every path alike
+        ):
+            return None
+        owner = login.lower()
+        found: set[str] = set()
+        for page in range(1, MAX_INSTALLED // 100 + 1):
+            status, _headers, body = self._send(
+                "GET",
+                "/installation/repositories",
+                f"token {token}",
+                params={"per_page": 100, "page": page},
+                installation=installation_id,
+            )
+            data = _json(body) if status == 200 else None
+            repos = data.get("repositories") if isinstance(data, dict) else None
+            if not isinstance(repos, list):
+                return None
+            for repo in repos:
+                name = repo.get("full_name") if isinstance(repo, dict) else None
+                if isinstance(name, str) and name.lower().partition("/")[0] == owner:
+                    found.add(name.lower())
+            if len(repos) < 100:
+                break
+        del token
+        return frozenset(found)
+
+    # --- the head read installation --------------------------------------------------------------------------------
+
+    def _refuse_head(self, code: str, status: int | None = None) -> DfxAppError:
+        """End the head read installation's verification and drop its kept tokens; the provider's own installation
+        and its tokens stay as they are."""
+        with self._lock:
+            head = self._head
+            self._head, self._head_refusal = None, code
+            if head is not None:
+                for key in [key for key in self._tokens if key.installation_id == head.installation_id]:
+                    del self._tokens[key]
+        return DfxAppError(code, status)
+
+    def _current_head(self) -> HeadRead:
+        """The verified head read installation, while its verification is at most `VERIFY_SECONDS` old; else the
+        refusal (`head_read_unverified` before any verification, `head_read_stale` after)."""
+        with self._lock:
+            head = self._head
+            if head is None:
+                raise DfxAppError(self._head_refusal or "head_read_unverified")
+            if self._clock() - head.at > VERIFY_SECONDS:
+                raise DfxAppError("head_read_stale")
+            return head
+
+    def verify_head_read(self) -> HeadRead | None:
+        """Verify the head read installation the organization authorized (module docstring, "Head read
+        installation"), in the job `dfx_app.verify` only: None when it authorized none (then nothing is kept), the
+        verification when it passed; any refusal ends the head read installation, never the provider's own one."""
+        if self._head_binding is None:
+            raise self._refuse_head("head_read_not_configured")
+        identity = self.identity
+        try:
+            bound = self._head_binding(self.tenant, identity.app_id)
+        except Exception:  # a failed read of the authorization is no authorization; nothing of it is named
+            raise self._refuse_head("binding_unavailable") from None
+        if bound is None:
+            self._refuse_head("head_read_unbound")
+            return None
+        if bound.ambiguous or bound.installation_id is None or bound.account_id is None:
+            raise self._refuse_head("head_read_ambiguous")
+        with self._lock:
+            refusals = self._refusals
+        try:
+            head = self._head_checked(bound.installation_id, bound.account_id)
+        except DfxAppError as error:
+            raise self._refuse_head(error.code, error.status) from None
+        with self._lock:  # the check and the store under one hold: no `_refuse` can fall between them
+            if self._refusals != refusals or self._refusal is not None or self._verified is None:
+                # the provider's own binding was refused while GitHub was asked (`_refuse` in another job thread),
+                # also when it verified again since: the result of that check is dropped and stays refused until the
+                # next verification of the head read installation itself
+                raise self._refuse_head(self._refusal or "unverified")
+            kept = self._head
+            if kept is not None and kept.installation_id != head.installation_id:
+                for key in [key for key in self._tokens if key.installation_id == kept.installation_id]:
+                    del self._tokens[key]
+            self._head, self._head_refusal = head, None
+        return head
+
+    def _head_checked(self, installation_id: int, account_id: int) -> HeadRead:
+        """The checks of `verify_head_read` at GitHub (module docstring, "Head read installation"); any failure is the
+        `DfxAppError` of its code, which the caller turns into the refusal of the head read installation."""
+        identity = self.identity
+        self._fresh()  # the organization's binding of the App and its own installation hold first
+        with self._lock:
+            account = self._account
+        if account is None:
+            raise DfxAppError("unverified")
+        if installation_id == self._app.installation_id or account_id == account.id:
+            # never a second way to the provider's own installation or account: they stay bound as they are
+            raise DfxAppError("head_read_same_as_primary")
+        status, found = self._app_get(f"/app/installations/{installation_id}")
+        if status == 404:
+            raise DfxAppError("head_read_installation_missing", status)
+        if status != 200 or not isinstance(found, dict):
+            raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
+        other = _account(found.get("account"))
+        permissions = found.get("permissions")
+        if (
+            found.get("id") != installation_id
+            or found.get("app_id") != identity.app_id
+            or other is None
+            or other.id != account_id
+            or found.get("target_type") != "Organization"
+            or not isinstance(permissions, dict)
+        ):
+            raise DfxAppError("head_read_mismatch", status)
+        if found.get("suspended_at") is not None:
+            raise DfxAppError("head_read_suspended", status)
+        granted = {str(k): str(v) for k, v in permissions.items()}
+        operation = identity.operations.get(HEAD_OPERATION)
+        if operation is None:
+            raise DfxAppError("unknown_operation")
+        if any(LEVELS.get(granted.get(name, ""), 0) < LEVELS[level] for name, level in operation.permissions.items()):
+            raise DfxAppError("permission_missing", status)
+        repos = self._installed(installation_id, other.login)
+        if repos is None:
+            raise DfxAppError("invalid_answer")
+        return HeadRead(installation_id, other, granted, repos, self._clock())
+
+    def head_read_installation(self) -> tuple[int, int] | None:
+        """The verified head read installation and the ID of its account, from memory; None without a fresh one. A
+        caller compares it with the organization's current authorization at use (`centralbuilds.jobs`)."""
+        try:
+            head = self._current_head()
+        except DfxAppError:
+            return None
+        return head.installation_id, head.account.id
+
+    def head_read_covers(self, repo: str) -> bool:
+        """Whether `repo` (`owner/name`, any case) is one the verified head read installation reaches, from memory."""
+        try:
+            head = self._current_head()
+        except DfxAppError:
+            return False
+        return repo.lower() in head.repos
+
+    def head_client(self, repo: str, *, tenant: str) -> ScopedClient:
+        """A client of the one operation `heads.read` on `repo` through the head read installation (module docstring),
+        for the provider's own organization only (`cross_tenant`), while the organization's binding of the App holds,
+        and only for a repository of that installation's account (`repo_outside_account`) that GitHub reports it
+        reaches (`repo_outside_scope`)."""
+        if tenant != self.tenant:
+            raise DfxAppError("cross_tenant")
+        self._fresh()
+        operation = self.identity.operations.get(HEAD_OPERATION)
+        if operation is None:
+            raise DfxAppError("unknown_operation")
+        head = self._current_head()
+        owner, name = _repo_parts(repo)
+        if owner.lower() != head.account.login.lower():
+            raise DfxAppError("repo_outside_account")
+        canonical = f"{head.account.login}/{name.lower()}"
+        if canonical.lower() not in head.repos:
+            raise DfxAppError("repo_outside_scope")
+        for permission, level in operation.permissions.items():
+            if LEVELS.get(head.permissions.get(permission, ""), 0) < LEVELS[level]:
+                raise DfxAppError("permission_missing", message=permission)
+        key = TokenKey(
+            self._app.app_id,
+            operation.role,
+            head.installation_id,
+            tenant,
+            canonical.lower(),
+            tuple(sorted(operation.permissions.items())),
+        )
+        self._token(key, canonical, operation.permissions)
+        return ScopedClient(self, operation, canonical, key, None)
 
     def _drop(self, key: TokenKey) -> None:
         with self._lock:
@@ -849,7 +1077,15 @@ class ScopedClient:
     ) -> Answer:
         provider = self._provider
         token = provider._token(self._key, self.repo, self.operation.permissions)
-        status, headers, body = provider._send(method, path, f"Bearer {token}", json=json, params=params, etag=etag)
+        status, headers, body = provider._send(
+            method,
+            path,
+            f"Bearer {token}",
+            json=json,
+            params=params,
+            etag=etag,
+            installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
+        )
         del token
         if status == 401:
             provider._drop(self._key)

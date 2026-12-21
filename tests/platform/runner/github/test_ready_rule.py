@@ -1,6 +1,7 @@
 """ADR-1298 (owner order of 2026-12-15, after DFXswiss/agent#1290 was marked ready without any review of its head): no
 path of the platform takes a pull request out of draft unless a valid Review 1 and a clean Review 2 comment of exactly
-its current head exist, and never on a repository whose A38 guard owns Ready.
+its current head exist - for every requester, an authorized agent's session included, also where the trusted
+`.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905 withdrew `guard_owns_ready`).
 
 One regression test per layer: the pre-check of `github.update_pull_request` and `github.create_pull_request` through
 the operation pipeline against the GitHub double (`text_gate.ready_checked`, `text_gate.new_pull_draft`, the A38 guard's
@@ -207,28 +208,165 @@ def test_review_2_with_defects_or_of_another_model_keeps_the_draft(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_repository_whose_guard_owns_ready_is_never_marked_ready(
+def test_a_finished_draft_of_a_repository_with_auto_ready_leaves_draft_through_the_session(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """(e) The trusted `.github/pr-guard.json` gives Ready to the A38 guard: refused even with both reviews of the head;
-    a trusted file out of the guard's form is `guard_unreadable`."""
+    """(e) ADR-1905, the incident of #1893: the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (as
+    DFXswiss/agent's does), whose guard no longer runs. Red on the old state (`guard_owns_ready` even with both
+    reviews): the session's `draft: false` is refused while a review of the head is missing, and passes - the mutation
+    goes out once, under the rule's permit - once Review 1 and a clean Review 2 name exactly the head. Who asks is no
+    condition; the reviews of the head are."""
+    github = start_github()
+    head = drafted(github)
+    guarded(github)
+    post(github, FIRST_RUN, head)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        assert ready_code(await r.run(sid, UPDATE, READY)) == "review2_missing"
+        no_mutation(github)
+        post(github, SECOND_RUN, head)
+        op = await r.run(sid, UPDATE, READY, key="finished")
+        assert op.state == "succeeded", op.answer
+        assert repo(github).pulls[1].draft is False
+        assert github.paths().count("POST /graphql") == 1
+        assert "guard_owns_ready" not in ready_rule.CODES
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def timeline_event(kind: str, login: str, user_type: str, at: str) -> dict[str, Any]:
+    return {"event": kind, "id": len(at), "created_at": at, "actor": {"login": login, "id": 7, "type": user_type}}
+
+
+def test_a_person_s_draft_hold_keeps_a_finished_draft_before_the_mutation(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review of f3570ce (ADR-1905): Ready respects a person's draft hold before it sends anything - with both reviews
+    of the head, a person's `convert_to_draft` refuses `draft_hold` and nothing is mutated; the platform's own draft
+    event (a bot) holds nothing, and a person's later Ready ends the hold."""
     github = start_github()
     head = drafted(github)
     post(github, FIRST_RUN, head)
     post(github, SECOND_RUN, head)
-    guarded(github)
+    events = repo(github).timeline.setdefault(1, [])
+    events.append(timeline_event("convert_to_draft", "dfx-agent[bot]", "Bot", "2026-12-21T10:00:00Z"))
+    events.append(timeline_event("convert_to_draft", "a-person", "User", "2026-12-21T11:00:00Z"))
 
     async def body(r: R10) -> None:
         sid = await settled(r)
-        assert ready_code(await r.run(sid, UPDATE, READY)) == "guard_owns_ready"
-        github.double.world.add_commit(
-            {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": "{"}}}
-        )
-        assert ready_code(await r.run(sid, UPDATE, READY, key="broken")) == "guard_unreadable"
+        op = await r.run(sid, UPDATE, READY)
+        assert ready_code(op) == "draft_hold"
+        assert "a-person at 2026-12-21T11:00:00Z" in message(op)
         assert repo(github).pulls[1].draft is True
         no_mutation(github)
+        events.append(timeline_event("ready_for_review", "a-person", "User", "2026-12-21T12:00:00Z"))
+        events.append(timeline_event("convert_to_draft", "dfx-agent[bot]", "Bot", "2026-12-21T12:30:00Z"))
+        done = await r.run(sid, UPDATE, READY, key="released")
+        assert done.state == "succeeded", done.answer
+        assert repo(github).pulls[1].draft is False
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_hold_of_a_timeline() -> None:
+    person = timeline_event("convert_to_draft", "p", "User", "t1")
+    assert ready_rule.hold_of([]) == ("none", None)
+    assert ready_rule.hold_of([person]) == ("held", "p at t1")
+    assert ready_rule.hold_of([person, timeline_event("ready_for_review", "p", "User", "t2")]) == ("none", None)
+    assert ready_rule.hold_of([{"event": "labeled"}, person]) == ("held", "p at t1")
+    assert ready_rule.hold_of(["x"]) == ("unavailable", None)
+    assert ready_rule.hold_of([{"event": "convert_to_draft", "actor": None}]) == ("unavailable", None)
+    assert ready_rule.hold_of([{"event": "convert_to_draft", "actor": {"type": "User"}}]) == ("unavailable", None)
+    assert ready_rule.refusal_text("draft_hold", note="p at t1").startswith("ready_rule=draft_hold: A person")
+
+
+def test_the_platform_s_own_user_account_holds_nothing() -> None:
+    """Review 1 of c14d006: a session that sets its own pull request back to draft through a user account (the task
+    owner's connected account, type `User`) does not hold it - only another person's `convert_to_draft` does."""
+    own = timeline_event("convert_to_draft", "machine-user", "User", "t3")  # account ID 7
+    person = {
+        **timeline_event("convert_to_draft", "a-person", "User", "t1"),
+        "actor": {"login": "a-person", "id": 8, "type": "User"},
+    }
+    assert ready_rule.hold_of([own]) == ("held", "machine-user at t3")
+    assert ready_rule.hold_of([own], frozenset({7})) == ("none", None)
+    assert ready_rule.hold_of([person, own], frozenset({7})) == ("held", "a-person at t1")
+    assert ready_rule.hold_of([own, person], frozenset({7})) == ("held", "a-person at t1")
+
+    class Acting:
+        account, bot_id = 7, None
+
+    class App:
+        account, bot_id = None, 77
+
+    assert ready_rule.own_accounts(Acting()) == frozenset({7})  # type: ignore[arg-type]
+    assert ready_rule.own_accounts(App()) == frozenset({77})  # type: ignore[arg-type]
+    assert ready_rule.own_accounts(object()) == frozenset()  # type: ignore[arg-type]
+
+
+def test_the_check_skips_the_draft_event_of_the_account_it_acts_as(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`check` passes the acting account to `hold_of`: the session's own `convert_to_draft` lets the rule go on to the
+    reviews, and another person's still refuses `draft_hold` before them."""
+    from agent_runner.github import automerge  # noqa: PLC0415 - the rule imports it the same way
+
+    class Reached(Exception):
+        pass
+
+    class Client:
+        account, bot_id = 7, None
+
+        def __init__(self, events: list[Any]) -> None:
+            self.events = events
+
+        async def items(self, path: str) -> list[Any]:
+            return self.events
+
+    async def branches(*_args: Any) -> tuple[str, str]:
+        return "develop", "main"
+
+    async def need(*_args: Any) -> Any:
+        raise Reached
+
+    monkeypatch.setattr(automerge, "_branches", branches)
+    monkeypatch.setattr(ready_rule, "need_of", need)
+    pull = {"head": {"sha": "a" * 40, "ref": "f"}, "node_id": "PR_x", "base": {"ref": "develop", "repo": {}}}
+    own = timeline_event("convert_to_draft", "machine-user", "User", "t3")
+    with pytest.raises(Reached):
+        asyncio.run(ready_rule.check(Client([own]), REPO, 1, pull))  # type: ignore[arg-type]
+    other = {**own, "actor": {"login": "a-person", "id": 8, "type": "User"}}
+    with pytest.raises(ready_rule.Denied) as caught:
+        asyncio.run(ready_rule.check(Client([other]), REPO, 1, pull))  # type: ignore[arg-type]
+    assert caught.value.code == "draft_hold"
+
+
+def test_a_timeline_that_does_not_read_keeps_the_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A timeline GitHub refuses (403/404) is `draft_hold_unavailable`; another failure is raised as itself."""
+
+    class Client:
+        def __init__(self, error: GitHubError) -> None:
+            self.error = error
+
+        async def items(self, path: str) -> list[Any]:
+            raise self.error
+
+        async def request(self, method: str, path: str, **_: Any) -> Any:
+            raise AssertionError(path)
+
+    pull = {"head": {"sha": "a" * 40, "ref": "f"}, "node_id": "PR_x", "base": {"ref": "develop", "repo": {}}}
+
+    async def branches(*_args: Any) -> tuple[str, str]:
+        return "develop", "main"
+
+    from agent_runner.github import automerge  # noqa: PLC0415 - the rule imports it the same way
+
+    monkeypatch.setattr(automerge, "_branches", branches)
+    for status, kind in ((403, "forbidden"), (404, "not_found")):
+        with pytest.raises(ready_rule.Denied) as caught:
+            asyncio.run(ready_rule.check(Client(GitHubError(kind, status=status)), REPO, 1, pull))  # type: ignore[arg-type]
+        assert caught.value.code == "draft_hold_unavailable"
+    with pytest.raises(GitHubError):
+        asyncio.run(ready_rule.check(Client(GitHubError("server_error", status=502)), REPO, 1, pull))  # type: ignore[arg-type]
 
 
 def test_a_policy_that_does_not_load_refuses(
