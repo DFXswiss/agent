@@ -2430,3 +2430,358 @@ def test_the_real_system_runs_commands_and_reads_the_disk(tmp_path: Path) -> Non
     done = system.run([sys.executable, "-c", "import sys; print(sys.stdin.read() or 'ok')"])
     assert (done.returncode, done.stdout) == (0, "ok\n")
     assert system.free_gib(tmp_path) > 0
+    assert system.executable(Path(sys.executable))
+    assert not system.executable(tmp_path / "pg_ctl")
+
+
+# -- the central executor on the hub host (systemd) -----------------------------------------------------------------
+
+PLAYWRIGHT = "1.55.0"
+IMAGE = "sha256:" + "cd" * 32
+PG_CTL = Path(ru.PG_LINUX_DIRS[0]) / "pg_ctl"
+
+
+def unit_text(base: Path, home: Path, program: Sequence[str] | None = None) -> str:
+    """The unit as `agent-runner service install --profile platform` writes it (`agent_runner.service.unit_text`):
+    the service account, its runtime directory, the container sandbox and the image ID of the login containers."""
+    env = {
+        "AGENT_RUNNER_HOME": str(home),
+        "AGENT_RUNNER_LOGIN_SANDBOX": "container",
+        ru.LOGIN_IMAGE: IMAGE,
+        "HOME": "/home/agentrun",
+        "PATH": "/usr/bin",
+        "XDG_RUNTIME_DIR": "/run/user/1500",
+        "AGENT_RUNNER_NOTE": 'a "quoted" 100% value',
+    }
+    words = program or [str(base / "current/.venv/bin/python"), "-m", "agent_runner", "run"]
+    return "\n".join(
+        [
+            "[Unit]",
+            "Description=agent.dfx.swiss runner (central executor)",
+            "",
+            "[Service]",
+            "Type=simple",
+            "User=agentrun",
+            "Group=1500",
+            "ExecStart=" + " ".join(ru.unit_quote(word) for word in words),
+            "Restart=always",
+            *(f"Environment={ru.unit_quote(f'{key}={value}')}" for key, value in sorted(env.items())),
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        ]
+    )
+
+
+class FakeHubHost(FakeDevice):
+    """The hub host's Linux VM as the script sees it: the runner as a systemd unit of the service account `agentrun`,
+    no VM, no login browser on the host, PostgreSQL below `PG_LINUX_DIRS`, the login image in the account's rootless
+    engine with the label `label`, and the release's Playwright `playwright`."""
+
+    def __init__(self, base: Path, home: Path) -> None:
+        super().__init__(base, home)
+        shutil.rmtree(home / ru.BROWSERS)  # the browser of a login runs in its container
+        self.plist = base / "unit"
+        self.machine = "aarch64"
+        self.label = PLAYWRIGHT
+        self.playwright = PLAYWRIGHT
+        self.docker_rc = 0
+        self.executables = {PG_CTL}
+        self.pg_ctl: list[str] = []
+        """The `pg_ctl` of every stop of the cluster."""
+        self.reloads = 0
+        self.root_npm: list[list[str]] = []
+        self.accounts_used: set[str] = set()
+        """The accounts the runner steps ran as (`sudo -u`)."""
+
+    def system(self) -> Any:
+        found = super().system()
+        found.system_name = lambda: "Linux"
+        found.executable = lambda path: path in self.executables
+        return found
+
+    def run(self, argv: Sequence[str]) -> Any:
+        argv = list(argv)
+        if argv[:3] == ["sudo", "-u", "agentrun"]:  # the unit's service account: the fake's runner account
+            self.accounts_used.add("agentrun")
+            argv[2] = "runner"
+        if argv[0] == "systemctl":
+            self.calls.append(argv)
+            return self.systemctl(argv[1:])
+        if argv[:2] == ["/usr/bin/env", "PATH=/usr/bin"] and "npm" in argv:  # Claude Code as root
+            self.calls.append(argv)
+            self.root_npm.append(argv)
+            if self.npm_rc == 0 and self.npm_installs:
+                self.claude = argv[-1].rpartition("@")[2]
+            return ru.Done(self.npm_rc)
+        return super().run(argv)
+
+    def systemctl(self, args: list[str]) -> Any:  # noqa: PLR0911 - one answer per systemctl command
+        failed = self.once(args)
+        if failed is not None:
+            return ru.Done(failed)
+        if args == ["daemon-reload"]:
+            self.reloads += 1
+            return ru.Done(0)
+        if args == ["stop", ru.UNIT_NAME]:
+            return self.launchctl(["bootout", f"system/{ru.LABEL}"])
+        if args == ["start", ru.UNIT_NAME]:
+            return self.launchctl(["bootstrap", "system", str(self.plist)])
+        assert args == ["show", ru.UNIT_NAME, "--property=ActiveState,SubState"], args
+        if not self.loaded:
+            return ru.Done(0, "ActiveState=inactive\nSubState=dead\n")
+        if self.started is None:
+            return ru.Done(0, "ActiveState=activating\nSubState=auto-restart\n")
+        return ru.Done(0, "ActiveState=active\nSubState=running\n")
+
+    def as_user(self, argv: list[str]) -> Any:
+        for index, word in enumerate(argv):
+            if word.endswith("/pg_ctl"):  # the cluster's stop with the `pg_ctl` the release found
+                self.pg_ctl.append(word)
+                argv = [*argv[:index], "pg_ctl", *argv[index + 1 :]]
+        return super().as_user(argv)
+
+    def runner(self, argv: list[str]) -> Any:
+        if "docker" in argv:  # the login image in the service account's rootless engine
+            assert "DOCKER_HOST=unix:///run/user/1500/docker.sock" in argv
+            assert argv[argv.index("docker") :] == [
+                "docker", "image", "inspect", "--format", '{{index .Config.Labels "agent.login.playwright"}}', IMAGE,
+            ]  # fmt: skip
+            return ru.Done(self.docker_rc, f"{self.label}\n" if self.docker_rc == 0 else "", "")
+        if ru.PLAYWRIGHT_VERSION in argv:  # the `login` extra's Playwright of the release
+            return ru.Done(0, self.playwright)
+        return super().runner(argv)
+
+
+@pytest.fixture
+def hub_host(tmp_path: Path) -> FakeHubHost:
+    base = tmp_path / "base"
+    home = tmp_path / "home"
+    (home / "pg" / "data").mkdir(parents=True)
+    (home / "pg" / "data" / "PG_VERSION").write_text("17\n", encoding="utf-8")
+    (base / "releases" / OLD / ".venv" / "bin").mkdir(parents=True)
+    (base / "releases" / OLD / ru.MARKER).touch()
+    (base / "releases" / OLD / ru.DRAIN_MODULE).parent.mkdir(parents=True)
+    (base / "releases" / OLD / ru.DRAIN_MODULE).touch()
+    (base / "repo.git").mkdir()
+    os.symlink(base / "releases" / OLD, base / "current")
+    (base / "unit").write_text(unit_text(base, home), encoding="utf-8")
+    (tmp_path / "release.conf").write_text(
+        f'RELEASE_BASE="{base}"\nPYTHON=/usr/bin/python3.12\nHEALTH_TIMEOUT_S=20\n', encoding="utf-8"
+    )
+    fake = FakeHubHost(base, home)
+    fake.versions(base / "releases" / OLD)
+    fake.started = OLD
+    fake.connect()
+    fake.pid.write_text("1\n", encoding="utf-8")
+    return fake
+
+
+def on_hub_host(device: FakeHubHost, *args: str) -> int:
+    given = [part for setting in settings(device) for part in ("--set", setting)]
+    code: int = ru.main([*args, *given, "--unit", str(device.plist)], device.system())
+    return code
+
+
+def test_the_release_updates_the_central_executor_on_the_hub_host(hub_host: FakeHubHost) -> None:
+    """The release command updates the hub host with the runners (central-executor.md §2): its systemd unit is
+    stopped, the store copied, `current` switched and the unit started; it builds no image, installs no work VM and no
+    Chromium, keeps the `login` extra, and the second program's login is `not_pinned` while the release pins no Linux
+    build of it."""
+    (hub_host.base / "releases" / OTHER).mkdir()  # an older release that goes at the cleanup
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert (current(hub_host), hub_host.started) == (NEW, NEW)
+    assert hub_host.plans[0] == [
+        "--repo", str(hub_host.base / "repo.git"), "--to", NEW, "--base", f"runner={OLD}", "--extras", "platform,login",
+        "--json",
+    ]  # fmt: skip
+    assert [found.split(" seconds=")[0] for found in hub_host.lines] == [
+        "release.adopt state=adopted",
+        f"release.component runner change base={OLD[:12]} paths=1 first=src/runner.py",
+        f"release.plan commit={NEW[:12]} runner=switch host=keep",
+        f"release.preflight active={OLD[:12]} doctor_warn=0",
+        f"release.prepare commit={NEW[:12]} state=prepared",
+        f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running",
+        f"release.images commit={NEW[:12]} state=unchanged",
+        "release.host workvm=not_installed claude=current program=not_pinned",
+        "release.cleanup removed=1",
+        "release.green phase=all",
+    ]
+    assert not any(call[0] == "launchctl" for call in hub_host.calls)
+    services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
+    assert services == ["stop", "start"]
+    clone = next(call for call in hub_host.calls if call[5:6] == ["/bin/cp"])
+    assert clone[5:] == [
+        "/bin/cp",
+        "-a",
+        "--reflink=auto",
+        str(hub_host.home / "pg"),
+        str(hub_host.home / ru.STORE_CLONE),
+    ]
+    assert hub_host.pg_ctl == [str(PG_CTL)]  # as the runner finds it: the unit's PATH names no PostgreSQL
+    assert not any("playwright" in call and "install" in call for call in hub_host.calls)  # no Chromium on the host
+    pip = next(call for call in hub_host.calls if "pip" in call)
+    assert pip[-1] == f"{hub_host.base / 'releases' / NEW}[platform,login]"
+    assert not any(call[-3:] == ["agent_runner", "image", "build"] for call in hub_host.calls)
+    assert hub_host.installs == []
+    assert hub_host.fetched == []  # no download of a login program without a pin for the host
+    assert hub_host.accounts_used == {"agentrun"}  # every runner step as the unit's service account
+    assert hub_host.looked_up[0] == "agentrun"
+
+
+@pytest.mark.parametrize(
+    ("label", "docker_rc", "reason"), [("1.54.0", 0, "login_image_stale"), ("", 1, "login_image_unreadable")]
+)
+def test_a_login_image_of_another_playwright_stops_the_switch_before_anything_changes(
+    hub_host: FakeHubHost, label: str, docker_rc: int, reason: str
+) -> None:
+    """The runner refuses a login image whose label is not its own Playwright version, so every login would fail after
+    the switch: the switch is red before the drain, nothing changed (exit 1). With the image of the release it goes."""
+    hub_host.label, hub_host.docker_rc = label, docker_rc
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 1
+    assert hub_host.lines[-1] == f"release.red phase=all reason={reason} exit=1"
+    if docker_rc == 0:
+        assert f"release.switch login_image={label} wanted={PLAYWRIGHT}" in hub_host.lines
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
+    assert not any(call[:2] == ["systemctl", "stop"] or "drain" in call for call in hub_host.calls)
+    hub_host.label, hub_host.docker_rc = PLAYWRIGHT, 0
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert current(hub_host) == NEW
+
+
+def test_a_hub_host_without_a_login_image_is_switched_and_its_doctor_names_it(hub_host: FakeHubHost) -> None:
+    text = hub_host.plist.read_text(encoding="utf-8")
+    hub_host.plist.write_text(
+        "\n".join(line for line in text.splitlines() if ru.LOGIN_IMAGE not in line) + "\n", encoding="utf-8"
+    )
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert not any("docker" in call for call in hub_host.calls)
+
+
+def test_the_hub_host_is_switched_over_by_its_unit_without_a_restart(hub_host: FakeHubHost, tmp_path: Path) -> None:
+    """A hub host installed with `agent-runner service install`: its unit starts the venv of the installation. `adopt`
+    prepares that commit as a release, rewrites `ExecStart=` to `current` and reloads systemd; nothing restarts."""
+    install = tmp_path / "install"
+    (install / ".venv/bin").mkdir(parents=True)
+    (install / ".venv/pyvenv.cfg").write_text("home = /usr/bin\nversion = 3.12.3\n", encoding="utf-8")
+    legacy_program = [str(install / ".venv/bin/python"), "-m", "agent_runner", "run"]
+    hub_host.plist.write_text(unit_text(hub_host.base, hub_host.home, legacy_program), encoding="utf-8")
+    hub_host.plist.chmod(0o644)
+    hub_host.source = str(install / "src/agent_runner/__init__.py")
+    (hub_host.base / "current").unlink()
+    shutil.rmtree(hub_host.base / "releases")
+    assert on_hub_host(hub_host, "adopt", "--commit", NEW) == 0
+    assert line(hub_host, "release.adopt").startswith(f"release.adopt commit={OLD[:12]} state=switched_over")
+    assert current(hub_host) == OLD
+    unit = ru.read_unit(hub_host.plist)
+    assert unit["ProgramArguments"] == [str(hub_host.base / "current/.venv/bin/python"), "-m", "agent_runner", "run"]
+    assert unit["EnvironmentVariables"]["AGENT_RUNNER_NOTE"] == 'a "quoted" 100% value'  # every other line kept
+    assert stat.S_IMODE(hub_host.plist.stat().st_mode) == 0o644
+    assert hub_host.reloads == 1
+    assert not any(call[:2] in (["systemctl", "stop"], ["systemctl", "start"]) for call in hub_host.calls)
+    assert hub_host.started == OLD
+    hub_host.lines.clear()
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert (current(hub_host), hub_host.started) == (NEW, NEW)
+
+
+def test_the_hub_host_gets_claude_code_at_the_pin_as_root(hub_host: FakeHubHost) -> None:
+    """The login programs belong to the central executor (ADR-538 section 2): a missing or other Claude Code is
+    installed at the release's pin, as root (the host's global npm prefix is root's; the service account has no
+    sudo)."""
+    hub_host.claude = None
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert "release.host workvm=not_installed claude=installed_2.1.0 program=not_pinned" in stripped(hub_host)
+    assert hub_host.root_npm == [
+        ["/usr/bin/env", "PATH=/usr/bin", "npm", "install", "-g", f"{ru.CLAUDE_PACKAGE}@2.1.0"]
+    ]
+    assert not any(call[:2] == ["sudo", "-u"] and call[2] != "runner" for call in hub_host.calls)  # no administrator
+
+
+def test_the_hub_host_follows_a_pinned_linux_build_of_the_second_program(hub_host: FakeHubHost) -> None:
+    url = "https://releases.example/rust-v0.166.0/codex-aarch64-unknown-linux-musl.tar.gz"
+    hub_host.tarballs[url] = tarball([(ru.program_member(url), program_content("linux-arm64"))])
+    hub_host.program_lock["codex"]["linux-arm64"] = {
+        "url": url,
+        "sha256": hashlib.sha256(hub_host.tarballs[url]).hexdigest(),
+    }
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert "release.host workvm=not_installed claude=current program=installed_0.166.0" in stripped(hub_host)
+    assert hub_host.fetched == [url]
+
+
+@pytest.mark.parametrize(
+    ("pg_bin", "path", "found"),
+    [
+        ("/opt/pg/bin", "/usr/bin", "/opt/pg/bin/pg_ctl"),  # `AGENT_PG_BIN` first
+        (None, "/usr/bin:/usr/lib/pg/bin", "/usr/lib/pg/bin/pg_ctl"),  # then the daemon's PATH
+        (None, "/usr/bin", str(PG_CTL)),  # then the directories the runner knows
+        (None, "relative:/usr/bin", "pg_ctl"),  # none: the bare name, `postmaster.pid` decides
+    ],
+)
+def test_pg_ctl_is_found_on_the_hub_host_as_the_runner_finds_it(
+    hub_host: FakeHubHost, pg_bin: str | None, path: str, found: str
+) -> None:
+    hub_host.executables = {Path("/opt/pg/bin/pg_ctl"), Path("/usr/lib/pg/bin/pg_ctl"), Path("relative/pg_ctl")}
+    if found == str(PG_CTL):
+        hub_host.executables.add(PG_CTL)
+    target = ru.load_device(hub_host.system(), ru.load_conf(settings(hub_host)), hub_host.plist, systemd=True)
+    target.env = {**target.env, "PATH": path, **({"AGENT_PG_BIN": pg_bin} if pg_bin else {})}
+    assert ru.pg_ctl(target) == found
+    target.systemd = False
+    assert ru.pg_ctl(target) == "pg_ctl"  # a Mac: through the daemon's PATH, as before
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (None, "unit_missing"),
+        ("[Service]\nExecStart=/x/python run\n", "unit_invalid"),  # no account
+        ('[Service]\nUser=agentrun\nExecStart="/x/python\n', "unit_invalid"),  # an open quote
+        ('[Service]\nUser=agentrun\nEnvironment="AGENT_RUNNER_HOME=/h"\n', "unit_invalid"),  # no program
+        ('[Service]\nUser=agentrun\nExecStart=python run\nEnvironment="AGENT_RUNNER_HOME=/h"\n', "unit_invalid"),
+        ('[Service]\nUser=agentrun\nExecStart=/x/python run\nEnvironment="NOVALUE"\n', "unit_invalid"),
+        ("[Service]\nUser=agentrun\nExecStart=/x/python run\n", "unit_invalid"),  # no runner home
+        ('[Service]\nUser=Agent Run\nExecStart=/x/python\nEnvironment="AGENT_RUNNER_HOME=/h"\n', "unit_invalid"),
+        (
+            '[Service]\nUser=agentrun\nExecStart=/x/python run\nEnvironment="AGENT_RUNNER_HOME=/h"\n',
+            "not_switched_over",
+        ),
+    ],
+)
+def test_a_hub_host_unit_that_cannot_be_read_is_red(hub_host: FakeHubHost, text: str | None, reason: str) -> None:
+    if text is None:
+        hub_host.plist.unlink()
+    else:
+        hub_host.plist.write_text(text, encoding="utf-8")
+    assert on_hub_host(hub_host, "preflight", "--commit", NEW) == 1
+    assert hub_host.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+def test_the_unit_words_are_read_as_the_runner_writes_them() -> None:
+    from agent_runner import service  # noqa: PLC0415 - the writer of the unit, for the check
+
+    words = ["/opt/a b/python", 'say "hi"', "50%", "back\\slash", "plain"]
+    written = " ".join(service._unit_quote(word) for word in words)
+    assert written == " ".join(ru.unit_quote(word) for word in words)
+    assert ru.unit_words(written) == words
+    assert ru.unit_words('  /usr/bin/python  -m "agent_runner" ') == ["/usr/bin/python", "-m", "agent_runner"]
+    assert ru.unit_words("") == []
+
+
+def test_a_hub_host_daemon_that_does_not_stop_is_exit_3(hub_host: FakeHubHost) -> None:
+    assert on_hub_host(hub_host, "prepare", "--commit", NEW) == 0
+    hub_host.stuck = True  # `systemctl stop` leaves the daemon active
+    assert on_hub_host(hub_host, "switch", "--commit", NEW) == 3
+    assert hub_host.lines[-1] == "release.red phase=switch reason=daemon_did_not_stop exit=3"
+
+
+def test_a_new_release_on_the_hub_host_without_hub_connection_goes_back(hub_host: FakeHubHost) -> None:
+    assert on_hub_host(hub_host, "prepare", "--commit", NEW) == 0
+    hub_host.healthy[NEW] = False
+    assert on_hub_host(hub_host, "switch", "--commit", NEW) == 2
+    assert hub_host.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
+    services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
+    assert services == ["stop", "start", "stop", "start"]

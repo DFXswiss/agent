@@ -69,6 +69,26 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
+**The central executor on the hub host** (central-executor.md §2, ADR-538 sections 1 and 2): a Linux aarch64 VM whose
+runner runs as the systemd unit `UNIT` (`agent-runner service install`, `agent_runner.service.unit_text`) under an
+unprivileged service account with `LOGIN_SANDBOX=container`. On Linux (`System.system_name`) the script reads that unit
+instead of the LaunchDaemon (`--unit`, `read_unit`: `User=`, `Environment=`, `ExecStart=`) and runs the same phases with
+these differences only (`Device.systemd`):
+
+- the daemon is stopped, started and read with `systemctl` (`stop`, `start`, `service_state`); `adopt` rewrites the
+  unit's `ExecStart=` to `current` and runs `systemctl daemon-reload`, without a restart;
+- the store clone is `cp -a --reflink=auto` (no APFS clone), and `pg_ctl` is found as the runner finds it there
+  (`pg_ctl`: `AGENT_PG_BIN`, the daemon's `PATH`, `PG_LINUX_DIRS`);
+- no image and no work VM (the host runs no VM of any kind): `images` is `unchanged` and `workvm=not_installed`;
+- the login parts belong to the central executor (ADR-538 section 2, never a legacy path): the `login` extra stays,
+  without a Chromium on the host (the browser of a login runs in its container), Claude Code follows the pin and is
+  installed when missing (as root: the host's global npm prefix is root's), and the second agent program's login
+  program is `not_pinned` while the release pins no Linux build of it;
+- before anything changes, a switch checks that the login container image (`LOGIN_CONTAINER_IMAGE`) carries the
+  release's Playwright version in its label `agent.login.playwright`, which the runner requires of it
+  (`login_image`): `login_image_stale` (exit 1) otherwise - build the image of the release and set its ID first
+  (central-executor.md §2), then release again.
+
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
 Exit codes: 0 green, 1 red before the switch (the old release runs on, at most stopped and started again), 2 red
 after the switch (previous release runs again), 3 the way back failed, is not possible or the state is not known
@@ -116,6 +136,22 @@ LOCK_PATH = Path("/var/run/agent-runner-release.lock")
 red with `busy` instead of switching, cleaning up or restoring beside it."""
 PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
+UNIT = "/etc/systemd/system/agent-runner.service"
+"""The central executor's systemd unit on the hub host (`agent_runner.service.UNIT_NAME` below the system unit
+directory)."""
+UNIT_NAME = "agent-runner.service"
+LINUX = "Linux"
+"""`platform.system()` of the hub host: the script reads `UNIT` there, the LaunchDaemon everywhere else."""
+ACTIVE = frozenset({"active", "activating", "reloading", "deactivating"})
+"""The `ActiveState` values of a unit whose daemon may still run (`loaded`); only `active` with the `SubState`
+`running` is a running daemon (`running`)."""
+PG_LINUX_DIRS = ("/usr/lib/postgresql/16/bin", "/usr/lib/postgresql/15/bin")
+"""Where the runner finds PostgreSQL on Linux after `AGENT_PG_BIN` and its `PATH` (`agent_cli.pg.HARDCODED_PG_BIN_DIRS`;
+this script cannot import it): `pg_ctl` of the release looks there in the same order."""
+LOGIN_IMAGE = "AGENT_RUNNER_LOGIN_CONTAINER_IMAGE"
+PLAYWRIGHT_LABEL = "agent.login.playwright"
+"""The label of the login container image that names its Playwright version (`agent_runner.login.container`)."""
+PLAYWRIGHT_VERSION = "import importlib.metadata as m, sys; sys.stdout.write(m.version('playwright'))"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
 OUTPUT_LINES = 40
@@ -359,6 +395,8 @@ class System:
     host_tools: Path = HOST_TOOLS
     mounted: Callable[[Path], bool] = mounted
     """Whether the volume of the slot homes hangs at `WORKVM_HOME` (`Device.workvms`)."""
+    executable: Callable[[Path], bool] = lambda path: os.path.isfile(path) and os.access(path, os.X_OK)
+    """Whether a program lies at `path` (`pg_ctl` on the hub host)."""
 
 
 @dataclass
@@ -437,6 +475,9 @@ class Device:
     """What launchd sets for the runner account below `env` (`System.account`): `HOME`, `USER`, `LOGNAME`, `SHELL`."""
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
+    systemd: bool = False
+    """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
+    LaunchDaemon."""
 
     @property
     def quota(self) -> str | None:
@@ -448,20 +489,28 @@ class Device:
     def workvms(self) -> bool:
         """The device has work VMs: their quota in the daemon's settings, or their installation - the volume of the slot
         homes mounted at `WORKVM_HOME` (a device installed without the setting, whose daemon serves them all the
-        same)."""
+        same). The hub host runs no VM of any kind: none."""
+        if self.systemd:
+            return False
         return self.quota is not None or self.system.mounted(WORKVM_HOME)
 
     @property
     def images(self) -> list[str]:
         """The configured images this device has: the work image only on a device with work VMs (its build needs
-        their installation, `workvm_not_installed` otherwise)."""
+        their installation, `workvm_not_installed` otherwise); none on the hub host, which runs no VM."""
+        if self.systemd:
+            return []
         return [name for name in self.conf.images if name != "workvm" or self.workvms]
 
     @property
     def login_path(self) -> bool:
         """The device still carries the login function of the legacy path (runner-installation.md §1): its login
         browser (`BROWSERS`) exists. A device without it was stripped (rule E-62, ADR-538) and gets none of the login
-        parts back (`extras`, `claude_code`); a browser directory that cannot be read is red, never absent."""
+        parts back (`extras`, `claude_code`); a browser directory that cannot be read is red, never absent. On the hub
+        host the login programs belong to the central executor (ADR-538 section 2), which has no browser on the host:
+        always."""
+        if self.systemd:
+            return True
         return present(Path(self.env["AGENT_RUNNER_HOME"]) / BROWSERS, "browsers_unreadable")
 
     @property
@@ -555,6 +604,92 @@ def read_plist(plist: Path) -> dict[str, Any]:
     return dict(data)
 
 
+def unit_words(value: str) -> list[str]:
+    """The words of an `ExecStart=` or `Environment=` value as `agent_runner.service._unit_quote` writes them: each in
+    double quotes with `\\` and `"` escaped by a backslash and `%` doubled (a word without quotes ends at a blank, as
+    systemd reads it). An open quote is red `unit_invalid`."""
+    words: list[str] = []
+    index = 0
+    while index < len(value):
+        if value[index].isspace():
+            index += 1
+            continue
+        chars: list[str] = []
+        if value[index] == '"':
+            index += 1
+            while True:
+                if index >= len(value):
+                    raise Red("unit_invalid")
+                char = value[index]
+                if char == "\\" and index + 1 < len(value):
+                    chars.append(value[index + 1])
+                    index += 2
+                    continue
+                index += 1
+                if char == '"':
+                    break
+                chars.append(char)
+        else:
+            while index < len(value) and not value[index].isspace():
+                chars.append(value[index])
+                index += 1
+        words.append("".join(chars).replace("%%", "%"))
+    return words
+
+
+def unit_quote(value: str) -> str:
+    """One word of a unit's `ExecStart=` (`agent_runner.service._unit_quote`; this script cannot import it)."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
+def read_unit(unit: Path) -> dict[str, Any]:
+    """The installed systemd unit of the central executor (module docstring) in the form of `read_plist`: `UserName`
+    from `User=`, `EnvironmentVariables` from the `Environment=` lines, `ProgramArguments` from `ExecStart=`."""
+    try:
+        text = unit.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Red("unit_missing") from None
+    user: str | None = None
+    env: dict[str, str] = {}
+    program: list[str] = []
+    for line in text.splitlines():
+        key, separator, value = line.strip().partition("=")
+        if not separator:
+            continue
+        if key == "User":
+            user = value.strip()
+        elif key == "Environment":
+            for word in unit_words(value):
+                name, assigned, setting = word.partition("=")
+                if not assigned or not name:
+                    raise Red("unit_invalid")
+                env[name] = setting
+        elif key == "ExecStart":
+            program = unit_words(value)
+    if not user or not ACCOUNT.fullmatch(user) or not program or not program[0].startswith("/"):
+        raise Red("unit_invalid")
+    if "AGENT_RUNNER_HOME" not in env:
+        raise Red("unit_invalid")
+    return {"UserName": user, "EnvironmentVariables": env, "ProgramArguments": program}
+
+
+def rewrite_unit(device: Device, program: Sequence[str]) -> None:
+    """The unit with `ExecStart=` set to `program`, written beside and renamed with the unit's mode, then
+    `systemctl daemon-reload`: systemd keeps the running daemon until the next start (`adopt`)."""
+    lines = device.plist.read_text(encoding="utf-8").splitlines()
+    written = "ExecStart=" + " ".join(unit_quote(word) for word in program)
+    lines = [written if line.strip().startswith("ExecStart=") else line for line in lines]
+    fresh = device.plist.with_name(f".{device.plist.name}.new")
+    try:
+        fresh.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.chmod(fresh, device.plist.stat().st_mode & 0o777)
+        os.replace(fresh, device.plist)
+    except OSError:
+        raise Red("adopt_unit") from None
+    device.must(["systemctl", "daemon-reload"], "adopt_unit")
+
+
 def venv_python(interpreter: Path) -> str:
     """The Python a venv was made with (`pyvenv.cfg` of the venv `interpreter` lives in): new releases get their venv
     from the same Python as the running daemon. `home` first - the directory the venv was made from, stable across
@@ -574,11 +709,11 @@ def venv_python(interpreter: Path) -> str:
     raise Red("python_unknown")
 
 
-def load_device(system: System, conf: Conf, plist: Path, *, adopting: bool = False) -> Device:
-    """The runner account and environment of the installed LaunchDaemon. It starts `<base>/current/.venv/bin/python`
-    (the base follows from it); a plist that starts anything else is a device not adopted yet - only `adopt` takes it
-    (`not_switched_over` otherwise)."""
-    data = read_plist(plist)
+def load_device(system: System, conf: Conf, plist: Path, *, adopting: bool = False, systemd: bool = False) -> Device:
+    """The runner account and environment of the installed LaunchDaemon (on the hub host: of its systemd unit,
+    `read_unit`). It starts `<base>/current/.venv/bin/python` (the base follows from it); a definition that starts
+    anything else is a device not adopted yet - only `adopt` takes it (`not_switched_over` otherwise)."""
+    data = read_unit(plist) if systemd else read_plist(plist)
     program = Path(data["ProgramArguments"][0])
     env = {str(key): str(value) for key, value in data["EnvironmentVariables"].items()}
     legacy = None
@@ -592,7 +727,7 @@ def load_device(system: System, conf: Conf, plist: Path, *, adopting: bool = Fal
         base, legacy = conf.base or Path(env["AGENT_RUNNER_HOME"]).parent / DEFAULT_BASE, program
     python = conf.python or venv_python(program)
     account = system.account(data["UserName"])
-    return Device(system, conf, data["UserName"], env, plist, base, python, legacy, account)
+    return Device(system, conf, data["UserName"], env, plist, base, python, legacy, account, systemd=systemd)
 
 
 def adopt(device: Device) -> None:
@@ -617,6 +752,12 @@ def adopt(device: Device) -> None:
     if not present(device.release(sha) / MARKER, "marker_unreadable"):
         build(device, sha)
     switch_link(device, sha)
+    if device.systemd:
+        program = read_unit(device.plist)["ProgramArguments"]
+        rewrite_unit(device, [str(device.current / ".venv/bin/python"), *program[1:]])
+        device.legacy = None
+        device.say("adopt", started, commit=sha[:12], state="switched_over")
+        return
     data = read_plist(device.plist)
     data["ProgramArguments"] = [str(device.current / ".venv/bin/python"), *data["ProgramArguments"][1:]]
     fresh = device.plist.with_name(f".{device.plist.name}.new")
@@ -839,7 +980,8 @@ def build(device: Device, sha: str) -> None:
     extras = device.extras  # without `login` on a device that has no login browser (rule E-62)
     spec = f"{target}[{extras}]" if extras else str(target)
     device.must(device.as_user([python, "-m", "pip", "install", "--quiet", "-e", spec]), "pip")
-    if "login" in extras.split(","):
+    # the hub host has no browser of its own: a login's browser runs in its container (central-executor.md §2)
+    if "login" in extras.split(",") and not device.systemd:
         browsers = Path(device.env["AGENT_RUNNER_HOME"]) / BROWSERS
         install = ["/usr/bin/env", f"PLAYWRIGHT_BROWSERS_PATH={browsers}", python, "-m", "playwright", "install"]
         device.must(device.as_user([*install, "chromium"]), "chromium")
@@ -925,27 +1067,58 @@ def recorded_previous(device: Device) -> str | None:
     return name if SHA.fullmatch(name) else None
 
 
+def service_state(device: Device) -> list[str]:
+    """The command that reads the daemon's state: `launchctl print`, on the hub host `systemctl show` of its unit's
+    `ActiveState` and `SubState`."""
+    if device.systemd:
+        return ["systemctl", "show", UNIT_NAME, "--property=ActiveState,SubState"]
+    return ["launchctl", "print", f"system/{LABEL}"]
+
+
+def state_loaded(device: Device, state: Done) -> bool:
+    """The answer of `service_state` says the daemon may still run: loaded in launchd, or a unit whose `ActiveState`
+    is one of `ACTIVE`."""
+    if device.systemd:
+        words = state.stdout.split()
+        return state.returncode == 0 and any(f"ActiveState={value}" in words for value in ACTIVE)
+    return state.returncode == 0
+
+
+def state_running(device: Device, state: Done) -> bool:
+    """The answer of `service_state` says the daemon runs: launchd's `state = running`, or `ActiveState=active` with
+    `SubState=running`."""
+    if device.systemd:
+        words = state.stdout.split()
+        return state.returncode == 0 and "ActiveState=active" in words and "SubState=running" in words
+    return state.returncode == 0 and "state = running" in state.stdout
+
+
 def stop(device: Device) -> None:
-    device.system.run(["launchctl", "bootout", f"system/{LABEL}"])
+    if device.systemd:
+        device.system.run(["systemctl", "stop", UNIT_NAME])
+    else:
+        device.system.run(["launchctl", "bootout", f"system/{LABEL}"])
     for _ in range(STOP_S):  # the daemon ends within 10 s of SIGTERM (05-runner.md section 1.1)
-        if device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode != 0:
+        if not loaded(device):
             return
         device.system.sleep(1)
-    # the bootout was sent: launchd may still unload the daemon later, so the state is not known (exit 3)
+    # the stop was sent: the service manager may still end the daemon later, so the state is not known (exit 3)
     raise Red("daemon_did_not_stop", EXIT_BROKEN)
 
 
 def loaded(device: Device) -> bool:
-    return device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode == 0
+    return state_loaded(device, device.system.run(service_state(device)))
 
 
 def running(device: Device) -> bool:
-    """The daemon is loaded and launchd reports it running."""
-    state = device.system.run(["launchctl", "print", f"system/{LABEL}"])
-    return state.returncode == 0 and "state = running" in state.stdout
+    """The daemon is loaded and its service manager reports it running."""
+    return state_running(device, device.system.run(service_state(device)))
 
 
 def start(device: Device) -> None:
+    if device.systemd:
+        device.must(["systemctl", "start", UNIT_NAME], "bootstrap")
+        return
     device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")
 
 
@@ -954,7 +1127,8 @@ def stop_store(device: Device) -> None:
     (`store/cluster.py` `restart_inherited`). Pattern of `install/update.py` `stop_store_argv`; its failure is ignored
     (a stopped cluster makes `pg_ctl` fail) and `postmaster.pid` decides."""
     data = device.store / "data"
-    device.system.run(device.with_env(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "-t", str(PG_STOP_S), "stop"]))
+    stop_argv = [pg_ctl(device), "-D", str(data), "-m", "fast", "-w", "-t", str(PG_STOP_S), "stop"]
+    device.system.run(device.with_env(stop_argv))
     try:
         (data / "postmaster.pid").stat()
     except FileNotFoundError:
@@ -962,6 +1136,54 @@ def stop_store(device: Device) -> None:
     except OSError:
         pass  # unreadable: not known to be stopped
     raise Red("store_running")
+
+
+def pg_ctl(device: Device) -> str:
+    """The `pg_ctl` the runner's cluster is stopped with: on a Mac the one the daemon's `PATH` finds, as before; on the
+    hub host the first of `AGENT_PG_BIN`, the daemon's `PATH` and `PG_LINUX_DIRS` that holds one, as the runner looks
+    for it (the unit's `PATH` names no PostgreSQL directory). None there: the bare name, and `stop_store` judges by
+    `postmaster.pid`."""
+    if not device.systemd:
+        return "pg_ctl"
+    folders = [device.env.get("AGENT_PG_BIN", ""), *device.env.get("PATH", "").split(":"), *PG_LINUX_DIRS]
+    for folder in folders:
+        if folder.startswith("/") and device.system.executable(Path(folder) / "pg_ctl"):
+            return str(Path(folder) / "pg_ctl")
+    return "pg_ctl"
+
+
+def store_clone_argv(device: Device, clone: Path) -> list[str]:
+    """The copy of the store before a switch: an APFS clone on a Mac (`cp -c`), on the hub host's Linux a copy that
+    shares blocks where the file system can (`--reflink=auto`), modes and times kept either way."""
+    if device.systemd:
+        return ["/bin/cp", "-a", "--reflink=auto", str(device.store), str(clone)]
+    return ["/bin/cp", "-cpR", str(device.store), str(clone)]
+
+
+def login_image(device: Device, sha: str) -> str:
+    """On the hub host, before a switch changes anything: the login container image the daemon's settings name
+    (`LOGIN_IMAGE`) must carry the Playwright version of the release's `login` extra in its label `PLAYWRIGHT_LABEL`,
+    because the runner refuses an image of another version (`image_version`) and every login would fail after the
+    switch. `unset` without the setting (the doctor names `image_unset`), `current` when the label matches; red
+    `login_image_stale` (exit 1, nothing changed) otherwise, `login_image_unreadable` when either version cannot be
+    read. The image is read through the service account's own rootless engine (`XDG_RUNTIME_DIR` of its unit)."""
+    image = device.env.get(LOGIN_IMAGE, "")
+    if not image:
+        return "unset"
+    python = str(device.release(sha) / ".venv/bin/python")
+    wanted = device.system.run(device.with_env([python, "-c", PLAYWRIGHT_VERSION])).stdout.strip()
+    runtime = device.env.get("XDG_RUNTIME_DIR", "")
+    if not VERSION.fullmatch(wanted) or not runtime.startswith("/"):
+        raise Red("login_image_unreadable")
+    label = "{{index .Config.Labels " + json.dumps(PLAYWRIGHT_LABEL) + "}}"
+    inspect = ["docker", "image", "inspect", "--format", label, image]
+    found = device.system.run(device.with_env(inspect, {"DOCKER_HOST": f"unix://{runtime}/docker.sock"}))
+    if found.returncode != 0:
+        raise Red("login_image_unreadable")
+    if found.stdout.strip() != wanted:
+        device.system.out(f"release.switch login_image={found.stdout.strip() or 'none'} wanted={wanted}")
+        raise Red("login_image_stale")
+    return "current"
 
 
 def resume(device: Device, release: Path, drained: str) -> None:
@@ -983,8 +1205,8 @@ def healthy(device: Device, sha: str, before: str, until: float | None = None) -
         return max(1.0, min(PROBE_S, deadline - device.system.clock()))
 
     while True:
-        state = device.system.probe(["launchctl", "print", f"system/{LABEL}"], left())
-        if state.returncode == 0 and "state = running" in state.stdout and device.system.clock() < deadline:
+        state = device.system.probe(service_state(device), left())
+        if state_running(device, state) and device.system.clock() < deadline:
             try:
                 if last_connect(device, device.release(sha), left()) not in ("never", before):
                     return True
@@ -1001,6 +1223,15 @@ def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
     if not running(device):
         raise Red("current_not_running", EXIT_BROKEN)
     device.say("switch", started, commit=sha[:12], runner=previous[:12], state="unchanged")
+
+
+def checked(device: Device, sha: str) -> bool:
+    """What a switch reads before anything changes: on the hub host the login image (`login_image`, red when every
+    login would fail after the switch), then whether the release migrates the store (`Plan.store`, read before the
+    switch record exists: `plan` refuses it)."""
+    if device.systemd:
+        login_image(device, sha)
+    return plan(device, sha).store
 
 
 def switch(device: Device, sha: str) -> None:
@@ -1024,7 +1255,7 @@ def switch(device: Device, sha: str) -> None:
         resume(device, release, "unknown" if drain_supported(device, release) else "unsupported")
         device.say("switch", started, commit=sha[:12], state="current")
         return
-    migrates = plan(device, sha).store  # read before the switch record exists (`plan` refuses it)
+    migrates = checked(device, sha)
     old = device.release(previous)
     before = "never"
     clone = device.store.with_name(STORE_CLONE)
@@ -1042,7 +1273,7 @@ def switch(device: Device, sha: str) -> None:
         before = last_connect(device, old, PROBE_S)  # bounded: no runner runs until the switch ends
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
-        device.must(device.as_user(["/bin/cp", "-cpR", str(device.store), str(clone)]), "store_clone")
+        device.must(device.as_user(store_clone_argv(device, clone)), "store_clone")
         device.must(device.as_user(["/usr/bin/touch", str(pending)]), "switch_record")
     except Red as red:
         keep_old(device, old, drained, red)
@@ -1292,11 +1523,15 @@ def claude_code(device: Device, sha: str) -> str:
     pin = claude_pin(device, sha)
     if found == pin:
         return "current"
-    admin = device.system.admin()
-    if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):
-        raise Red("claude_admin_unknown", EXIT_IMAGES)
     install = ["/usr/bin/env", f"PATH={device.env.get('PATH', '')}", "npm", "install", "-g", f"{CLAUDE_PACKAGE}@{pin}"]
-    device.must(["sudo", "-u", admin, "-H", "--", *install], "claude_install", EXIT_IMAGES)
+    if device.systemd:
+        # the hub host's global npm prefix (`/usr/local`) is root's, and the service account holds no sudo of any kind
+        device.must(install, "claude_install", EXIT_IMAGES)
+    else:
+        admin = device.system.admin()
+        if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):
+            raise Red("claude_admin_unknown", EXIT_IMAGES)
+        device.must(["sudo", "-u", admin, "-H", "--", *install], "claude_install", EXIT_IMAGES)
     if host_claude(device) != pin:
         raise Red("claude_install", EXIT_IMAGES)
     return f"installed_{pin}"
@@ -1401,9 +1636,22 @@ def program_wanted(device: Device, sha: str) -> bool:
     if not device.login_path and not program_found(device):
         return False
     try:
-        return not host_program(device, program_pin(device, sha))
+        pin = hub_host_pin(device, sha)
+        return pin is not None and not host_program(device, pin)
     except Red:
         return True
+
+
+def hub_host_pin(device: Device, sha: str) -> ProgramPin | None:
+    """`program_pin`, except on the hub host while the release pins no build of the second program for its system
+    (`program_not_pinned`): None there, so `program_login` reports `not_pinned` instead of a red host part - the runner
+    then announces no `login.program` on that host, and the hub sends that login to no device of it."""
+    try:
+        return program_pin(device, sha)
+    except Red as red:
+        if device.systemd and red.reason == "program_not_pinned":
+            return None
+        raise
 
 
 def program_binary(tarball: bytes, member: str) -> bytes:
@@ -1453,7 +1701,9 @@ def program_login(device: Device, sha: str) -> str:
     (KONZEPT E-50), as the package installs it (`install/hosttools.py` `ensure_program`)."""
     if not device.login_path and not program_found(device):
         return "absent"
-    pin = program_pin(device, sha)
+    pin = hub_host_pin(device, sha)
+    if pin is None:
+        return "not_pinned"
     if host_program(device, pin):
         return "current"
     tarball = device.system.fetch(pin.url, MAX_TARBALL)
@@ -1508,6 +1758,7 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
         "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
     )
     parser.add_argument("--plist", default=PLIST)
+    parser.add_argument("--unit", default=UNIT, help="the systemd unit of the central executor on the hub host (Linux)")
     args = parser.parse_args(argv)
     for value in (args.commit, args.previous):
         if value is not None and not SHA.fullmatch(value):
@@ -1539,7 +1790,9 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         conf = load_conf(args.set)
         system.lock()
         adopting = args.phase in ("adopt", "all")
-        device = load_device(system, conf, Path(args.plist), adopting=adopting)
+        systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
+        definition = Path(args.unit if systemd else args.plist)
+        device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
         loaded_device.append(device)
         sha = args.commit
         if adopting:
