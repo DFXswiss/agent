@@ -41,6 +41,12 @@ operation names.
   that is not private and that holds an App; a version of the record with another App clears it. Every change appends
   `github.installation` (target the record). The hub's provider of the one App verifies the choice against GitHub in
   the background and mints nothing for an organization without it.
+- **Head read installation** (ADR-1778 section 9, only while the switch `head_read_installation` is on): with the same
+  rights an active admin of the owning organization authorizes, on the same record, one more installation of the same
+  App on another GitHub account for the central builds' head read alone (`set_head_read_installation`, the columns
+  `head_read_installation_id` and `head_read_account_id`; both or neither, never the record's own chosen installation
+  or account, `400 request_invalid`). The chosen installation above is not touched. Every change appends
+  `github.head_read_installation` (target the record); the provider verifies it in the background.
 """
 
 from __future__ import annotations
@@ -478,6 +484,63 @@ def set_installation(
             actor_kind="user",
             actor_id=user,
             action="github.installation",
+            result="ok",
+            org_id=org,
+            target_kind="credential",
+            target_id=str(identity_id),
+            detail=chosen,
+        ),
+    )
+    return chosen
+
+
+def set_head_read_installation(
+    connection: Connection,
+    *,
+    identity_id: UUID,
+    installation_id: int | None,
+    account_id: int | None,
+    user: UUID,
+    now: datetime,
+) -> dict[str, Any]:
+    """`PUT /v1/github-identities/{id}/head-read-installation` (module docstring, "Head read installation"): the
+    organization's authorization of one more installation of its record's App, on another GitHub account, for the
+    central builds' head read alone, `{installation_id, account_id}` (both None withdraws it). The same rights as
+    `set_installation`; an installation or account equal to the record's own chosen one is `400 request_invalid`.
+    The hub checks it against GitHub in the background (`agent_hub.dfx_app.provider.verify_head_read`), never in this
+    request."""
+    identity = find_visible(connection, identity_id, user)
+    if identity.owner.kind != ORG:
+        raise HubError("identity_forbidden")
+    org = identity.owner.id
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    if is_private(connection, org):
+        raise HubError("identity_forbidden")
+    row = connection.execute(
+        "SELECT app_id, installation_id, account_id, head_read_installation_id, head_read_account_id"
+        " FROM hub.github_app WHERE identity_id = %s FOR UPDATE",
+        (identity_id,),
+    ).fetchone()
+    if row is None:
+        raise HubError("identity_forbidden")
+    if installation_id is not None and (installation_id == row[1] or account_id == row[2]):
+        # never a second way to the record's own chosen installation or account (ADR-1778 section 9)
+        raise HubError("request_invalid", detail={"pointers": ["/installation_id", "/account_id"]})
+    chosen = {"app_id": int(row[0]), "installation_id": installation_id, "account_id": account_id}
+    if (row[3], row[4]) == (installation_id, account_id):
+        unchanged()
+        return chosen
+    connection.execute(
+        "UPDATE hub.github_app SET head_read_installation_id = %s, head_read_account_id = %s WHERE identity_id = %s",
+        (installation_id, account_id, identity_id),
+    )
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action="github.head_read_installation",
             result="ok",
             org_id=org,
             target_kind="credential",

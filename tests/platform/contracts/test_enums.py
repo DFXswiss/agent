@@ -643,6 +643,9 @@ delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
 ADR1759_AUDIT = "github.installation"
 """An admin of the organization chose or cleared the installation of the GitHub App its company record holds (ADR-1759
 section 1)."""
+ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
+"""An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
+for the central builds' head read (ADR-1778 section 9)."""
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""

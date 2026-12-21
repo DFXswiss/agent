@@ -8,6 +8,8 @@
 | `DELETE /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `PUT /v1/github-identities/{id}/primary` | `user`: an own record becomes the primary one |
 | `PUT /v1/github-identities/{id}/workgroups` | `user`: org admins enable a company record for workgroups (ADR-113) |
+| `PUT /v1/github-identities/{id}/installation` | `user`: org admins choose the installation of the App (ADR-1759) |
+| `PUT /v1/github-identities/{id}/head-read-installation` | `user`: org admins, behind its switch (ADR-1778) |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | `user`: org admins; for a workgroup also its writers |
 | `PUT /v1/tasks/{task}/github-identity` | `wg:write` on the task's workgroup |
 | `GET /v1/device/github-identities?owner_id=` | `device_eligible`: the metadata of every record of the owner |
@@ -55,6 +57,7 @@ from agent_hub.credentials.eligibility import holds, is_eligible, org_device_ids
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import HEAD_READ_INSTALLATION
 from agent_hub.github import identities
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
@@ -321,6 +324,35 @@ async def put_installation(
 
     def work(connection: Any) -> dict[str, Any]:
         return identities.set_installation(
+            connection,
+            identity_id=record_id,
+            installation_id=body.installation_id,
+            account_id=body.account_id,
+            user=user,
+            now=now,
+        )
+
+    return await _in_transaction(context, work)
+
+
+@router.put(
+    "/v1/github-identities/{id}/head-read-installation",
+    auth="browser",
+    right="user",
+    feature=HEAD_READ_INSTALLATION,
+)
+async def put_head_read_installation(
+    context: Context, principal: CurrentPrincipal, id: str, body: InstallationBody
+) -> dict[str, Any]:
+    """The organization's authorization of one more installation of its record's App for the central builds' head read
+    (`identities.set_head_read_installation`, ADR-1778 section 9): one row locked and written, no GitHub call
+    (ADR-1191). Exists only while the switch `head_read_installation` is on."""
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    if (body.installation_id is None) != (body.account_id is None):
+        raise HubError("request_invalid", detail={"pointers": ["/installation_id", "/account_id"]})
+
+    def work(connection: Any) -> dict[str, Any]:
+        return identities.set_head_read_installation(
             connection,
             identity_id=record_id,
             installation_id=body.installation_id,

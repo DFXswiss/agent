@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/github-head-read-installation-put.request.json",
+  "title": "PUT /v1/github-identities/{id}/head-read-installation request",
+  "description": "The organization's authorization of one more installation of the GitHub App its company record holds, on another GitHub account, for the central builds' branch head read alone, and the ID of the GitHub account that installation is on (03-api.md section 4.8, ADR-1778 section 9); both null withdraws it, one without the other or an installation or account equal to the record's own chosen one is 400 request_invalid. Org admins only (403 forbidden); a personal record, a private organization or a record without an App is 403 identity_forbidden; a record the caller cannot see is 404 not_found. Only while the switch head_read_installation is on; off, the route does not exist (404). The hub checks the installation against GitHub in the background, never in the request.",
+  "type": "object",
+  "properties": {
+    "installation_id": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "account_id": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "installation_id",
+    "account_id"
+  ],
+  "additionalProperties": false
+}

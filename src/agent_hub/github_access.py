@@ -48,6 +48,8 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives import serialization
 
+from agent_hub.features import HEAD_READ_INSTALLATION
+
 if TYPE_CHECKING:
     from agent_hub.pulls.github_app import AppCredentials, GitHubApp
 
@@ -281,6 +283,11 @@ class Scope:
         """Whether organization `org_id` may have `repo` read or written through this installation."""
         return repo is not None and str(org_id) == self.org_id and self.covers(repo)
 
+    def lists(self, org_id: Any, repo: str | None) -> bool:
+        """Whether `repo` is one organization `org_id`, this installation's own, lists (`refresh`): one side of the
+        head read installation's scope (`head_reader_for`), never a grant by itself."""
+        return repo is not None and str(org_id) == self.org_id and repo.lower() in self._listed
+
 
 def repo_of_path(path: str) -> str | None:
     """`owner/name` of a REST path `/repos/{owner}/{name}/...`, None for any other path."""
@@ -487,6 +494,26 @@ def client_for(config: Any) -> GitHubApp | None:
 def client_of(context: Any) -> GitHubApp | None:
     """`client_for` of the context's configuration."""
     return client_for(context.config)
+
+
+def head_reader_for(config: Any, kept: Any = None) -> Any:
+    """The client of the head read installation the organization authorized (`dfx_app.reader_app.HeadReaderApp`,
+    ADR-1778 section 9), None while the switch `head_read_installation` is off, without the one App of DFX Agent
+    (the reader App of ADR-1137 has none) or before its key arrived; `kept` is returned while it is still the client of
+    the process's provider. Only the central builds' head read takes it, and only for a repository its own
+    organization lists (`Scope.lists`) that the installation's own scope is not already reading."""
+    switches = getattr(config, "features", None)
+    if switches is None or not switches.enabled(HEAD_READ_INSTALLATION) or not _shared_reader(config):
+        return None
+    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
+    from agent_hub.dfx_app.reader_app import HeadReaderApp  # noqa: PLC0415
+
+    provider = shared.current()
+    if provider is None:
+        return None
+    if isinstance(kept, HeadReaderApp) and kept.provider is provider:
+        return kept
+    return HeadReaderApp(provider)
 
 
 def refresh(context: Any, connection: Any) -> Scope | None:

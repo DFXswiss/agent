@@ -413,8 +413,9 @@ def _store_app(
     connection: Connection, record_id: UUID, app: GithubApp | None, *, author: Author, now: datetime
 ) -> None:
     """Write or remove the App row of a `github` record with its version (ADR-681 section 1). The organization's chosen
-    installation (`installation_id`, `account_id`, ADR-1759 section 1) belongs to the App of the row: a version that
-    names another App clears it, one without an App removes it with the row."""
+    installation (`installation_id`, `account_id`, ADR-1759 section 1) and its head read installation
+    (`head_read_installation_id`, `head_read_account_id`, ADR-1778 section 9) belong to the App of the row: a version
+    that names another App clears them, one without an App removes them with the row."""
     if app is None:
         connection.execute("DELETE FROM hub.github_app WHERE identity_id = %s", (record_id,))
         return
@@ -423,7 +424,11 @@ def _store_app(
         " ON CONFLICT (identity_id) DO UPDATE SET app_id = EXCLUDED.app_id, slug = EXCLUDED.slug,"
         " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,"
         " installation_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.installation_id END,"
-        " account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.account_id END",
+        " account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.account_id END,"
+        " head_read_installation_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
+        " THEN hub.github_app.head_read_installation_id END,"
+        " head_read_account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
+        " THEN hub.github_app.head_read_account_id END",
         (record_id, app.app_id, app.slug, author.actor[1], now),
     )
 

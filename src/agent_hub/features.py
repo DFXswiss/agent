@@ -210,6 +210,13 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+HEAD_READ_INSTALLATION = "head_read_installation"
+"""An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
+read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
+route `PUT /v1/github-identities/{id}/head-read-installation`, the verification of that installation in the job
+`dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
+verified and every head read goes through the organization's chosen installation as before; a stored authorization
+stays stored and is used by nothing."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -246,6 +253,7 @@ FEATURES = (
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    HEAD_READ_INSTALLATION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

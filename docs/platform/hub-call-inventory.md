@@ -1950,6 +1950,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
+### M62
+
+- Call: `PUT /v1/github-identities/{id}/head-read-installation` (ADR-1778 section 9, behind the switch `head_read_installation`, off in every environment), a write that takes the global audit lock and appends its audit row (`github.head_read_installation`), the same way as [V52](#v52).
+- Volume: 50,000 company records of other organizations, each holding the App with a chosen installation and an authorized head read installation, and 50,000 overview settings of other organizations; synthetic data.
+- 200 calls after 20 warm ones, slowest / p99 / median in ms: a changed authorization with its audit row 3.9 / 3.7 / 2.0, the same one again 3.6 / 3.1 / 2.0; every statement of it at most 0.6 ms (the hub's own figures under the route).
+- The job `centralbuilds.loop` reads at use, outside every request, the organization's current authorization (`HEAD_READ_BOUND`) and its overview setting (`hub.core_pull_overview` by its primary key), 200 runs: at most 0.42 and 0.15 ms.
+- Measured: 2026-12-21 by #1890 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/github/test_head_read_installation_timing.py` on a work VM with 1 core and PostgreSQL 16; CI has not reported a figure of it.
+- Not measured: a wait for another holder of the global audit lock, which made [V52](#v52) a violation in production; this route waits for it as that one does, and the repair of that wait (#1889 for the overview's save) does not cover it.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2388,6 +2397,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
 | GET | `/v1/github-identities/{id}` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5; holds [M59](#m59) |
+| PUT | `/v1/github-identities/{id}/head-read-installation` | browser | plain | holds [M62](#m62) |
 | PUT | `/v1/github-identities/{id}/installation` | browser | plain | violation [V52](#v52) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |

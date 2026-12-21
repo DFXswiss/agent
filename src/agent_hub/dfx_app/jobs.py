@@ -17,6 +17,7 @@ from typing import Any
 
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.features import HEAD_READ_INSTALLATION
 from agent_hub.jobs import Job
 
 LOG = logging.getLogger("agent_hub.dfx_app")
@@ -49,7 +50,30 @@ def verify(context: Any) -> int:
         provider.status()["installation_id"],
         provider.key_fingerprint,
     )
+    _head_read(context, provider)
     return 1
+
+
+def _head_read(context: Any, provider: Any) -> None:
+    """Verify the head read installation the organization authorized (`DfxAppProvider.verify_head_read`, ADR-1778
+    section 9) after the provider's own verification passed, only while the switch `head_read_installation` is on;
+    its result never changes the provider's own verification. The line names the installation, the account's ID and
+    the number of repositories, or the refusal's code."""
+    switches = getattr(context.config, "features", None)
+    if switches is None or not switches.enabled(HEAD_READ_INSTALLATION):
+        return
+    try:
+        head = provider.verify_head_read()
+    except DfxAppError as error:
+        LOG.warning("dfx_app.head_read refused code=%s status=%s", error.code, error.status)
+        return
+    if head is not None:
+        LOG.info(
+            "dfx_app.head_read ok installation_id=%d account_id=%d repositories=%d",
+            head.installation_id,
+            head.account.id,
+            len(head.repos),
+        )
 
 
 JOBS = (Job("dfx_app.verify", INTERVAL_SECONDS, verify, initial_delay_seconds=DELAY_SECONDS),)

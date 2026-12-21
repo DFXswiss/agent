@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/github.head_read_installation.json",
+  "title": "audit detail github.head_read_installation",
+  "description": "detail of audit rows with action github.head_read_installation: an admin authorized or withdrew one more installation of the GitHub App a company record holds, on another GitHub account, for the central builds' head read alone (target the credential record, ADR-1778 section 9): the record's App, the authorized installation and the ID of the GitHub account it is on, both null when withdrawn. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "app_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "installation_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "account_id": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "app_id",
+    "installation_id",
+    "account_id"
+  ],
+  "additionalProperties": false
+}

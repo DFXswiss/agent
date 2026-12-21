@@ -1,0 +1,497 @@
+"""U-HUB-dfx-app (ADR-1778 section 9): the head read installation - one more installation of the same App, on a second
+GitHub account, that an organization authorizes for the central builds' branch head read alone.
+
+Synthetic data only: the inert double of `support.py` for the provider's own installation on its account, and a second
+double for the second account's installation of the same App, behind one mock transport that routes every request as
+GitHub would (by the installation of the path, and by the token for every read with a token). Covered: the confirmed
+read of a recipe of the second account, the provider's own installation and reader unchanged, and every refusal -
+unbound, ambiguous, the provider's own installation or account again, another App, another account, suspended,
+missing permission, another organization, a repository the second installation does not reach or of a third account,
+any other path or GraphQL, the revocation of the authorization and of the provider's own binding (also for a client
+made before), a stale verification and the switch off; then the central builds' choice of the client, decided at use
+from the current setting and authorization, not from the projected list alone.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub import github_access
+from agent_hub.centralbuilds import jobs as builds
+from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app import jobs as verify_jobs
+from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.binding import HEAD_READ_BOUND, Binding
+from agent_hub.dfx_app.provider import VERIFY_SECONDS, DfxAppCredentials, DfxAppError, DfxAppProvider
+from agent_hub.dfx_app.reader_app import HeadReaderApp, ReaderApp
+from agent_hub.features import HEAD_READ_INSTALLATION, Switches
+from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform.hub.dfx_app.support import (
+    ACCOUNT_ID,
+    APP_ID,
+    INSTALLATION,
+    PRD,
+    TENANT,
+    Bindings,
+    GitHub,
+    installation_of,
+)
+
+SECOND_INSTALLATION = 7373
+SECOND_ACCOUNT = "recipe-org"
+SECOND_ACCOUNT_ID = 3003
+RECIPE = f"{SECOND_ACCOUNT}/image-recipe"
+RECIPE_HEAD = "b" * 40
+OTHER_TENANT = "01a20964-2442-7c23-b94c-000000000002"
+HEADS = {"metadata": "read", "contents": "read"}
+"""The exact permissions of `heads.read`."""
+
+
+@dataclass
+class Second(GitHub):
+    """The second account's installation of the same App: its tokens carry a mark of their own, so the transport routes
+    every read with such a token to this double, as GitHub decides a token's reach by its installation."""
+
+    def _token(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        status, answer = super()._token(body)
+        if status == 201:
+            answer["token"] = "ghs_second" + answer["token"][4:]
+        return status, answer
+
+
+@dataclass
+class Accounts:
+    """Both installations of the one App behind one transport (module docstring)."""
+
+    primary: GitHub = field(default_factory=GitHub)
+    second: Second = field(default_factory=lambda: _second())  # noqa: PLW0108 - `_second` is defined below
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.startswith(f"/app/installations/{SECOND_INSTALLATION}"):
+            return self.second.handler(request)
+        if path.startswith("/app"):
+            return self.primary.handler(request)
+        if "ghs_second" in request.headers.get("authorization", ""):
+            return self.second.handler(request)
+        return self.primary.handler(request)
+
+
+def _second() -> Second:
+    found = Second(
+        installation=installation_of(
+            SECOND_INSTALLATION, SECOND_ACCOUNT, SECOND_ACCOUNT_ID, {"metadata": "read", "contents": "read"}
+        ),
+        selected=frozenset({"image-recipe"}),
+    )
+    found.installation_id = SECOND_INSTALLATION
+    found.answers[("GET", f"/repos/{RECIPE}/branches/main")] = (200, {"commit": {"sha": RECIPE_HEAD}}, {})
+    return found
+
+
+@dataclass
+class Authorized:
+    """The organization's authorization of the head read installation (`binding.HEAD_READ_BOUND`), as a test sets it."""
+
+    bound: Binding | None = field(default_factory=lambda: Binding(SECOND_INSTALLATION, SECOND_ACCOUNT_ID))
+    failing: bool = False
+
+    def __call__(self, org_id: str, app_id: int) -> Binding | None:
+        if self.failing:
+            raise RuntimeError("database gone")
+        return self.bound if (org_id, app_id) == (TENANT, APP_ID) else None
+
+
+@pytest.fixture
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _provider(accounts: Accounts, key: rsa.RSAPrivateKey, authorized: Authorized, **kwargs: Any) -> DfxAppProvider:
+    return DfxAppProvider(
+        DfxAppCredentials(INSTALLATION, key),
+        identity_file.load(),
+        tenant=TENANT,
+        origin=PRD,
+        binding=kwargs.pop("binding", Bindings()),
+        head_read=authorized,
+        transport=httpx.MockTransport(accounts.handler),
+        clock=lambda: accounts.primary.clock[0],
+    )
+
+
+def _verified(accounts: Accounts, key: rsa.RSAPrivateKey, authorized: Authorized | None = None) -> DfxAppProvider:
+    made = _provider(accounts, key, authorized or Authorized())
+    made.verify()
+    made.verify_head_read()
+    return made
+
+
+def _branch(app: Any, repo: str = RECIPE, branch: str = "main") -> Any:
+    return asyncio.run(app.rest(f"/repos/{repo}/branches/{branch}"))
+
+
+def _refused(app: Any, path: str) -> GitHubAppError:
+    with pytest.raises(GitHubAppError) as raised:
+        asyncio.run(app.rest(path))
+    return raised.value
+
+
+def _second_mints(accounts: Accounts) -> list[Any]:
+    return [call for call in accounts.second.calls if call.path.endswith("/access_tokens")]
+
+
+# --- the confirmed read and the unchanged primary ---------------------------------------------------------------------
+
+
+def test_the_recipe_of_the_second_account_is_read_through_its_installation(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key)
+    head = made.head_read_installation()
+    assert head == (SECOND_INSTALLATION, SECOND_ACCOUNT_ID)
+    reader = HeadReaderApp(made)
+    assert reader.covers(RECIPE)
+    assert reader.covers(RECIPE.upper())
+    assert _branch(reader).data == {"commit": {"sha": RECIPE_HEAD}}
+    # the one token of the read: the second installation, exactly `heads.read`, exactly the recipe's repository
+    token_mints = [call for call in _second_mints(accounts) if call.body.get("repositories")]
+    assert [(call.path, call.body) for call in token_mints] == [
+        (
+            f"/app/installations/{SECOND_INSTALLATION}/access_tokens",
+            {"repositories": ["image-recipe"], "permissions": HEADS},
+        )
+    ]
+    # its scope read had a token of metadata at read only, used for that read alone
+    scope_mints = [call for call in _second_mints(accounts) if not call.body.get("repositories")]
+    assert [call.body for call in scope_mints] == [{"permissions": {"metadata": "read"}}]
+    [read] = [call for call in accounts.second.calls if call.path.startswith("/repos/")]
+    assert read.authorization.startswith("Bearer ghs_second")
+    # the provider's own installation never minted for the recipe, and no token reached the primary for it
+    assert all("image-recipe" not in str(call.body) for call in accounts.primary.calls)
+
+
+def test_the_providers_own_installation_and_reader_are_unchanged(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key)
+    status = made.status()
+    assert (status["dfx_app"], status["installation_id"], status["account_id"]) == (
+        "verified",
+        INSTALLATION,
+        ACCOUNT_ID,
+    )
+    accounts.primary.answers[("GET", "/repos/DFXswiss/agent/branches/develop")] = (
+        200,
+        {"commit": {"sha": "c" * 40}},
+        {},
+    )
+    reader = ReaderApp(made)
+    assert asyncio.run(reader.rest("/repos/DFXswiss/agent/branches/develop")).data["commit"]["sha"] == "c" * 40
+    [mint] = [call for call in accounts.primary.mints() if call.body.get("repositories")]
+    assert mint.path == f"/app/installations/{INSTALLATION}/access_tokens"
+    assert mint.body["permissions"] == dict(identity_file.load().operations["pulls.read"].permissions)
+    # the primary reader never reaches the second account: refused before any token
+    error = _refused(reader, f"/repos/{RECIPE}/branches/main")
+    assert (error.code, error.message) == ("forbidden", "dfx_app repo_outside_account")
+    # the head read client never reaches the primary account
+    error = _refused(HeadReaderApp(made), "/repos/DFXswiss/agent/branches/develop")
+    assert (error.code, error.message) == ("forbidden", "dfx_app repo_outside_account")
+    # the head read installation's tokens are kept under their own installation, never under the primary's
+    keys = made.kept_keys()
+    assert {key.installation_id for key in keys} == {INSTALLATION}
+    _branch(HeadReaderApp(made))
+    assert {key.installation_id for key in made.kept_keys()} == {INSTALLATION, SECOND_INSTALLATION}
+
+
+def test_without_an_authorization_nothing_of_it_is_read_and_the_provider_is_as_before(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key, Authorized(bound=None))
+    assert made.head_read_installation() is None
+    assert made.ready()
+    assert accounts.second.calls == []
+    error = _refused(HeadReaderApp(made), f"/repos/{RECIPE}/branches/main")
+    assert (error.code, error.message) == ("forbidden", "dfx_app head_read_unbound")
+    # a provider built without the authorization's reader refuses it as not configured
+    plain = DfxAppProvider(
+        DfxAppCredentials(INSTALLATION, key),
+        identity_file.load(),
+        tenant=TENANT,
+        origin=PRD,
+        binding=Bindings(),
+        transport=httpx.MockTransport(accounts.handler),
+        clock=lambda: accounts.primary.clock[0],
+    )
+    plain.verify()
+    with pytest.raises(DfxAppError) as raised:
+        plain.verify_head_read()
+    assert raised.value.code == "head_read_not_configured"
+
+
+# --- refusals of the verification -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("authorized", "change", "code"),
+    [
+        (Authorized(bound=Binding(ambiguous=True)), None, "head_read_ambiguous"),
+        (Authorized(failing=True), None, "binding_unavailable"),
+        (Authorized(bound=Binding(INSTALLATION, SECOND_ACCOUNT_ID)), None, "head_read_same_as_primary"),
+        (Authorized(bound=Binding(SECOND_INSTALLATION, ACCOUNT_ID)), None, "head_read_same_as_primary"),
+        (Authorized(bound=Binding(SECOND_INSTALLATION, 9999)), None, "head_read_mismatch"),
+        (Authorized(), {"app_id": APP_ID + 1}, "head_read_mismatch"),
+        (Authorized(), {"id": SECOND_INSTALLATION + 1}, "head_read_mismatch"),
+        (Authorized(), {"target_type": "User"}, "head_read_mismatch"),
+        (Authorized(), {"suspended_at": "2026-12-21T00:00:00Z"}, "head_read_suspended"),
+        (Authorized(), {"permissions": {"metadata": "read"}}, "permission_missing"),
+    ],
+)
+def test_every_mismatch_refuses_the_head_read_installation_alone(
+    key: rsa.RSAPrivateKey, authorized: Authorized, change: dict[str, Any] | None, code: str
+) -> None:
+    accounts = Accounts()
+    if change is not None:
+        accounts.second.installation.update(change)
+    made = _provider(accounts, key, authorized)
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == code
+    assert made.head_read_installation() is None
+    assert made.ready()  # the provider's own installation is untouched
+    assert not any(call.body and call.body.get("repositories") for call in _second_mints(accounts))
+    error = _refused(HeadReaderApp(made), f"/repos/{RECIPE}/branches/main")
+    assert error.message == f"dfx_app {code}"
+
+
+def test_a_missing_installation_and_a_failed_scope_read_refuse(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    accounts.second.installation_status = 404
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "head_read_installation_missing"
+    accounts = Accounts()
+    accounts.second.answers[("GET", "/installation/repositories")] = (500, {"message": "boom"}, {})
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "invalid_answer"
+    assert made.head_read_installation() is None
+
+
+# --- refusals of the read -----------------------------------------------------------------------------------------
+
+
+def test_only_the_branch_read_of_a_reached_repository_of_the_second_account(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key)
+    reader = HeadReaderApp(made)
+    before = len(_second_mints(accounts))
+    for path, message in (
+        (f"/repos/{SECOND_ACCOUNT}/other/branches/main", "dfx_app repo_outside_scope"),  # not selected for it
+        ("/repos/third-org/image-recipe/branches/main", "dfx_app repo_outside_account"),
+        (f"/repos/{RECIPE}/contents/Dockerfile", "dfx_app path_refused"),
+        (f"/repos/{RECIPE}/pulls", "dfx_app path_refused"),
+        (f"/repos/{RECIPE}", "dfx_app path_refused"),
+    ):
+        error = _refused(reader, path)
+        assert (error.code, error.message) == ("forbidden", message), path
+    with pytest.raises(GitHubAppError) as raised:
+        asyncio.run(reader.rest(f"/repos/{RECIPE}/branches/main", {"per_page": 1}))
+    assert raised.value.message == "dfx_app path_refused"
+    with pytest.raises(GitHubAppError) as raised:
+        asyncio.run(reader.graphql("query { rateLimit { remaining resetAt } }", {"owner": SECOND_ACCOUNT, "name": "x"}))
+    assert raised.value.message == "dfx_app graphql_refused"
+    assert len(_second_mints(accounts)) == before  # nothing minted for any of them
+    # another organization is refused before any request
+    with pytest.raises(DfxAppError) as refused:
+        made.head_client(RECIPE, tenant=OTHER_TENANT)
+    assert refused.value.code == "cross_tenant"
+
+
+def test_a_withdrawn_authorization_ends_the_read_and_drops_its_tokens(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    authorized = Authorized()
+    made = _verified(accounts, key, authorized)
+    client = made.head_client(RECIPE, tenant=TENANT)  # a client made before the withdrawal
+    assert client.request("GET", f"/repos/{RECIPE}/branches/main").status == 200
+    authorized.bound = None
+    assert made.verify_head_read() is None
+    assert {key.installation_id for key in made.kept_keys()} <= {INSTALLATION}
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", f"/repos/{RECIPE}/branches/main")
+    assert raised.value.code == "head_read_unbound"
+    assert made.ready()
+
+
+def test_the_providers_own_refusal_ends_the_head_read_installation(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    bindings = Bindings()
+    made = _provider(accounts, key, Authorized(), binding=bindings)
+    made.verify()
+    made.verify_head_read()
+    client = made.head_client(RECIPE, tenant=TENANT)
+    bindings.bound.clear()  # the organization removed its record with the App
+    with pytest.raises(DfxAppError):
+        made.verify()
+    assert made.head_read_installation() is None
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", f"/repos/{RECIPE}/branches/main")
+    assert raised.value.code == "org_not_bound"
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "org_not_bound"
+
+
+def test_a_stale_verification_reads_nothing_until_the_next_one(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key)
+    client = made.head_client(RECIPE, tenant=TENANT)
+    accounts.primary.clock[0] += VERIFY_SECONDS + 1
+    assert made.head_read_installation() is None
+    assert not made.head_read_covers(RECIPE)
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", f"/repos/{RECIPE}/branches/main")
+    assert raised.value.code == "head_read_stale"
+    made.verify()
+    made.verify_head_read()
+    assert client.request("GET", f"/repos/{RECIPE}/branches/main").status == 200
+
+
+# --- the job and the switch -------------------------------------------------------------------------------------------
+
+
+def test_the_job_verifies_it_only_while_the_switch_is_on(
+    key: rsa.RSAPrivateKey, caplog: pytest.LogCaptureFixture
+) -> None:
+    accounts = Accounts()
+    made = _provider(accounts, key, Authorized())
+    shared.configure(made)
+    try:
+        off = SimpleNamespace(config=SimpleNamespace(features=Switches("prd")), pool=None)
+        assert verify_jobs.verify(off) == 1
+        assert made.head_read_installation() is None
+        assert accounts.second.calls == []
+        on = SimpleNamespace(config=SimpleNamespace(features=Switches("prd", frozenset({HEAD_READ_INSTALLATION}))))
+        with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
+            assert verify_jobs.verify(on) == 1
+        assert made.head_read_installation() == (SECOND_INSTALLATION, SECOND_ACCOUNT_ID)
+        assert f"dfx_app.head_read ok installation_id={SECOND_INSTALLATION}" in caplog.text
+        assert "ghs_" not in caplog.text
+    finally:
+        shared.configure(None)
+
+
+def test_the_client_exists_only_with_the_switch_and_the_one_app(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key)
+    on = Switches("prd", frozenset({HEAD_READ_INSTALLATION}))
+    config = SimpleNamespace(features=on, dfx_app=object(), core_repos_org=TENANT)
+    shared.configure(made)
+    try:
+        assert github_access.head_reader_for(SimpleNamespace(**{**vars(config), "features": Switches("prd")})) is None
+        assert github_access.head_reader_for(SimpleNamespace(**{**vars(config), "dfx_app": None})) is None
+        found = github_access.head_reader_for(config)
+        assert isinstance(found, HeadReaderApp)
+        assert github_access.head_reader_for(config, found) is found
+    finally:
+        shared.configure(None)
+    assert github_access.head_reader_for(config) is None  # no provider: no client
+
+
+# --- the central builds: the client of a rule, decided at use -------------------------------------------------------
+
+
+class Connection:
+    """The two statements of `centralbuilds.jobs.head_allowed`, answered from the organization's current rows."""
+
+    def __init__(self, authorization: list[tuple[int, int]], setting: list[str] | None) -> None:
+        self.authorization = authorization
+        self.setting = setting
+        self.statements: list[str] = []
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        self.statements.append(query)
+        if query == HEAD_READ_BOUND:
+            assert params == (TENANT, APP_ID)
+            return SimpleNamespace(fetchall=lambda: list(self.authorization))
+        assert "hub.core_pull_overview" in query
+        assert params == (TENANT,)
+        return SimpleNamespace(fetchone=lambda: None if self.setting is None else (self.setting,))
+
+
+def _heads(made: DfxAppProvider, listed: set[str], allowed: frozenset[str]) -> builds.Heads:
+    scope = github_access.Scope(TENANT)
+    scope.set_installed(frozenset({"dfxswiss/agent"}))
+    scope._listed = frozenset(listed)  # what the projected list `hub.core_repo` holds now
+    heads = builds.Heads(ReaderApp(made), scope, HeadReaderApp(made))
+    heads.head_allowed = allowed
+    return heads
+
+
+def test_the_head_read_is_allowed_only_by_the_current_setting_and_authorization(key: rsa.RSAPrivateKey) -> None:
+    made = _verified(Accounts(), key)
+    verified = made.head_read_installation()
+    current = Connection([(SECOND_INSTALLATION, SECOND_ACCOUNT_ID)], ["DFXswiss/agent", RECIPE.upper()])
+    assert builds.head_allowed(current, TENANT, APP_ID, verified) == {"dfxswiss/agent", RECIPE}
+    assert len(current.statements) == 2
+    # the authorization withdrawn, ambiguous or naming another installation than the verified one: nothing
+    for rows in ([], [(SECOND_INSTALLATION, SECOND_ACCOUNT_ID), (9, 9)], [(8888, SECOND_ACCOUNT_ID)]):
+        assert builds.head_allowed(Connection(rows, [RECIPE]), TENANT, APP_ID, verified) == frozenset()
+    # no setting row, or the repository taken off the setting: nothing of it
+    authorized = [(SECOND_INSTALLATION, SECOND_ACCOUNT_ID)]
+    assert builds.head_allowed(Connection(authorized, None), TENANT, APP_ID, verified) == frozenset()
+    assert builds.head_allowed(Connection(authorized, ["DFXswiss/agent"]), TENANT, APP_ID, verified) == {
+        "dfxswiss/agent"
+    }
+    # nothing verified: not even a statement
+    idle = Connection(authorized, [RECIPE])
+    assert builds.head_allowed(idle, TENANT, APP_ID, None) == frozenset()
+    assert idle.statements == []
+
+
+def test_the_rule_reads_through_the_head_read_installation_only_where_every_side_holds(
+    key: rsa.RSAPrivateKey,
+) -> None:
+    made = _verified(Accounts(), key)
+    listed = {"dfxswiss/agent", RECIPE}
+    heads = _heads(made, listed, frozenset(listed))
+    assert heads._reader("DFXswiss/agent", TENANT) is heads.app  # the primary scope first, as before
+    assert heads._reader(RECIPE, TENANT) is heads.head_app
+    # another organization's rule: neither
+    assert heads._reader(RECIPE, OTHER_TENANT) is None
+    # removed from the setting while the projection still lists it (the sync lags): fail closed
+    assert _heads(made, listed, frozenset({"dfxswiss/agent"}))._reader(RECIPE, TENANT) is None
+    # in the setting but not yet in the projection (the sync lags the other way): fail closed as well
+    assert _heads(made, {"dfxswiss/agent"}, frozenset(listed))._reader(RECIPE, TENANT) is None
+    # the switch off: no head read client, the rule reads `not_found` as before
+    off = _heads(made, listed, frozenset(listed))
+    off.head_app = None
+    assert off._reader(RECIPE, TENANT) is None
+
+
+def test_a_pass_reads_the_recipe_head_and_refuses_it_after_the_setting_dropped_it(key: rsa.RSAPrivateKey) -> None:
+    made = _verified(Accounts(), key)
+    listed = {"dfxswiss/agent", RECIPE}
+    rule = SimpleNamespace(id="rule-1", field=lambda name: {"repo": RECIPE, "branch": "main"}[name])
+    heads = _heads(made, listed, frozenset(listed))
+    try:
+        found = heads.read([rule], {"rule-1": TENANT})  # type: ignore[list-item]
+        assert (found["rule-1"].head, found["rule-1"].code) == (RECIPE_HEAD, None)
+    finally:
+        heads.loop.close()
+    heads = _heads(made, listed, frozenset({"dfxswiss/agent"}))
+    try:
+        found = heads.read([rule], {"rule-1": TENANT})  # type: ignore[list-item]
+        assert (found["rule-1"].head, found["rule-1"].code, found["rule-1"].status) == (None, "not_found", 404)
+    finally:
+        heads.loop.close()

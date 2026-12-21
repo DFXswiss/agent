@@ -294,6 +294,10 @@
         "merge_criteria_hub": {
           "type": "boolean",
           "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "head_read_installation": {
+          "type": "boolean",
+          "description": "ADR-1778 section 9: on, an organization may authorize one more installation of the same App on another GitHub account for the central builds' branch head read alone (PUT /v1/github-identities/{id}/head-read-installation), which the hub verifies and uses in its background jobs; off, that route does not exist and nothing of it is read or used; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
