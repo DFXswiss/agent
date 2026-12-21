@@ -492,9 +492,9 @@ def _ending(
     for name in names:
         figures[name], answers[name] = [], []
 
-    def measured(name: str, call: Callable[[], Any]) -> Any:
+    def measured(name: str, client: Any, path: str, body: dict[str, Any]) -> Any:
         before = len(hub_time.seconds)
-        response = call()
+        response = client.post(path, json=body)
         assert response.status_code == 200, response.text
         assert len(hub_time.seconds) == before + 1
         figures[name].append(hub_time.seconds[-1])
@@ -522,17 +522,15 @@ def _ending(
         assert answer["state"] == "placed", answer
         target = fleet.client(devices[answer["device_id"]])
         body = {"placement_id": answer["placement_id"], "event": "refused", "reason": "disk"}
-        measured("run report refused", lambda body=body, target=target: target.post(REPORT, json=body))
+        measured("run report refused", target, REPORT, body)
         caller.post(PATH, json=ticket_body(main, 8000 + index, "close"))
         hub.clock.advance(4)
         for device in devices.values():
             desk.online(device, ROOMY)
         answer = poll(main, 9000 + index)
         assert answer["state"] == "placed", answer
-        close = ticket_body(main, 9000 + index, "close")
-        measured("run close, live attempt", lambda close=close: caller.post(PATH, json=close))
-        again = ticket_body(main, 9000 + index, "poll")
-        measured("run poll, closed ticket", lambda again=again: caller.post(PATH, json=again))
+        measured("run close, live attempt", caller, PATH, ticket_body(main, 9000 + index, "close"))
+        measured("run poll, closed ticket", caller, PATH, ticket_body(main, 9000 + index, "poll"))
     assert set(answers["run report refused"]) == {"refused"}, answers["run report refused"]
 
 
