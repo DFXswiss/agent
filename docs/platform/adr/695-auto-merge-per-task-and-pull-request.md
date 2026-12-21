@@ -522,7 +522,8 @@ Then the hub orders the merge at once, with the head and the method in the attem
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
    When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub marks it ready for review once per head (`conditions.ready_wanted`, recorded as `readied`).
-   Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the merge executor's writer, and the task is told (`readied`).
+   Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the organization's `pull.lifecycle` writer of the coordinator role
+   (`prflow.live.OrgWriters`, never the merge executor's `merge` token), and the task is told (`readied`).
    A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
    third told with the reason `stopped`); where the hub has no writer for the organization, a runner without
    `ready.hub` still gets the order of before and judges it with its own rule, and a runner with it writes nothing, so

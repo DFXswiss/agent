@@ -39,7 +39,7 @@ Line numbers refer to b4a8ee6.
   Review 1 and a clean Review 2 of exactly the head with the Review 2 model it decided - at the registration of
   `github.update_pull_request` (check H3e, `agent_hub.operations.readying`, `ready_target` in plaintext from the
   runner) and for auto-merge's Ready (`agent_hub.automerge.store._readied`); its own writer marks the draft ready
-  outside the request path (`agent_hub.prflow.ready` with the merge executor's `AppWriter.mark_ready`, by the node ID the central reader keeps).
+  outside the request path (`agent_hub.prflow.ready` with the organization's `pull.lifecycle` writer of the coordinator role, `prflow.live.GitHubWriter`, by the node ID the central reader keeps).
   `ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` and `automerge.ready` are gone; the device names
   the target only (`ready_target.py`) and `ready_shapes` refuses every Ready write of a runner.
   The check is gated on the runner feature `ready.hub`, so hub and runners may be released in any order: an older
