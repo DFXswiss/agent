@@ -6,6 +6,7 @@ It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 (section 7); this decision builds no GitHub write credential of its own.
 Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the executor writes with the one existing App "DFX Agent" (6080269) through the hub's shared credential provider, and the separate merge App of 2026-12-18 is not created.
 [ADR-1759](1759-one-github-app-for-dfx-agent.md) carries it out: the executor's writer merges through the role `writer` of the hub's shared credential provider of that App.
+Amended on 2026-12-21 by the owner's decision on D-1 for the process writes (section 7): David May, 21.12.2026, "D-1 of ADR-1316 is extended from merges to these process writes: review comments, label `ci`, closing comment, Ready." - the executor's writer also makes these writes of the working mode `coordinator`, on the same credential path.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
@@ -165,6 +166,9 @@ What existed before this decision:
   The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
   No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging: the provider holds the hub's key of App 6080269.
+- The same writer makes the process writes of the working mode `coordinator` (the owner's decision of 2026-12-21 quoted in the header, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): Ready through [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (`AppWriter.ready`), and the review comments, the label `ci` and the closing comment through `AppWriter.comment` and `AppWriter.label` with `PULL_WRITE` (`pull_requests` write, `metadata` read), the permissions of the writer's operation `pull.write` of `dfx_app.json`.
+  The provider gives that token only to the role `writer`; it holds no `contents`, so it moves no ref, and the writer only adds a comment or a label - it never deletes, never edits and never pushes.
+  The hub's job `coordinator.writes` (`agent_hub.coordinator.writes`) hands it only what a job of the coordinator's state machine produced for the pull request of a task with the mode, each write at most once, outside every request and transaction.
 - Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 

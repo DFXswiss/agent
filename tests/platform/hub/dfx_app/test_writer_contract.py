@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -238,6 +239,58 @@ def test_a_request_of_another_organization_gets_no_token_and_sends_nothing(
             call()
         assert raised.value.code == "token_cross_tenant"
     assert not github.calls  # neither a verification nor a mint nor a write for the wrong organization
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (lambda writer: writer.comment(_request(), "Finished."), "comments", {"body": "Finished."}, "posted"),
+        (lambda writer: writer.label(_request(), "ci"), "labels", {"labels": ["ci"]}, "labelled"),
+    ],
+)
+def test_the_coordinators_comment_and_label_go_with_a_token_of_exactly_pull_requests_write(
+    made: DfxAppProvider, github: GitHub, case: tuple[Any, str, dict[str, object], str]
+) -> None:
+    """The owner's decision of 2026-12-21 (ADR-1417 section 6): the hub's comment and its label `ci` go through the
+    merge executor's writer with a token of the writer's operation `pull.write` - pull requests at write, no contents -
+    for exactly the request's repository, and add one comment or one label to exactly that pull request."""
+    write, path, body, outcome = case
+    github.answers[("POST", f"/repos/DFXswiss/agent/issues/7/{path}")] = (201 if path == "comments" else 200, {}, {})
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
+    written = write(writer)
+    assert written.outcome == outcome
+    (mint,) = github.mints()
+    assert mint.body == {"repositories": ["agent"], "permissions": {"metadata": "read", "pull_requests": "write"}}
+    (post,) = github.requests()
+    assert (post.method, post.path, post.body) == ("POST", f"/repos/DFXswiss/agent/issues/7/{path}", body)
+    assert post.authorization.startswith("token ghs_")
+
+
+def test_a_refused_or_unclear_coordinator_write_is_named_and_another_organization_gets_no_token(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    path = ("POST", "/repos/DFXswiss/agent/issues/7/comments")
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
+    github.answers[path] = (404, {"message": "Not Found"}, {})
+    assert (writer.comment(_request(), "x").outcome, writer.comment(_request(), "x").code) == ("refused", "http_404")
+    github.answers[path] = (502, {}, {})
+    assert (writer.comment(_request(), "x").outcome, writer.comment(_request(), "x").code) == ("unclear", "http_502")
+    assert writer.comment(_request(), "").code == "empty"
+    assert writer.comment(_request(), "x" * 65_537).code == "too_long"
+    sent = len(github.requests())
+    with pytest.raises(WriterError) as raised:
+        writer.label(_request(org=OTHER_TENANT), "ci")
+    assert raised.value.code == "token_cross_tenant"
+    assert len(github.requests()) == sent  # nothing sent for the wrong organization
+    outside = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: False, transport=httpx.MockTransport(github.handler)
+    )
+    assert (outside.label(_request(), "ci").outcome, outside.label(_request(), "ci").code) == ("refused", "not_found")
+    assert len(github.requests()) == sent
 
 
 @pytest.mark.parametrize(

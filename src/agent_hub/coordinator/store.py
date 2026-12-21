@@ -165,9 +165,11 @@ def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[
 
 
 def facts(
-    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime
+    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime, org: UUID | None = None
 ) -> tuple[machine.Facts, UUID | None] | None:
-    """The facts of the task's pull request and the device of its newest main session (module docstring)."""
+    """The facts of the task's pull request and the device of its newest main session (module docstring); `org` the
+    task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`)."""
+    from . import writes  # noqa: PLC0415 - the writes module reads this one
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
@@ -223,6 +225,7 @@ def facts(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        hub_writes=org is not None and writes.writes_for(org),
     )
     return found, device
 
@@ -275,7 +278,7 @@ def step(connection: Connection, task_id: UUID, now: datetime, switches: Switche
         return None
     now = in_ms(now)
     before = machine.State.of(row[0])
-    read = facts(connection, task_id, switches, now)
+    read = facts(connection, task_id, switches, now, cast(UUID, row[2]))
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     if after == before:

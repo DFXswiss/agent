@@ -8,6 +8,7 @@ the job `closing` posts, filled from the review comments and the checks of the h
 
 from __future__ import annotations
 
+import json
 from typing import cast
 
 from . import light, machine
@@ -213,6 +214,17 @@ CLOSING_STEPS = (
 )
 """The closing job: the closing comment is the owner's order of 2026-12-16 for this mode (ADR-1417, "Owner decisions"),
 Ready follows the repository's own rules as today (`READY`)."""
+HUB_CLOSING = (
+    "1. Both reviews of this head report no defect and every check of the head passed. The hub posts the closing"
+    " comment itself (owner decision of 2026-12-21, ADR-1417 section 6): post no comment."
+)
+"""The first step of a closing job whose comment the hub posts (`Order.hub`); Ready stays the session's step
+(`READY`)."""
+HUB_LABEL = (
+    '0a. The hub sets the label "ci" of the draft itself, so its light checks start (ADR-902; owner decision of'
+    " 2026-12-21, ADR-1417 section 6): set no label."
+)
+"""The step of a `review_2` job whose label `ci` the hub sets (`Order.hub`)."""
 
 
 def _steps(order: Order, repo: str, number: int) -> list[str]:
@@ -227,8 +239,9 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
         return _red(order, repo)
     if kind == machine.CONFLICT:
         return _conflict(order, f'{{"repo": "{repo}", "number": {number}}}')
-    if kind == machine.CLOSING:
-        return [CLOSING_STEPS[0], closing_comment(order, repo, number), CLOSING_STEPS[1]]
+    if kind == machine.CLOSING:  # the hub posts the comment itself (`Order.hub`), else the session does
+        posted = [HUB_CLOSING] if order.hub else [CLOSING_STEPS[0], closing_comment(order, repo, number)]
+        return [*posted, CLOSING_STEPS[1]]
     return _ask(order, repo, number)
 
 
@@ -337,6 +350,8 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
                 f"0a. Set the labels of the draft to [{labels}] with github.update_pull_request, so its light checks"
                 " start (ADR-902)."
             )
+        elif order.hub:
+            steps.append(HUB_LABEL)
         if order.report:
             steps.append(
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
@@ -423,6 +438,119 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             *carried,
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
+            "",
+            "</details>",
+        )
+    )
+
+
+def hub_closing_comment(write: machine.Write, repo: str, number: int) -> str:
+    """The closing comment the hub posts itself (`machine.CLOSING_COMMENT`): the same text as the session's
+    (`closing_comment`), built from the facts of the hub's write."""
+    order = Order(
+        id=write.id, kind=machine.CLOSING, head=write.head, at=write.at, comments=write.comments, carried=write.carried
+    )
+    return closing_comment(order, repo, number)
+
+
+LANES = {1: ("conformity-a", "logic-a"), 2: ("conformity-b", "logic-b")}
+"""The pass lanes of each review run (docs/a38.md)."""
+RECORD_SUMMARY = (
+    "The pull request was reviewed in full at this head.",
+    "Der Pull Request wurde an diesem Head vollständig geprüft.",
+)
+"""The summary sentence of a first-run record the hub writes (docs/a38.md: one summary in each language)."""
+CONFIRMED = "Auto-merge class confirmed: {klass}"
+"""The line of a record that confirms the declared auto-merge class (ADR-1276), outside the machine block."""
+
+
+def run_prompt(run: int, repo: str, number: int, head: str, base: str | None) -> str:
+    """The fixed prompt of review run `run` for exactly `head` (`REVIEW_PROMPT`, with Review 2's answering sentence
+    where the central policy governs Review 2 of the base, ADR-1882), as the record of the hub names it."""
+    prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=head)
+    if run == 2 and review2_model(repo, base) is not None:
+        prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
+    return prompt
+
+
+def review_record(write: machine.Write, repo: str, number: int, base: str | None) -> str:
+    """The A38 review comment the hub posts for a review run without any defect (`machine.REVIEW_COMMENT`, owner
+    decision of 2026-12-21): the record of docs/a38.md ("First review, no defects", "Second review, no defects" of
+    examples/a38-review-comments.md) built from the facts of the hub's write - the run, the head, the passes, the
+    model fields of the reviewer's session the hub recorded (KONZEPT E-80), the fixed prompt of the run
+    (`run_prompt`) and the auto-merge class the reviewer confirmed - with nothing set aside. Review texts and verdicts
+    are sealed for the hub and it keeps no text (E-67), so the record names facts only; a run that sets something
+    aside or found a defect has no such record (`writes.record_review` refuses it)."""
+    run, passes, model = cast(int, write.run), cast(int, write.passes), cast(tuple[str, str, str], write.model)
+    provider, label, model_number = model
+    prompt = run_prompt(run, repo, number, write.head, base)
+    first, second = LANES[run]
+    if run == 1:
+        en = ["EN:", f"First review with {label}", f"Ready after {passes} review passes.", RECORD_SUMMARY[0]]
+        de = ["DE:", f"Erster Review mit {label}", f"Bereit nach {passes} Review-Durchläufen.", RECORD_SUMMARY[1]]
+        details: list[str] = []
+    else:
+        en = ["EN:", f"Second review with {label}", "No defects."]
+        de = ["DE:", f"Zweiter Review mit {label}", "Keine Mängel."]
+        details = [RECORD_SUMMARY[0], "", RECORD_SUMMARY[1], ""]
+    lanes: list[str] = []
+    payload_lanes: list[dict[str, str]] = []
+    for lane in (first, second):
+        lanes += [
+            f"Lane `{lane}`:",
+            f"Provider: {provider}",
+            f"Model: {label}",
+            f"Model number: {model_number}",
+            "Result: pass",
+            "Prompt:",
+            "```text",
+            prompt,
+            "```",
+        ]
+        payload_lanes.append(
+            {
+                "id": lane,
+                "result": "pass",
+                "status": "complete",
+                "provider": provider,
+                "model": label,
+                "model_number": model_number,
+                "prompt": prompt,
+            }
+        )
+    payload: dict[str, object] = {
+        "schema": "a38-review/v2",
+        "head": write.head,
+        "passes": passes,
+        "defects": 0,
+        "set_aside": "none",
+    }
+    if run == 2:
+        payload["blocks_merge"] = False
+    payload["lanes"] = payload_lanes
+    confirmed = [CONFIRMED.format(klass=write.confirmed), ""] if write.confirmed is not None else []
+    return "\n".join(
+        (
+            *en,
+            "",
+            *de,
+            "",
+            "<details>",
+            "<summary>Details</summary>",
+            "",
+            *details,
+            f"Head: `{write.head}`",
+            f"Runs: `{first}` with `{second}`. Two reviews are required.",
+            *lanes,
+            f"Final result: `passes` {passes}, `defects` 0.",
+            "Set aside: none.",
+            "",
+            *confirmed,
+            "<!-- A38-REVIEW:v1 -->",
+            "```json",
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            "```",
+            "<!-- /A38-REVIEW:v1 -->",
             "",
             "</details>",
         )

@@ -8,8 +8,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from agent_hub.automerge import declared
 from agent_hub.coordinator import machine, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
+from agent_hub.pulls import a38_reviews
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 HEAD = "a" * 40
@@ -273,6 +275,91 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     fresh = step(facts(**reviewed, rerun=((5, 1),), head=OTHER), handed)  # a new head gets its own re-run
     assert fresh.order is not None
     assert (fresh.head, fresh.order.kind, fresh.order.head, fresh.reran) == (OTHER, "rerun", OTHER, ((5, 1),))
+
+
+def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization() -> None:
+    """The owner's decision of 2026-12-21 (ADR-1417 section 6): with the hub's writer the label `ci` of a draft before
+    Review 2 is the hub's own write of the head, recorded once, and the job names no label step for the session."""
+    found = facts(review1=clean(1), hub_writes=True)
+    ordered = step(found, State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.labels, ordered.order.hub) == ("review_2", None, True)
+    [write] = ordered.writes
+    assert (write.kind, write.head, write.open, write.run) == (machine.LABEL_CI, HEAD, True, None)
+    prompt = texts.text(ordered.order, REPO, 7)
+    assert texts.HUB_LABEL in prompt
+    assert "github.update_pull_request" not in prompt
+    again = step(found, delivered(ordered), machine.REVIEW_WAIT + timedelta(seconds=1))  # the second try of the run
+    assert again.order is not None
+    assert (again.tries, again.order.hub, again.writes) == (2, True, (write,))  # recorded once per head
+    assert State.of(again.json(NOW)) == again
+    # a draft that carries the label, a pull request that is ready, or no writer: no write, the job as before
+    assert step(facts(review1=clean(1), hub_writes=True, labels=("ci",)), State()).writes == ()
+    assert step(facts(review1=clean(1), hub_writes=True, draft=False), State()).writes == ()
+    before = step(facts(review1=clean(1)), State())
+    assert before.order is not None
+    assert (before.order.labels, before.order.hub, before.writes) == (("platform", "ci"), False, ())
+    # a new head drops the write of the old one
+    moved = step(replace(found, head=OTHER, turn_ended=False), again)
+    assert (moved.head, moved.writes) == (OTHER, ())
+
+
+def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organization() -> None:
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = step(facts(**reviewed), State())
+    assert closing.order is not None
+    assert (closing.step, closing.order.kind, closing.order.hub, closing.closed_head) == (
+        "closing",
+        "closing",
+        True,
+        True,
+    )
+    [write] = closing.writes
+    assert (write.kind, write.comments, write.carried) == (machine.CLOSING_COMMENT, (101, 102), (None, None))
+    prompt = texts.text(closing.order, REPO, 7)
+    assert texts.HUB_CLOSING in prompt
+    assert texts.READY in prompt
+    assert "Finished at head" not in prompt  # the session posts no closing comment
+    assert texts.hub_closing_comment(write, REPO, 7) == texts.closing_comment(closing.order, REPO, 7)
+    done = step(facts(**reviewed), delivered(closing))
+    assert (done.step, done.writes) == ("done", (write,))
+    assert State.of(done.json(NOW)) == done
+
+
+def test_a_state_without_writes_keeps_its_stored_form() -> None:
+    """A state and a job of a task without the hub's writes are stored as before (no `writes`, no `hub` key)."""
+    state = delivered(step(facts(), State()))
+    stored = state.json(NOW)
+    assert "writes" not in stored
+    assert "hub" not in stored["order"]
+    assert State.of(stored) == state
+
+
+def test_the_hub_s_review_record_is_a_clean_record_of_its_run_and_head() -> None:
+    """The record the hub posts for a review run without any defect (`texts.review_record`): the hub's copy of the A38
+    guard's parser reads it as a clean review of exactly that run and head, with the model of the reviewer's session
+    in the title and on both lanes, and the confirmed auto-merge class outside the machine block."""
+    model = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
+    for run, confirmed in ((1, None), (2, "bugfix")):
+        write = machine.Write(
+            id=make_id(),
+            kind=machine.REVIEW_COMMENT,
+            head=HEAD,
+            at=NOW,
+            run=run,
+            passes=2,
+            model=model,
+            confirmed=confirmed,
+        )
+        body = texts.review_record(write, REPO, 7, "develop")
+        assert a38_reviews.declaration_reasons(body) == []
+        assert a38_reviews.read_comment(body) == a38_reviews.Review(run, HEAD, "no_defect", 0)
+        title = ("First" if run == 1 else "Second") + " review with Claude Opus 5.5"
+        assert body.splitlines()[:2] == ["EN:", title]
+        assert body.count("Model number: claude-opus-5-5") == 2
+        assert texts.REMINDER in body
+        assert (declared.CONFIRMED_LINE.search(body) is not None) == (confirmed is not None)
+        assert State.of(replace(State(), writes=(write,)).json(NOW)).writes == (write,)
 
 
 def test_the_failures_of_an_older_head_are_counted_whatever_the_step() -> None:

@@ -17,7 +17,7 @@ from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import store
+from . import store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -50,4 +50,6 @@ def sweep(context: Any) -> int:
     return told
 
 
-JOBS = (Job("coordinator.sweep", SWEEP_INTERVAL_SECONDS, sweep),)
+JOBS = (Job("coordinator.sweep", SWEEP_INTERVAL_SECONDS, sweep), *writes.JOBS)
+"""The decisions of the machine, and the hub's own GitHub writes of the mode (`writes`, owner decision of
+2026-12-21); the hub discovers jobs only here."""

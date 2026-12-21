@@ -55,6 +55,14 @@ clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the 
 comments with findings. A newly observed head waits for it as for a carry-over judgement (`CARRY_WAIT`), and the job
 `review_1` carries a `scoped` scope (`Order.scope`); a `full` scope, none, or the switch off gives today's job. Review 2
 always reviews the whole diff.
+
+**The hub's own writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6): while the hub's
+writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
+Review 2 and the closing comment of a finished head are no step of a job any more: the machine records them as the
+hub's own writes of the head (`State.writes`, kinds `WRITE_KINDS`), once per head and kind, and the job says that the
+hub makes them (`Order.hub`); `agent_hub.coordinator.writes` carries them out with the merge executor's writer. A review
+comment the hub posts for a review run is recorded by `writes.record_review` from the reviewer's facts (T2's seam).
+Without the writer the jobs are those of ADR-1417. A new head drops the writes of the old one that were not claimed.
 """
 
 from __future__ import annotations
@@ -107,6 +115,9 @@ PREPARE_WAIT = timedelta(minutes=10)
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
+LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT = "label_ci", "closing_comment", "review_comment"
+WRITE_KINDS = (LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT)
+"""The GitHub writes the hub makes itself (module docstring, "The hub's own writes"); never code, push or deletion."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
 ReadFacts = tuple[tuple[str, str | int], ...]
@@ -266,6 +277,9 @@ class Facts:
     """The head branch of the pull request, which a dispatch of the light checks names."""
     base: str = ""
     """The base branch of the pull request, the input `base` of a light workflow that takes it (`light.takes_base`)."""
+    hub_writes: bool = False
+    """The hub's writer can write for the task's organization now (`writes.writes_for`): the label `ci` and the closing
+    comment are the hub's own writes (module docstring, "The hub's own writes")."""
 
     @property
     def labelled(self) -> bool:
@@ -300,10 +314,14 @@ class Order:
     light: tuple[str, ...] = ()
     branch: str | None = None
     base: str | None = None
+    hub: bool = False
+    """The hub makes the GitHub write of this job itself (module docstring, "The hub's own writes"): the label `ci` of a
+    `review_2` job, the closing comment of a `closing` job."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
+            **({"hub": True} if self.hub else {}),
             "id": str(self.id),
             "kind": self.kind,
             "head": self.head,
@@ -334,6 +352,7 @@ class Order:
             light=tuple(value.get("light") or ()),  # nor before ADR-1478
             branch=value.get("branch"),
             base=value.get("base"),
+            hub=value.get("hub") is True,  # nor before the hub's own writes
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -365,6 +384,73 @@ def _overlap_of(value: Mapping[str, Any]) -> dict[str, Any]:
     if value.get("paths") is None:
         return {}
     return {"paths": tuple(value["paths"]), "overlap": value["overlap"]}
+
+
+@dataclass(frozen=True)
+class Write:
+    """One GitHub write the hub makes itself for the head (module docstring, "The hub's own writes"): its kind, the
+    head, when it was recorded, the facts its text is built from - the review comments and the heads they were carried
+    from (`closing_comment`), the run, the reviewer's session, its passes, its model fields and the auto-merge class it
+    confirmed (`review_comment`) - and, once the writes job took it, when it claimed it and how it ended (`done`,
+    `refused:<code>`, `failed`, `stale`). IDs, counts, SHAs, codes and the model fields only (E-67): every text is
+    written from these facts at the write and kept only on GitHub."""
+
+    id: UUID
+    kind: str
+    head: str
+    at: datetime
+    comments: tuple[int, ...] = ()
+    carried: tuple[str | None, str | None] = (None, None)
+    run: int | None = None
+    session_id: UUID | None = None
+    passes: int | None = None
+    model: tuple[str, str, str] | None = None
+    """Provider, model label and model number of the reviewer's session (KONZEPT E-80), `review_comment` only."""
+    confirmed: str | None = None
+    claimed_at: datetime | None = None
+    outcome: str | None = None
+
+    @property
+    def open(self) -> bool:
+        """Not claimed yet: the writes job may still take it."""
+        return self.claimed_at is None and self.outcome is None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "kind": self.kind,
+            "head": self.head,
+            "at": format_time(self.at),
+            "comments": list(self.comments),
+            "carried": list(self.carried),
+            "run": self.run,
+            "session_id": None if self.session_id is None else str(self.session_id),
+            "passes": self.passes,
+            "model": None if self.model is None else list(self.model),
+            "confirmed": self.confirmed,
+            "claimed_at": None if self.claimed_at is None else format_time(self.claimed_at),
+            "outcome": self.outcome,
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Write:
+        carried, model, session = value.get("carried") or (None, None), value.get("model"), value.get("session_id")
+        claimed = value.get("claimed_at")
+        return Write(
+            id=UUID(value["id"]),
+            kind=value["kind"],
+            head=value["head"],
+            at=parse_time(value["at"]),
+            comments=tuple(value.get("comments") or ()),
+            carried=(carried[0], carried[1]),
+            run=value.get("run"),
+            session_id=None if session is None else UUID(session),
+            passes=value.get("passes"),
+            model=None if model is None else (str(model[0]), str(model[1]), str(model[2])),
+            confirmed=value.get("confirmed"),
+            claimed_at=None if claimed is None else parse_time(claimed),
+            outcome=value.get("outcome"),
+        )
 
 
 @dataclass(frozen=True)
@@ -409,6 +495,8 @@ class State:
     """The failed read behind `start_reason` `read_failed` or `read_throttled`, as auto-merge's audit names it
     (`read_status`, `read_at`, `read_remaining`, `read_reset_at`; only those the hub holds); none otherwise. A change of
     these alone is kept, never audited again (`store.step`)."""
+    writes: tuple[Write, ...] = ()
+    """The hub's own GitHub writes of the head (module docstring, "The hub's own writes"), open or ended."""
 
     @property
     def waiting(self) -> bool:
@@ -419,8 +507,13 @@ class State:
         """The hub's judgement of review run `run` for the head, None while it has none."""
         return next((found for found in self.carry if found.run == run), None)
 
+    def write_of(self, kind: str, run: int | None = None) -> Write | None:
+        """The hub's write of `kind` (and review run `run`) for the head, None while there is none."""
+        return next((found for found in self.writes if found.kind == kind and found.run == run), None)
+
     def json(self, now: datetime) -> dict[str, Any]:
         return {
+            **({"writes": [found.json() for found in self.writes]} if self.writes else {}),
             "step": self.step,
             "at": format_time(now),
             "repo": self.repo,
@@ -460,6 +553,7 @@ class State:
             start_reason=value.get("start_reason"),  # a state stored before the reason of `start` has none
             start_code=value.get("start_code"),
             start_read=read_facts_of(value.get("start_read")),
+            writes=tuple(Write.of(found) for found in value.get("writes") or ()),  # none before the hub's writes
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -632,14 +726,35 @@ def _review(
             # parallel with the review; every later job of the head names none (the checks ran on this head)
             first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
             return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
-        return _order(state, now, make_id, kind, tries=1, **first)
+        return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
         return state
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
-    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
+    again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
+    return _labelled(facts, again, now, make_id)
+
+
+def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """A `review_2` job whose draft lacks the label `ci` (`Order.labels`, ADR-902): while the hub writes for the
+    organization (`Facts.hub_writes`), the label is the hub's own write of the head, recorded once (`LABEL_CI`), and the
+    job names no labels but that the hub sets it (`Order.hub`); else the job is unchanged."""
+    order = cast(Order, state.order)
+    if order.kind != REVIEW_2 or order.labels is None or not facts.hub_writes:
+        return state
+    state = replace(state, order=replace(order, labels=None, hub=True))
+    return _recorded(state, LABEL_CI, now, make_id)
+
+
+def _recorded(state: State, kind: str, now: datetime, make_id: MakeId, **params: Any) -> State:
+    """The hub's write `kind` of the head, recorded once per head and kind (module docstring, "The hub's own
+    writes")."""
+    if state.write_of(kind, params.get("run")) is not None:
+        return state
+    found = Write(id=make_id(), kind=kind, head=cast(str, state.head), at=now, **params)
+    return replace(state, writes=(*state.writes, found))
 
 
 def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
@@ -673,7 +788,11 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
         comments = (review1.comment_id, review2.comment_id)
         carried = (review1.carried_from, review2.carried_from)
-        return replace(_order(state, now, make_id, CLOSING, comments=comments, carried=carried), closed_head=True)
+        hub = facts.hub_writes  # the hub posts the closing comment itself (module docstring, "The hub's own writes")
+        closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, hub=hub)
+        if hub:
+            closing = _recorded(closing, CLOSING_COMMENT, now, make_id, comments=comments, carried=carried)
+        return replace(closing, closed_head=True)
     if facts.ci == "failure":
         return _red(facts, state, now, make_id)
     if state.step != CHECKS:
