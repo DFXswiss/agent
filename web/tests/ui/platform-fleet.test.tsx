@@ -2472,7 +2472,7 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
 
 describe('platform overview: the real RAM and disk of every device (FLEET-HARDWARE)', () => {
   const BARE = '01930014-0000-7000-8000-000000000020';
-  /** The hub's total of the two devices: only the first reported its disk. */
+  /** The hub's total of the three devices: the first two reported their disk. */
   const HARDWARE_TOTAL = {
     devices: 3,
     cpus: 48,
