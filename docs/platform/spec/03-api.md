@@ -4007,9 +4007,9 @@ executor for sessions on platform devices, §6.1) and, since step P2, `measureme
 election of the device that measures and renews an owner's subscriptions - `quota_poll_owners` of §6.1, the `quota`
 items and the renewal write of `PUT /v1/device/subscriptions/{id}` - runs among such executors only, for every owner
 one of them is eligible for, online or not: a platform device that is none of them is no candidate then, so while
-every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
-of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
-renewals over with the two endpoints above).
+every executor of the owner is offline nobody measures; a device of an organization is no candidate then either
+(the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes"); an owner no such executor is eligible for keeps the election of before; the runner
+devices hand their pending renewals over with the two endpoints above).
 Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
