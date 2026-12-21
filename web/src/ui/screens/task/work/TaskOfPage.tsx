@@ -1,7 +1,8 @@
 // The shared parts of the sub-pages of the task page (`/o/:org/t/:task/...`: WM-08's children, WM-17's watchers and
 // work logs). `TaskOfPage`: the task's row from the store, read once when a link opened the page directly; a failed read
 // is said as a failure with "Try again", never as an empty list, and belongs to the task it was for (another address
-// reads its own task, without the retries of the one before and the focus they waited to give). `FailedRead`: a read of the page's list that failed, in words with its retry.
+// reads its own task, without the retries of the one before and the focus they waited to give). `FailedRead`: a read
+// of the page's list that failed, in words with its retry.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
