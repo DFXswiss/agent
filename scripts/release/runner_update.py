@@ -4,7 +4,8 @@ Runs as root on the device (`sudo -n <python> - <phase> --commit <sha>`; the rel
 release commit in). Standard library only: it runs before the release's own environment exists. Every runner step runs
 as the runner account named in the installed LaunchDaemon (`Device.as_user`); its `agent-runner` commands and the
 programs it runs from the daemon's `PATH` get the daemon's environment as launchd builds it: the account's `HOME`,
-`USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`).
+`USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`). Every command runs
+in `/` (`RUN_DIR`), never in the caller's working directory, which the runner account may not read.
 
 Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `releases/<sha>/` (a worktree of the
 commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and
@@ -25,7 +26,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   `scripts/release/components.py` of the release commit; one `release.component` line each with the first changed path,
   then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep> host=<do|keep>` (`host`: a host part
   differs, `host_wanted`; a device with only that runs `images` and nothing else). The later phases act on it. A
-  runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it.
+  runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it. A plan
+  without a decision is red `plan_failed` after one line `release.plan.output <cause>` (`plan_cause`).
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`, except a `workvm_queue` `stuck` whose `granted_s` is at most `QUEUE_MOVES_S`: normal load, counted as a
   warning, `queue_moves`, ADR-953).
@@ -252,6 +254,14 @@ HEALTH_POLL_S = 5
 `HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
 device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
+RUN_DIR = "/"
+"""The working directory of every command a step runs (`_run`, `_probe`), as root or as the runner account: never the
+caller's. The release command starts the script over SSH in the administrator's home, which the runner account cannot
+read, and Python as the runner account then fails in its import machinery (`PermissionError`, the plan of 2026-12-21).
+`/` is readable by every account, exists on every device and holds nothing an account can write: no step reads a
+relative path, and a `python -c` there imports nothing from a directory of the runner account or the administrator."""
+URL_USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
+"""The credentials of a URL (`https://<user>:<token>@host`): a cause line shows `***@` instead (`plan_cause`)."""
 EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 DEFAULTS = {
     "REPO_URL": REPO_URL,
@@ -280,9 +290,10 @@ class Done:
 
 def _probe(argv: Sequence[str], timeout: float) -> Done:
     """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124, and its
-    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs)."""
+    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs). It runs in `RUN_DIR`."""
     with subprocess.Popen(
         list(argv),
+        cwd=RUN_DIR,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -300,7 +311,10 @@ def _probe(argv: Sequence[str], timeout: float) -> Done:
 
 
 def _run(argv: Sequence[str]) -> Done:
-    found = subprocess.run(list(argv), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    """A command of a step, in `RUN_DIR`: never in the caller's working directory."""
+    found = subprocess.run(
+        list(argv), cwd=RUN_DIR, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+    )
     return Done(found.returncode, found.stdout, found.stderr)
 
 
@@ -1006,6 +1020,18 @@ class Plan:
         return self.runner or any(self.images.values())
 
 
+def plan_cause(done: Done) -> str:
+    """Why `components.py` gave no decision, for the line `release.plan.output <cause>` right before the red line
+    `plan_failed`: the last non-empty line of its stderr (of its stdout when stderr has none; a traceback ends with the
+    exception), the credentials of a URL hidden (`URL_USERINFO`), as one line of printable ASCII of at most
+    `OUTPUT_WIDTH` characters (`output_tail`); `exit=<code>` when it wrote nothing."""
+    for text in (done.stderr, done.stdout):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            return output_tail(Done(done.returncode, URL_USERINFO.sub("***@", lines[-1])))[-1]
+    return f"exit={done.returncode}"
+
+
 def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
     """Which of the runner and the configured images the release commit changes, each against the commit it runs or
     was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
@@ -1029,6 +1055,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         argv = [device.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
         done = device.system.run(device.as_user(argv))
         if done.returncode != 0:
+            device.system.out(f"release.plan.output {plan_cause(done)}")
             raise Red("plan_failed")
         reasons = []  # why: the first changed path of each component, against its base
         try:
@@ -1050,7 +1077,8 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
                 state = "change" if found[name]["change"] else "keep"
                 first = f" first={paths[0]}" if paths else ""
                 reasons.append(f"release.component {name} {state} base={base_of[:12]} paths={len(paths)}{first}")
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError) as exc:
+            device.system.out(f"release.plan.output answer_unreadable {type(exc).__name__}")
             raise Red("plan_failed") from None
         cached.host = host_wanted(device, sha, cached.workvm_host)
         device.plans[sha] = cached

@@ -313,6 +313,7 @@ environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `US
 The installers write no `HOME` into the plist, and none is needed there: without
 it in a step's environment Lima's `limactl` stops and `doctor` reports `lima_missing` and `vz_unavailable` on a
 healthy device; an account the database does not know is red `account_unknown`.
+Every command of a step, as root or as the runner account, runs in `/`, never in the working directory the release command started the script in: the runner account cannot read the administrator's home, and Python fails there in its import machinery (`PermissionError`, the plan of 2026-12-21).
 `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
 restart) when the runner does not change - green only while the running daemon runs, else exit 3
@@ -366,6 +367,7 @@ drain left behind.
 Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
+The red line keeps that form; where a reason has a cause to show, it stands on its own lines right before it (`release.images.<name>.output <line>`, `release.plan.output <cause>`, §4).
 
 Settings: a device keeps none of its own, and none is read from or written on it (KONZEPT E-50).
 The base directory
@@ -466,6 +468,7 @@ The daily backup and the organization exports
   - Action: nothing changed; make the directory readable for root or remove it (a stripped device has none, runner-installation.md §7) and release again
 - Line: `reason=plan_failed` (exit 1)
   - Meaning: `components.py` of the release gave no decision
+  - Cause: the line `release.plan.output <cause>` right before it: the last non-empty line of its stderr (of its stdout when stderr has none; for a traceback the exception), the credentials of a URL shown as `***@`, as one line of printable ASCII of at most 400 characters; `exit=<code>` when it wrote nothing, `answer_unreadable <exception class>` when its answer was no decision
   - Action: nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py | <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error
 - Line: `reason=busy` (exit 1)
   - Meaning: another run on the device still goes on
