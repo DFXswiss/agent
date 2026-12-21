@@ -113,10 +113,13 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
     data = ops.obj(answer.data)
     head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
+    base_ref = base.get("ref")
+    if not isinstance(base_ref, str) or not base_ref:
+        raise ops.invalid()  # a base that does not read fails closed: the merge's checks read the rules of its base
     return {
         "open": data.get("state") == "open" and data.get("merged") is not True and data.get("draft") is not True,
         "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
-        "base_ref": str(base.get("ref")),
+        "base_ref": base_ref,
         "title": str(data.get("title") or ""),
         "branches": branches_of(data, repo),
     }
