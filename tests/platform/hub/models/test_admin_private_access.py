@@ -715,3 +715,74 @@ def test_the_health_job_follows_the_switch_of_its_configuration(keys: Keys, stat
     assert states.served(private, now).state.status == "waiting"
     assert health_jobs.refresh_subscription_state(_job(keys, WITHOUT, health_subscription_org=private)) is True
     assert states.served(private, now).state.status == "ok"
+
+
+# --- a new task of the private organization (`POST /v1/tasks`: `tasks.service` -> `pinning.Creator.admin_on`) ---
+
+
+def _scene_as_private(keys: Keys) -> str:
+    """The scene's organization becomes the writer's private organization P (private, the writer its only active user
+    member), with a live DFX key; a further organization X, which the writer is an active admin of, releases a
+    subscription of the reader (a member of X), and the scene's device acts in X with an assigned workgroup and admits
+    such orders. The writer holds no own record, so a new task of P starts on DFX access unless P's subscriptions serve
+    it. X."""
+    writer, reader, device = keys.bill.scene.writer.id, keys.bill.scene.reader.id, keys.device.id
+    keys.execute("UPDATE hub.org SET private = true WHERE id = %s", keys.org)
+    keys.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id <> %s AND removed_seq IS NULL",
+        keys.org,
+        writer,
+    )
+    org, wg = new_id(), new_id()
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+        org,
+        wg,
+        writer,
+        T0,
+    )
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
+    joined = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
+    keys.execute(joined, org, device, "device", "device")
+    keys.execute(joined, org, writer, "user", "admin")
+    keys.execute(joined, org, reader, "user", "member")
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, device)
+    access = "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)"
+    keys.execute(access, wg, writer)
+    keys.execute(access, wg, reader)
+    _admits(keys, keys.device)
+    _further(keys, reader, 20, orgs=[org])
+    keys.execute(
+        "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
+        str(UUID(int=9)),
+        keys.org,
+        device,
+        T0,
+    )
+    return org
+
+
+def _new_task_kind(keys: Keys) -> tuple[str, str]:
+    """`(provider_family, access_kind)` of a new task the writer creates in the private organization's workgroup
+    without naming a combination: its creator's current access (`agents.defaults.within`)."""
+    response = keys.bill.meter.desk.create(keys.bill.scene.writer)
+    assert response.status_code == 200, response.text
+    combination = response.json()["task"]["combination"]
+    return combination["provider_family"], combination["access_kind"]
+
+
+def test_a_new_task_of_the_private_organization_starts_on_the_admins_subscriptions(keys: Keys) -> None:
+    """The switch reaches the default of a new task from the request's configuration (`tasks.service` ->
+    `pinning.Creator.admin_on` -> `defaults.within`): with the admin organization's subscription serving P, the task
+    starts on `subscription`, not on P's DFX key."""
+    _scene_as_private(keys)
+    assert _new_task_kind(keys) == (combinations.CLAUDE, combinations.SUBSCRIPTION)
+
+
+@without_the_switch
+def test_with_the_switch_off_a_new_task_of_the_private_organization_starts_as_before(keys: Keys) -> None:
+    """The same scene with the switch off: the former default, DFX access over P's key."""
+    _scene_as_private(keys)
+    assert _new_task_kind(keys) == (combinations.OPENROUTER, combinations.PLATFORM)

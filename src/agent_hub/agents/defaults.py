@@ -122,16 +122,14 @@ def current_access(
     return found
 
 
-def for_creator(
-    connection: Connection, wg: UUID, user: UUID, root_key: bytes, *, admin_on: bool = False
-) -> tuple[Combination, str | None]:
+def for_creator(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:
     """The combination and model a new task of `user` in `wg` takes without a choice of its own (module docstring)."""
     combination, model = of(connection, wg)
     if combination is not None:
         return combination, model
     org = rights.wg_org(connection, wg)
     assert org is not None  # the caller checked the creator's write in the workgroup
-    return current_access(connection, user, org, root_key, admin_on=admin_on), None
+    return current_access(connection, user, org, root_key), None
 
 
 def within(

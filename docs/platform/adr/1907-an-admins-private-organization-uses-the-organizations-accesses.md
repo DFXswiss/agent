@@ -100,7 +100,8 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 
 - One statement per decision reads the rule (`ADMIN_ORGS` with `ON_DEVICE`, by the primary keys of `hub.org_member` and `hub.device` and the index `org_member_principal`); none while the switch is off.
 - The views read it with `ON_ORG_DEVICE` (the devices of P by the primary key of `hub.org_member`, each probed in X and in `hub.device` by primary key).
-- The usage handler adds that statement, while the switch is on, for every item that names a record, whatever the session's organization; it finds organizations only for a session of P, and every other session keeps `UPSERT` and `tokens.RECORD`.
+- The usage handler adds one statement of the rule alone (`ADMIN_ORGS` without a device condition), while the switch is on, for every item that names a record, whatever the session's organization.
+  It finds organizations only for a session of P; every other session keeps `UPSERT` and `tokens.RECORD`.
 - No index and no migration: the plans use the existing keys.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
 - At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
