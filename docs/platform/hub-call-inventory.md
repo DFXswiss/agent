@@ -1943,6 +1943,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - A status change 7.8 / 11.5 / 15.8 before, 7.7 / 10.8 / 13.1 after, 7.9 / 11.0 / 23.2 after with an enabled rule whose trigger it is.
 - `sprint_id` of a story whose 49 sub-tasks follow it, into a sprint and back, 14.6 / 17.8 / 19.6 before, 14.4 / 17.9 / 19.9 after.
 - Measured: 2026-12-20 by WM-14 at the hub, with `tests/platform/hub/volume/test_automation_at_volume.py` (`make platform-volume`); the served hub and V39 with measuring tests kept outside the repository; a work VM with 4 cores and PostgreSQL 16; CI has not reported a figure of them.
+- The reads of the trigger `children_done` (`engine.SETTLED_SQL`, `engine.MOVED_AWAY_SQL`; `test_the_reads_of_children_done_hold_the_bound_at_the_most_children`): the last open of a parent's 500 children (`CHILDREN_MAX`) completed, each child with 100 earlier audit rows.
+- After it, before the job reads the completion: 4,999 moves of other sub-tasks of the organization, each with 200 earlier rows, and 200,000 rows of another organization.
+- Figures in ms, two runs: the two reads alone 17.1 / 17.4 first, then at most 7.1; `MOVED_AWAY_SQL` one range of `audit_org` (4,999 rows) 1.2 / 1.5; the job's longest statement (`SETTLED_SQL`) 7.3 / 13.4; 0 statements over 100 ms.
+- The whole volume file in the second run: `8 passed in 101.42s`; the maxima above measured again: each run's transaction at most 29.1, the locks held at most 27.1 (median 20.6), the other member's requests median 9.8, p99 28.9, slowest 30.8, the hub's longest statement 21.0; 0 over 100 ms.
+- Before (the first form, the parent as of the completion read from each moved task's history): 279.8 / 283.4 ms for that read alone.
+- With the organization named by an equality the planner took the primary key's range and dropped the other organization's 200,000 rows (13 to 17 ms here, growing with the rows after the completion), so it is named as an array of one and read in the order of `audit_org`.
 - WM-14 named it M61, which #1830 took on develop first; the ID is M62.
 
 ## Partly measured
