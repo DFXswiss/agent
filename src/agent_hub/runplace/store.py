@@ -5,7 +5,9 @@ eligible device of the task's workgroup - the session's own device among them, n
 session's - and takes the least loaded one that has room (ADR-1452's order). On that device, the session's own as
 well as any other, `place` records one **attempt** in `hub.run_placement` and the ticket's grant names that device: its
 RAM is booked there like every grant (`agent_hub.capacity.room.booked_mib`), and the device holds no second grant
-meanwhile (`agent_hub.capacity.starts._offering`). The session does not move, and no other VM is touched.
+until it accepts the attempt (`agent_hub.capacity.starts._offering`): with `accepted` it holds the VM and the grant goes
+back (`ACCEPTED`), so the transfer of the workspace never holds the device's other starts. The session does not move,
+and no other VM is touched.
 
 **The life of an attempt** (each step one guarded `UPDATE`, so a repetition or a race changes nothing twice):
 
@@ -598,15 +600,26 @@ def _keep_until(connection: Connection, attempt_id: UUID) -> str:
     return format_time(row[0] + RESULT_KEEP)
 
 
+ACCEPTED = (
+    "WITH a AS (UPDATE hub.run_placement SET state = 'accepted', accepted_at = %(now)s, expires_at = %(lease)s"
+    " WHERE id = %(id)s RETURNING work_start)"
+    " UPDATE hub.work_start w SET target = NULL FROM a WHERE w.seq = a.work_start AND w.closed_at IS NULL"
+)
+"""The attempt becomes `accepted` and its ticket gives its grant back, in one statement by primary keys (`_accepted`)."""
+
+
 def _accepted(connection: Connection, found: Attempt, now: datetime, lease: datetime) -> dict[str, Any]:
     """`placed` becomes `accepted`; a repeated `accepted` renews the lease. A `running` attempt is never accepted
     again and its lease is not renewed: a target that lost its run (a restart of its daemon) answers it that way, and
-    the lease then ends the attempt `lost` (module docstring; the run is never started twice)."""
+    the lease then ends the attempt `lost` (module docstring; the run is never started twice).
+
+    With `accepted` the target holds the run's VM, so the ticket gives its grant on the target back in the same
+    statement (`ACCEPTED`): the target's one start at a time is free for its own work and CI VMs and other placed runs
+    while the workspace streams (up to `TRANSFER_WINDOW`), and its RAM is no longer booked beside the VM it reports, as
+    a work VM's grant ends after its boot. The ticket stays open and its source keeps renewing its time
+    (`source_gone`); the attempt counts on the target from now on by its own row and lease (`occupancy.COUNTS`)."""
     if found.state == "placed":
-        connection.execute(
-            "UPDATE hub.run_placement SET state = 'accepted', accepted_at = %s, expires_at = %s WHERE id = %s",
-            (now, lease, found.id),
-        )
+        connection.execute(ACCEPTED, {"now": now, "lease": lease, "id": found.id})
         return {"state": "accepted", "go": False}
     if found.state == "accepted":
         _renew(connection, found.id, lease)

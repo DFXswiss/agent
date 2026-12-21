@@ -738,6 +738,51 @@ def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> N
     assert counted("+ interval '1 minute'") == 0
 
 
+def test_an_accepted_run_frees_its_target_s_one_start_while_the_workspace_streams(scene: Moves) -> None:
+    """Review 2 of #1776: until the target accepts the attempt the ticket's grant holds the target's one start at a
+    time and books its RAM; with `accepted` the target holds the VM, so the grant goes back. The target's own work and
+    CI VMs and other placed runs start there while the workspace streams (up to `TRANSFER_WINDOW`), and the run still
+    counts on the target by its attempt, as long as its lease lives."""
+    from agent_hub.capacity import room  # noqa: PLC0415
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    answer = poll(scene, session, operation(scene, session)).json()
+    target_actor = _target_of(scene, answer)
+    device = target_actor.id
+    pid = answer["placement_id"]
+
+    def offered() -> bool:
+        with scene.desk.hub.pool.connection() as connection:
+            return device in starts._offering(connection, [device], 1, scene.now())
+
+    def booked() -> int:
+        with scene.desk.hub.pool.connection() as connection:
+            return room.booked_mib(connection, device, scene.now())
+
+    def counted() -> int:
+        with scene.desk.hub.pool.connection() as connection:
+            return occupancy.counts(connection, [device], locked=False).get(device, 0)
+
+    before = counted()
+    assert not offered()  # placed: the grant holds the target's one start
+    assert booked() > 0
+    accepted = scene.fleet.client(target_actor).post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    assert accepted.json() == {"state": "accepted", "go": False}
+    assert offered()  # accepted: the target's own starts are granted again while the workspace streams
+    assert booked() == 0  # the VM is there and reported; nothing booked beside it
+    assert counted() == before  # the attempt counts the run instead of the grant
+    assert scene.desk.rows("SELECT target, closed_at FROM hub.work_start WHERE session_id = %s", session) == [
+        (None, None)
+    ]  # the ticket stays open, its source keeps asking
+    assert poll(scene, session, operation_of(scene, pid)).json()["placement_state"] == "accepted"
+
+
+def operation_of(scene: Moves, pid: str) -> str:
+    ((found,),) = scene.desk.rows("SELECT operation_id::text FROM hub.run_placement WHERE id = %s", pid)
+    return str(found)
+
+
 @pytest.mark.parametrize(("beats", "judged"), [(True, True), (False, False)])
 def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beats: bool, judged: bool) -> None:
     """A source that waits in its stream (pairing, `S`, credit) does not poll for up to two minutes, but its socket's
