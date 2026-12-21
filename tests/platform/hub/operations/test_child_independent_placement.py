@@ -249,8 +249,8 @@ FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
 def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) -> None:
     """ADR-1882 merged with rule E-92 (Review 2 of #1845 at f08d668): the parent and another device announced
     `capacity.move` and both run the child's program, but neither has room. A child of the task's program waits there
-    (routable); a child of its own program does not - the sweep judges the task's program, not the child's - so the
-    registration denies it (`routable` False: `workvm_unavailable`)."""
+    (routable); a child of its own program does not - `other_mover` does not ask whether another device runs that
+    program - so the registration denies it (`routable` False: `workvm_unavailable`)."""
     parent = device(STUDIO, studio(**FULL), 10)
     other = device(ULTRA, studio(**FULL), 60)
     assert placed(STUDIO, parent, other) == placement.Waits("capacity_exhausted", routable=True)

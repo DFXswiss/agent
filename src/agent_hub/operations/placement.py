@@ -27,8 +27,8 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   device lists it `requested` (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`)
   and the sweep places it on the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
   `agent_hub.sessions.child_retry.candidates`). Otherwise - that runner cannot follow a child elsewhere, no device
-  but the parent's could ever take it, or the child runs a program of its own (ADR-1882: the sweep judges the task's
-  program, not the child's) - the request is denied with `workvm_unavailable`
+  but the parent's could ever take it, or the child runs a program of its own (ADR-1882: `other_mover` does not ask
+  whether another device runs that program) - the request is denied with `workvm_unavailable`
   (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`), so a parent never waits for a child that cannot start.
   A child of its own program for which no device of the workgroup runs that program is refused `model_not_allowed`
   (`device_for` answers None), as ADR-1882 refuses it.
@@ -197,8 +197,9 @@ def device_for(
     `runtime`: the child runs another program than its task (a review subagent of the second program, ADR-1882,
     `agent_hub.agents.review_child`) and goes only to a device that announced that program's runtime - the parent's
     device only when it announced it; with no candidate that runs it the answer is None (`model_not_allowed`, as
-    ADR-1882 refuses it), and such a child never waits without a device (the sweep judges the task's program, not the
-    child's), so with candidates that run it but none usable with room the request is denied as well (`Waits`,
+    ADR-1882 refuses it), and such a child never waits without a device (`other_mover` asks only for another device of
+    `capacity.move`, not for one that runs the child's program, so such a child could wait for a device that never
+    starts it), so with candidates that run it but none usable with room the request is denied as well (`Waits`,
     `routable` False: `workvm_unavailable`)."""
     outdated = outdated_parent(connection, task, parent_device)
     if outdated or (setting and outdated_for_setting(connection, parent_device)):
@@ -237,7 +238,8 @@ def device_for(
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
     # The child waits only where a device could ever start it: another active device of the workgroup that takes a
     # remote child (the parent's own device never takes a child placed later, gap V5 (a)), and only a child of its
-    # task's program (the sweep does not judge a child's own runtime, ADR-1882); else the request is denied
+    # task's program (`other_mover` does not ask whether that device runs a child's own program, ADR-1882); else the
+    # request is denied
     routable = moving and runtime is None and other_mover(connection, task.wg_id, parent_device)
     return Waits(waiting_reason(candidates, eligible, ordered, now), routable=routable)
 
