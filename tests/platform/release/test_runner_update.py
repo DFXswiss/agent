@@ -2940,6 +2940,10 @@ def test_pg_ctl_is_found_on_the_hub_host_as_the_runner_finds_it(
     [
         (None, "unit_missing"),
         ("undecodable", "unit_missing"),
+        (
+            '[Service]\nUser=agentrun\nExecStart="$HOME/python" run\nEnvironment="AGENT_RUNNER_HOME=/h"\n',
+            "unit_invalid",
+        ),
         ("[Service]\nExecStart=/x/python run\n", "unit_invalid"),  # no account
         ('[Service]\nUser=agentrun\nExecStart="/x/python\n', "unit_invalid"),  # an open quote
         ('[Service]\nUser=agentrun\nEnvironment="AGENT_RUNNER_HOME=/h"\n', "unit_invalid"),  # no program
@@ -2990,6 +2994,12 @@ def test_the_unit_words_are_read_as_the_runner_writes_them() -> None:
     for value in refused:
         with pytest.raises(ru.Red, match="unit_invalid"):
             ru.unit_words(value)
+    # `ExecStart=` expands `$NAME` and `${NAME}` (also quoted), `Environment=` does not (Review 1 of ab29ee3)
+    for value in ("$HOME/python", '"${HOME}/python"'):
+        with pytest.raises(ru.Red, match="unit_invalid"):
+            ru.program_words(value)
+    assert ru.program_words('"/usr/bin/python" run') == ["/usr/bin/python", "run"]
+    assert ru.unit_words('"AGENT_RUNNER_X=$HOME"') == ["AGENT_RUNNER_X=$HOME"]  # literal in `Environment=`
 
 
 def test_a_hub_host_daemon_that_does_not_stop_is_exit_3(hub_host: FakeHubHost) -> None:

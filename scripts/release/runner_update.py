@@ -623,7 +623,8 @@ def unit_words(value: str) -> list[str]:
     or `\\"` and `%` only as `%%`, followed by a blank or the end; or a word without quotes that holds none of `"`,
     `'`, `\\` and `%`. Everything else - single quotes, a quote inside a word, text after the closing quote, another
     escape or a `%` specifier, an open quote - systemd reads with its own unquoting, C escapes and specifiers, so it is
-    refused (`unit_invalid`) rather than read differently: a unit edited by hand into such a form changes nothing."""
+    refused (`unit_invalid`) rather than read differently: a unit edited by hand into such a form changes nothing.
+    `Environment=` expands no `$`; for `ExecStart=`, which does, `program_words` refuses it."""
     words: list[str] = []
     index = 0
     while index < len(value):
@@ -660,6 +661,15 @@ def unit_words(value: str) -> list[str]:
     return words
 
 
+def program_words(value: str) -> list[str]:
+    """The words of an `ExecStart=` value (`unit_words`): systemd also replaces `$NAME` and `${NAME}` there, inside
+    quotes as well, so a word with a `$` is refused (`unit_invalid`) rather than read differently."""
+    words = unit_words(value)
+    if any("$" in word for word in words):
+        raise Red("unit_invalid")
+    return words
+
+
 def unit_quote(value: str) -> str:
     """One word of a unit's `ExecStart=` (`agent_runner.service._unit_quote`; this script cannot import it)."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
@@ -689,7 +699,7 @@ def read_unit(unit: Path) -> dict[str, Any]:
                     raise Red("unit_invalid")
                 env[name] = setting
         elif key == "ExecStart":
-            program = unit_words(value)
+            program = program_words(value)
     if not user or not ACCOUNT.fullmatch(user) or not program or not program[0].startswith("/"):
         raise Red("unit_invalid")
     if "AGENT_RUNNER_HOME" not in env:
