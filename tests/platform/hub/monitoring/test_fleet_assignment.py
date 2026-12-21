@@ -12,16 +12,18 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_fleet import admin, read, refused
+from tests.platform.hub.monitoring.test_fleet import admin, grant, read, refused
 
-CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM, START_VM = (
+CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM, START_VM, STALE_CI_VM = (
     "wvm-c1000001",
     "wvm-c1000002",
     "wvm-c1000003",
     "wvm-c1000004",
     "wvm-c1000005",
     "wvm-c1000006",
+    "wvm-c1000007",
 )
+STUCK_VM = "wvm-c1000008"
 SHA, OTHER_SHA = "c" * 40, "d" * 40
 
 
@@ -110,6 +112,8 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     for vm in (CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM):
         watch.sample("workvm", vm, watch.own, session=session, cpus=2)
     watch.sample("workvm", START_VM, watch.own, session=session, state="starting", cpus=2)
+    # a start whose runner went silent two minutes ago: not known, never still starting
+    watch.sample("workvm", STUCK_VM, watch.own, session=session, state="starting", cpus=2, age=120)
     tested(watch, CI_VM, session, "ci")
     tested(watch, RUN_VM, session, "test_run")
     assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
@@ -117,6 +121,10 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     assign(watch, WORK_VM, session, "task", executing=False)
     assign(watch, SILENT_VM, session, "task", executing=True, age=STALE_SECONDS + 30)
     assign(watch, START_VM, session, "session", executing=False)
+    watch.sample("workvm", STALE_CI_VM, watch.own, session=session, cpus=2)
+    tested(watch, STALE_CI_VM, session, "ci")
+    stale = {"check_id": "ck-0123456789ac", "check_name": "heavy", "sha": OTHER_SHA}
+    assign(watch, STALE_CI_VM, session, "ci", executing=True, age=STALE_SECONDS + 30, **stale)
     pull(watch, watch.mine.id, 1888, SHA)
     found = read(reader, extensions={"contract": True})
     vms = {item["vm_id"]: item for item in found["vms"]}
@@ -127,9 +135,18 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
         "image": "work-2026.12.20",
         "activity": "executing",
         "reported_at": ci["assignment"]["reported_at"],
-        "ci": {"check": "light", "check_id": "ck-0123456789ab", "sha": SHA, "repo": "dfxswiss/agent", "number": 1888},
+        "ci": {"check": "light", "check_id": "ck-0123456789ab"},
         "cpus_max": None,
     }
+    # a platform admin outside the org gets no head, repository or pull request of its checks
+    assert found["ci_pulls"] == []
+    assert SHA not in json.dumps(found)
+    # a check of a report older than 60 s is never shown as current
+    assert (vms[STALE_CI_VM]["assignment"]["activity"], vms[STALE_CI_VM]["assignment"]["ci"]) == ("unknown", None)
+    # a platform admin who is a member of the org reads them for its own org's checks only
+    grant(watch, watch.admin, "operator")
+    own = read(watch.admin, extensions={"contract": True})["ci_pulls"]
+    assert own == [{"vm_id": CI_VM, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888}]
     assert (vms[RUN_VM]["kind"], vms[RUN_VM]["assignment"]["activity"], vms[RUN_VM]["task_id"]) == (
         "test_run",
         "executing",
@@ -147,38 +164,40 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     }
     assert vms[SILENT_VM]["assignment"]["activity"] == "unknown"
     assert vms[START_VM]["assignment"]["activity"] == "starting"
+    assert vms[STUCK_VM]["assignment"]["activity"] == "unknown"
     # agent and pool VMs carry no assignment and no task
     assert all(
         item["assignment"] is None and item["task_id"] is None for item in found["vms"] if item["kind"] == "agent"
     )
     # a test never counts as work: each kind apart
     state = found["work_state"]["vms"]
-    assert state["work"] == {"starting": 1, "executing": 0, "idle": 1, "unknown": 2}
-    assert state["ci"] == {"starting": 0, "executing": 1, "idle": 0, "unknown": 0}
+    assert state["work"] == {"starting": 1, "executing": 0, "idle": 1, "unknown": 3}
+    assert state["ci"] == {"starting": 0, "executing": 1, "idle": 0, "unknown": 1}
     assert state["test_run"] == {"starting": 0, "executing": 1, "idle": 0, "unknown": 0}
 
 
 def test_a_check_is_named_with_a_pull_request_of_its_own_organization_only(watch: Watch) -> None:
     """Tenant boundary: the hub names the repository and pull request of a CI check's head only from an open pull
-    request of the organization of the VM's session; the same head in another organization's repository stays unnamed,
-    and so does a head the hub keeps no open pull request for."""
-    reader = admin(watch)
+    request of the organization of the VM's session, and only to a reader who is a member of that organization; the
+    same head in another organization's repository stays unnamed, and so does a head the hub keeps no open pull request
+    for. A platform admin of the other organization sees neither the head nor any name."""
+    grant(watch, watch.admin, "operator")
     _task, session = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", CI_VM, watch.own, session=session)
     watch.sample("workvm", RUN_VM, watch.own, session=session)
     assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
     assign(watch, RUN_VM, session, "ci", executing=True, check_id="ck-0123456789ac", check_name="heavy", sha=OTHER_SHA)
     pull(watch, watch.other.id, 7, SHA, "other/secret")
-    vms = {item["vm_id"]: item for item in read(reader)["vms"]}
-    assert vms[CI_VM]["assignment"]["ci"] == {
-        "check": "light",
-        "check_id": "ck-0123456789ab",
-        "sha": SHA,
-        "repo": None,
-        "number": None,
-    }
-    assert (vms[RUN_VM]["assignment"]["ci"]["repo"], vms[RUN_VM]["assignment"]["ci"]["number"]) == (None, None)
-    assert "other/secret" not in json.dumps(read(reader))
+    own = read(watch.admin, extensions={"contract": True})["ci_pulls"]
+    assert sorted(own, key=lambda item: item["vm_id"]) == [
+        {"vm_id": CI_VM, "sha": SHA, "repo": None, "number": None},
+        {"vm_id": RUN_VM, "sha": OTHER_SHA, "repo": None, "number": None},
+    ]
+    grant(watch, watch.other.founder, "operator")
+    foreign = read(watch.other.founder)
+    assert foreign["ci_pulls"] == []
+    assert SHA not in json.dumps(foreign)
+    assert "other/secret" not in json.dumps(foreign) + json.dumps(own)
 
 
 def test_an_assignment_of_another_session_with_the_same_vm_id_is_not_shown(watch: Watch) -> None:
@@ -189,8 +208,10 @@ def test_an_assignment_of_another_session_with_the_same_vm_id_is_not_shown(watch
     _task, former = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", WORK_VM, watch.own, session=session)
     assign(watch, WORK_VM, former, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
-    vms = {item["vm_id"]: item for item in read(reader)["vms"]}
+    found = read(reader)
+    vms = {item["vm_id"]: item for item in found["vms"]}
     assert (vms[WORK_VM]["assignment"]["role"], vms[WORK_VM]["assignment"]["ci"]) == (None, None)
+    assert found["ci_pulls"] == []
 
 
 def test_the_starts_that_wait_for_a_vm_and_why(watch: Watch) -> None:
@@ -254,9 +275,12 @@ def test_the_activity_of_a_vm() -> None:
     never guessed from a size or a sample."""
     now = datetime(2026, 12, 21, 9, tzinfo=UTC)
     fresh, stale = now - timedelta(seconds=5), now - timedelta(seconds=STALE_SECONDS + 1)
-    assert fleet.activity_of("starting", None, None, now) == "starting"
-    assert fleet.activity_of("running", True, fresh, now) == "executing"
-    assert fleet.activity_of("running", False, fresh, now) == "idle"
-    assert fleet.activity_of("running", True, stale, now) == "unknown"
-    assert fleet.activity_of("running", None, None, now) == "unknown"
-    assert fleet.activity_of("stopped", True, fresh, now) == "unknown"
+    assert fleet.activity_of("starting", fresh, None, None, now) == "starting"
+    # Review 1 of #1888: a start whose newest sample is not fresh (a runner restarted or went silent) is not known
+    assert fleet.activity_of("starting", stale, None, None, now) == "unknown"
+    assert fleet.activity_of("running", fresh, True, fresh, now) == "executing"
+    assert fleet.activity_of("running", fresh, False, fresh, now) == "idle"
+    assert fleet.activity_of("running", fresh, True, stale, now) == "unknown"
+    assert fleet.activity_of("running", stale, True, fresh, now) == "unknown"
+    assert fleet.activity_of("running", fresh, None, None, now) == "unknown"
+    assert fleet.activity_of("stopped", fresh, True, fresh, now) == "unknown"

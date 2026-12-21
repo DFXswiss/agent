@@ -274,30 +274,41 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
     return {}
 
 
-_FLEET_RUNNING: dict[asyncio.AbstractEventLoop, asyncio.Task[bytes]] = {}
+FleetAnswer = tuple[bytes, list[dict[str, Any]]]
+"""The shared answer of the fleet, encoded, and the org's own part of its CI checks (`fleet.ci_pulls_for`)."""
+_FLEET_RUNNING: dict[asyncio.AbstractEventLoop, asyncio.Task[FleetAnswer]] = {}
 """The computation of the fleet's answer that runs now, per event loop (`get_fleet`); an entry leaves when its
 computation ends (`_fleet_ended`), so neither the answer nor the loop is kept after it."""
 
 
-def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> None:
+def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[FleetAnswer]) -> None:
     """Forget the computation of `loop` once it ended, unless a newer one took its place already."""
     if _FLEET_RUNNING.get(loop) is task:
         del _FLEET_RUNNING[loop]
 
 
-async def _fleet_answer(context: HubContext) -> bytes:
+async def _fleet_answer(context: HubContext) -> FleetAnswer:
     """The fleet's answer (`agent_hub.platform.fleet.overview`) read in one transaction and encoded off the event loop,
-    as FastAPI would write it."""
+    as FastAPI would write it, without the org's own part of the CI checks (`fleet.CI_PULLS`), which each reader gets
+    for its own orgs only (`get_fleet`)."""
     now = context.clock()
     online = context.config.device_online_seconds
     # the hub's cap of the ordinary work VMs now (null while `work_vm_one_core` is off): the restriction a VM shows
     cap = work_cap.work_max_cpus(context.config.features)
     body = await in_transaction(context, lambda c: fleet.overview(c, now, online, cap))
+    pulls = body.pop(fleet.CI_PULLS)
 
     def encode() -> bytes:
         return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
 
-    return await asyncio.to_thread(encode)
+    return await asyncio.to_thread(encode), pulls
+
+
+def _with_pulls(shared: bytes, pulls: list[dict[str, Any]]) -> bytes:
+    """The shared answer (a JSON object) with the reader's own `ci_pulls` as its last member, written into its last
+    brace: the large shared part is never encoded again per reader."""
+    own = json.dumps(pulls, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    return b"".join((shared[:-1], b',"', fleet.CI_PULLS.encode(), b'":', own, b"}"))
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
@@ -307,16 +318,23 @@ async def get_fleet(context: Context, principal: CurrentPrincipal) -> Response:
     and encoding the whole platform again side by side (ADR-1191 section 7, identical work at the same time). A request
     that arrives after a computation ended starts a new one: a request that joins gets an answer read at most one
     computation before it arrived, and nothing is kept after a computation (no copy that can differ from the
-    database)."""
+    database). The head, repository and pull request of a CI check go only to a reader who is an active member of the
+    check's org (`fleet.ci_pulls_for`, read with the right in one transaction): never to another platform admin."""
     user = user_of(principal)
-    await in_transaction(context, lambda c: fleet.require_admin(c, user))
+
+    def admitted(connection: Any) -> list[str]:
+        fleet.require_admin(connection, user)
+        return fleet.reader_orgs(connection, user)
+
+    orgs = await in_transaction(context, admitted)
     loop = asyncio.get_running_loop()
     running = _FLEET_RUNNING.get(loop)
     if running is None or running.done():
         running = _FLEET_RUNNING[loop] = loop.create_task(_fleet_answer(context))
         running.add_done_callback(lambda task: _fleet_ended(loop, task))
     # shielded: a caller that leaves does not cancel the answer the others wait for
-    return Response(await asyncio.shield(running), media_type="application/json")
+    shared, pulls = await asyncio.shield(running)
+    return Response(_with_pulls(shared, fleet.ci_pulls_for(pulls, orgs)), media_type="application/json")
 
 
 @router.put("/v1/platform/devices/{device}/pause", auth="browser", right="platform:operator")

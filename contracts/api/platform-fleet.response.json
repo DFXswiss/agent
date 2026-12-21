@@ -839,6 +839,59 @@
         "vms"
       ],
       "additionalProperties": false
+    },
+    "ci_pulls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "vm_id": {
+            "$ref": "../common.json#/$defs/workvm_id"
+          },
+          "sha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "vm_id",
+          "sha",
+          "repo",
+          "number"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 10000,
+      "description": "FLEET-ASSIGNMENT: for each listed CI VM with a fresh check of an organization the reader is an active member of, the head commit the runner named and the open pull request with that head from the hub's own records (repo and number null while it keeps none); never for another organization's VM, so a platform admin outside it learns no repository, number or head. Absent from an older hub"
     }
   },
   "required": [
@@ -926,7 +979,7 @@
           "anyOf": [
             {
               "type": "object",
-              "description": "the check a CI VM carries: its name, the runner's check ID and the head commit; repo and number from the hub's own record of the open pull request with that head in the organization of the VM's session, null while the hub keeps none",
+              "description": "the check a CI VM carries now, only while its report is fresh (60 s): its name and the runner's check ID; its head commit, repository and pull request are in ci_pulls, for the readers of the VM's organization only",
               "properties": {
                 "check": {
                   "type": "string",
@@ -935,47 +988,11 @@
                 "check_id": {
                   "type": "string",
                   "pattern": "^ck-[0-9a-f]{12}$"
-                },
-                "sha": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "repo": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "number": {
-                  "anyOf": [
-                    {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
                 }
               },
               "required": [
                 "check",
-                "check_id",
-                "sha",
-                "repo",
-                "number"
+                "check_id"
               ],
               "additionalProperties": false
             },

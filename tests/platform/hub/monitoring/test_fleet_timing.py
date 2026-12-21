@@ -325,8 +325,10 @@ def _complete(answer: dict[str, Any]) -> None:
     carried = [vm["assignment"] for vm in answer["vms"] if vm["kind"] in ("work", "ci")]
     assert len(carried) == WORK_VMS + CI_VMS
     assert all(given["activity"] == "executing" for given in carried)
-    named = [given["ci"] for given in carried if given["ci"] is not None and given["ci"]["repo"] is not None]
-    assert 0 < len(named) < CI_VMS
+    assert sum(given["ci"] is not None for given in carried) == CI_VMS
+    # the reader is a member of the estate's org: it gets the head of each check, the open pull requests named
+    assert len(answer["ci_pulls"]) == CI_VMS
+    assert 0 < sum(pull["repo"] is not None for pull in answer["ci_pulls"]) < CI_VMS
     assert answer["work_state"]["vms"]["ci"]["executing"] == CI_VMS
     assert answer["work_state"]["vms"]["work"]["executing"] == WORK_VMS
     assert answer["work_state"]["waiting_for_vm"]["work"] == 50 * len(answer["devices"])

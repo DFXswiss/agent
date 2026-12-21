@@ -2234,6 +2234,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("first_seen_at", TS),
         ("recorded_at", TS),
     ],
+    # what each work VM carries now as its runner reports it (FLEET-ASSIGNMENT, migration
+    # 20261221090000_workvm_assignment)
+    "workvm_assignment": [
+        ("vm_id", T),
+        ("session_id", U),
+        ("device_id", U),
+        ("ts", TS),
+        ("role", T),
+        ("image", T),
+        ("executing", BOOL),
+        ("check_id", T),
+        ("check_name", T),
+        ("head_sha", T),
+    ],
     # the central queue of pending work VM starts, unassigned until admission (WORK-START, migration
     # 20261217193407_work_start_queue); its primary key is the single column `seq`
     "work_start": [
@@ -3310,6 +3324,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
     "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
     "test_vm": ("vm_id", "session_id"),  # ADR-1836, migration 20261219183000_test_vm
+    "workvm_assignment": ("vm_id", "session_id"),  # FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -4310,6 +4325,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
+            "workvm_assignment",  # replaced only by a newer sample, never deleted (E-66, FLEET-ASSIGNMENT)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
             "task_combination",
             "wg_agent_default",

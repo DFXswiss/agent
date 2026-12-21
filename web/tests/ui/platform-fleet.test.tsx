@@ -675,7 +675,7 @@ describe('platform overview: one device', () => {
     const w = await orgWorld();
     role(w, 'operator');
     setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
-    const check = { check: 'light', check_id: 'ck-0123456789ab', sha: 'c'.repeat(40) };
+    const check = { check: 'light', check_id: 'ck-0123456789ab' };
     const assignment = (role: string, activity: string, ci: unknown = null) => ({
       role,
       image: 'work-2026.12.20',
@@ -711,14 +711,14 @@ describe('platform overview: one device', () => {
           group: 'ci',
           session_id: OWNER,
           task_id: OWNER,
-          assignment: assignment('ci', 'executing', { ...check, repo: 'dfxswiss/agent', number: 1888 }),
+          assignment: assignment('ci', 'executing', check),
         }),
         vmJson('wvm-c1000004', {
           kind: 'ci',
           group: 'ci',
           session_id: OWNER,
           task_id: OWNER,
-          assignment: assignment('ci', 'starting', { ...check, repo: null, number: null }),
+          assignment: assignment('ci', 'starting', check),
         }),
         vmJson('wvm-c1000002', {
           kind: 'test_run',
@@ -727,6 +727,11 @@ describe('platform overview: one device', () => {
           task_id: OWNER,
           assignment: assignment('run', 'executing'),
         }),
+      ],
+      // the hub names the pull request of one check for the reader's own organization; the other it keeps none for
+      ci_pulls: [
+        { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
+        { vm_id: 'wvm-c1000004', sha: 'd'.repeat(40), repo: null, number: null },
       ],
       work_state: {
         queued: 4,

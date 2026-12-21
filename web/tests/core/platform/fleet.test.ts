@@ -9,6 +9,7 @@ import { netRates } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   assignmentOf,
+  ciPullsOf,
   fleetQueueOf,
   groupsOf,
   isPlatformAdmin,
@@ -325,9 +326,10 @@ describe('parseFleet', () => {
       image: 'work-2026.12.20',
       activity: 'executing',
       reported_at: '2026-12-21T09:00:00.000Z',
-      ci: { check: 'light', check_id: 'ck-0123456789ab', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
+      ci: { check: 'light', check_id: 'ck-0123456789ab' },
       cpus_max: null,
     };
+    const pull = { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 };
     const queue = {
       waiting: { session: 0, work: 2, ci: 1 },
       reasons: { memory: 1, cpu: 1, none: 1 },
@@ -346,23 +348,28 @@ describe('parseFleet', () => {
       devices: [deviceJson({ vm_queue: queue }), deviceJson({ device_id: OTHER_DEVICE, vm_queue: null })],
       vms: [vmJson('wvm-c1000001', { kind: 'ci', group: 'ci', task_id: OWNER, assignment }), vmJson('vm-1')],
       work_state: workState,
+      ci_pulls: [pull, { ...pull, vm_id: 'wvm-c1000009', number: 0 }, null],
     });
     expect(fleet.vms[0]).toMatchObject({ task_id: OWNER, assignment });
     expect(fleet.vms[1]).toMatchObject({ task_id: null, assignment: null });
     expect(fleet.devices.map((item) => item.vm_queue)).toEqual([queue, null]);
     expect(fleet.work_state).toEqual(workState);
+    // the pull requests of the reader's own organizations, by VM; a malformed entry is left out
+    expect([...fleet.ci_pulls.values()]).toEqual([pull]);
     // an older hub: none of them, read as not known
     const older = parseFleet(body());
     expect([older.work_state, older.devices[0]!.vm_queue, older.vms[0]!.assignment]).toEqual([null, null, null]);
-    // a pull request the hub does not know: the check alone
-    const unnamed = { ...assignment, ci: { ...assignment.ci, repo: null, number: null } };
-    expect(assignmentOf(unnamed)?.ci).toEqual(unnamed.ci);
+    expect(older.ci_pulls.size).toBe(0);
+    expect(ciPullsOf([{ ...pull, repo: null, number: null }]).get(pull.vm_id)).toEqual({
+      ...pull,
+      repo: null,
+      number: null,
+    });
     // a malformed one is not known, never a guess
     for (const bad of [
       { ...assignment, activity: 'busy' },
       { ...assignment, role: 'other' },
       { ...assignment, cpus_max: 0 },
-      { ...assignment, ci: { ...assignment.ci, number: 0 } },
       { ...assignment, ci: { check: 'light' } },
     ]) {
       expect(assignmentOf(bad), JSON.stringify(bad)).toBeNull();

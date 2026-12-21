@@ -128,11 +128,16 @@ export type VmActivity = (typeof ACTIVITIES)[number];
 export const ROLES = ['task', 'session', 'run', 'ci', 'browser', 'login'] as const;
 export type VmRole = (typeof ROLES)[number];
 
-/** The CI check a CI VM carries: the repository and pull request only from the hub's own records (null while it has
- *  none), never read by the client anywhere else. */
+/** The CI check a CI VM carries now (only while the hub's report is fresh). */
 export interface VmCheck {
   readonly check: string;
   readonly check_id: string;
+}
+
+/** The head and pull request of a CI VM's check, which the hub sends only for the reader's own organizations
+ *  (`ci_pulls`; repository and number from the hub's own records, null while it has none). */
+export interface CiPull {
+  readonly vm_id: string;
   readonly sha: string | null;
   readonly repo: string | null;
   readonly number: number | null;
@@ -237,6 +242,8 @@ export interface Fleet {
   readonly hardware_total: HardwareTotal | null;
   /** The hub's `work_state`; null from an older hub or when malformed (shown as "not known"). */
   readonly work_state: WorkState | null;
+  /** The head and pull request of the CI checks of the reader's own organizations, by VM; empty for any other. */
+  readonly ci_pulls: ReadonlyMap<string, CiPull>;
   readonly devices_truncated?: boolean;
   readonly vms_truncated?: boolean;
   /** The hub cut the orgs it describes: an org it did not describe is shown as a team (its ID). */
@@ -288,9 +295,20 @@ const isPositiveOrNull = (value: unknown): value is number | null =>
 
 function checkOf(value: unknown): VmCheck | null | undefined {
   if (value === null) return null;
-  if (!isRecord(value) || !isText(value.check) || !isText(value.check_id) || !isTextOrNull(value.sha)) return undefined;
-  if (!isTextOrNull(value.repo) || !isPositiveOrNull(value.number)) return undefined;
-  return { check: value.check, check_id: value.check_id, sha: value.sha, repo: value.repo, number: value.number };
+  if (!isRecord(value) || !isText(value.check) || !isText(value.check_id)) return undefined;
+  return { check: value.check, check_id: value.check_id };
+}
+
+/** The hub's `ci_pulls` by VM; malformed entries are left out, an older hub sends none (empty). */
+export function ciPullsOf(value: unknown): ReadonlyMap<string, CiPull> {
+  const found = new Map<string, CiPull>();
+  if (!Array.isArray(value)) return found;
+  for (const item of value) {
+    if (!isRecord(item) || !isText(item.vm_id) || !isTextOrNull(item.sha) || !isTextOrNull(item.repo)) continue;
+    if (!isPositiveOrNull(item.number)) continue;
+    found.set(item.vm_id, { vm_id: item.vm_id, sha: item.sha, repo: item.repo, number: item.number });
+  }
+  return found;
 }
 
 /** The hub's `assignment` of a VM; null when it sent none (an agent or pool VM, an older hub) or a malformed one. */
@@ -477,6 +495,7 @@ export function parseFleet(body: unknown): Fleet {
     summary,
     hardware_total: hardwareTotalOf(body.hardware_total),
     work_state: workStateOf(body.work_state),
+    ci_pulls: ciPullsOf(body.ci_pulls),
     ...(body.devices_truncated === true && { devices_truncated: true }),
     ...(body.vms_truncated === true && { vms_truncated: true }),
     ...(body.orgs_truncated === true && { orgs_truncated: true }),

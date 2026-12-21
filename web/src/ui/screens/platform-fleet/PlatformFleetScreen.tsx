@@ -60,6 +60,7 @@ import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
+  type CiPull,
   decertifyCommand,
   DEVICE_RETIREMENT,
   type Fleet,
@@ -1568,7 +1569,7 @@ function VmRow({ item }: RowProps<VmItem>) {
       />
       <MemoryBadge sample={latest} prefix="platform-fleet.vm" />
       <Age item={vm} testId="platform-fleet.vm.age" />
-      <Assignment vm={vm} />
+      <Assignment vm={vm} pull={fleet.ci_pulls.get(vm.vm_id) ?? null} />
       {vm.broken && (
         <span className="text-sm text-red-800" data-testid="platform-fleet.vm.broken">
           {t('platform-fleet.broken.note')}
@@ -1654,11 +1655,14 @@ const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle:
 
 /** What a work, CI or test VM does now and, for a CI VM, the check it carries (the hub's `assignment`; the repository
  *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
-function Assignment({ vm }: { readonly vm: FleetVm }) {
+function Assignment({ vm, pull }: { readonly vm: FleetVm; readonly pull: CiPull | null }) {
   const { t } = useI18n();
   const given = vm.assignment;
   if (given === null) return null;
   const check = given.ci;
+  // the pull request only where the hub named it for the reader's own organization
+  const repo = pull?.repo ?? null;
+  const number = pull?.number ?? null;
   return (
     <>
       <StateLabel
@@ -1669,8 +1673,8 @@ function Assignment({ vm }: { readonly vm: FleetVm }) {
       />
       {check !== null && (
         <span className="text-sm" data-testid="platform-fleet.vm.check">
-          {check.repo !== null && check.number !== null
-            ? t('platform-fleet.vm.check.pull', { repo: check.repo, number: check.number, check: check.check })
+          {repo !== null && number !== null
+            ? t('platform-fleet.vm.check.pull', { repo, number, check: check.check })
             : t('platform-fleet.vm.check.only', { check: check.check })}
         </span>
       )}

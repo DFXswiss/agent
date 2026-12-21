@@ -548,14 +548,14 @@ class HeldOverview:
         self.fail: Exception | None = None
         self.real = fleet.overview
 
-    def __call__(self, connection: Any, now: Any, online: int) -> dict[str, Any]:
+    def __call__(self, connection: Any, now: Any, online: int, work_cap: int | None = None) -> dict[str, Any]:
         self.calls += 1
         self.started.set()
         assert self.released.wait(30), "the held overview was never released"
         if self.fail is not None:
             failure, self.fail = self.fail, None
             raise failure
-        return self.real(connection, now, online)
+        return self.real(connection, now, online, work_cap)
 
 
 def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
@@ -613,13 +613,13 @@ def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watc
     """The computation runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when
     it ends (`_fleet_ended`)."""
 
-    async def scenario() -> tuple[bytes, bool]:
+    async def scenario() -> tuple[routes.FleetAnswer, bool]:
         loop = asyncio.get_running_loop()
         gate = asyncio.Event()
 
-        async def compute() -> bytes:
+        async def compute() -> routes.FleetAnswer:
             await gate.wait()
-            return b"answer"
+            return b"answer", []
 
         task = routes._FLEET_RUNNING[loop] = loop.create_task(compute())
         task.add_done_callback(lambda done: routes._fleet_ended(loop, done))
@@ -631,7 +631,7 @@ def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watc
         await asyncio.sleep(0)
         return answer, loop in routes._FLEET_RUNNING
 
-    assert asyncio.run(scenario()) == (b"answer", False)
+    assert asyncio.run(scenario()) == ((b"answer", []), False)
 
 
 class Ended:
@@ -668,8 +668,8 @@ def test_an_ended_computation_leaves_the_newer_one_in_place() -> None:
     async def scenario() -> bool:
         loop = asyncio.get_running_loop()
 
-        async def compute() -> bytes:
-            return b"answer"
+        async def compute() -> routes.FleetAnswer:
+            return b"answer", []
 
         older, newer = loop.create_task(compute()), loop.create_task(compute())
         await asyncio.gather(older, newer)

@@ -8,9 +8,9 @@ Anyone else is `403 forbidden`. Every read is recorded by the pipeline (`read.pl
 **Operational data only.** IDs, kinds, states, sizes, presence, versions, samples and counts. Names of orgs,
 workgroups, members and device labels are sealed and stay with the clients (the web shows a name only where the admin
 decrypts it itself); `name_hint` is the hardware name the runner proposed. No title and no text of any org; a work VM
-names the ID of its session's task, and a CI VM the repository, pull request number and check name the hub keeps in
-the clear for the pull requests of its core repositories (ADR-1137 section 4); the only text is the reason a platform
-operator wrote for the `pause` of a device.
+names the ID of its session's task and a CI VM the name of its check; the head commit, repository and pull request of
+that check go only to a reader who is an active member of the VM's org (`ci_pulls`, `ci_pulls_for`), never in the
+shared answer; the only text is the reason a platform operator wrote for the `pause` of a device.
 
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
@@ -79,11 +79,12 @@ operator wrote for the `pause` of a device.
 **Assignments** (contracts/changes/FLEET-ASSIGNMENT.md). Every work, CI and test VM names the task of its session
 (`task_id`, an ID only) and its `assignment` (`assignment_json`): the role and work image its runner reported, what it
 does now (`activity`: `starting`, `executing`, `idle`, or `unknown` for a runner that reports none, a report older
-than `STALE_SECONDS` and a VM that is not running), for a CI VM the check it carries with the repository and pull
-request of its head from the hub's own records (`hub.core_pull` of the session's organization, E-93; null while the
-hub keeps no such open pull request), and the restriction of its cores (`cpus_max`) where the hub's cap holds for its
-role. Every device names its fresh VM start queue (`vm_queue`, `vm_queues`: the starts waiting on it for a VM per kind
-with the reason they wait for); `work_state` counts over the listed devices and VMs the starts queued at the hub, those
+than `STALE_SECONDS` and a VM that is not running), for a CI VM the check it carries while the report is fresh, and
+the restriction of its cores (`cpus_max`) where the hub's cap holds for its role. `ci_pulls` gives each reader, for
+the CI VMs of the orgs the reader is an active member of, the head commit of the check and the open pull request with
+that head from the hub's own records (`hub.core_pull` of the session's org, E-93; null while it keeps none). Every
+device names its fresh VM start queue (`vm_queue`, `vm_queues`: the starts waiting on it for a VM per kind with the
+reason they wait for); `work_state` counts over the listed devices and VMs the starts queued at the hub, those
 waiting for a VM on a device, and per kind of VM what they do now - a test VM always under its own kind, never as work.
 Every figure comes from the hub's database alone; the runner reports it in its metric samples
 (`hub.workvm_assignment`), and the hub never asks a device, GitHub or any other source within the request.
@@ -116,6 +117,7 @@ from agent_hub.events import paging
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, memory_alarmed, share
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
+from agent_hub.sessions.work_cap import WORK_CAP_SCOPES
 
 Connection = psycopg.Connection[Any]
 ADMIN_ROLES = ("operator", "inviter")
@@ -461,7 +463,7 @@ def _vms(
     # else `work`; a VM whose newest sample says it ended is listed no more
     work = connection.execute(
         "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, m.cpus, m.mem_limit_bytes,"
-        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, s.task_id, {ASSIGNMENT_COLUMNS}"
+        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, s.task_id, w.ts, {ASSIGNMENT_COLUMNS}"
         f" FROM {RECENT_WORKVMS} w"
         " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
@@ -471,7 +473,8 @@ def _vms(
         (now - SESSION_GRACE, devices, ENDED, VMS_MAX + 1),
     ).fetchall()
     cut = cut or len(work) > VMS_MAX
-    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind, task, *given in work[:VMS_MAX]:
+    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind, task, sampled, *given in work[:VMS_MAX]:
+        assignment = assignment_json(state, sampled, given, now, work_cap)
         found.append(
             {
                 "vm_id": vm_id,
@@ -484,10 +487,40 @@ def _vms(
                 "sessions": None,
                 "session_id": str(session),
                 "task_id": None if task is None else str(task),
-                "assignment": assignment_json(state, given, now, work_cap),
+                "assignment": assignment,
+                # the head and pull request of a fresh check, only for the readers of the org (`ci_pulls`)
+                **({} if assignment["ci"] is None else {PULL: pull_of(str(org), vm_id, given)}),
             }
         )
     return found, cut
+
+
+PULL = "_pull"
+"""The key under which `_vms` keeps the org's own part of a CI VM's check until `overview` takes it out (`ci_pulls`)."""
+
+
+def pull_of(org: str, vm_id: str, given: list[Any]) -> dict[str, Any]:
+    """The org's own part of the check of a CI VM (`ci_pulls`): its head commit and the repository and number of the
+    open pull request with that head the hub keeps for the org (null while it keeps none)."""
+    _ts, _role, _image, _executing, _check_id, _check_name, head, repo, number = given
+    return {"org_id": org, "vm_id": vm_id, "sha": head, "repo": repo, "number": number}
+
+
+def ci_pulls_for(pulls: Iterable[dict[str, Any]], orgs: Iterable[str]) -> list[dict[str, Any]]:
+    """`ci_pulls` of one reader (contracts/changes/FLEET-ASSIGNMENT.md): the head commit, repository and pull request of
+    each listed CI VM's fresh check, only for a VM of an org the reader is an active member of. The shared answer
+    names the check alone; what the org keeps of its repositories reaches no platform admin outside it."""
+    mine = set(orgs)
+    return [{key: pull[key] for key in ("vm_id", "sha", "repo", "number")} for pull in pulls if pull["org_id"] in mine]
+
+
+def reader_orgs(connection: Connection, user: UUID) -> list[str]:
+    """The orgs the reader is an active member of (`hub.org_member`), for `ci_pulls_for`."""
+    rows = connection.execute(
+        "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND kind = 'user' AND removed_seq IS NULL",
+        (user,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 ASSIGNMENT_COLUMNS = "a.ts, a.role, a.image, a.executing, a.check_id, a.check_name, a.head_sha, pr.full_name, pr.number"
@@ -507,35 +540,40 @@ ACTIVITIES = (EXECUTING, IDLE, STARTING, UNKNOWN)
 """What a work, CI or test VM does now (`assignment_json`)."""
 
 
-def activity_of(state: str, executing: bool | None, ts: datetime | None, now: datetime) -> str:
-    """What the VM does now: `starting` while its newest sample says it starts (it waits for its VM to be ready),
-    `executing` or `idle` while it runs and a fresh assignment (`STALE_SECONDS`) says whether a job runs in it, and
-    `unknown` otherwise - a runner that reports no assignment (an older one), an assignment that is not fresh (a
-    restart, a device that went silent) or a VM that is stopping or stopped. Never guessed from a size or a sample."""
+def activity_of(state: str, sampled: datetime, executing: bool | None, ts: datetime | None, now: datetime) -> str:
+    """What the VM does now: `starting` while its fresh newest sample (`sampled`, `STALE_SECONDS`) says it starts (the
+    work waits for its VM to be ready), `executing` or `idle` while it runs and a fresh assignment says whether a job
+    runs in it, and `unknown` otherwise - a sample or an assignment that is not fresh (a restart, a device that went
+    silent), a runner that reports no assignment (an older one) or a VM that is stopping or stopped. Never guessed from
+    a size or an older sample."""
+    fresh = timedelta(seconds=STALE_SECONDS)
+    if now - sampled > fresh:
+        return UNKNOWN
     if state == "starting":
         return STARTING
-    if state != RUNNING or executing is None or ts is None or now - ts > timedelta(seconds=STALE_SECONDS):
+    if state != RUNNING or executing is None or ts is None or now - ts > fresh:
         return UNKNOWN
     return EXECUTING if executing else IDLE
 
 
-def assignment_json(state: str, given: list[Any], now: datetime, work_cap: int | None) -> dict[str, Any]:
+def assignment_json(
+    state: str, sampled: datetime, given: list[Any], now: datetime, work_cap: int | None
+) -> dict[str, Any]:
     """The `assignment` of a work, CI or test VM (contracts/changes/FLEET-ASSIGNMENT.md): its `role` and its work
-    `image` as its runner named them (null while none did), its `activity` (`activity_of`), the CI check it carries
-    (`ci`: the check's name, the runner's check ID, the head commit and, from the hub's own records, the repository and
-    pull request with that head; null for any other VM, and `repo` and `number` null while the hub knows no open pull
-    request with that head in the session's organization) and the resource restriction that holds for it (`cpus_max`:
-    the hub's cap of the ordinary work VMs of `agent_hub.sessions.work_cap` for a VM of a capped role, else null)."""
-    ts, role, image, executing, check_id, check_name, head, repo, number = given
+    `image` as its runner named them (null while none did), its `activity` (`activity_of`), the CI check it carries now
+    (`ci`: the check's name and the runner's check ID, only while the report is fresh - a check of a report older than
+    `STALE_SECONDS` is never shown as current; null for any other VM; its head and pull request go only to the org's
+    readers, `ci_pulls_for`) and the resource restriction that holds for it (`cpus_max`: the hub's cap of the ordinary
+    work VMs of `agent_hub.sessions.work_cap` for a VM of a capped role, else null)."""
+    ts, role, image, executing, check_id, check_name, _head, _repo, _number = given
     capped = work_cap is not None and role in WORK_CAP_ROLES
+    fresh = ts is not None and now - ts <= timedelta(seconds=STALE_SECONDS)
     return {
         "role": role,
         "image": image,
-        "activity": activity_of(state, executing, ts, now),
+        "activity": activity_of(state, sampled, executing, ts, now),
         "reported_at": None if ts is None else format_time(ts),
-        "ci": None
-        if check_id is None
-        else {"check": check_name, "check_id": check_id, "sha": head, "repo": repo, "number": number},
+        "ci": {"check": check_name, "check_id": check_id} if check_id is not None and fresh else None,
         "cpus_max": work_cap if capped else None,
     }
 
@@ -580,7 +618,7 @@ QUEUE_KINDS = ("session", "work", "ci")
 """The kinds of a device's VM start queue (VM-QUEUE, `hub.device_vm_queue`)."""
 QUEUE_REASONS = ("cpu", "memory", "disk", "macos", "turn")
 """Why a start waits in a device's queue (VM-QUEUE `vm_queue_entry.reason`); an entry without one counts as `none`."""
-WORK_CAP_ROLES = frozenset({"task", "session", "browser"})
+WORK_CAP_ROLES = frozenset(WORK_CAP_SCOPES)
 """The roles the hub's cap of the ordinary work VMs holds for (`agent_hub.sessions.work_cap.WORK_CAP_SCOPES`)."""
 VM_QUEUE_SQL = (
     "SELECT q.device_id::text, q.ts, q.counts,"
@@ -642,6 +680,7 @@ def work_state_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> d
 
 
 WORKVM_KIND_ORDER = ("work", "ci", "test_run")
+CI_PULLS = "ci_pulls"
 
 
 def overview(connection: Connection, now: datetime, online_seconds: int, work_cap: int | None = None) -> dict[str, Any]:
@@ -654,6 +693,8 @@ def overview(connection: Connection, now: datetime, online_seconds: int, work_ca
     found, vms_cut = _vms(connection, list(order), now, work_cap)
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
     vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(connection, listed[:VMS_MAX], now)]
+    # the org's own part of each listed CI check leaves the shared answer: the route gives each reader its own orgs'
+    pulls = [vm.pop(PULL) for vm in vms if PULL in vm]
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
     counts = {device["device_id"]: dict.fromkeys(GROUPS, 0) for device in devices}
     mine: dict[str, list[dict[str, Any]]] = {device["device_id"]: [] for device in devices}
@@ -687,6 +728,8 @@ def overview(connection: Connection, now: datetime, online_seconds: int, work_ca
         "summary": summary,
         "hardware_total": hardware_total(devices),
         "work_state": work_state_of(devices, vms),
+        # every reader's own part (`ci_pulls_for`); the route takes it out before the shared answer is encoded
+        CI_PULLS: pulls,
         **({"devices_truncated": True} if devices_cut else {}),
         **({"vms_truncated": True} if vms_cut else {}),
         **({"orgs_truncated": True} if orgs_cut else {}),
