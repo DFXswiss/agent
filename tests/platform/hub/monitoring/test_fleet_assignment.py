@@ -30,15 +30,26 @@ STUCK_VM = "wvm-c1000008"
 SHA, OTHER_SHA = "c" * 40, "d" * 40
 
 
-def assign(watch: Watch, vm: str, session: str, role: str, *, executing: bool, age: int = 1, **check: Any) -> None:
-    """The row the outbox handler keeps for a work VM's newest assignment (`handlers_metrics.ASSIGNMENT`)."""
+def assign(
+    watch: Watch,
+    vm: str,
+    session: str,
+    role: str,
+    *,
+    executing: bool,
+    age: int = 1,
+    at: datetime | None = None,
+    **check: Any,
+) -> None:
+    """The row the outbox handler keeps for a work VM's newest assignment (`handlers_metrics.ASSIGNMENT`), `age`
+    seconds old or at the time `at` (the time of a sample that carried it)."""
     watch.desk.execute(
         "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
         " check_name, head_sha) VALUES (%s, %s, %s, %s, %s, 'work-2026.12.20', %s, %s, %s, %s)",
         vm,
         session,
         watch.own.id,
-        watch.now() - timedelta(seconds=age),
+        at if at is not None else watch.now() - timedelta(seconds=age),
         role,
         executing,
         check.get("check_id"),
@@ -126,7 +137,7 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     assign(watch, START_VM, session, "session", executing=False)
     watch.sample("workvm", STALE_CI_VM, watch.own, session=session, cpus=2)
     tested(watch, STALE_CI_VM, session, "ci")
-    stale = {"check_id": "ck-0123456789ac", "check_name": "heavy", "sha": OTHER_SHA}
+    stale: dict[str, Any] = {"check_id": "ck-0123456789ac", "check_name": "heavy", "sha": OTHER_SHA}
     assign(watch, STALE_CI_VM, session, "ci", executing=True, age=STALE_SECONDS + 30, **stale)
     pull(watch, watch.mine.id, 1888, SHA)
     found = read(reader, extensions={"contract": True})
@@ -135,12 +146,13 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     assert (ci["device_id"], ci["kind"], ci["task_id"]) == (watch.own.id, "ci", task)
     assert ci["assignment"] == {
         "role": "ci",
-        "image": "work-2026.12.20",
+        "image": 0,  # the index of its image in `images`, the name sent once
         "activity": "executing",
         "reported_at": ci["assignment"]["reported_at"],
         "ci": {"check": "light", "check_id": "ck-0123456789ab"},
-        "cpus_max": None,
     }
+    assert found["images"] == ["work-2026.12.20"]
+    assert found["assignment_cap"] is None  # the switch is off in this hub
     # a platform admin outside the org gets no head, repository or pull request of its checks
     assert found["ci_pulls"] == []
     assert SHA not in json.dumps(found)
@@ -163,7 +175,6 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
         "activity": "unknown",
         "reported_at": None,
         "ci": None,
-        "cpus_max": None,
     }
     assert vms[SILENT_VM]["assignment"]["activity"] == "unknown"
     assert vms[START_VM]["assignment"]["activity"] == "starting"
@@ -308,9 +319,10 @@ def test_the_starts_that_wait_for_a_vm_and_why(watch: Watch) -> None:
     assert state["queues_unknown"] == len(found["devices"]) - 1
 
 
-def test_the_core_cap_is_the_restriction_of_an_ordinary_work_vm_only(watch: Watch) -> None:
-    """`cpus_max` names the hub's cap of the ordinary work VMs (`work_vm_one_core`) for a VM of a capped role only; a
-    test or CI VM keeps its size and names none, and without the switch no VM names one."""
+def test_the_core_cap_is_stated_once_for_the_roles_it_holds_for(watch: Watch) -> None:
+    """`assignment_cap` names the hub's cap of the ordinary work VMs (`work_vm_one_core`) once, with the roles it holds
+    for - a task VM's role among them, a CI VM's not (a test VM keeps its size) - and null without the switch; no VM
+    repeats it."""
     _task, session = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", WORK_VM, watch.own, session=session)
     watch.sample("workvm", CI_VM, watch.own, session=session)
@@ -319,9 +331,50 @@ def test_the_core_cap_is_the_restriction_of_an_ordinary_work_vm_only(watch: Watc
     with watch.hub.pool.connection() as connection:
         capped = fleet.overview(connection, watch.now(), 60, 1)
         free = fleet.overview(connection, watch.now(), 60)
-    for answer, expected in ((capped, (1, None)), (free, (None, None))):
-        vms = {item["vm_id"]: item for item in answer["vms"]}
-        assert (vms[WORK_VM]["assignment"]["cpus_max"], vms[CI_VM]["assignment"]["cpus_max"]) == expected
+    assert capped["assignment_cap"] == {"cpus_max": 1, "roles": ["browser", "session", "task"]}
+    assert free["assignment_cap"] is None
+    for answer in (capped, free):
+        assert all("cpus_max" not in (item["assignment"] or {}) for item in answer["vms"])
+
+
+def test_a_report_with_the_newest_sample_names_no_time_of_its_own(watch: Watch) -> None:
+    """`reported_at` is null when the assignment came with the VM's newest sample (its time is in `latest`), and the
+    report's own time when it came with another one - the same detail, sent once."""
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    sampled = watch.sample("workvm", WORK_VM, watch.own, session=session, age=5)
+    watch.sample("workvm", RUN_VM, watch.own, session=session, age=5)
+    assign(watch, WORK_VM, session, "task", executing=True, at=sampled)
+    assign(watch, RUN_VM, session, "run", executing=True, age=20)
+    vms = {item["vm_id"]: item for item in read(admin(watch), extensions={"contract": True})["vms"]}
+    assert vms[WORK_VM]["assignment"]["reported_at"] is None
+    assert vms[WORK_VM]["latest"]["ts"] is not None
+    assert vms[RUN_VM]["assignment"]["reported_at"] is not None
+    assert vms[RUN_VM]["assignment"]["reported_at"] != vms[RUN_VM]["latest"]["ts"]
+
+
+def test_the_pull_requests_are_named_in_one_statement_over_the_distinct_heads(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pull_names`: one statement for every listed check together (two VMs of one head ask once), never a probe per
+    VM in the read of the work VMs; none at all while no listed check names a head."""
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    for vm in (CI_VM, RUN_VM):
+        watch.sample("workvm", vm, watch.own, session=session)
+        assign(watch, vm, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
+    pull(watch, watch.mine.id, 1888, SHA)
+    statements: list[Any] = []
+    real = fleet.pull_names
+
+    def counted(connection: Any, pulls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        statements.append(sorted({(item["org_id"], item["sha"]) for item in pulls}))
+        return real(connection, pulls)
+
+    monkeypatch.setattr(fleet, "pull_names", counted)
+    with watch.hub.pool.connection() as connection:
+        answer = fleet.overview(connection, watch.now(), 60)
+        assert real(connection, []) == []  # no head: no statement
+    assert statements == [[(watch.mine.id, SHA)]]
+    assert sorted(item["vm_id"] for item in answer["ci_pulls"] if item["number"] == 1888) == sorted((CI_VM, RUN_VM))
 
 
 def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch: Watch) -> None:

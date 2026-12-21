@@ -20,6 +20,7 @@ import {
   parseFleet,
   readFleet,
   runnerOutdated,
+  sharedOf,
   workStateOf,
 } from '../../../src/core/platform/fleet';
 import { selectKnownNames } from '../../../src/core/platform/fleet-names';
@@ -321,14 +322,18 @@ describe('parseFleet', () => {
   });
 
   it('reads what each VM carries, why work waits and the work state; "not known" where an older hub sends none', () => {
+    // as the hub sends it: the image an index into `images`, the cap stated once in `assignment_cap`
     const assignment = {
       role: 'ci',
-      image: 'work-2026.12.20',
+      image: 1,
       activity: 'executing',
       reported_at: '2026-12-21T09:00:00.000Z',
       ci: { check: 'light', check_id: 'ck-0123456789ab' },
-      cpus_max: null,
     };
+    const images = ['work-2026.12.19', 'work-2026.12.20'];
+    const cap = { cpus_max: 1, roles: ['browser', 'session', 'task'] };
+    // as the client reads it: every detail resolved
+    const read = { ...assignment, image: 'work-2026.12.20', cpus_max: null };
     const pull = { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 };
     const queue = {
       waiting: { session: 0, work: 2, ci: 1 },
@@ -346,12 +351,31 @@ describe('parseFleet', () => {
     const fleet = parseFleet({
       ...body(),
       devices: [deviceJson({ vm_queue: queue }), deviceJson({ device_id: OTHER_DEVICE, vm_queue: null })],
-      vms: [vmJson('wvm-c1000001', { kind: 'ci', group: 'ci', task_id: OWNER, assignment }), vmJson('vm-1')],
+      vms: [
+        vmJson('wvm-c1000001', { kind: 'ci', group: 'ci', task_id: OWNER, assignment }),
+        vmJson('vm-1'),
+        vmJson('wvm-c1000003', {
+          kind: 'work',
+          group: 'work',
+          task_id: OWNER,
+          // reported with the newest sample: the hub sends no time of its own
+          assignment: { ...assignment, role: 'task', ci: null, image: 0, reported_at: null, activity: 'idle' },
+        }),
+      ],
       work_state: workState,
+      images,
+      assignment_cap: cap,
       ci_pulls: [pull, { ...pull, vm_id: 'wvm-c1000009', number: 0 }, null],
     });
-    expect(fleet.vms[0]).toMatchObject({ task_id: OWNER, assignment });
+    expect(fleet.vms[0]).toMatchObject({ task_id: OWNER, assignment: read });
     expect(fleet.vms[1]).toMatchObject({ task_id: null, assignment: null });
+    // the cap holds for the task VM's role; its report time is its newest sample's
+    expect(fleet.vms[2]!.assignment).toMatchObject({
+      role: 'task',
+      image: 'work-2026.12.19',
+      cpus_max: 1,
+      reported_at: fleet.vms[2]!.latest?.ts ?? null,
+    });
     expect(fleet.devices.map((item) => item.vm_queue)).toEqual([queue, null]);
     expect(fleet.work_state).toEqual(workState);
     // the pull requests of the reader's own organizations, by VM; a malformed entry is left out
@@ -366,14 +390,18 @@ describe('parseFleet', () => {
       number: null,
     });
     // a malformed one is not known, never a guess
+    const shared = sharedOf(images, cap);
     for (const bad of [
       { ...assignment, activity: 'busy' },
       { ...assignment, role: 'other' },
-      { ...assignment, cpus_max: 0 },
+      { ...assignment, image: 2 }, // no such image
+      { ...assignment, image: 'work-2026.12.20' }, // a name instead of its index
       { ...assignment, ci: { check: 'light' } },
     ]) {
-      expect(assignmentOf(bad), JSON.stringify(bad)).toBeNull();
+      expect(assignmentOf(bad, shared), JSON.stringify(bad)).toBeNull();
     }
+    // a malformed cap or image list counts as none sent
+    expect(sharedOf([1], { cpus_max: 0, roles: ['task'] })).toEqual({ images: [], cap: null });
     expect(fleetQueueOf({ ...queue, reasons: { other: 1 } })).toBeNull();
     expect(fleetQueueOf({ ...queue, waiting: { work: 1 } })).toBeNull();
     expect(workStateOf({ ...workState, vms: { work: counts, ci: counts } })).toBeNull();

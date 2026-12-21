@@ -892,6 +892,54 @@
       },
       "maxItems": 10000,
       "description": "FLEET-ASSIGNMENT: for each listed CI VM with a fresh check of an organization the reader is an active member of, the head commit the runner named and the open pull request with that head from the hub's own records (repo and number null while it keeps none); never for another organization's VM, so a platform admin outside it learns no repository, number or head. Absent from an older hub"
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}$"
+      },
+      "maxItems": 10000,
+      "uniqueItems": true,
+      "description": "FLEET-ASSIGNMENT: the work images the listed VMs name, each once, ascending; a VM's assignment.image is the index of its image here. Absent from an older hub"
+    },
+    "assignment_cap": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cpus_max": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "task",
+                  "session",
+                  "run",
+                  "ci",
+                  "browser",
+                  "login"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "cpus_max",
+            "roles"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "FLEET-ASSIGNMENT: the hub's cap of the cores of an ordinary work VM (work_vm_one_core) and the roles it holds for - the restriction of every listed VM of such a role, stated once; null while the switch is off. Absent from an older hub"
     }
   },
   "required": [
@@ -945,14 +993,14 @@
         "image": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}$"
+              "type": "integer",
+              "minimum": 0
             },
             {
               "type": "null"
             }
           ],
-          "description": "its work image (operating system image) as its runner named it; null when not known"
+          "description": "its work image (operating system image) as its runner named it: the index of the name in the answer's images, each name sent once; null when not known"
         },
         "activity": {
           "type": "string",
@@ -973,7 +1021,7 @@
               "type": "null"
             }
           ],
-          "description": "the time of the sample that reported the assignment; null while none did"
+          "description": "when its runner reported the assignment, where that is not the time of the VM's newest sample (latest); null when it is that time, or while none was reported (role null)"
         },
         "ci": {
           "anyOf": [
@@ -1000,18 +1048,6 @@
               "type": "null"
             }
           ]
-        },
-        "cpus_max": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 1
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "the hub's cap of the cores of an ordinary work VM (work_vm_one_core) where it holds for the VM's role (task, session, browser); null otherwise"
         }
       },
       "required": [
@@ -1019,8 +1055,7 @@
         "image",
         "activity",
         "reported_at",
-        "ci",
-        "cpus_max"
+        "ci"
       ],
       "additionalProperties": false
     }

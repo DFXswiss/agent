@@ -16,7 +16,10 @@ Follow-up of FLEET and ADR-1836; 03-api.md section 4.11, 08-monitoring.md sectio
 
 ## The platform overview
 
-- `api/platform-fleet.response.json`, every VM: `task_id` (a work, CI or test VM: the task of its session, an ID only; null for an agent or pool VM) and `assignment` (`$defs/vm_assignment`: `role`, `image`, `activity` - `starting`, `executing`, `idle`, `unknown` -, `reported_at`, `ci` with `check` and `check_id` while the report is fresh, and `cpus_max`).
+- `api/platform-fleet.response.json`, every VM: `task_id` (a work, CI or test VM: the task of its session, an ID only; null for an agent or pool VM) and `assignment` (`$defs/vm_assignment`).
+  The `assignment` holds `role`, `image` (the index of its name in `images`), `activity` (`starting`, `executing`, `idle`, `unknown`), `reported_at` (null when it is the time of the VM's newest sample) and `ci` with `check` and `check_id` while the report is fresh.
+- `images`: the work images the listed VMs name, each once; `assignment_cap`: the hub's core cap of the ordinary work VMs and the roles it holds for, once for every VM (null while `work_vm_one_core` is off).
+  What thousands of VMs share is sent once; the web resolves it back, so every VM still shows its image, report time and core limit.
 - `ci_pulls`: per listed CI VM with a fresh check of an organization the reader is an active member of, its head commit and the open pull request with that head (`repo`, `number`).
   They come only from the hub's own record (`hub.core_pull` of the organization of the VM's session, E-93), null while it keeps none, and never reach a platform admin outside that organization.
 - Every device: `vm_queue`, its fresh VM start queue (per kind `session`, `work`, `ci`, the reasons `cpu`, `memory`, `disk`, `macos`, `turn`, `none`, the oldest `since`); null when not known.

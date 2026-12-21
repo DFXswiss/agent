@@ -311,21 +311,59 @@ export function ciPullsOf(value: unknown): ReadonlyMap<string, CiPull> {
   return found;
 }
 
-/** The hub's `assignment` of a VM; null when it sent none (an agent or pool VM, an older hub) or a malformed one. */
-export function assignmentOf(value: unknown): VmAssignment | null {
+/** The hub's cap of the cores of an ordinary work VM and the roles it holds for (`assignment_cap`), stated once. */
+export interface AssignmentCap {
+  readonly cpus_max: number;
+  readonly roles: readonly VmRole[];
+}
+
+/** What the answer states once for all its VMs (`images`, `assignment_cap`); an older hub sends neither. */
+export interface AssignmentShared {
+  readonly images: readonly string[];
+  readonly cap: AssignmentCap | null;
+}
+
+export const NO_SHARED: AssignmentShared = { images: [], cap: null };
+
+/** The answer's `images` and `assignment_cap`; empty and null when absent or malformed. */
+export function sharedOf(images: unknown, cap: unknown): AssignmentShared {
+  const names = Array.isArray(images) && images.every(isText) ? images : [];
+  const capped =
+    isRecord(cap) &&
+    Number.isSafeInteger(cap.cpus_max) &&
+    (cap.cpus_max as number) >= 1 &&
+    Array.isArray(cap.roles) &&
+    cap.roles.every((role) => (ROLES as readonly unknown[]).includes(role))
+      ? { cpus_max: cap.cpus_max as number, roles: cap.roles as VmRole[] }
+      : null;
+  return { images: names, cap: capped };
+}
+
+/** The hub's `assignment` of a VM with what the answer states once resolved (its image's name from `images`, its
+ *  core cap from `assignment_cap`, its report time from the newest sample `sampledAt` where the hub sent none because
+ *  they are the same); null when it sent none (an agent or pool VM, an older hub) or a malformed one. */
+export function assignmentOf(
+  value: unknown,
+  shared: AssignmentShared = NO_SHARED,
+  sampledAt: string | null = null,
+): VmAssignment | null {
   if (!isRecord(value) || !(ACTIVITIES as readonly unknown[]).includes(value.activity)) return null;
   const role = value.role;
   if (role !== null && !(ROLES as readonly unknown[]).includes(role)) return null;
-  if (!isTextOrNull(value.image) || !isTextOrNull(value.reported_at) || !isPositiveOrNull(value.cpus_max)) return null;
+  const image = value.image;
+  if (image !== null && !(Number.isSafeInteger(image) && (image as number) >= 0)) return null;
+  if (image !== null && (image as number) >= shared.images.length) return null;
+  if (!isTextOrNull(value.reported_at)) return null;
   const ci = checkOf(value.ci);
   if (ci === undefined) return null;
+  const known = role as VmRole | null;
   return {
-    role: role as VmRole | null,
-    image: value.image,
+    role: known,
+    image: image === null ? null : (shared.images[image as number] ?? null),
     activity: value.activity as VmActivity,
-    reported_at: value.reported_at,
+    reported_at: value.reported_at ?? (known === null ? null : sampledAt),
     ci,
-    cpus_max: value.cpus_max,
+    cpus_max: known !== null && shared.cap !== null && shared.cap.roles.includes(known) ? shared.cap.cpus_max : null,
   };
 }
 
@@ -410,7 +448,7 @@ function size(value: unknown): VmSize | null {
   return { cpus: value.cpus, memory_bytes: value.memory_bytes, disk_bytes: value.disk_bytes };
 }
 
-function vm(item: unknown): FleetVm | null {
+function vm(item: unknown, shared: AssignmentShared = NO_SHARED): FleetVm | null {
   if (!isRecord(item) || !isText(item.vm_id) || !isText(item.device_id) || !KINDS.includes(item.kind as string)) {
     return null;
   }
@@ -436,7 +474,7 @@ function vm(item: unknown): FleetVm | null {
     memory_share: item.memory_share,
     group: item.group as VmGroup,
     task_id: isText(item.task_id) ? item.task_id : null,
-    assignment: assignmentOf(item.assignment),
+    assignment: assignmentOf(item.assignment, shared, latest?.ts ?? null),
   };
 }
 
@@ -488,9 +526,10 @@ export function parseFleet(body: unknown): Fleet {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
   const summary = summaryOf(body.summary);
   if (summary === null) throw new HubError('unavailable', 200);
+  const shared = sharedOf(body.images, body.assignment_cap);
   return {
     devices: items(body.devices, device),
-    vms: items(body.vms, vm),
+    vms: items(body.vms, (item) => vm(item, shared)),
     orgs: items(body.orgs, org),
     summary,
     hardware_total: hardwareTotalOf(body.hardware_total),

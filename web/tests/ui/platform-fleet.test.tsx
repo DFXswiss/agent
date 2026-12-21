@@ -676,13 +676,13 @@ describe('platform overview: one device', () => {
     role(w, 'operator');
     setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
     const check = { check: 'light', check_id: 'ck-0123456789ab' };
+    // as the hub sends it: the image an index into `images`, the core cap once in `assignment_cap`
     const assignment = (role: string, activity: string, ci: unknown = null) => ({
       role,
-      image: 'work-2026.12.20',
+      image: 0,
       activity,
       reported_at: new Date().toISOString(),
       ci,
-      cpus_max: role === 'task' ? 1 : null,
     });
     const counts = { starting: 0, executing: 0, idle: 0, unknown: 0 };
     const body = fleetBody(w, {
@@ -728,6 +728,8 @@ describe('platform overview: one device', () => {
           assignment: assignment('run', 'executing'),
         }),
       ],
+      images: ['work-2026.12.20'],
+      assignment_cap: { cpus_max: 1, roles: ['browser', 'session', 'task'] },
       // the hub names the pull request of one check for the reader's own organization; the other it keeps none for
       ci_pulls: [
         { vm_id: 'wvm-c1000001', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
