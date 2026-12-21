@@ -515,10 +515,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule(
         "subscription_transfer_item", "transfer_id IN (SELECT id FROM hub.subscription_transfer WHERE org_id = %(org)s)"
     ),
-    # the course of the readings of the org's users' subscriptions (ADR-091 section 3c)
-    TableRule("subscription_sample", "owner_id = ANY(%(users)s)"),
-    # the tokens per person on each subscription of the org's users (ADR-103)
-    TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
+    # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
+    TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
+    TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
     TableRule("mailbox_write", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-904 S2a, ADR-1892
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3

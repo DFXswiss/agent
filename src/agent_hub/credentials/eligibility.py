@@ -97,14 +97,35 @@ def is_eligible(connection: Connection, device_id: UUID | str, user_id: UUID | s
     return connection.execute(query, {"user": user_id, "device": device_id}).fetchone() is not None
 
 
+_ORG_OWNERS = (
+    "SELECT DISTINCT w.org_id FROM hub.wg_device d"
+    " JOIN hub.wg w ON w.id = d.wg_id"
+    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.unassigned_seq IS NULL AND d.device_id = %(device)s AND w.org_id = ANY(%(users)s::uuid[])"
+    " UNION SELECT m.org_id FROM hub.org_member m"
+    " JOIN hub.device dv ON dv.id = m.principal_id AND dv.kind = 'platform' AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE m.principal_id = %(device)s AND m.removed_seq IS NULL AND m.org_id = ANY(%(users)s::uuid[])"
+    " AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap c WHERE c.user_id = m.org_id)"
+)
+"""The organizations among some whose credential key the device holds (ADR-1892): a device assigned to one of the
+organization's workgroups (the device readers of its `cred` scope, KM-35), or a platform device of the organization
+once the organization's key is sealed for the platform key (`holds`)."""
+
+
 def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]) -> set[UUID]:
-    """The users among `users` for whom the device is eligible: `is_eligible` of each, in one statement (a decision
-    over many further subscriptions asks it for each of their owners, `agent_hub.models.access`)."""
+    """The owners among `users` whose records the device opens: users for whom the device is eligible (`is_eligible`
+    of each, in one statement; a decision over many further subscriptions asks it for each of their owners,
+    `agent_hub.models.access`), and organizations whose credential key it holds (`_ORG_OWNERS`, ADR-1892: the
+    subscriptions an organization owns)."""
     wanted = sorted({str(user) for user in users})
     if not wanted:
         return set()
     found = connection.execute(_ELIGIBLE_OWNERS, {"users": wanted, "device": device_id}).fetchall()
-    return {UUID(str(row[0])) for row in found}
+    orgs = connection.execute(_ORG_OWNERS, {"users": wanted, "device": device_id}).fetchall()
+    return {UUID(str(row[0])) for row in [*found, *orgs]}
 
 
 def is_org(connection: Connection, owner_id: UUID | str) -> bool:

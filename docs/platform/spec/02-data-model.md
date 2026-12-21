@@ -1536,6 +1536,12 @@ board).
   - Since ADR-818 §6 amendment 2026-12-17: an upload's naming has the hub's time of its write as `seen_at`, and a measurement that names the same account leaves it as it is; it is the only naming that makes the next upload of that account the same login (`agent_hub.subscriptions.accounts.same`).
   - Since then, against the newer naming winning below: a measurement of the account an upload named leaves that row, a measurement of another account replaces it, and an upload replaces a stored naming also when its `seen_at` is ahead of the hub's time.
   - Notes: the account behind each Claude subscription record as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
+- Table: `subscription_transfer`
+  - Columns: `id` PK, `org_id` → `org`, `started_by` → `principal`, `direction` CHECK in (`to_org`,`to_user`), `filter` (at most 200 characters), `items` (1 to 200), `done`, `failed`, `created_at`, `updated_at`; index (`org_id`, `created_at` DESC, `id` DESC)
+  - Notes: a transfer job of subscriptions between a user and an organization (ADR-1892 §4, hub migration `20261221110000_subscription_transfer`): started by an admin of the organization for its own records, read by every admin; never deleted
+- Table: `subscription_transfer_item`
+  - Columns: (`transfer_id` → `subscription_transfer`, `credential_id`) PK, `from_owner`, `to_owner`, `state` CHECK in (`pending`,`done`,`failed`), `reason` NULL (at most 64 characters), `updated_at`; indexes (`credential_id`), (`to_owner`) WHERE `state = 'pending'`
+  - Notes: one record of a transfer job; the client seals the record again under the new owner's key and writes it with the item (`PUT .../items/{subscription}`), which moves the record's mirrors with it; never deleted
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)
@@ -1782,7 +1788,10 @@ Only `dfx_issuer` (`announced_at`) and `personal_rules_use` (`set_at`) pass it.
 than `set_at` changed, so a mirror sent again with the same value updates nothing.
 Selections of note: `notification`
 by its `org_id`, else (an account notification) by its recipient; `github_app` by the owner of its credential record;
-`key_wrap` and `scope_epoch` of scope `cred` by their owner.
+`key_wrap` and `scope_epoch` of scope `cred` by their owner; the rows of a subscription (`subscription_quota`,
+`subscription_use`, `subscription_account`, `subscription_need`, `subscription_usage`, `subscription_sample`,
+`mailbox_write`) by their owner, a user or an organization (ADR-1892, migration
+`20261221110000_subscription_transfer`).
 Tables with two triggers: `credential`
 (`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history` for every other kind,
 without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
@@ -1797,7 +1806,8 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `operator_quota` (w `snapshot`), `subscription_quota` (w `windows`, `unreadable`), `subscription_use`,
 `subscription_account` (w `account_ref`, `source`), `subscription_need` (w `cause`, `blocker`, `device_id`),
 `subscription_usage` (w `owner_id`, `org_id`: an update only adds to the counters), `subscription_sample`,
-`operator_sample`, `device_vm_queue` (w `counts`, `entries`), `device_presence` (w `hub_instance`, `connected_at`,
+`subscription_transfer` (w `items`, `done`, `failed`; by its `org_id`), `subscription_transfer_item` (w `from_owner`,
+`to_owner`, `state`, `reason`; by the owner its record moves to), `operator_sample`, `device_vm_queue` (w `counts`, `entries`), `device_presence` (w `hub_instance`, `connected_at`,
 `inbox_drained`, `disconnected_at`), `charge_pending`, `dfx_key_cost` (w `cost_micro_usd`), `usage_counter`
 (w `cost_basis`, `last_provider`, `context_window_tokens`, `context_used_tokens`), `principal`, `user_identity`,
 `user_settings`, `identity_bundle` (– `ct`), `passkey` (w `public_key`, `transports`, `prf_seen`, `removed_at`),

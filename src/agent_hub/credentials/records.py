@@ -652,8 +652,10 @@ def put_identity(
     of the automatic login signs in with a password -, and the primary record is never stored so (`request_invalid`,
     pointer `/login`). An organization's subscription (`org_admins`: the switch `org_subscriptions` on, ADR-1892) is
     sealed under the organization's current epoch like a user's further subscription; `key` is optional for it (the
-    first epoch, made by an admin when the organization has none yet) and the new epoch's wraps must reach every admin
-    too. While the switch is off an organization's subscription is `request_invalid` (pointer `/owner`)."""
+    first epoch, made by an admin when the organization has none yet); a new epoch's wraps must reach every reader
+    device, its wraps for admins and their agents are stored as well, and an admin without one gets it by catch-up
+    (`_new_org_epoch`). While the switch is off an organization's subscription is `request_invalid` (pointer
+    `/owner`)."""
     lock_owner(connection, owner.id, owner.kind)
     org_subscription = owner.kind == ORG and kind == SUBSCRIPTION
     if org_subscription and not org_admins:

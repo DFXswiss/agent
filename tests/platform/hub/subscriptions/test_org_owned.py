@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -16,6 +17,7 @@ from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.ids import uuid7
+from agent_hub.subscriptions import store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
@@ -248,6 +250,27 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
     other = uuid7()
     refused = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other]}
     assert second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=refused).status_code == 400
+
+
+def test_the_organizations_sessions_keep_using_its_subscription(desk: Any) -> None:
+    """A subscription released for the organization's sessions stays released once the organization owns it: its
+    devices that hold the organization's key are told about it (`shared_for`), a device that does not is not."""
+    studio = _studio(desk)
+    _first_key(studio)
+    record_id = _created(studio)
+    studio.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, false, %s::jsonb, %s)",
+        record_id,
+        studio.org,
+        json.dumps([studio.org]),
+        studio.hub.clock(),
+    )
+    with studio.hub.pool.connection() as connection:
+        told = store.shared_for(connection, UUID(studio.scene.device.id), [studio.org], None)
+        stranger = store.shared_for(connection, UUID(desk.stranger_device().id), [studio.org], None)
+    assert told == [{"subscription_id": record_id, "owner_id": studio.org, "orgs": [studio.org]}]
+    assert stranger == []
 
 
 def test_a_transfer_item_the_client_cannot_move_ends_failed(desk: Any) -> None:

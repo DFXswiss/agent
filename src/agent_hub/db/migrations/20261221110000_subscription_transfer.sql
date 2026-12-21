@@ -39,5 +39,36 @@ CREATE TABLE hub.subscription_transfer_item (
 CREATE INDEX subscription_transfer_item_credential ON hub.subscription_transfer_item (credential_id);
 CREATE INDEX subscription_transfer_item_pending ON hub.subscription_transfer_item (to_owner) WHERE state = 'pending';
 
+-- E-66: what an update overwrites is kept (`agent_hub.storage.history`); a job is its organization's, an item belongs
+-- to the owner its record moves to
+CREATE TRIGGER subscription_transfer_history AFTER UPDATE OR DELETE ON hub.subscription_transfer
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', 'items,done,failed', '');
+CREATE TRIGGER subscription_transfer_item_history AFTER UPDATE OR DELETE ON hub.subscription_transfer_item
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'to_owner', 'transfer_id,credential_id', '', 'from_owner,to_owner,state,reason', '');
+
+-- the rows of a subscription belong to its owner, now also an organization: their kept rows take kind `owner` (an
+-- organization's ID resolves to `org`, a user's to `user`) instead of `user`, so an organization's export carries them
+DROP TRIGGER subscription_account_history ON hub.subscription_account;
+CREATE TRIGGER subscription_account_history AFTER UPDATE OR DELETE ON hub.subscription_account
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id', '', 'account_ref,source', '');
+DROP TRIGGER subscription_need_history ON hub.subscription_need;
+CREATE TRIGGER subscription_need_history AFTER UPDATE OR DELETE ON hub.subscription_need
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id', '', 'cause,blocker,device_id', '');
+DROP TRIGGER subscription_quota_history ON hub.subscription_quota;
+CREATE TRIGGER subscription_quota_history AFTER UPDATE OR DELETE ON hub.subscription_quota
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id', '', 'windows,unreadable', '');
+DROP TRIGGER subscription_sample_history ON hub.subscription_sample;
+CREATE TRIGGER subscription_sample_history AFTER UPDATE OR DELETE ON hub.subscription_sample
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id,bucket', '', '', '');
+DROP TRIGGER subscription_usage_history ON hub.subscription_usage;
+CREATE TRIGGER subscription_usage_history AFTER UPDATE OR DELETE ON hub.subscription_usage
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id,slot,user_id,session_id', '', 'owner_id,org_id', '');
+DROP TRIGGER subscription_use_history ON hub.subscription_use;
+CREATE TRIGGER subscription_use_history AFTER UPDATE OR DELETE ON hub.subscription_use
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id', '', '', '');
+DROP TRIGGER mailbox_write_history ON hub.mailbox_write;
+CREATE TRIGGER mailbox_write_history AFTER UPDATE OR DELETE ON hub.mailbox_write
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'credential_id', '', '', '');
+
 REVOKE ALL ON hub.subscription_transfer, hub.subscription_transfer_item FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.subscription_transfer, hub.subscription_transfer_item TO {writer};
