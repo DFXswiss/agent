@@ -13,7 +13,9 @@ placement's lookup (`placement.below_minimum`), the shared check of the central 
 (`central.store.current`), the monitor work of the old device's resting tasks (`failover.outdated.monitor_work`), the
 device state of the old device (`GET /v1/device/state`), a
 follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
-failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`).
+failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`); since RUNNER-NOT-UPDATED also
+the version stored on a connection (`runner_version.record`, with `runner_below_since`), the session rows of a task
+(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`).
 
 With `E87_BASE=1` the same estate is measured on a hub from before the rule (the figures "before" of the pull
 request): the parts the rule adds are left out there.
@@ -39,8 +41,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import eligible_device_ids
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
+from agent_hub.events import store as events
 from agent_hub.failover import sweep as failover_sweep
 from agent_hub.scheduler import load
+from agent_hub.sessions import rows
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -66,6 +72,9 @@ BOUNDED = frozenset(
         "load.candidates (_rows)",
         "GET /v1/orgs/{org}/devices",
         "GET /v1/platform/fleet",
+        "runner_version.record (connect)",
+        "rows.task_sessions",
+        "events.store.session_device",
     }
 )
 """The calls held to the bound here: those the rule adds or whose figure its change decides, and the scheduler's
@@ -292,7 +301,7 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
-    task, _session = _estate(desk, owner)
+    task, session = _estate(desk, owner)
     grant_operator(desk, fleet, scene.writer)
     device, executor = UUID(scene.device.id), UUID(scene.other_device.id)
     desk.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", central.HANDOVER, device)
@@ -317,6 +326,21 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
                 online_seconds=online,
             )
         )
+        # RUNNER-NOT-UPDATED (Review 1 of #1940): the statements that change for the grace and the new reason - the
+        # version stored on every connection (`runner_below_since`), the session rows (`runner_not_updated`) and the
+        # cut-off of an event of a moved session
+        reported = runner_version.Reported(None)
+        if BASE:
+            figures["runner_version.record (connect)"] = _slowest(
+                lambda: runner_version.record(connection, device, reported)
+            )
+        else:
+            figures["runner_version.record (connect)"] = _slowest(
+                lambda: runner_version.record(connection, device, reported, now)
+            )
+        figures["rows.task_sessions"] = _slowest(lambda: rows.task_sessions(connection, task, 50))
+        header = {"session": session, "task": task, "scope_id": desk.wg, "kind": "message", "ts": format_time(now)}
+        figures["events.store.session_device"] = _slowest(lambda: events.session_device(connection, header))
         user = UUID(scene.writer.id)
         if BASE:
             figures["requests.store device check"] = _slowest(lambda: device in eligible_device_ids(connection, user))
