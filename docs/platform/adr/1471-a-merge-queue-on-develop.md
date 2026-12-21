@@ -148,3 +148,4 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 - **A bypass of the queue for the merge account**: the hub's merges would keep their speed, but they would skip the check of the merge result, which this decision is about.
 - **The device enqueues the hub's merge**: forbidden by E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the hub enqueues itself (ADR-1660 section 4).
 - **`static` as a second required check**: the gate starts it only for its paths, so a pull request without them could never enter the queue.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the gate now starts `static` for every pull request and the branch rule of develop requires it, so a queue switched on later needs `static` on the event `merge_group` as well, or the queue's ruleset must leave `static` out.

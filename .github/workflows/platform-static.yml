@@ -11,10 +11,10 @@
 #
 # It is a light check (lint, format, types, no service, no database) under the rule "No CI before Review 1" (ADR-902,
 # CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own. The gate ci-after-review-1.yml
-# dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
-# the gate dispatches it only when the change touches the platform paths its script lists); a dispatch whose head is no
-# longer the branch's tip fails in its first step, without checkout. Every push to develop, staging and main runs it
-# (no paths filter). On develop a new push replaces the pending check and lets the running check finish.
+# dispatches it for every pull request once a Review 1 comment names its current head (a draft also needs the label
+# `ci`): its job `static` is a required check of the develop merge gate, like `check` (ADR-1921). A dispatch whose head
+# is no longer the branch's tip fails in its first step, without checkout. Every push to develop, staging and main runs
+# it (no paths filter). On develop a new push replaces the pending check and lets the running check finish.
 # On staging and main the new push cancels the older check.
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
@@ -122,7 +122,7 @@ jobs:
         with:
           node-version-file: web/.nvmrc
       # Run the web and E2E static checks alongside Python on a release head, including a manual retry.
-      # On a feature PR the mandatory job check runs them, even if the gate did not select static.
+      # On a feature PR the required job check runs them, so the two jobs of a dispatch cover what a push runs.
       - name: Static checks for this branch
         run: |
           targets=(platform-types platform-lint)

@@ -30,7 +30,7 @@ RELEASE_SUITES = "platform-release-suites.yml"
 any branch other than staging."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
 FAST = ("platform-static.yml",)
-"""The light check of the change the gate dispatches after Review 1 (besides the required platform-pr-check.yml)."""
+"""The second light check the gate dispatches after Review 1, required like platform-pr-check.yml (ADR-1921)."""
 REQUIRED = "platform-pr-check.yml"
 """The required check of every pull request (.github/pr-guard.json)."""
 
@@ -143,11 +143,15 @@ def test_the_required_check_runs_for_every_reviewed_pull_request_and_push() -> N
     assert triggers(REQUIRED)["push"] == {"branches": ["develop", "staging", "main"]}
     assert list(workflow(REQUIRED)["jobs"]) == ["check"]
     gate = (WORKFLOWS / "ci-after-review-1.yml").read_text(encoding="utf-8")
-    assert f'"{REQUIRED}": None' in gate  # dispatched for every pull request, whatever it changes
+    for name in (REQUIRED, *FAST):  # dispatched for every pull request, whatever it changes (ADR-1921)
+        assert f'"{name}": None' in gate
     config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     lifecycle = config["lifecycle"]
-    assert lifecycle["required_workflows"] == [f".github/workflows/{REQUIRED}"]
-    assert lifecycle["required_checks"] == {f".github/workflows/{REQUIRED}": ["check"]}
+    assert lifecycle["required_workflows"] == [f".github/workflows/{name}" for name in (REQUIRED, *FAST)]
+    assert lifecycle["required_checks"] == {
+        f".github/workflows/{REQUIRED}": ["check"],
+        **{f".github/workflows/{name}": [name.removeprefix("platform-").removesuffix(".yml")] for name in FAST},
+    }
     assert lifecycle.get("conditional_workflows", []) == []
     assert config["workflow_approval"]["workflows"] == [f".github/workflows/{name}" for name in (REQUIRED, *FAST)]
     # the canceller of the heavy suites (ci-cancel.yml, ignored by the lifecycle) names them; nothing else does

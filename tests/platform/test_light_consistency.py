@@ -104,6 +104,7 @@ LISTED = {
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
+        "tests/platform/test_develop_merge_gate.py",
         "tests/platform/test_docs.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",

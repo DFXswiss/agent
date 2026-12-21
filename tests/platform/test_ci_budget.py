@@ -20,7 +20,7 @@ REVIEW = "ci-after-review-1.yml"
 OPEN = "auto-release-pr.yaml"
 SOURCE = "platform-release-source.yml"
 GATE = "platform-release-gate.yml"
-# The Review 1 gate dispatches both jobs in the most expensive case. A release PR reuses its head's
+# The Review 1 gate dispatches both jobs for every feature PR (ADR-1921). A release PR reuses its head's
 # push and adds source validation, plus the release judgment for staging -> main.
 FANOUT = {
     "feature": (REVIEW, CHECK, STATIC),
@@ -132,14 +132,17 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("base", "checks"),
+    ("base", "checks", "strict"),
     [
-        ("develop", ["check"]),
-        ("staging", ["check", "static", "release source branch"]),
-        ("main", ["check", "static", "release source branch", "release gate"]),
+        # ADR-1921: develop requires both light jobs on a head that is up to date with develop
+        ("develop", ["check", "static"], True),
+        ("staging", ["check", "static", "release source branch"], False),
+        ("main", ["check", "static", "release source branch", "release gate"], False),
     ],
 )
-def test_direct_merge_protection_has_no_queue_or_base_update(base: str, checks: list[str]) -> None:
+def test_direct_merge_protection_has_no_queue_and_develop_needs_the_current_base(
+    base: str, checks: list[str], strict: bool
+) -> None:
     path = ROOT / "docs/platform/runbooks/ci-rules" / f"{base}.json"
     data = json.loads(path.read_text("utf-8"))
     assert data["target"] == "branch"
@@ -149,5 +152,5 @@ def test_direct_merge_protection_has_no_queue_or_base_update(base: str, checks: 
     (rule,) = data["rules"]
     assert rule["type"] == "required_status_checks"
     params = rule["parameters"]
-    assert params["strict_required_status_checks_policy"] is False
+    assert params["strict_required_status_checks_policy"] is strict
     assert params["required_status_checks"] == [{"context": name, "integration_id": 15368} for name in checks]

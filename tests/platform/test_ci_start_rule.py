@@ -164,7 +164,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "c4839067240781c07d888eb762fe943cc17e955d1bd435d417340eb1d204d03a",
+    f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
@@ -180,7 +180,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "347773f057f09e6c100bb976eecfc52b522c8ad92a6ca089b30dc736fd368fa9"
+GATE_SCRIPT_SHA256 = "d0b9fc3a8e496668b5c5adca442f2161ca41d212ab69c16c6c38da5b03b495ea"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -941,12 +941,12 @@ TESTING_SENTENCES = (
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
     "repository into `develop` (inputs",
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop` that changes `src/`",
-    "then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, "
-    "`platform-static` for that head",
-    "the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform "
-    "paths its script lists, while a release pull request takes it from the push run of its head on every commit, so "
-    "it cannot be the required one.",
+    "repository into `develop`, whatever it changes (ADR-1921;",
+    "then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches",
+    "`check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges "
+    "(ADR-1921).",
+    "The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push "
+    "run of its head on every commit.",
     "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
     "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
     "`ci`, defect-free Review 1 comment, light checks, Ready).",
@@ -954,11 +954,10 @@ TESTING_SENTENCES = (
     "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
-    "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
-    "platform paths its script lists (a release pull request takes it from the push run of its head on every "
-    "commit), and `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of "
-    "`tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release "
-    "build checks of the web client (`make platform-web-check`).",
+    "`platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it "
+    "from the push run of its head on every commit), and `platform-pr-check`, one job of a few minutes that also "
+    "runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what "
+    "the release build reads, the release build checks of the web client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -967,6 +966,10 @@ TESTING_WRONG = (
     "for its paths, `platform-static`",
     "`platform-static` runs only for its paths",
     "`platform-static` only for changes of its paths",
+    # ADR-1921: static is required and dispatched for every change
+    "the platform paths its script lists",
+    "into `develop` that changes `src/`",
+    "`platform-pr-check` alone:",
     "skipped until the label `ci` is set",
     "a run skipped for a label other than `ci`",
     # Review 2: the superseded ADR-889 sentences
@@ -2528,7 +2531,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "G1-misses-a-light-workflow",
         GATE_FILE,
-        lambda d: _gate_script(d, '"platform-static.yml": (', '"platform-lint.yml": ('),
+        lambda d: _gate_script(d, '"platform-static.yml": None', '"platform-lint.yml": None'),
         GATE_SCRIPT_CHANGED,
     ),
     (
@@ -4772,15 +4775,17 @@ def test_the_gate_dispatches_every_light_workflow_with_the_verified_head(tmp_pat
         assert call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature", "-f", "pr=7", "-f", f"head={HEAD}"]
 
 
-def test_the_gate_dispatches_platform_static_only_for_its_paths(tmp_path: Path) -> None:
+def test_the_gate_dispatches_platform_static_for_every_change(tmp_path: Path) -> None:
+    """ADR-1921: `static` is a required check of the develop merge gate, so the gate starts it whatever the change
+    touches; before, a change outside its paths merged without it."""
     calls = run_gate(tmp_path, comments=[review_comment()], files=["docs/a38.md", "web/src/x.ts"])
-    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
 
 
 def test_concept_only_changes_get_the_current_head_check(tmp_path: Path) -> None:
     files = ["docs/platform/KONZEPT.md", "docs/platform/spec/01-requirements.md", "CONTRIBUTING.md", "REVIEW.md"]
     calls = run_gate(tmp_path, comments=[review_comment()], files=files)
-    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
     assert all("extended" not in " ".join(call) for call in calls)
     tests = json.loads((ROOT / "tests/platform/light-consistency.json").read_text("utf-8"))
     assert "tests/platform/test_key_model.py" in tests["platform"]
