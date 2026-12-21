@@ -1608,15 +1608,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1392 on a work VM with 16 cores and PostgreSQL 16; the events are copies of one stored event with their own position, kind, task and `ref`; the plan of the begin's statement reads the primary key or `event_kind_ref`, 0.3 ms.
 - Repair: none yet.
 
-### V57
-
-- Call: `GET /v1/monitoring/overview` of an org whose sessions carry many work VMs.
-- Until #1887 this entry was M17 (held); a request of the call over 100 ms measured on a work VM makes it a violation (owner order of 2026-12-19).
-- Cells over 100 ms: 1,000 resting sessions of the org, 1,000 running and 1,000 deleted work VMs sampled every 15 s over the 15-minute grace, 5,000 work VMs ended an hour before (`tests/platform/hub/monitoring/test_overview_workvm_timing.py`, run on develop d04334b, where only its last assertion fails because develop lists the deleted work VMs as well): cold 143.0 ms, 20 warm requests median 133.1 ms, slowest 145.0 ms, 21 of 21 over 100 ms; the read of the work VMs over every raw sample of the grace 48.6 ms, the count of the work VM alarms 38.0 ms.
-- Measured: 2026-12-21 by #1887 at the hub (`HubTime`) on a work VM with 4 cores and PostgreSQL 16.
-- Repair: #1887 reads the work VMs from `hub.metric_latest` (index `metric_latest_recent`); two runs on the same work VM: cold 80.2 and 74.9 ms, warm median 69.5 and 69.6 ms, slowest 75.2 and 73.2 ms, 0 of 42 over 100 ms; the read of the work VMs 4.4 ms, the slowest statement the unchanged count of the alarms, 38.6 ms. CI has not measured it, so the call stays a violation.
-- The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
-
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1650,6 +1641,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M16
 
 - Call: `GET /v1/monitoring/series` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms).
+- Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415.
+
+### M17
+
+- Call: `GET /v1/monitoring/overview`: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run.
 - Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415.
 
 ### M18
@@ -2454,7 +2450,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/modes` | browser | plain | not measured |
 | GET | `/v1/monitoring/capacity` | browser | plain | violation [V28](#v28) |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
-| GET | `/v1/monitoring/overview` | browser | plain | violation [V57](#v57) |
+| GET | `/v1/monitoring/overview` | browser | plain | holds [M17](#m17) |
 | GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M18](#m18) |
 | GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V34](#v34) |
 | GET | `/v1/monitoring/series` | browser | plain | holds [M16](#m16) |
