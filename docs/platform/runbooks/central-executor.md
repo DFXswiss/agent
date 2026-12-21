@@ -121,7 +121,7 @@ On the hub host this step waited too (§2): no enrolment and no certification be
 The hold ended on 2026-12-21 (§2); in production the hub host was found enrolled and certified already, and §13.4 and §13.5 replace this step there.
 
 Exactly as a platform device ([device-certification.md §1](device-certification.md#1-platform-device)): platform
-invitation, `agent-runner enroll`, `agent-hub platform certify`.
+invitation, `agent-runner enroll --platform`, `agent-hub platform certify-pending --key-file <root key file> --hub https://<hub> --device <device id>`.
 On a Linux host of a central executor every `agent-runner` command of this section and of §4 runs as the hub host's doctor of §13.4 says (the unit's environment and interpreter).
 The device then joins every organization with platform
 access by itself (ADR-471) and receives the platform key and the organization keys over the existing wraps, like every
