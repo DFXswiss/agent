@@ -2065,7 +2065,7 @@ wipe never changes the identity (legacy rule).
   - Columns: (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub)
   - Notes: decrypted only in memory; for `github` the owner's primary record.
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
-    `orchestrator_state`, `central_kept_copy`, `central_kept_params`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
+    `orchestrator_state`, `central_kept_copy`, `central_kept_params`, `central_ended`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
     The rows below describe the state built today
 - Table: `auto_merge_attempt` (ADR-695 §10, runner migrations `20261211125621_auto_merge_attempt`, `20261212064007_auto_merge_attempt_settled`, `20261215135430_auto_merge_attempt_unclear`, `20261215223519_auto_merge_attempt_head_sha`)
   - Columns: `id` uuid PK (the attempt ID the hub ordered), `task_id`, `wg_id`, `epoch`, `tag`, `outcome` NULL (`merged`, `refused`, `outdated`), `code` NULL, `created_at`, `done_at` NULL, `reported_at` NULL, `head_key` NULL (43 b64u), `head_sha` NULL (40 or 64 lower-case hex: the head the hub ordered, in the clear, ADR-1316 P5; null for a row written before)
@@ -2074,13 +2074,18 @@ wipe never changes the identity (legacy rule).
 - Table: `subscription_cache` (KOR-69, runner migration 0032)
   - Columns: Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version)
   - Notes: the further subscriptions this device logs in, measures and re-seals (ADR-090)
-- Table: `central_kept_copy` (ADR-538 §4b point 3, runner migration `20261216230556_central_kept`)
-  - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL
+- Table: `central_kept_copy` (ADR-538 §4b point 3, runner migrations `20261216230556_central_kept`, `20261219180336_central_ended`)
+  - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL, `version` bigint (from 1)
   - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.
     `due` is true while the post to the hub is still owed; `ended_at` is the first round that found the operation no longer listed in `central.operations`, and the row goes 30 minutes later.
+    `version` counts the results kept for the operation; the note of a post changes `due` only on the version that was posted.
 - Table: `central_kept_params` (same migration)
   - Columns: `operation_id` uuid PK, `session_id`, `type`, `items` jsonb (the sealed items of a pre-check as they came), `kept_at`
-  - Notes: only in use on a central executor; the row goes 30 minutes after it came.
+  - Notes: only in use on a central executor; the row goes 30 minutes after it came, or with the end of its operation at the executor (`central_ended`).
+- Table: `central_ended` (ADR-538 §4b point 8, runner migration `20261219180336_central_ended`)
+  - Columns: `operation_id` uuid PK, `session_id`, `error_code` text (a closed code), `ended_at`
+  - Notes: only in use on a central executor (`agent_runner.central.execution.Ended`): an operation the hub routed to it that it ended without running it, written in the transaction of its result event and transition, so it is ended once across a restart.
+    The row goes 30 minutes after `ended_at` once a whole list of `central.operations` no longer names the operation.
 - Table: `relay_grant` (ADR-538 §3a, runner migration `20261212130515_relay_grant`)
   - Columns: the session grants a central executor issued for the central model relay: grant ID, session, boot key, the SHA-256 of the token (never the token), issued and ended time
   - Notes: only in use on a central executor (`agent_runner.relay.grants`); a grant ends with its session, its boot key or a newer grant the hub lists

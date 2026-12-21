@@ -2,7 +2,9 @@
 operation protocol over the hub's transfer relay - it answers a pre-check with the sealed items it opened and kept,
 delivers a result sealed to the session's boot key and the git metadata sealed to the session device's key, each
 signed, keeps its own copies and serves a re-delivery from them, and answers what it cannot serve (`params_lost`,
-`params_invalid`, `upstream_error`, `result_gone`). It is not wired yet: no reconcile step calls `run`.
+`params_invalid`, `upstream_error`, `result_gone`). The reconcile step `central_operations` runs it with the
+execution (`agent_runner.central.execution.run`, tests in `test_execution.py`) while a valid central certificate names
+the installation.
 
 The hub is a double of the relay's routes; what the executor keeps is in a real migrated store
 (`runner.central_kept_copy`, `runner.central_kept_params`), and a restart of the daemon - a new process with a new
@@ -20,7 +22,7 @@ from typing import Any, cast
 import pytest
 from psycopg import sql
 
-from agent_runner.central import handover, role
+from agent_runner.central import execution, handover, role
 from agent_runner.central import operations as ops
 from agent_runner.crypto import keys
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
@@ -95,7 +97,14 @@ class Rig:
             MOVED: ops.DeviceKeys(self.moved_keys.kem_public(), self.moved_keys.sig_public()),
         }
         self.prechecked: list[tuple[ops.Check, Json, Json | None]] = []
+        self.items: list[tuple[str, Json]] = []
         self.executor = self.started(self.kept)
+
+    async def enqueue(self, conn: Any, kind: str, body: Any) -> int:
+        """The outbox of the installation: records each item written in the caller's transaction."""
+        assert conn is not None
+        self.items.append((kind, dict(body)))
+        return len(self.items)
 
     def started(self, kept: ops.Kept) -> ops.Executor:
         """The executor of a daemon that just started: an empty memory, what `kept` holds in the store."""
@@ -238,8 +247,14 @@ def installed(
     certified = role.Executor(EXECUTOR, rig.executor_keys.kem_public(), rig.executor_keys.sig_public(), SEQ)
     monkeypatch.setattr(role, "acting", lambda found, desired: acting)
     monkeypatch.setattr(role, "executors", lambda found, desired: {EXECUTOR: certified} if own else {})
-    runtime = SimpleNamespace(client=SimpleNamespace(request=rig.hub.request), wall=lambda: rig.now[0])
+    runtime = SimpleNamespace(
+        client=SimpleNamespace(request=rig.hub.request),
+        wall=lambda: rig.now[0],
+        enqueue=rig.enqueue,
+        pusher=SimpleNamespace(notify=lambda: rig.lines.append("pushed")),
+    )
     monkeypatch.setattr(ops, "runtime", lambda found: runtime if sync else None)
+    monkeypatch.setattr(execution, "runtime", lambda found: runtime if sync else None)
     monkeypatch.setattr(ops, "device_keys", lambda found: rig.known.get)
     return context
 
@@ -251,11 +266,12 @@ def test_run_waits_for_api_3_and_the_role(monkeypatch: pytest.MonkeyPatch) -> No
     desired = {"central": {"api": 3, "checks": [entry]}}
     for case in ({"acting": False}, {"sync": False}, {"own": False}):
         context = installed(monkeypatch, rig, **case)
-        asyncio.run(ops.run(context, desired))
+        asyncio.run(execution.run(context, desired))
         assert ops.executor_for(context, desired) is None
-    asyncio.run(ops.run(object(), {"central": {"api": 2, "checks": [entry]}}))
-    asyncio.run(ops.run(object(), None))
+    asyncio.run(execution.run(object(), {"central": {"api": 2, "checks": [entry]}}))
+    asyncio.run(execution.run(object(), None))
     assert rig.hub.calls == []
+    assert rig.items == []
 
 
 def test_run_makes_one_round_with_the_installations_keys_log_and_store(
@@ -266,7 +282,7 @@ def test_run_makes_one_round_with_the_installations_keys_log_and_store(
         entry = {"operation_id": OPERATION, "session_id": SESSION, "device_id": DEVICE, "type": "mail.find", "at": AT}
         desired = {"central": {"api": 3, "checks": [entry]}}
         context = installed(monkeypatch, rig)
-        await ops.run(context, desired)
+        await execution.run(context, desired)
         assert rig.hub.targets() == [ops.PEEK, ops.ANSWER, ops.TAKE]
         assert rig.opened_check(rig.hub.answers("check")[0])["data"]["error"]["code"] == "upstream_error"
         assert (
@@ -276,9 +292,10 @@ def test_run_makes_one_round_with_the_installations_keys_log_and_store(
         memory = ops.memory_for(context)
         assert memory.answered == {(OPERATION, AT)}
         assert await rig.ids(PARAMS_TABLE) == [OPERATION]  # in the installation's store
-        await ops.run(context, desired)  # the same memory: answered once
+        await execution.run(context, desired)  # the same memory: answered once
         assert ops.memory_for(context) is memory
         assert len(rig.hub.calls) == 3
+        assert rig.items == []  # no operation was routed to it: the execution wrote nothing
 
     run(store_dsn, body)
 
@@ -914,8 +931,51 @@ def test_due_copies_come_in_the_order_they_were_kept(store_dsn: str) -> None:
     async def body(rig: Rig) -> None:
         for index, at in ((1, 30.0), (2, 10.0), (3, 20.0)):
             await rig.kept.keep(op(index), blank(), at)
-        await rig.kept.settle(op(3), False)
+        assert await rig.kept.settle(op(3), await rig.copy(op(3)), False)
         assert [found for found, _ in await rig.kept.due()] == [op(2), op(1)]
+
+    run(store_dsn, body)
+
+
+def test_the_post_of_an_older_copy_never_settles_a_newer_one(store_dsn: str) -> None:
+    """The race set aside in #1462: a copy whose post ran while a newer result of the same operation was kept
+    meanwhile notes its post only on its own stored copy (`Copy.version`), so the newer copy stays due."""
+
+    async def body(rig: Rig) -> None:
+        older = blank()
+        await rig.kept.keep(op(1), older, 1.0)
+        assert older.version == 1
+        newer = blank()
+        await rig.kept.keep(op(1), newer, 2.0)  # a newer result of the operation, kept while the older one posted
+        assert (newer.version, (await rig.copy(op(1))).version) == (2, 2)
+        assert not await rig.kept.settle(op(1), older, False)  # the older post's note touches nothing
+        assert (await rig.copy(op(1))).due
+        assert await rig.kept.settle(op(1), newer, False)
+        assert not (await rig.copy(op(1))).due
+
+    run(store_dsn, body)
+
+
+def test_a_post_that_raced_a_newer_result_leaves_that_result_due(store_dsn: str) -> None:
+    """The executor's own path of the race: while the post of a copy is under way, a newer result of the operation is
+    kept; the end of the older post (delivered or failed) leaves the newer copy due, and the next round posts it."""
+
+    async def body(rig: Rig) -> None:
+        await rig.executor.deliver(rig.routed(), result={"n": 1}, gitstate=None)
+        older = await rig.copy()
+        await rig.executor.deliver(rig.routed(), result={"n": 2}, gitstate=None)
+        newer = await rig.copy()
+        await rig.kept.settle(OPERATION, newer, True)  # the newer copy's own post is still due
+        to_boot, down = rig.executor._sealed(older, OPERATION, rig.known[DEVICE])
+        assert await rig.executor._post(OPERATION, older, down, to_boot, "result") == "delivered"
+        assert (await rig.copy()).due
+        rig.hub.fail[ops.ANSWER] = HubTransportError("down")
+        assert await rig.executor._post(OPERATION, older, down, to_boot, "result") == "post_failed"
+        assert (await rig.copy()).version == newer.version
+        rig.hub.calls.clear()
+        await rig.executor.post_due()
+        assert [rig.opened_result(body, rig.boot)[1] for body in rig.hub.answers("result")] == [{"n": 2}]
+        assert not (await rig.copy()).due
 
     run(store_dsn, body)
 
@@ -996,7 +1056,7 @@ def test_a_restart_loses_no_copy_and_no_pre_check(store_dsn: str) -> None:
     ],
 )
 def test_only_a_whole_list_of_operations_tells_which_ended(desired: Any, found: Any) -> None:
-    assert ops._operation_ids(desired) == found
+    assert ops.operation_ids(desired) == found
 
 
 # -- the lists of the desired state ----------------------------------------------------------------------------------
