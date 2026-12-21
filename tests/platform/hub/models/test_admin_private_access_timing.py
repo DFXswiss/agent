@@ -255,8 +255,9 @@ def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_
     """`POST /v1/tasks` in the private organization's workgroup answers within 100 ms for every single request: while
     the switch is on its default access kind (`agents.defaults._pooled` through `shared.serving`) reads the rule and a
     wider `released_in`, and its placement decides the session's access over the admin organizations' subscriptions.
-    The route is no open call (ADR-1191 section 5), so it carries the whole bound; the decision's cost per candidate is
-    repaired by pull request #1942, merged before this test's (`docs/platform/hub-call-inventory.md`, V7)."""
+    The route is no open call (ADR-1191 section 5), so it carries the whole bound; at this volume (180 candidates) the
+    decision is cheap enough with pull request #1942, merged before this test's; at 1,000 candidates it is not, a case
+    of the known violation V7 until option C (#1963, `docs/platform/hub-call-inventory.md`, V7)."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     kinds: list[str] = []
 

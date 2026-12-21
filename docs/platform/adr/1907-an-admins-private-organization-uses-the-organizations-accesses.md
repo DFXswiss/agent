@@ -106,7 +106,11 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
 - At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
 - The decision costs about 0.09 ms per candidate with warm signature checks and about 0.19 ms right after a restart (the verdict of each record, `agent_hub.subscriptions.verdict`), for a session of any organization alike; that cost is not changed here.
-  Its repair is the pull request #1942 (the dates of a reading parsed by their places, the signature checks made at the write and by a job outside the request), merged before this one: a new task of a private organization holds 100 ms only with it (the figures in `docs/platform/hub-call-inventory.md`, V7).
+  The pull request #1942 (the dates of a reading parsed by their places, the signature checks made at the write and by a job outside the request), merged before this one, makes it cheaper: with it a new task of a private organization holds 100 ms at 3 admin organizations of 60 released subscriptions each (180 candidates), also at the volume of V7 (`docs/platform/hub-call-inventory.md`, V7).
+  #1942 is no full repair: at 1,000 candidates - a private organization whose admin organizations together release 1,000 subscriptions, as 5 of 200 - the decision still passes 100 ms, right after a start before the job `subscriptions.warm_signatures` has run and in single warm requests.
+  That case is part of the known violations V6, V7 and V33 of the calls that run the decision, kept as they are by the owner's decision of 2026-12-21 (option D on #1942); their repair is option C, the precomputed candidate lists of a pull request of its own (#1963).
+  So what holds now: switching `admin_private_accesses` on keeps the bound for a private organization whose admin organizations together release as few subscriptions as measured (180); between that and 1,000 nothing is measured, and at 1,000 it does not hold.
+  For such a volume option C (#1963) is the condition.
 
 ### 8. The private organization's own views and the hold by urgency
 
@@ -126,3 +130,4 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
 - Roll-out: hub first; an older runner does not announce `model.admin_private`, so its device gets no such order and nothing changes for the sessions on it, also with the switch on (section 4); a device serves the private organization's sessions on X's subscriptions from its runner's update on.
   Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
+  Within 100 ms the switch is on only for private organizations below the volume section 7 names; beyond it the calls that run the decision stay the known violations V6, V7 and V33 until option C (#1963) is merged.

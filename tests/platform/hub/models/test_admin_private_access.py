@@ -739,20 +739,28 @@ def test_the_figure_of_the_ordered_record_is_found_among_several_releases(
     passes those that are not the ordered record. The ordered record (10 % free) is released for one admin's
     organization, whose figure is low (two more records of 1 % free: 4 %); a newer record with less free quota (8 %)
     is released for another admin's organization only, whose figure is 8 %. The newer record is read first, so
-    judging by the first release would take 8 % and hold nothing; the session is held by 4 %, the figure of the
-    organization that releases the ordered record."""
+    judging by the first release would take 8 % and hold nothing, and so would judging by the first of the admin's
+    organizations, which is the other one; the session is held by 4 %, the figure of the organization that releases the
+    ordered record."""
     kept_as_computed(keys, monkeypatch)
-    ordering, other = _admin_org(keys), _admin_org(keys)
+    # the other organization sorts first among the admin's organizations (`shared.admin_orgs`, by ID): judging by the
+    # first of them instead of the one that releases the ordered record would take 8 % as well
+    other = _admin_org(keys, first=True)
+    ordering = _admin_org(keys)
     private, session = _private_session(keys)
     ordered = _released(keys, [ordering], 90.0)
     for _ in range(2):
         _released(keys, [ordering], 99.0)
+    # a second later: the newer record's change is the newest (two IDs of one millisecond are in no fixed order)
+    _later(keys, 1 / 60)
     newer = _released(keys, [other], 92.0)
     assert _figure(keys, ordering) == pytest.approx(4.0)
     assert _figure(keys, other) == pytest.approx(8.0)
     with keys.hub.pool.connection() as connection:
         first = shared.released_in(connection, [private, ordering, other], None)[0]
     assert (str(first.id), first.orgs()) == (newer, [other])  # the newer record is read before the ordered one
+    with keys.hub.pool.connection() as connection:
+        assert shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True)[0] == other
     assert _placed(keys, session) == Order("subscription", SHARED, ordered, _now(keys) + NEXT, False, rule.REASON)
     assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
