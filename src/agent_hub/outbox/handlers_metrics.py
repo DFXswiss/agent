@@ -42,6 +42,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from psycopg import Cursor
 from psycopg.types.json import Jsonb
 
 from agent_hub.capacity.room import _readable_time
@@ -73,17 +74,85 @@ COLUMNS = (
     "cpu_probe",
 )
 
-INSERT = (
-    f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
-    f" VALUES ({', '.join(['%s'] * (5 + len(COLUMNS)))}) ON CONFLICT DO NOTHING"
+KEY_TYPES = ("text", "text", "timestamptz", "uuid", "uuid")
+"""The types of `entity_kind`, `entity_id`, `ts`, `device_id` and `session_id` of `hub.metric_sample`."""
+COLUMN_TYPES = {
+    "cpu_ratio": "real",
+    "mem_used_bytes": "bigint",
+    "mem_limit_bytes": "bigint",
+    "disk_used_bytes": "bigint",
+    "disk_limit_bytes": "bigint",
+    "net_rx_bytes": "bigint",
+    "net_tx_bytes": "bigint",
+    "uptime_seconds": "bigint",
+    "reachable": "boolean",
+    "state": "text",
+    "free_vm_slots": "integer",
+    "free_mem_bytes": "bigint",
+    "cpus": "smallint",
+    "guest_mem_total_bytes": "bigint",
+    "guest_mem_available_bytes": "bigint",
+    "mem_reserve_bytes": "bigint",
+    "swap_total_bytes": "bigint",
+    "mem_psi_some_avg10": "real",
+    "mem_psi_some_avg60": "real",
+    "mem_psi_full_avg10": "real",
+    "mem_psi_full_avg60": "real",
+    "oom_kills": "bigint",
+    "mem_state": "text",
+    "mem_alarms": "text",
+    "cpu_busy_ratio": "real",
+    "cpu_job_busy_ratio": "real",
+    "cpu_psi_some_avg10": "real",
+    "cpu_psi_some_total_usec": "bigint",
+    "load1": "real",
+    "cpu_probe": "text",
+}
+"""The column type of each of `COLUMNS` in `hub.metric_sample`, the type its array is cast to in `INSERT`; `mem_alarms`
+(text[]) travels as its alarms joined by commas (`joined_alarms`), so a two-dimensional array is never needed."""
+_KEYS = ("entity_kind", "entity_id", "ts", "device_id", "session_id")
+_PICKED = ", ".join(
+    [*_KEYS, *(f"string_to_array(u.{name}, ',')" if name == "mem_alarms" else f"u.{name}" for name in COLUMNS)]
 )
+INSERT = (
+    f"INSERT INTO hub.metric_sample ({', '.join([*_KEYS, *COLUMNS])}) SELECT {_PICKED} FROM unnest("
+    + ", ".join(f"%s::{kind}[]" for kind in [*KEY_TYPES, *(COLUMN_TYPES[name] for name in COLUMNS)])
+    + f") WITH ORDINALITY AS u({', '.join([*_KEYS, *COLUMNS])}, n) ORDER BY n ON CONFLICT DO NOTHING"
+)
+"""Insert the kept samples of the item in one statement, one array per column, in body order (`ORDER BY n`): a sample
+whose key is already stored, or repeats an earlier sample of the item, is ignored, as one statement per sample did."""
 LATEST = (
     "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
+    " SELECT u.entity_kind, u.entity_id, u.ts, u.device_id, u.session_id, u.state FROM unnest(%s::text[], %s::text[],"
+    " %s::timestamptz[], %s::uuid[], %s::uuid[], %s::text[]) WITH ORDINALITY"
+    " AS u(entity_kind, entity_id, ts, device_id, session_id, state, n) ORDER BY n"
+    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
     " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
 )
-"""Keep the newest sample of each entity of the item in `hub.metric_latest` (module docstring): an older sample, one
-reported twice or one that arrives after a newer one changes nothing."""
+"""Keep the newest sample of each entity of the item in `hub.metric_latest` (module docstring), one row per entity in
+the order of its key (`ORDER BY n` over the sorted rows): an older sample, one reported twice or one that arrives after
+a newer one changes nothing."""
+
+
+def joined_alarms(alarms: list[str] | None) -> str | None:
+    """`mem_alarms` for `INSERT`: None stays NULL, `[]` becomes '' (`string_to_array` gives the empty array back), every
+    alarm is a word of the contract without a comma (`MetricSample.mem_alarms`)."""
+    return None if alarms is None else ",".join(alarms)
+
+
+def write_samples(cursor: Cursor[Any], rows: list[tuple[Any, ...]], latest: list[tuple[Any, ...]]) -> None:
+    """Store the kept samples (`INSERT`, one array per column in row order) and the newest of each entity (`LATEST`,
+    `latest` sorted by key): two statements, whatever the number of samples; nothing for an item without a kept
+    sample."""
+    if not rows:
+        return
+    arrays = [list(values) for values in zip(*rows, strict=True)]
+    alarms = 5 + COLUMNS.index("mem_alarms")
+    arrays[alarms] = [joined_alarms(value) for value in arrays[alarms]]
+    cursor.execute(INSERT, arrays)
+    cursor.execute(LATEST, [list(values) for values in zip(*latest, strict=True)])
+
+
 QUEUE = (
     "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts, entries = EXCLUDED.entries"
@@ -278,9 +347,8 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
             newest[key] = row
     state = 5 + COLUMNS.index("state")
     with item.connection.cursor() as cursor:
-        cursor.executemany(INSERT, rows)
         # sorted by key: two items of one device in parallel lock the rows in the same order
-        cursor.executemany(LATEST, [(*row[:5], row[state]) for _, row in sorted(newest.items())])
+        write_samples(cursor, rows, [(*row[:5], row[state]) for _, row in sorted(newest.items())])
         tested = test_vms(item, body, checked)
         if tested:
             cursor.executemany(TEST_VM, tested)

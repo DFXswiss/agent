@@ -797,6 +797,7 @@
   "hub/outbox/test_job_memory.py": 5.0,
   "hub/outbox/test_late_copies.py": 5.1,
   "hub/outbox/test_metrics_entity_checks.py": 5.1,
+  "hub/outbox/test_metrics_writes.py": 3.6,
   "hub/outbox/test_migration.py": 5.8,
   "hub/outbox/test_pacing.py": 0.3,
   "hub/outbox/test_read_window.py": 5.3,
