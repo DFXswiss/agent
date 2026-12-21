@@ -403,8 +403,9 @@ class GitHubWriter:
 
     def _changed_at(self, write: Write) -> list[datetime] | None:
         """When this pull request was reopened or its base changed (`_LIFECYCLE` events of its issue, pages of 100, at
-        most `RUN_PAGES`); None when a page is no list, an event is out of form or the last page read is still full (the
-        list may go on beyond the bound), so no run without a link is approved, as the guard's paginated read refuses."""
+        most `RUN_PAGES`); None when a page is no list, an event is out of form or the last page read is still full
+        (the list may go on beyond the bound), so no run without a link is approved, as the guard's paginated read
+        refuses."""
         found: list[datetime] = []
         for page in range(1, RUN_PAGES + 1):
             path = f"/repos/{write.repo}/issues/{write.number}/events?per_page={_PER_PAGE}&page={page}"
