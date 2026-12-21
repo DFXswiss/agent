@@ -434,6 +434,70 @@ def test_a_relay_that_breaks_hands_the_delivery_on_again(watch: Watch, monkeypat
     assert [row[0] for row in stored(watch)] == [delivery.delivery_id]
 
 
+def test_a_stored_body_no_reader_can_parse_is_passed_over_and_kept(watch: Watch) -> None:
+    """The request stores only a JSON object; a row of another writer whose body is no JSON or no object is handed to
+    no reader, kept, and the relay goes on behind it."""
+    hook = create(admin(watch), watch=watch)
+    for seq, body in ((1, b"not json"), (2, b"[]")):
+        watch.desk.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+            " received_at) VALUES (%s, %s, %s, 'push', '{}', %s, %s, %s, now())",
+            seq,
+            f"other-{seq}",
+            UUID(hook["id"]),
+            body,
+            len(body),
+            hashlib.sha256(body).digest(),
+        )
+    assert relayed(watch) == 2
+    assert stored(watch) == []
+    assert len(raw_rows(watch)) == 2
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(2,)]
+
+
+def test_a_pass_hands_on_at_most_its_limit_and_hints_as_it_goes(
+    watch: Watch, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass ends at its limit (the next one goes on from there), hints the platform devices after every `HINT_EVERY`
+    feed rows and once at its end, and the job runs one pass."""
+    hook = create(admin(watch), watch=watch)
+    platform = UUID(watch.world.device("platform").id)
+    for _ in range(3):
+        post(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook)))
+    assert relay.drain(watch.hub.app.state.hub, limit=1) == 1
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(1,)]
+    assert hints(published).count(platform) == 1
+    published.clear()
+    monkeypatch.setattr(relay, "HINT_EVERY", 1)
+    relay.run_job(watch.hub.app.state.hub)
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(3,)]
+    assert hints(published).count(platform) == 2
+    assert len(stored(watch)) == 3
+
+
+def test_only_github_s_delivery_headers_are_kept_and_bounded() -> None:
+    """`headers_of`: GitHub's headers in lower case; a value over `MAX_HEADER_VALUE`, one with a NUL and every header
+    after `MAX_HEADERS` are left out, and so is every header that is not GitHub's."""
+    items = [
+        ("X-GitHub-Event", "push"),
+        ("X-Hub-Signature-256", "sha256=" + "0" * 64),
+        ("Content-Type", "application/json"),
+        ("X-Forwarded-For", "192.0.2.1"),
+        ("X-GitHub-Long", "x" * (deliveries.MAX_HEADER_VALUE + 1)),
+        ("X-GitHub-Nul", "a\x00b"),
+        *((f"X-GitHub-Extra-{n}", str(n)) for n in range(deliveries.MAX_HEADERS)),
+    ]
+    found = deliveries.headers_of(items)
+    assert len(found) == deliveries.MAX_HEADERS
+    assert found["x-github-event"] == "push"
+    assert found["content-type"] == "application/json"
+    assert "x-forwarded-for" not in found
+    assert "x-github-long" not in found
+    assert "x-github-nul" not in found
+    assert f"x-github-extra-{deliveries.MAX_HEADERS - 1}" not in found
+    assert deliveries.headers_of([("x-github-event", "a"), ("X-GitHub-Event", "b")]) == {"x-github-event": "b"}
+
+
 def test_one_relay_at_a_time_and_none_waits(watch: Watch) -> None:
     """While one relay holds its lock, another one hands nothing on and returns at once (a try, no wait)."""
     hook = create(admin(watch), watch=watch)
