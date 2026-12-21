@@ -1578,7 +1578,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V58
 
 - Call: `PUT /v1/github-identities/{id}/head-read-installation` (ADR-1778 section 9, behind the switch `head_read_installation`), new with #1890, a write that appends its audit row (`github.head_read_installation`) the same way as [V52](#v52).
-- Without another holder of the audit lock (`tests/platform/hub/github/test_head_read_installation_timing.py`, 50,000 company records of other organizations with a chosen and an authorized installation and 50,000 overview settings, synthetic data), 200 calls after 20 warm ones, slowest / p99 / median in ms: a changed authorization 3.9 / 3.7 / 2.0, the same one again 3.6 / 3.1 / 2.0; every statement at most 0.6 ms.
+- Without another holder of the audit lock (`tests/platform/hub/github/test_head_read_installation_timing.py`, 50,000 company records of other organizations with a chosen and an authorized installation and 50,000 overview settings, synthetic data):
+  200 calls after 20 warm ones, slowest / p99 / median in ms: a changed authorization 3.9 / 3.7 / 2.0, the same one again 3.6 / 3.1 / 2.0; every statement at most 0.6 ms.
   The job `centralbuilds.loop` reads at use, outside every request, the current authorization (`HEAD_READ_BOUND`) and the overview setting (by its primary key), 200 runs: at most 0.42 and 0.15 ms.
 - Cells over 100 ms, `tests/platform/hub/github/test_head_read_installation_lock_timing.py` at #1890 on develop fcdce54e: another transaction holds the global audit lock 500 ms at a time, 20 ms apart, and every request is sent while it is held; 20 requests per kind.
   - A changed authorization: 20 of 20 over, slowest 503.8 ms; a withdrawal: 20 of 20 over, slowest 498.6 ms; both in the statement `42389f250fe9` (`append_audit`'s wait for the audit lock), as [V52](#v52).
