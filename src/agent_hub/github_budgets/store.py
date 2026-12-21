@@ -129,13 +129,16 @@ def _hour_rows(live: bool) -> str:
     )
 
 
+_PEAK = "(NOT h.limit_live OR EXCLUDED.rate_limit - EXCLUDED.remaining_min > h.rate_limit - h.remaining_min)"
+"""The incoming word names a higher consumption (limit minus remaining) than the word the hour keeps, or the hour
+keeps only an older word's figures."""
+
 HOUR_UPSERT = (
     _hour_rows(True) + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
-    # a limit and remaining only an older word set (`limit_live` false) are replaced, never kept or compared
-    " rate_limit = CASE WHEN h.limit_live THEN GREATEST(h.rate_limit, EXCLUDED.rate_limit)"
-    " ELSE EXCLUDED.rate_limit END,"
-    " remaining_min = CASE WHEN h.limit_live THEN LEAST(h.remaining_min, EXCLUDED.remaining_min)"
-    " ELSE EXCLUDED.remaining_min END,"
+    # the limit and remaining of one word, the one that named the highest consumption (`_PEAK`); a limit and
+    # remaining only an older word set (`limit_live` false) are replaced, never kept or compared
+    " rate_limit = CASE WHEN " + _PEAK + " THEN EXCLUDED.rate_limit ELSE h.rate_limit END,"
+    " remaining_min = CASE WHEN " + _PEAK + " THEN EXCLUDED.remaining_min ELSE h.remaining_min END,"
     " limit_live = true,"
     " counted_write = h.counted_write + EXCLUDED.counted_write,"
     " counted_read = h.counted_read + EXCLUDED.counted_read,"
@@ -148,10 +151,11 @@ HOUR_UPSERT = (
     " longest_background = GREATEST(h.longest_background, EXCLUDED.longest_background)"
 )
 """The report added to the hour of its receipt (`hub.github_budget_hour`, migration `20261221151506_github_capacity`):
-as the minute row, but the higher limit of the hour wins, so the capacity view measures against the largest budget
-GitHub named in it (`capacity`) among the words whose window touches the hour; a limit and remaining an older word
-set (`HOUR_ADD`) are replaced by the first such word, so GitHub's lowered limit is the hour's. Only for a word whose
-window touches the hour (`_add`)."""
+counts and holds add up as in the minute row, but the limit and remaining are those of one word - among the words
+whose window touches the hour, the one that named the highest consumption (`limit - remaining`, `_PEAK`) -, so an
+hour's `used` never takes the limit of one window and the remaining of another, whether GitHub raised or lowered the
+limit within the hour (`capacity.Hour`); a limit and remaining an older word set (`HOUR_ADD`) are replaced by the first
+such word. Only for a word whose window touches the hour (`_add`)."""
 
 HOUR_ADD = (
     _hour_rows(False) + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
@@ -262,7 +266,8 @@ def _add(connection: Any, words: Sequence[_Word], now: datetime, *, minute_row: 
     or pass (module docstring), one statement each for all budgets (ADR-1191), a budget named twice merged first as
     the upserts would add it up one after the other:
 
-    - a word whose window touches the hour (`touches`) goes into the hour with its counts (`HOUR_UPSERT`);
+    - a word whose window touches the hour (`touches`) goes into the hour with its counts (`HOUR_UPSERT`), the hour
+      keeping the limit and remaining of the one word with the highest consumption;
     - an older word adds only its counts and holds (`HOUR_ADD`, after the live words, so it never sets an hour's
       limit), and nothing at all without any - an idle reporter's word of an ended window never reads as consumption
       of a later hour;
@@ -285,11 +290,12 @@ def _add(connection: Any, words: Sequence[_Word], now: datetime, *, minute_row: 
         )
         if touches(word.reset, now):
             found = live.get(name)
-            live[name] = (
-                (word.limit, word.remaining, word.figures)
-                if found is None
-                else (max(found[0], word.limit), min(found[1], word.remaining), _merged(found[2], word.figures))
-            )
+            if found is None:
+                live[name] = (word.limit, word.remaining, word.figures)
+            else:  # as `HOUR_UPSERT`: the limit and remaining of the one word with the higher consumption
+                peak = word.limit - word.remaining > found[0] - found[1]
+                kept = (word.limit, word.remaining) if peak else (found[0], found[1])
+                live[name] = (*kept, _merged(found[2], word.figures))
         elif any(word.figures[:6]):
             found = old.get(name)
             figures = word.figures if found is None else _merged(found[2], word.figures)

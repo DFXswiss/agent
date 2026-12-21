@@ -41,9 +41,9 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   An hour row an older word created keeps its limit only until a word whose window touches the hour arrives (`limit_live`), which replaces it, so the hour shows the limit GitHub lowered within it and that word's remaining.
 - The table starts empty: the minute rows kept since 2026-12-12 keep no reset, so they cannot tell an ended window's word from a live one and are not copied.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
-- An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the lowest remaining.
+- An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the remaining of that one word, so a limit GitHub raised or lowered within the hour is never set against the remaining of another window.
   It counts every consumer of the credential, also requests no executor counted, and it holds for a window of any length.
-- An hour's `margin` is that lowest remaining, in requests and as a share of the limit; `counted` and `held` are the requests the executors sent and held per lane, and the held ones are unmet demand.
+- An hour's `margin` is that word's remaining, in requests and as a share of its limit; `counted` and `held` are the requests the executors sent and held per lane, and the held ones are unmet demand.
 - The summary names the peak hour, the 95th percentile hour (nearest rank), the margin at the peak, the hours with a hold of the lane `write` or `read`, and whether the peak is above the target (`over_target`).
 - The summary is per identity and resource, because GitHub's limit is per resource.
 - Every change of the limit GitHub names for an identity and resource is kept (`hub.github_limit_change`) and the newest 50 of the window are listed in the view (`limits`), so a change of an installation's limit is visible over time.
@@ -139,5 +139,5 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - Every wait for a GitHub quota leaves a record that names who waited and for how long, and the operator is alarmed at once.
 - The operator sees per credential how close its peak hour comes to the limit and acts before a wait.
-- A report costs one more statement per budget for the hour, and a statement per lane with a hold.
+- A report costs one statement per kind for all its budgets together - the hours, the changes of the limit and the wait counters, besides the minutes and windows it wrote before -, and one append of the audit rows of its holds (section 2, `store.record`, M65).
 - The hub's job writes its own clients' figures every 10 seconds with the same statements, one transaction per pass.

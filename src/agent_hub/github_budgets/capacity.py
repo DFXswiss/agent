@@ -5,15 +5,17 @@ each credential (an App installation, an account) consumes of each GitHub resour
 names, and shows how far it is from that limit.
 
 **The hours** (`hub.github_budget_hour`, `store.HOUR_UPSERT`): per identity, resource and hour of the hub's clock the
-executors' reports added up - the highest limit GitHub named, the lowest remaining it named, and per lane
-(`write`, `read`, `background`) the requests counted, the requests held and the longest hold.
+executors' reports added up - the limit and remaining of the one word that named the highest consumption
+(`limit - remaining`) among the words whose window touched the hour, and per lane (`write`, `read`, `background`) the
+requests counted, the requests held and the longest hold.
 
 **One hour** (`Hour`):
 
-- `used`: the highest consumption GitHub named in a window that touched the hour, `limit - remaining_min`; it counts
+- `used`: the highest consumption GitHub named in a window that touched the hour, `limit - remaining_min` of that one
+  word, so a limit GitHub raised or lowered within the hour never meets the remaining of another window; it counts
   every consumer of the credential, also requests no executor counted.
-- `share`: `used / limit`; `margin`: `remaining_min`, the requests that were still free at the tightest moment, and
-  `margin_share` the same as a share of the limit.
+- `share`: `used / limit`; `margin`: `remaining_min`, the requests that were still free in that word, and
+  `margin_share` the same as a share of its limit.
 - `counted` per lane: the requests the executors sent; `held` per lane: the requests they held for the quota - demand
   the budget did not meet - and `longest` the longest hold.
 

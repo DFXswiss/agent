@@ -93,7 +93,48 @@ def test_a_change_of_the_limit_github_names_is_kept_and_shown(watch: Watch) -> N
     assert shown == {"account:7": [5000], "installation:31": [6750, 12500]}
     installation = next(entry for entry in found if entry["identity"] == "installation:31")
     assert installation["limit"] == 12500
-    assert installation["hours"][-1]["limit"] == 12500
+    # the hour's figures are those of the one word with the highest consumption (Review 2 of 1a21641, finding 1):
+    # 12500 - 9000, never 12500 against the 5900 remaining of the window of 6750
+    hour = installation["hours"][-1]
+    assert (hour["limit"], hour["used"], hour["margin"]) == (12500, 3500, 9000)
+
+
+@pytest.mark.parametrize("together", [False, True])
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        # GitHub raised the limit: the old window used 200 of 5000, the new one 100 of 12500
+        ((5000, 4800, 600), (12500, 12400, 3000), (5000, 4800, 200, 0.04)),
+        # GitHub lowered it: the old window used 500 of 12500, the new one 100 of 5000
+        ((12500, 12000, 600), (5000, 4900, 3000), (12500, 12000, 500, 0.04)),
+    ],
+)
+def test_an_hour_takes_its_consumption_from_one_word_when_the_limit_changes(
+    watch: Watch,
+    first: tuple[int, int, int],
+    second: tuple[int, int, int],
+    expected: tuple[int, int, int, float],
+    together: bool,
+) -> None:
+    """Review 2 of 1a21641, finding 1: an hour's `used` is the limit minus the remaining of one word - the one that
+    named the highest consumption -, in the upsert across reports and in the merge within one report. Red before: the
+    highest limit and the lowest remaining of different windows gave 7700 for a rising limit and 7600 (over the
+    target) for a falling one, though at most 500 were consumed."""
+    _hour(watch, 0)
+    words = [
+        {**item(watch, remaining, reset_in=reset_in), "limit": limit} for limit, remaining, reset_in in (first, second)
+    ]
+    if together:
+        report(watch, watch.shared, *words)
+    else:
+        for word in words:
+            report(watch, watch.shared, word)
+    limit, remaining, used, ratio = expected
+    assert _hours(watch) == [(limit, remaining, 0, 0)]
+    [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
+    [hour] = budget["hours"]
+    assert (hour["limit"], hour["used"], hour["margin"], hour["share"]) == (limit, used, remaining, ratio)
+    assert budget["summary"]["over_target"] is False
 
 
 def test_a_budget_named_twice_in_one_report_adds_up_as_two_reports(watch: Watch) -> None:

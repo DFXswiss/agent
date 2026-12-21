@@ -4135,9 +4135,9 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `summary` is `{hours, peak_hour, peak_used, peak_share, p95_used, p95_share, margin_at_peak, margin_at_peak_share, person_held_hours, held, over_target}`, `limits` is `[{at, limit}]`.
     `hours` is `[{hour, limit, used, share, margin, margin_share, counted, held, longest}]`.
     The identities are those the central executors reported and those of the hub's own GitHub clients (ADR-1914 section 2a: an installation `installation:<id>`, an App's own bucket `app:<id>`).
-    `used` is the highest consumption GitHub named in a window that touched the hour (the limit minus the lowest remaining), `margin` that lowest remaining; `counted` and `held` are the requests the executors and the hub's own clients sent and held per lane (held requests are unmet demand), `longest` the longest hold in seconds.
+    `used` is the highest consumption GitHub named in a window that touched the hour (the limit minus the remaining of that one word, `limit` its limit), `margin` that word's remaining; `counted` and `held` are the requests the executors and the hub's own clients sent and held per lane (held requests are unmet demand), `longest` the longest hold in seconds.
     The summary names the peak hour, the 95th percentile hour (nearest rank), the margin at the peak in requests and as a share, the hours with a hold of the lane `write` or `read` (each a defect) and `over_target`: the peak is above `target_share` (60 %, ADR-1914 section 3).
-    `limits` lists every change of the limit GitHub named (`x-ratelimit-limit`) within the window (`hub.github_limit_change`), so a change of an installation's limit is visible.
+    `limits` lists the newest 50 changes per budget of the limit a live word of GitHub named (`x-ratelimit-limit`) within the window, oldest first, taken from at most the newest 2,000 rows of `hub.github_limit_change` in the window, so a change of an installation's limit is visible.
     Another `hours` is `400 request_invalid` (read resource `platform.github_capacity`; the agent tool's `github capacity` prints it)
 
 - Method and path: `GET /v1/platform/github-capacity/breakdown?identity=<id>&resource=<r>&hours=<1-24>&top=<1-25>` **(new, ADR-1914 addendum)**

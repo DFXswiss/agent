@@ -7,9 +7,11 @@
 -- (`agent_hub.github_budgets.defects`, the audit action `github.quota_wait`, the textfile counter
 -- `agent_hub_github_quota_waits_total`).
 --
--- `hub.github_budget_hour` adds the executors' reports up per identity, resource and hour exactly as
--- `hub.github_budget_count` does per minute (an update only adds counts and holds, takes the longer hold, the lower
--- remaining and the higher limit), so the capacity view reads at most one row per budget and hour instead of sixty.
+-- `hub.github_budget_hour` adds the executors' reports up per identity, resource and hour as
+-- `hub.github_budget_count` does per minute (an update adds counts and holds and takes the longer hold), but keeps the
+-- limit and remaining of the one word that named the highest consumption (limit minus remaining, `store.HOUR_UPSERT`),
+-- so an hour never measures one window's remaining against another window's limit; the capacity view reads at most
+-- one row per budget and hour instead of sixty.
 -- A report's word (limit, remaining) counts for an hour only while its window touches the hour (`store.record`): an
 -- executor reports every budget it ever saw, also one whose window ended long ago, and that old word must not read as
 -- consumption of every later hour. The table starts empty: the minute rows kept since 2026-12-12 cannot tell a word
