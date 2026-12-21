@@ -170,7 +170,8 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
     try {
       await deliver(ready, await sign(app.tasks, credentials, ready.view, key, ready.rpId, origin));
     } catch (caught) {
-      setNotice(caught instanceof CeremonyCancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
+      const cancelled = caught instanceof CeremonyCancelled;
+      setNotice(cancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
     } finally {
       setBusy(false);
     }
@@ -231,7 +232,13 @@ function NoticeLine({ notice }: { readonly notice: Notice }) {
   const { t, error } = useI18n();
   if (notice.kind === 'error') {
     return (
-      <p role="alert" className="m-0 text-sm text-red-800" data-testid="deploy.notice" data-kind="error" data-code={notice.code}>
+      <p
+        role="alert"
+        className="m-0 text-sm text-red-800"
+        data-testid="deploy.notice"
+        data-kind="error"
+        data-code={notice.code}
+      >
         {error(notice.code).title}
       </p>
     );
@@ -287,6 +294,8 @@ function Ready({
   const images = request === null ? [] : request.artifacts.flatMap((item) => imageOf(item) ?? []);
   const open = offered(view);
   const unsigned = unsignedKeys(keys, view);
+  // one of the person's keys signed already: the page offers the next one at once
+  const mine = keys.some((key) => view.fingerprints.includes(key.fingerprint));
   // the inline key steps report their count after every read: a new key reads the page again
   const keyCount = useCallback(
     (count: number) => {
@@ -429,7 +438,7 @@ function Ready({
             })}
           </ul>
         )}
-        {open && view.fingerprints.some((print) => keys.some((key) => key.fingerprint === print)) && unsigned.length > 0 && (
+        {open && mine && unsigned.length > 0 && (
           <p className="m-0 text-sm text-gray-800" data-testid="deploy.sign.second">
             {t('deploy.sign.second')}
           </p>

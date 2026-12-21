@@ -1474,9 +1474,7 @@ class Seeder:
             "target": "host-a/api/service",
         }
         header = deploy_record.new_header(id=target, wg=org.wg, epoch=1, author=founder.id, ts=format_time(at))
-        record = deploy_record.seal_target(
-            org.keys["wg", org.wg, 1], header, body_json(body), founder.identity.sig
-        )
+        record = deploy_record.seal_target(org.keys["wg", org.wg, 1], header, body_json(body), founder.identity.sig)
         new = deploy_targets.NewTarget(
             record=record,
             device_sig=deploy_sshsig.ed25519_key_line(ed25519_public_raw(device_sig)),
@@ -1507,7 +1505,8 @@ class Seeder:
 
         not_after = (at + timedelta(hours=23)).strftime(second)
         proposal = deploy_sshsig.sign_ed25519(device_sig, text.encode("ascii"), deploy_sshsig.NS_PROPOSAL)
-        store("proposal", {"not_after": not_after, "request": request}, {"sig": proposal, "text": text, "v": 1}, recipients, None)
+        proposal_meta = {"not_after": not_after, "request": request}
+        store("proposal", proposal_meta, {"sig": proposal, "text": text, "v": 1}, recipients, None)
         approvers = [Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()]
         for index in range(count):
             sig = deploy_sshsig.sign_ed25519(approvers[index % 2], text.encode("ascii"), deploy_sshsig.NS_PRD)
