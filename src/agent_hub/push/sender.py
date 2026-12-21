@@ -59,8 +59,8 @@ VARIANTS = {
 for the owner's laptop (ADR-904 stage S4b); `model.access_none`: no subscription of the organization is usable
 (2026-12-14, to its admins, once per outage); `deploy.attention`: a deploy request waits for the person's approval
 (ADR-849 section 7), pushed like a decision of `task.attention` with the URL of its approval page. A direct message
-(ADR-1050 C5) is pushed as the variant `message` with the URL `/notifications`: the payload names neither its sender nor its text (the row's `ref`
-with the sender's ID is not part of it)."""
+(ADR-1050 C5) is pushed as the variant `message` with the URL `/notifications`: the payload names neither its sender
+nor its text (the row's `ref` with the sender's ID is not part of it)."""
 _context: dict[str, Any] = {}
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="push")
 _pending: list[Future[None]] = []

@@ -76,8 +76,9 @@ import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
+import { DeployApprovals } from '../home/DeployApprovals';
 import { CaptureForm } from './CaptureForm';
-import { FirstTask } from './FirstTask';
+import { FirstTask, workgroupLabel } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
@@ -926,6 +927,17 @@ export function OverviewScreen() {
           directory={directory}
           now={now}
           query={search}
+          // "Waiting for me" starts with the open deploy requests that wait for the reader (ADR-849 section 7), which
+          // the hub counts in it
+          {...(situation === MINE && {
+            lead: (
+              <DeployApprovals
+                org={org}
+                wgName={(id) => workgroupLabel(t, directory, state, id)}
+                testId="tasks.situation.deploys"
+              />
+            ),
+          })}
         />
       ) : (
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>

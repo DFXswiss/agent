@@ -42,5 +42,8 @@
   "availability.usable": "{n} von {total} Abos nutzbar",
   "availability.release": "Wird frei {time}",
   "availability.ahead": "+24 h",
-  "availability.trend": "DFX Workspace in den letzten 24 Stunden, jetzt {percent} frei"
+  "availability.trend": "DFX Workspace in den letzten 24 Stunden, jetzt {percent} frei",
+  "deploys.title": "Produktions-Deploys, die auf deine Freigabe warten",
+  "deploys.item": "Workgroup „{wg}“, wartet seit {since}, gültig bis {until}",
+  "deploys.open": "Prüfen und signieren"
 }

@@ -22,11 +22,11 @@ organization and workgroup, no task; its `ref` is the record's reference. `refre
 caller publishes them after its commit (`agent_hub.notifications.rules.publish_rows`).
 
 **Reading** (`list_mine`, `agent_hub.attention.read.deploy_approvals`): a person sees only their own records, and
-only of the workgroups they read now (the rule of `agent_hub.attention.read.readable_workgroups`), so a person who lost the workgroup sees nothing
-before the job ends the record. `GET /v1/orgs/{org}/deploy-attention` lists them like a task's record of
-`needs_decision` (longest waiting first, a cursor of the form of the task lists), each with its link; the counters
-`needs_decision` and `needs_decision_mine` of the org's summary count them like a task's record that waits for the
-caller ("Waiting for me").
+only of the workgroups they read now (the rule of `agent_hub.attention.read.readable_workgroups`), so a person who
+lost the workgroup sees nothing before the job ends the record. `GET /v1/orgs/{org}/deploy-attention` lists them
+like a task's record of `needs_decision` (longest waiting first, a cursor of the form of the task lists), each with
+its link; the counters `needs_decision` and `needs_decision_mine` of the org's summary count them like a task's
+record that waits for the caller ("Waiting for me").
 
 Nothing here reads a sealed box, a text, a label or a repository.
 """

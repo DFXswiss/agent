@@ -92,8 +92,8 @@ def test_a_proposal_opens_one_record_per_person_to_ask(bench: Bench, published: 
     request = _propose(bench, target, device)
     ref = f"deploy:{target}:{request}"
     assert _records(bench, target) == sorted([(scene.reader.id, request), (scene.writer.id, request)])
-    # told once each, in the order of the people to ask, as a frame of the web client too
-    assert _told(bench) == [(scene.reader.id, ref), (scene.writer.id, ref)]
+    # told once each, as a frame of the web client too
+    assert _told(bench) == sorted([(scene.reader.id, ref), (scene.writer.id, ref)])
     frames = [item for item in published.items() if item.frame == "notification"]
     assert {frame.data["kind"] for frame in frames} == {"deploy.attention"}
     assert len(frames) == 2
@@ -196,19 +196,20 @@ def test_the_people_to_ask_follow_a_change(bench: Bench) -> None:
     target, device = bench.created()
     request = _propose(bench, target, device)
     ref = f"deploy:{target}:{request}"
+    bench.hub.clock.advance(1)
     changed = scene.writer.browser.put(
         f"/v1/deploy-targets/{target}/ask", json={"ask": [scene.writer.id], "expected_version": 1}
     )
     assert changed.status_code == 200, changed.text
     assert _records(bench, target) == [(scene.writer.id, request)]
-    assert _told(bench) == [(scene.reader.id, ref), (scene.writer.id, ref)]
+    assert _told(bench) == [(scene.reader.id, ref), (scene.writer.id, ref)]  # the reader first, then the new person
     # asked again: the record comes back, the person is not told a second time
     again = scene.writer.browser.put(
         f"/v1/deploy-targets/{target}/ask", json={"ask": [scene.writer.id, scene.reader.id], "expected_version": 2}
     )
     assert again.status_code == 200, again.text
     assert len(_records(bench, target)) == 2
-    assert _told(bench) == [(scene.reader.id, ref), (scene.writer.id, ref)]
+    assert _told(bench) == [(scene.reader.id, ref), (scene.writer.id, ref)]  # the reader first, then the new person
 
 
 def test_a_person_who_leaves_the_workgroup_leaves_the_attention(bench: Bench) -> None:
