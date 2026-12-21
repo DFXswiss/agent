@@ -70,9 +70,12 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 
 ### 2b. The fold out of the request
 
-- The request of a report (`POST /v1/device/github-budgets`, `store.record`) writes only what ADR-1051 wrote - each budget's word, the minutes and the windows' sessions, the latter two in one statement each for all budgets - and the report itself in one row of `hub.github_budget_report` (its budgets' words, figures and breakdown in a compact list).
+- The request of a report (`POST /v1/device/github-budgets`, `store.record`) writes only what ADR-1051 wrote - each budget's word, the minutes and the windows' sessions, the latter two in one statement each for all budgets - and, when the fold needs any of its budgets, those budgets in one row of `hub.github_budget_report` (their words, figures and breakdown in a compact list).
+- The fold needs a budget that counted or held requests or carries a breakdown, or whose word the hours do not have yet: the device's first word on it, another limit, a new window, a lower remaining or the device's first word in the hour (`store._needed`, read against the device's previous words in one statement); a report of idle budgets whose words did not move keeps no row.
 - The job `github_budgets.fold` runs every second (`jobs.FOLD_SECONDS`) and folds the oldest reports not folded yet, each as of its receipt, then sets their `folded_at` (`store.fold`).
   It writes the hours, the changes of the limit, the breakdown (`hub.github_call_hour`, `hub.github_task_hour`) and the defect signal of section 4 (the counter and an audit row per budget and lane, actor the reporting device).
+- A pass gathers all its reports first and writes them in one statement per kind, its keys sorted, in a fixed order - the hours, the changes of the limit, the breakdown, the wait counters, the audit rows last (`store._Pass`); the hub's meter (section 2a) writes through the same order.
+  So every pass takes its row locks in one order and takes the global audit lock (`append_audits`) only after every other lock, held until its commit (the lock order of ADR-1452), and a fold pass never waits for a row while it holds that lock.
 - A pass takes at most 32 reports and at most the work of one report at the contract's maximum (`store.FOLD_WEIGHT`, counted in budgets, held lanes, labels and session counts) in one transaction, so each pass and each statement stays within 100 ms (ADR-1191); it always folds one report at least.
 - A report is never deleted (E-66): `folded_at` marks it folded, a folded report is never folded again, and a failed pass folds nothing, so the next one takes the same reports.
 - The capacity view, the breakdown and the counter lag a report by the seconds until its fold.
@@ -149,6 +152,9 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - Every wait for a GitHub quota leaves a record that names who waited and for how long, and the operator is alarmed at once.
 - The operator sees per credential how close its peak hour comes to the limit and acts before a wait.
-- A report's request costs what it cost before (the words, the minutes and the windows) and one insert of the kept report; the job `github_budgets.fold` writes the rest within a second, one statement per kind and report and one append of the audit rows of its holds (section 2b, M65).
-- `hub.github_budget_report` grows by one row per report, every 10 seconds per executor, and is never deleted (E-66).
+- A report's request costs what it cost before (the words, the minutes and the windows), one read of the device's previous words and, when the fold needs it, one insert of the kept report; the job `github_budgets.fold` writes the rest within a second, one statement per kind for all reports of a pass and one append of the audit rows of their holds, last (section 2b, M65).
+- `hub.github_budget_report` grows with use: one row per report that the fold needs, never deleted (E-66).
+  A row of production's shape (about a dozen budgets with a few dozen labels) takes 1.9 KB stored, a busy one (360 labels) 8.1 KB, one at the contract's maximum 16.9 KB.
+  At 1,000 to 2,400 GitHub operations an hour (the DFX workgroup's operation journal), 3 to 7 operations fall into each 10-second report of an active executor, so nearly every report is kept: about 8,640 rows a day per executor, 16 to 70 MB a day and 6 to 26 GB a year per executor.
+  Every kept row is a copy of what the fold wrote into the hours, the breakdown and the defect signal, so keeping it forever is a copy that the bound rule of `agent_hub.storage.bounds` does not allow; deleting or emptying folded rows needs the owner's decision (E-66).
 - The hub's job writes its own clients' figures every 10 seconds with the same statements, one transaction per pass.

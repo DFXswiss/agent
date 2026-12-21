@@ -1193,6 +1193,7 @@ board).
   - Columns: `id` bigint identity PK, `device_id` uuid FK `device`, `received_at`, `budgets` jsonb (a list, one entry per budget), `folded_at` NULL; partial index (`id`) where `folded_at` is null
   - Notes: each central executor's report of `POST /v1/device/github-budgets` as its request received it, kept for the job `github_budgets.fold` (class `kept`; ADR-1914 section 2b, hub migration `20261221151506_github_capacity`); never deleted (E-66); not exported.
     The job folds it into `github_budget_hour`, `github_limit_change`, `github_call_hour`, `github_task_hour` and the defect signal and sets `folded_at` once.
+    Only a report the fold needs keeps a row (requests counted or held, a breakdown, or a word that moved); a row takes 1.9 KB stored at production's shape and 16.9 KB at the contract's maximum, about 8,640 rows a day per active executor, 6 to 26 GB a year each (ADR-1914 Consequences).
 - Table: `github_limit_change`
   - Columns: (`identity`, `resource`, `at`) PK, `rate_limit`; index (`at`)
   - Notes: every change of the limit GitHub names for an identity and resource (`x-ratelimit-limit`): a live word (its window has not ended) whose limit differs from the newest row appends one (class `kept`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the `limits` of the capacity view, the newest 50 per budget; not exported

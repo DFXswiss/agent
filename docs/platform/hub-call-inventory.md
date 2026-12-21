@@ -1842,12 +1842,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The report at its maximum, two forms, each run 100 times: 64 budgets, each with holds in every lane (192 audit and counter rows) and 200 sessions of the window, and a breakdown of 400 labels and 200 session counts in the whole report (the hub's bound per report) - spread over every budget, or in one budget (about 580 KB each, below the body bound of 1 MiB).
 - Its request writes the words, the minutes, the windows and the kept report (`store.record`); the job `github_budgets.fold` writes the hours, the changes of the limit, the breakdown and the defects, run in the test after each report until no report is left (ADR-1914 section 2b).
 - Volume: `hub.github_budget_hour` with 20 budgets of a year of hours (175,200 rows), `hub.github_budget_count` with 10 budgets of 30 days of minutes (432,000 rows), `hub.github_call_hour` with 20 budgets of 30 days at 300 labels an hour (4,320,000 rows), `hub.github_task_hour` with 20 tasks per budget and hour (288,000 rows), 300,000 audit rows.
-- Four runs on #1914's head fffb43a (the heads after it change only documents), median / p99 / slowest in ms; no request, pass or statement over 100 ms in any run:
-  - report (200 requests a run): 22.02 / 33.88 / 49.45, 23.10 / 30.34 / 49.10, 22.10 / 27.24 / 33.57, 22.37 / 28.97 / 33.67;
-  - pass of `github_budgets.fold` (200 a run, one report at the contract's maximum each): 30.79 / 40.33 / 60.40, 31.18 / 40.16 / 62.26, 30.15 / 38.07 / 56.96, 30.59 / 36.70 / 41.11;
-  - capacity: 23.29 / 26.21 / 26.28, 24.28 / 31.17 / 32.17, 23.35 / 32.67 / 35.31, 23.71 / 26.33 / 26.47;
-  - breakdown: 43.26 / 62.98 / 68.83, 44.92 / 61.06 / 61.78, 43.13 / 50.23 / 62.03, 43.84 / 48.46 / 72.17;
-  - pass of `github_budgets.hub_meter`: 1.72 / 2.14 / 2.32, 2.45 / 3.01 / 3.20, 1.72 / 2.18 / 2.36, 1.77 / 2.20 / 2.35.
+- Four runs on #1914's head cd7eda0 (the heads after it change only documents), median / p99 / slowest in ms; no request, pass or statement over 100 ms in any run:
+  - report (200 requests a run): 21.48 / 29.41 / 39.92, 21.93 / 29.23 / 48.04, 22.22 / 33.59 / 56.44, 21.41 / 26.01 / 36.13;
+  - pass of `github_budgets.fold` (200 a run, one report at the contract's maximum each): 31.01 / 41.40 / 59.91, 31.93 / 36.87 / 40.86, 31.83 / 38.95 / 41.02, 31.25 / 37.35 / 57.95;
+  - the time a fold pass holds the global audit lock, from the start of its audit append to the end of its commit: 8.61 / 13.90 / 21.58, 8.92 / 10.54 / 12.23, 8.96 / 12.82 / 13.92, 8.60 / 11.34 / 34.33;
+  - capacity: 22.52 / 25.08 / 26.38, 23.13 / 25.48 / 28.06, 23.34 / 30.13 / 31.78, 22.45 / 25.39 / 27.18;
+  - breakdown: 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75;
+  - pass of `github_budgets.hub_meter`: 1.96 / 2.48 / 2.55, 2.31 / 2.73 / 2.79, 2.47 / 3.16 / 3.18, 2.09 / 2.76 / 2.85.
+- A fold pass writes all its reports in one statement per kind, keys sorted, the audit rows last (`store._Pass`); on fffb43a, which appended the audit rows of each report before folding the next, the report took 22.02 to 23.10 ms median and 33.57 to 49.45 ms slowest and the pass 30.15 to 31.18 ms median and 41.11 to 62.26 ms slowest in four runs.
+- A kept report row takes 1,853 bytes stored at production's shape (12 budgets, 36 labels, 12 session counts), 8,116 bytes with 360 labels and 16,882 bytes at the contract's maximum (`pg_column_size` of the row, jsonb compressed).
 - Before the fold, the report wrote the hours, the changes of the limit, the breakdown and the defects in its request: on 2ea9666 its slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (median about 52 ms), one request of 800 over the bound, so that work left the request.
 - The report writes the minutes and windows of all its budgets in one statement each: with one statement per budget for everything (head fac9a7e) a rerun of the same test took 69.30 / 83.98 / 107.89 ms, over the bound.
 - Pipeline mode for the report's statements was measured and left out: single reports stalled to 106 to 139 ms in three runs.
