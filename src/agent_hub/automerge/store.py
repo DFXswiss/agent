@@ -1582,6 +1582,11 @@ def decide(
         decision.state = replace(decision.state, detail=None)
         link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
+    if tell is not None and tell["event"] == NOT_READY and not _knows_hub_ready(connection, scope.device):
+        # a runner before WP-29b words `not_ready` as its own failed call with the merge account (ask an admin for
+        # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
+        # nothing of it, the event stays audited (Review 1 of #1939)
+        tell = None
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
@@ -1616,6 +1621,14 @@ def decide(
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]
+
+
+def _knows_hub_ready(connection: Connection, device: UUID) -> bool:
+    """The watching device announced `ready.hub` (WP-29b), so it words the hub's `not_ready` tells (one probe of the
+    device's primary key, only for such a tell)."""
+    from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
+
+    return announced(connection, device, READY_HUB)
 
 
 READY_CODES = {"stale": "merge_outdated"}

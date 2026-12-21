@@ -667,13 +667,10 @@ def test_the_rule_modules_are_the_interfaces_names() -> None:
 )
 def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: dict[str, Any]) -> None:
     """WP-29b after ADR-1905: the hub keeps a person's hold as the Ready rule reads it (`rules.guard.guarded`,
-    `draft_hold.ready_hold`, with the account that decided it), whatever the trusted guard file's lifecycle says - no
-    fact of the withdrawn rule is built any more."""
+    `draft_hold.ready_hold`, with the account that decided it), whatever the trusted guard file's lifecycle says."""
     rules.ready_hold = hold
     rules.config = {**CONFIG, "lifecycle": {**CONFIG["lifecycle"], "enabled": True, "auto_ready": True}}
-    built = build(world()).facts
-    assert built[hubfacts.READY_HOLD] == hold
-    assert hubfacts.WITHDRAWN_GUARD_OWNS_READY not in built
+    assert build(world()).facts[hubfacts.READY_HOLD] == hold
 
 
 def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:

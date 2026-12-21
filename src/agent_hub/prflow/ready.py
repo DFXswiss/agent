@@ -102,7 +102,7 @@ def _refusal_of(connection: Any, pull: store.Pull, own: int | None = None) -> st
         return live.DEFERRED
     found = readying.refusal_of(assessment, own)
     if found == "facts_unavailable":
-        return live.DEFERRED  # a person's hold that did not read yet (`pending`, `unavailable`): read again next pass
+        return live.DEFERRED  # a hold that did not read (`unavailable`, or facts built before it): read again next pass
     if found is not None:
         return "stale"
     return None if readying.writes_for(pull.org_id) else live.DEFERRED

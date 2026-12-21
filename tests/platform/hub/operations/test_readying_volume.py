@@ -34,6 +34,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.device.features import features_of
@@ -42,7 +43,7 @@ from agent_hub.operations import readying
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.plan import Assessment
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, admin_params
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
 from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, link, seed, target
@@ -133,6 +134,11 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
         wg = ops.scene.sessions[session][1]
         volume(ops, repo, wg, other, other_session)
         quiet(migrated_db, *SEEDED)
+        # the seed's dirty pages are written out before anything is measured (Review 1 of #1939): otherwise the
+        # kernel's writeback of hundreds of megabytes runs under the measured statements, and a durable COMMIT of
+        # the route waits behind it (the flush stall of V17, #1959); the route's own COMMIT stays measured
+        with psycopg.connect(**{**admin_params(), "dbname": migrated_db.name}, autocommit=True) as admin:
+            admin.execute("CHECKPOINT")
     return task, session, repo, wg
 
 

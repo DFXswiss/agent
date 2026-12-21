@@ -70,8 +70,13 @@ The writer is the one the merge executor wires (`merge_executor` on, the shared 
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
 `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -
 auto-merge's own Ready, or a session's, whose acceptance marks it (`readying.record`) -, the hub tells the task the
-event `not_ready` (code `merge_outdated` or `upstream_error`, audited `pr.auto_merge`; runners before WP-29b know the
-event as their own notice) and wants the Ready again under a new attempt.
+event `not_ready` (code `merge_outdated` or `upstream_error`, audited `pr.auto_merge`) and wants the Ready again under
+a new attempt.
+Every `not_ready` of the hub - also with the reasons `stopped`, `ready_writer_unavailable` and `draft_hold` - is told
+only through a watching device that announced `ready.hub`, which words it as the hub's Ready.
+A runner before WP-29b words the event as its own failed call with the merge account (ask an admin for
+`Pull requests: write`, "does not try again"), so through such a device the task is told nothing of it; the event
+stays audited (`automerge.store._knows_hub_ready`).
 A claim without an outcome (the hub stopped between the claim and the write, or the transaction of the outcome failed)
 counts as such an end once it is older than `readying.CLAIM_WINDOW` (10 minutes) while the reader's row still shows the
 draft at that head (`unsettled`); a pull request that row shows out of draft was written and is settled by it.

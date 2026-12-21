@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.db.pool import transaction
 from agent_hub.merging import policy
 from agent_hub.merging.github_writer import WriterError
-from agent_hub.prflow import ready
+from agent_hub.prflow import live, ready, store
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import FixedClock
-from tests.platform.hub.prflow.test_live import HEAD, NEXT, REPO, _claims, _intent, _runs, _seed
+from tests.platform.hub.prflow.test_live import HEAD, NEXT, OTHER_ORG, REPO, _claims, _intent, _runs, _seed
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 CLEAN = Assessment(
@@ -227,3 +230,112 @@ def test_the_job_reads_the_hold_for_the_account_the_session_acts_as(
     assert ready.run_pass(hub_pool, clock(), writer) == {outcome: 1}
     assert _runs(owner) == {key: outcome}
     assert len(writer.written) == (1 if outcome == "done" else 0)
+
+
+# --- every path of the job (A38 rule 2, Review 1 of #1939) ---------------------------------------------------------
+
+
+def _row(owner: psycopg.Connection[Any], clock: FixedClock) -> tuple[Any, ...]:
+    """The one pending intent as the job's page reads it (`ready._PENDING`)."""
+    start = clock() - store.LIVE_WINDOW
+    rows = owner.execute(ready._PENDING, (start, start, UUID(int=0), ready.LIMIT)).fetchall()
+    assert len(rows) == 1
+    return tuple(rows[0])
+
+
+def test_an_assessor_that_fails_defers_the_intent(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Failing:
+        def assess(self, connection: Any, pull: Any) -> Assessment | None:
+            raise RuntimeError("the reader's facts do not read")
+
+    monkeypatch.setattr(ready, "FactsAssessor", Failing)
+    repo = _seed(owner)
+    _intent(owner, repo, "ready", clock(), mode="hub")
+    writer = Writer()
+    assert ready.run_pass(hub_pool, clock(), writer) == {live.DEFERRED: 1}
+    assert (writer.prepared, _runs(owner)) == ([], {})
+
+
+def test_the_claim_of_an_intent_that_ran_or_has_no_pull_request(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """`_claim`: an intent that already ran is left (another process had it); one whose pull request the reader no
+    longer keeps is recorded `stale`; one the row allows but step 0 did not resolve waits for the next pass."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    row = _row(owner, clock)
+    with transaction(hub_pool) as connection:
+        assert ready._claim(connection, row, clock(), None) == (live.DEFERRED, None)
+    gone = (row[0], UUID(int=1), *row[2:])
+    with transaction(hub_pool) as connection:
+        assert ready._claim(connection, gone, clock(), "PR_node") == ("stale", None)
+    assert _runs(owner) == {key: "stale"}
+    with transaction(hub_pool) as connection:
+        assert ready._claim(connection, row, clock(), "PR_node") == (None, None)
+
+
+def test_an_intent_for_a_pull_request_of_another_organization_is_foreign(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    theirs = _seed(owner, name="invented-org/invented-other", org=OTHER_ORG)
+    key = _intent(owner, theirs, "ready", clock(), mode="hub")  # recorded for ORG
+    writer = Writer()
+    assert ready.run_pass(hub_pool, clock(), writer) == {live.FOREIGN: 1}
+    assert (writer.prepared, writer.written, _runs(owner)) == ([], [], {key: live.FOREIGN})
+
+
+class Raising(Writer):
+    def __init__(self, error: BaseException, *, at: str = "mark_ready") -> None:
+        super().__init__()
+        self.error, self.at = error, at
+
+    def ready_node(self, request: policy.Pinned) -> str | policy.Written:
+        if self.at == "ready_node":
+            raise self.error
+        return super().ready_node(request)
+
+    def mark_ready(self, request: policy.Pinned, node: str) -> policy.Written:
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome"), [(WriterError("http_502"), "refused:http_502"), (RuntimeError("lost"), "failed")]
+)
+def test_a_write_that_raises_is_recorded_once(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException, outcome: str
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    assert ready.run_pass(hub_pool, clock(), Raising(error)) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+
+
+def test_an_error_of_one_intent_never_stops_the_pass(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """An error the writer does not name before the claim is counted `error`; nothing is claimed or recorded."""
+    repo = _seed(owner)
+    _intent(owner, repo, "ready", clock(), mode="hub")
+    assert ready.run_pass(hub_pool, clock(), Raising(RuntimeError("broken"), at="ready_node")) == {"error": 1}
+    assert (_runs(owner), _claims(owner)) == ({}, set())
+
+
+def test_a_pass_reads_at_most_its_pages(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While every intent of a full page waits, the pass reads the next page, and ends after `PAGES`."""
+    monkeypatch.setattr(ready, "LIMIT", 1)
+    monkeypatch.setattr(ready, "PAGES", 2)
+    Fixed.found = None  # no facts yet: every intent waits
+    repo = _seed(owner)
+    for _ in range(3):
+        _intent(owner, repo, "ready", clock(), mode="hub")
+    assert ready.run_pass(hub_pool, clock(), Writer()) == {live.DEFERRED: 2}
+
+
+def test_the_job_passes_with_the_merge_executors_writer(hub_pool: Pool, clock: FixedClock) -> None:
+    """`sweep`: one pass with `policy.writer()`; unwired, it reads nothing."""
+    assert ready.sweep(SimpleNamespace(pool=hub_pool, clock=clock)) == {}
+    assert len(ready.JOBS) == 1

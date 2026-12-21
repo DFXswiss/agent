@@ -137,12 +137,10 @@ NEWEST = (
 )
 """The newest hub Ready of a head with its outcome and when it was claimed, if it ran at all, and whether any hub
 Ready of the head was written (`failed`)."""
-COORDINATED = (
-    "SELECT 1 FROM hub.core_repo WHERE org_id = %s AND lower(full_name) = lower(%s) AND unlisted_at IS NULL"
-    " AND coordinated"
-)
-"""The runner's plaintext repository is a listed, coordinated repository of the task's organization (`decide`: a link
-of the own task the hub ties to no pull request is `not_coordinated` when it is not, else `not_own`)."""
+COORDINATED = "SELECT 1 FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
+"""The runner's plaintext repository is a listed, coordinated repository of the task's organization (`decide`: a pull
+request that is not the task's own is `not_coordinated` when it is not, else `not_own`); the name as `OWN` compares it,
+one probe of `core_repo_listed_name` (`org_id`, `full_name`)."""
 EXPIRED, UNSETTLED, ORPHANED = "expired", "unsettled", "orphaned"
 """The outcomes of `failed` besides a run's own: never run within `store.LIVE_WINDOW`; claimed without an outcome for
 longer than `CLAIM_WINDOW` while the reader's row still shows the draft at that head; no hub Ready of the head at all

@@ -566,9 +566,6 @@ async def _gate_holds(
             facts["triage"]["checks"] = "failure"
 
 
-WITHDRAWN_GUARD_OWNS_READY = "guard_owns_ready"
-"""A kept fact an earlier build of WP-29b wrote (the trusted file gave Ready to the A38 guard); ADR-1905 withdrew that
-refusal, so no build writes it any more and `facts_of` drops it from rows kept before."""
 REVIEW2_MODEL_READ = "review2_model_read"
 """The kept fact of the Ready rule (WP-29b of ADR-1939): the approval policy loaded in the build, so the model Review 2
 must name on the base was decided (`rules.guard._model`); False when it did not load and the guard's reader counted a
@@ -1054,7 +1051,7 @@ def facts_of(found: Kept, conditions: Conditions) -> Facts:
     `criteria` true - the device's attempt checks it under the merge lock (ADR-1316 decision A) -, the hub's head key
     and facts key."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, WITHDRAWN_GUARD_OWNS_READY):
+    for name in (REVIEW2_MODEL_READ, READY_HOLD):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)

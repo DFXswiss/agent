@@ -2387,14 +2387,23 @@ def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoint
     assert decided(checkpoints, merge_item(only)) == [{"state": "waiting", "reason": "review1", "attempt": None}]
 
 
-@pytest.mark.parametrize(("outcome", "code"), [("stale", "merge_outdated"), ("expired", "upstream_error")])
+@pytest.mark.parametrize(
+    ("outcome", "code", "features"),
+    [
+        ("stale", "merge_outdated", ["ready.hub"]),
+        ("expired", "upstream_error", ["ready.hub"]),
+        ("stale", "merge_outdated", []),  # a runner before WP-29b: audited, told nothing (Review 1 of #1939)
+    ],
+)
 def test_a_hub_ready_that_ended_without_the_write_is_told_and_wanted_again(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, outcome: str, code: str
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, outcome: str, code: str, features: list[str]
 ) -> None:
     """Review 2 of #1939: an accepted Ready is never lost silently. When the hub's own Ready of the head ended without
     the write (`readying.failed`), the task is told `not_ready` with its code (audited), the head is no longer marked
-    readied, and the next report records a new attempt."""
+    readied, and the next report records a new attempt. A runner before WP-29b would word `not_ready` as its own failed
+    call with the merge account, so it is told nothing of it; the event stays audited (Review 1 of #1939)."""
     by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", features)
     asked: list[str] = []
 
     def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
@@ -2414,7 +2423,10 @@ def test_a_hub_ready_that_ended_without_the_write_is_told_and_wanted_again(
     ended[0] = outcome
     [told] = full(checkpoints, merge_item(draft))
     assert told["ready"] is None
-    assert told["tell"] == {"event": "not_ready", "reason": None, "code": code, "head_key": HEAD}
+    if features:
+        assert told["tell"] == {"event": "not_ready", "reason": None, "code": code, "head_key": HEAD}
+    else:
+        assert told["tell"] is None
     assert ("not_ready", None, code) in [(row[0], row[1], row[2]) for row in events_with_codes(checkpoints)]
     ended[0] = None
     [again] = full(checkpoints, merge_item(draft))
@@ -2430,6 +2442,7 @@ def test_the_hubs_ready_of_one_head_is_bounded_and_its_end_told_once(
     head is told with the reason `stopped`, and afterwards nothing is recorded, written, audited or told for that
     head."""
     by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
     recorded: list[str] = []
 
     def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:

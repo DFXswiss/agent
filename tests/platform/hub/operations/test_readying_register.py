@@ -515,3 +515,55 @@ def test_a_target_that_is_not_the_tie_is_refused_before_any_fact_is_read(
     assert ops.register(ops.request(session, TYPE, ready_target=foreign)).json()["ready_target"] == {
         "refused": "not_own"
     }
+
+
+def test_the_record_of_a_decision_and_its_reason_without_a_row(ops: Ops, facts: Any) -> None:
+    """`readying.record` records once per operation (a second call records nothing) and marks no link without the
+    task; `_reason` without the reader's row is `not_coordinated`; a repetition the facts would pass now answers
+    `replayed` (`replayed_reason`)."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    facts_of = readying.ReadyFacts.model_validate(target())
+    now = ops.hub.clock()
+    org, wg = UUID(ops.desk.org), UUID(ops.scene.sessions[session][1])
+    with ops.hub.pool.connection() as connection:
+        decided = readying.decide(connection, TYPE, facts_of, org=org, wg_id=wg, task_id=UUID(task))
+        assert decided is not None
+        assert decided.pull is not None
+        operation = UUID(new_id())
+        assert readying.record(connection, decided, operation, now)
+        assert not readying.record(connection, decided, operation, now)  # the same operation: nothing new
+        untied = dataclasses.replace(decided, task=None)
+        assert readying.record(connection, untied, UUID(new_id()), now)
+        assert readying._reason(connection, None, HEAD, None) == "not_coordinated"
+        found = readying.replayed_reason(
+            connection, TYPE, facts_of, ("rejected", readying.CODE), org=org, wg_id=wg, task_id=UUID(task)
+        )
+        assert found == readying.Decision(code=readying.CODE, reason=readying.REPLAYED)
+        Fixed.found = dataclasses.replace(CLEAN, review1="missing")  # the facts refuse now: that reason stands
+        stands = readying.replayed_reason(
+            connection, TYPE, facts_of, ("rejected", readying.CODE), org=org, wg_id=wg, task_id=UUID(task)
+        )
+        assert stands is not None
+        assert stands.reason == "review1_missing"
+    assert len(intents(ops)) == 2
+    assert repo is not None
+
+
+def test_a_reader_row_of_another_organization_is_never_the_tasks(
+    ops: Ops, facts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_same` right after the reader's row (Review 1 of #1939): a row that names another organization than the task's
+    is `not_own` before any fact is read."""
+    task, session = ops.session()
+    seed(ops, task, session)
+    real = readying.pull_store.read_pull
+
+    def elsewhere(connection: Any, repo_id: UUID, number: int) -> Any:
+        found = real(connection, repo_id, number)
+        return None if found is None else dataclasses.replace(found, org_id=UUID(int=1))
+
+    monkeypatch.setattr(readying.pull_store, "read_pull", elsewhere)
+    answer = ops.register(ops.request(session, TYPE, ready_target=target())).json()
+    assert answer["ready_target"] == {"refused": "not_own"}
+    assert intents(ops) == []

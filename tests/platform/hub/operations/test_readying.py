@@ -279,3 +279,33 @@ def test_every_reason_has_its_sentence_on_the_device_and_its_value_in_the_contra
     walk(contract)
     assert [set(enum) for enum in found] == [set(readying.REASONS)]
     assert set(ready_target.REFUSED_SENTENCES) == set(readying.REASONS) | {"hub_outdated"}
+
+
+def test_the_hold_reads_no_person_event_without_its_names_and_no_timeline_that_fails() -> None:
+    """`draft_hold.ready_hold` fails closed: a person's draft event without a login or a time, and a timeline whose
+    iteration fails (`TimelineUnavailable`), are `unavailable`."""
+    from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415
+
+    nameless = {"event": "convert_to_draft", "actor": {"type": "User", "id": 7}, "created_at": "2026-12-21T10:00:00Z"}
+    assert draft_hold.hold_for(draft_hold.ready_hold([nameless])) == "unavailable"
+    timeless = {**_event("convert_to_draft"), "created_at": None}
+    assert draft_hold.hold_for(draft_hold.ready_hold([timeless])) == "unavailable"
+
+    def failing() -> Any:
+        yield _event("ready_for_review")
+        raise draft_hold.TimelineUnavailable
+
+    assert draft_hold.ready_hold(failing()) == draft_hold.UNREAD
+
+
+def test_the_writer_asks_again_while_its_scope_is_not_known() -> None:
+    """`AppWriter.ready_node` outside the access while the scope is not known yet raises `scope_unknown` (the job
+    asks again on its next pass); once known it is a refusal that will not change."""
+    from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError  # noqa: PLC0415
+
+    unknown = AppWriter(Tokens(), access=lambda _org, _repo: False, known=lambda: False)
+    with pytest.raises(WriterError) as raised:
+        unknown.ready_node(REQUEST)
+    assert raised.value.code == SCOPE_UNKNOWN
+    known = AppWriter(Tokens(), access=lambda _org, _repo: False, known=lambda: True)
+    assert known.ready_node(REQUEST).outcome == "refused"
