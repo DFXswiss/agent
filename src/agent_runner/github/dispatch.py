@@ -227,8 +227,9 @@ async def _own_change(github: GitHubClient, repo: str, default: str, sha: str, w
     """The fact `workflow` (module docstring, step 4): GitHub's comparison of the head `sha` with the default branch
     (`GET /compare/refs/heads/<default>...<sha>`) lists the files the head changed since its merge base with it; the
     workflow file among them as `added` or `copied` is `NEW`, with any other status, also as the former name of a
-    rename, `CHANGED`, and not among them `SAME`. A comparison without a merge base or with a list GitHub may have cut
-    is a visible failure (`invalid_response`, `size_exceeded`), never a fact; no common history is `not_found`."""
+    rename, `CHANGED`, and not among them, or only as the source of a copy, `SAME`. A comparison without a merge base
+    or with a list GitHub may have cut is a visible failure (`invalid_response`, `size_exceeded`), never a fact; no
+    common history is `not_found`."""
     path = f"/repos/{repo}/compare/{quote(f'{HEADS}{default}', safe='/')}...{sha}"
     try:
         answer = await github.request("GET", path, params={"per_page": 1})
@@ -249,9 +250,11 @@ async def _own_change(github: GitHubClient, repo: str, default: str, sha: str, w
     name = f"{WORKFLOWS}/{workflow}"
     for item in files:
         entry = ops.obj(item)
-        if name in (entry.get("filename"), entry.get("previous_filename")):
-            added = entry.get("filename") == name and entry.get("status") in ("added", "copied")
+        if entry.get("filename") == name:
+            added = entry.get("status") in ("added", "copied")
             return dispatch_facts.NEW if added else dispatch_facts.CHANGED
+        if entry.get("previous_filename") == name and entry.get("status") != "copied":
+            return dispatch_facts.CHANGED  # renamed away; the source of a copy stays as it was
     return dispatch_facts.SAME
 
 

@@ -67,16 +67,16 @@ An entry is added by a reviewed change of `contracts/workflow-dispatch.json` wit
    The device only reads this fact and names it in the registration (`dispatch_pull.workflow`: `same` when the file is not listed, `new` when the branch added it, `changed` for any other change); the **hub** decides on it in check H4c, before it matches the tags (rule E-76, Review 1 of pull request 1259).
    It refuses `changed` and `new` with `rights_denied` and answers the reason (`dispatch_pull: {refused: workflow_changed | workflow_new}`, `not_own` for a branch of no pull request of the task), and a missing or unknown value with `params_invalid` (fail closed).
    The session reads the sentence of the reason: a file the branch added "The branch added the workflow file, which <default branch> does not have; a person dispatches a new workflow.",
-   another blob "The branch changed the workflow file since it left <default branch>; a person dispatches a changed workflow."
+   a file the branch changed "The branch changed the workflow file since it left <default branch>; a person dispatches a changed workflow."
    The hub sees no name: the fact is one of three words.
    The pull request's base never counts: it may be another feature branch that changed the workflow, and a pull request stacked on it would pass a comparison with its base (decision of the coordinator, 2026-12-15, after Review 1).
    Decision of the coordinator (2026-12-15): the allowlist names a file, not its content, so without this check a session could rewrite `visual-update.yml` on its own branch and run its own code with the repository's secrets.
-   What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the default branch holds after review.
+   What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the default branch held after review at the branch's merge base (amendment of 2026-12-21).
    The dispatched workflows run the branch's own code by design (they build and test it to produce baselines and goldens), and that code can use what the default branch's YAML exposes to it.
 
    Amendment of 2026-12-21 (task 01a29973, live test of [ADR-1478](1478-coordinator-light-checks-on-push.md)): the comparison with the default branch's tip alone refused every dispatch once develop changed an allowed workflow after the branch left it, although the branch changed none.
    It happened on pull request 1899 and on pull request 1880 from head `a068b9d` on, whose light checks of the coordinator then started only through the Review 1 comment.
-   So the fact is now the branch's own change: the device reads GitHub's comparison of the default branch with the head instead of the file on the default branch's tip, and the workflow file among its listed files is `new` (status `added` or `copied`) or `changed` (any other status, also as the former name of a rename); not listed is `same`.
+   So the fact is now the branch's own change: the device reads GitHub's comparison of the default branch with the head instead of the file on the default branch's tip, and the workflow file among its listed files is `new` (status `added` or `copied`) or `changed` (any other status, also as the former name of a rename); not listed, or listed only as the source of a copy, is `same`.
    The intent stays: a workflow the branch changed or added, also through a branch it is stacked on, is listed and refused, because the comparison lists every change since the merge base, a commit of the default branch.
    A comparison without a merge base fails `invalid_response`, a list of 300 files, which GitHub may have cut, fails `size_exceeded` with a sentence that a person dispatches the workflow, and no common history fails `not_found`; none of them becomes a fact.
    Rule E-93: the pre-check's reads at GitHub are a gap of KONZEPT part D (line "E-93"); this change replaces one read with one read and adds none, so the gap stays as it is.
@@ -127,5 +127,5 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
   A change of the default branch after the branch left it refuses nothing (amendment of 2026-12-21).
 - A run the platform reports as started ran on exactly the checked head (`head_sha` of the result): a branch that moved after the check is refused before the dispatch, and a run of another head is cancelled and the operation fails.
   On a GitHub that answers `204` the run is not read back, so only the refusal before the dispatch holds.
-- The branch's own code runs in the dispatched workflow by design; the check keeps the workflow's steps, permissions and exposed secrets those of the default branch.
+- The branch's own code runs in the dispatched workflow by design; the check keeps the workflow's steps, permissions and exposed secrets those the default branch held at the branch's merge base.
 - An older guest refuses the type locally (`unknown_type`) until it bundles the contract change `ADR-1259-workflow-dispatch`, as with `github.rerun` of ADR-552.

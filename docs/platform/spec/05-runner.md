@@ -5122,7 +5122,7 @@ Pipeline for every `request_operation`:
     pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
     `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
     `GET /compare/refs/heads/<default branch of GET /repos/{r}>...<head sha>` (`per_page` 1; the fact `workflow`, the branch's own change since its merge base, ADR-1259 amendment of 2026-12-21:
-    the file listed as added or copied `new`, listed otherwise, also as the former name of a rename, `changed`, not listed `same`; never the pull request's base; the device refuses nothing by the fact;
+    the file listed as added or copied `new`, listed otherwise, also as the former name of a rename, `changed`, not listed or only as the source of a copy `same`; never the pull request's base; the device refuses nothing by the fact;
     no common history → `not_found`, 300 files → `size_exceeded`, no merge base or no file list → `invalid_response`);
     the head commit is a dedupe field · registration: their link tags and the fact `workflow` as `dispatch_pull` (towards a hub with `limits.api` 4);
     the hub decides (H4c, rule E-76): a `changed` or `new` workflow, or no link of the task among the tags, is `rights_denied` with its reason (`dispatch_pull:{refused}`, whose sentence the pipeline names), else it answers the tag it matched, which the pipeline keeps with the checks ·

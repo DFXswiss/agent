@@ -96,7 +96,8 @@ registration runs in one transaction:
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
    no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
    `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
-   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file the branch `changed` or added (`new`) since its
+   merge base with the default branch (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted

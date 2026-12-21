@@ -969,6 +969,8 @@ def compared(*files: dict[str, Any], merge_base: str | None = MERGE_BASE) -> dic
         # develop changed the workflow after the branch left it; the branch did not: the live test of ADR-1478
         ((200, compared(OTHER)), "same"),
         ((200, compared()), "same"),
+        # the branch copied the workflow to another name: the workflow itself stays as it was
+        ((200, compared({"filename": "b.yml", "status": "copied", "previous_filename": WORKFLOW_PATH})), "same"),
         # the branch changed the workflow, or renamed another file to it or it to another name
         ((200, compared(OTHER, {"filename": WORKFLOW_PATH, "status": "modified"})), "changed"),
         ((200, compared({"filename": WORKFLOW_PATH, "status": "renamed", "previous_filename": "a.yml"})), "changed"),

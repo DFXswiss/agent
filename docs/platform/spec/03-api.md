@@ -6070,7 +6070,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     whether one of them is the task's is the hub's decision (H4c, rule E-76): `rights_denied` otherwise, also for a branch without a pull request;
     the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`);
     the branch's own change of the file since its merge base with the repository's default branch, as GitHub's comparison `GET /compare/refs/heads/<default>...<head sha>` lists it, never the pull request's base, is the fact `dispatch_pull.workflow` (ADR-1259 amendment of 2026-12-21):
-    not listed `same`, added or copied `new`, any other listing `changed`; no common history `not_found`, 300 files `size_exceeded`;
+    not listed or only as the source of a copy `same`, added or copied `new`, any other listing `changed`; no common history `not_found`, 300 files `size_exceeded`;
     the hub refuses `changed` and `new` (H4c, `rights_denied` with the reason `workflow_changed`/`workflow_new`: a person dispatches a changed or new workflow); the device refuses nothing by it
   - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
   - Window: 10 min
