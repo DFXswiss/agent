@@ -43,6 +43,7 @@ of the pull request that added this file.
 - kind: admit, policy-check, fallback
 - decides: that a check without `kind` is heavy (the fallback of ADR-889); that a head queues its light checks by itself (EE-01) and a heavy check only when a person's command named it or named no check (`ALL_HEAVY`); that a check that already has a run on the head is not queued again, and a command marks an open run ordered;
   and that a heavy check posts its own `agent/<name>` in every setting of the repository's `statuses` (`posts_check`), which the merge gate reads (`merge.ran_of`).
+  ADR-1929 widens this item, without a new one: the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`); it moves with WP-20 like the rest of the item.
 - inputs: the base's `.agent/ci.json`, the head's runs, the pending commands (EE-03).
 - hub knows today: the audit rows of the checks that started; not the kinds nor why a check did not start.
 - two devices differ: a controller of another version reads a definition without `kind` otherwise, or queues a heavy check on its own, and the head runs other checks and gets other statuses.

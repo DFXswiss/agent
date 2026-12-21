@@ -524,14 +524,20 @@ The central executor's runner follows the release like every runner device ([pla
 Its device side is the same script as on the runner devices, `scripts/release/runner_update.py` of the release commit.
 On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of §2 instead of a LaunchDaemon (`--unit`) and runs the same phases with these differences:
 
-- `systemctl` stops, starts and reads the unit; every start loads the unit on disk first (`systemctl daemon-reload`, red `bootstrap` when it fails), and a rewrite of the unit whose reload fails puts the former text back; the script reads `Environment=` and `ExecStart=` only in the form the runner writes them - every word in double quotes with `\` and `"` escaped by a backslash and `%` doubled, or without quotes and without `"`, `'`, `\` and `%`, and in `ExecStart=` without `$` - and refuses any other form before anything changes (`unit_invalid`), because systemd would read it with its own unquoting, escapes and specifiers: keep that form when you edit the unit by hand; the store is copied with `cp -a --reflink=auto`; `pg_ctl` is found as the runner finds it (`AGENT_PG_BIN`, the unit's `PATH`, `/usr/lib/postgresql/16/bin`, `/usr/lib/postgresql/15/bin`).
+- `systemctl` stops, starts and reads the unit.
+  Every start loads the unit on disk first (`systemctl daemon-reload`, red `bootstrap` when it fails), and a rewrite of the unit whose reload fails puts the former text back.
+- The script reads `Environment=` and `ExecStart=` only in the form the runner writes them: every word in double quotes with `\` and `"` escaped by a backslash and `%` doubled, or without quotes and without `"`, `'`, `\` and `%`, and in `ExecStart=` without `$`.
+  It refuses any other form before anything changes (`unit_invalid`), because systemd would read it with its own unquoting, escapes and specifiers: keep that form when you edit the unit by hand.
+- The store is copied with `cp -a --reflink=auto`; `pg_ctl` is found as the runner finds it (`AGENT_PG_BIN`, the unit's `PATH`, `/usr/lib/postgresql/16/bin`, `/usr/lib/postgresql/15/bin`).
 - No image and no work VM: `release.images … state=unchanged`, `workvm=not_installed`.
 - The `login` extra stays, without a Chromium on the host.
 - Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing.
 - The second agent program's login is `program=not_pinned` while `scripts/macos-package/lock.json` pins no Linux build of it.
 - A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions); without an image there is nothing to check.
 - A release that changes that Playwright version names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
-  The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=<new> former=<old|none>`; only that assignment changes, also on an `Environment=` line shared with other variables), and its way back puts the former image back (`login_image_back=…`): neither release ever runs with an image of another version, which its doctor would refuse (`login_container` fail `image_version`).
+  The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=<new> former=<old|none>`).
+  Only that assignment changes, also on an `Environment=` line shared with other variables.
+  Its way back puts the former image back (`login_image_back=…`): neither release ever runs with an image of another version, which its doctor would refuse (`login_container` fail `image_version`).
   Never put a new image into the unit by hand before the release: the old daemon (`Restart=always`) and the preflight's doctor would refuse it.
 
 **The release command.**
@@ -542,7 +548,9 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 
 **By hand, on the hub host** (an administrator's shell; `<commit>` is the release commit, 40 hex):
 
-1. Only when the release changes the `login` extra's Playwright version (step 2 without it ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`, and nothing changed): build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine, and take its ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`).
+1. Only when the release changes the `login` extra's Playwright version: build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine.
+   Without it, step 2 ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`, and nothing changed.
+   Take the image's ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`).
    Leave the unit as it is: step 2 writes the ID into it at the right moment.
 2. The update itself, the script of the release commit piped to Python as root as the release command does (never a file in a directory another account can write):
 
@@ -561,5 +569,7 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 - Check (read-only, the hub's owner connection): `SELECT runner_version FROM hub.device WHERE id = '<executor id>'` names the release's runner version, the one the hub expects (`agent_hub.device.runner_version`).
 - Check: the platform's device list shows no central executor (pull request #1945): a runner of a release with #1945 announces `host.central_executor`, and such a device - or one a central certificate names - is in no list and no total there.
 - Way back by hand: platform-release.md §2.3, with `sudo systemctl restart agent-runner.service` instead of `launchctl kickstart`.
-  When the switch named a new login image (the line `release.switch login_image_set=<new> former=<old|none>` in `/var/log/agent-runner-release.log`), first put the former image ID of that line back into the unit (for `none`, remove the assignment) (`sudo systemctl edit --full agent-runner.service`, `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE`, then `sudo systemctl daemon-reload`), then restart; the way back is green only once `agent-runner doctor` shows `login_container` ok `ready` as well.
+  When the switch named a new login image (the line `release.switch login_image_set=<new> former=<old|none>` in `/var/log/agent-runner-release.log`), first put the former image ID of that line back into the unit, and for `none` remove the assignment.
+  Do it with `sudo systemctl edit --full agent-runner.service` (`AGENT_RUNNER_LOGIN_CONTAINER_IMAGE`), then `sudo systemctl daemon-reload`, then restart.
+  The way back is green only once `agent-runner doctor` shows `login_container` ok `ready` as well.
   The script's own way back (exit 2) does this by itself (`login_image_back=…`).
