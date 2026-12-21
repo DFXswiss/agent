@@ -368,6 +368,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 7 on 55c30f5: 1 of 370, 101.5 ms, 63.1 ms / 0 of 5, 91.6 ms, 4.0 ms.
 - Runs 8 and 9 on 65aabb8 created its tasks in a second workgroup whose only device had no sessions, so the scheduler's reads (every device of the workgroup with its sessions) and the rights checks saw a small database, no proof (ADR-1191 section 6); they are no evidence for this entry, either way: run 8 0 of 20, 52.5 ms / 0 of 5, 69.5 ms; run 9 0 of 20, 84.5 ms / 0 of 5, 73.7 ms.
 - Volume test run 10 on 539a5dc (tasks in the scene's workgroup, V7 measured last): 1 of 370, 220.3 ms, 168.8 ms (a `COMMIT`) / 0 of 5, 78.1 ms, 3.4 ms.
+- The creation places the task's main session and decides its model access in its transaction (`agent_hub.sessions.lifecycle.place`, `agent_hub.models.access.decide_placed`), as does `POST /v1/device/operations` with `subagent.request` for a child ([V33](#v33)); the decision's cost grows with the subscriptions released for the organization (the candidates).
+- Before #1942, at 1,000 further subscriptions of one owner released for one organization, the decision alone took 134 to 167 ms right after a restart and 64 to 99 ms warm (develop 70325f5, one-core work VM).
+- Its cost then: 1,000 signature checks (about 40 ms, kept per process only after the first verdict), about 8,000 time texts read with `strptime` (about 45 ms) and the limits and readings read twice.
+- Develop's release statement `shared.RELEASED` took 65 to 130 ms in it after the seed's `VACUUM (ANALYZE)` (JIT compiling), which #1930 repairs.
+- Repair by #1942: `parse_time` reads the fields by their places (the same answer for every input); the limits and readings are read once, each window is judged once and the moment of a reset text is kept.
+- Also by #1942: the signature check of every written subscription record is made in a worker outside the request, and the job `subscriptions.warm_signatures` makes every check right after the start (no job `at_start`) and every hour; a verdict that meets bytes not checked yet checks them in the request.
+- After #1942 with the statement of #1930 (`tests/platform/hub/models/test_access_candidates_timing.py`, each request timed by the hub's own line, one-core work VM, five runs of 20 requests per series, one and ten owners): this route 62.2 to 96.8 ms warm and 73.2 to 117.3 ms right after a restart with new pool connections once the job has run; at 10 candidates 24.2 to 44.7 ms.
+- Still over 100 ms after #1942: single requests right after a restart (117.3 and 103.1 ms in one run, the other requests of their series 70 to 84 ms, no statement over 100 ms and no full collection), and every request right after a restart before the job has judged the records (127.4 to 167.4 ms: the decision checks the 1,000 signatures itself), about 75 ms per 1,000 records after the start.
+- Ten owners cost about 1 ms more than one owner (each owner's key read once by `verdict.Writers`).
 - Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 370, 77.9 ms, 7.0 ms / 0 of 5, 42.7 ms, 4.8 ms.
 - Volume test run 13 on 0baeddf (#1452, same machine): 1 of 370, 119.5 ms, 13.4 ms / 0 of 5, 55.1 ms, 4.5 ms.
@@ -1088,6 +1097,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Verdict: no case meets it; the largest excess of a total p50 or p95 is +0.26 ms (light repetition, p95) against a base range of 0.75 ms, and the control differs by -1.78 ms (p50) against a range of 8.75 ms.
 - Requests of 100 ms or more: base 11 of 4,200 (10 of them `github.comment`, one dispatch refused at 182.5 ms), head 6 of 4,200 (all `github.comment`, slowest 135.5 ms); the refused light dispatch's slowest on the head was 13.0 ms of 600.
 - In some processes a whole case ran at a median of 71 to 84 ms instead of 10 to 11 ms: `github.comment` in every process of both sides, the plain accepted dispatch on the base in every round and on the head in rounds 2 to 6, and on the base in round 1 the refused dispatch, the light refused and the light accepted case; that mode is the route's own and predates H4c, its cause not examined here.
+- With `subagent.request` the registration decides the child's model access in its transaction (`agent_hub.operations.children.create_child`; cause and repair by #1942 in [V7](#v7)).
+- At 1,000 candidates, after #1942 with the statement of #1930: 58.8 to 81.4 ms warm and 68.5 to 101.4 ms right after a restart with new pool connections once the job has run (slowest of 20 in each of five runs, one and ten owners).
+- Still over 100 ms after #1942: one request of 101.4 ms right after a restart (the other requests of its series 70 to 78 ms), and every request right after a restart before the job `subscriptions.warm_signatures` has judged the records (119.9 to 160.6 ms).
 - Per round p50 / p95 / p99 / slowest in ms:
 
 | Case | Side | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 | Total |
@@ -2141,23 +2153,6 @@ These are listed as the owner asked; they are no calls of their own.
 - Measured: 2026-12-16 by #1370, against a local hub on loopback.
 - The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
 
-### F3
-
-- What: the cost per candidate of the access decision of a session (`agent_hub.models.access.decide_placed`), which every request that places a main session (`agent_hub.sessions.lifecycle.place`) or registers a child session (`agent_hub.operations.children.create_child`, `POST /v1/device/operations` with `subagent.request`) runs in its transaction.
-- Before #1942, at 1,000 further subscriptions of one owner released for one organization, the decision took 134-167 ms right after a restart of the hub and 64-99 ms warm (develop 70325f5, one-core work VM).
-- The cost right after a restart: 1,000 signature checks of the records (about 40 ms) and the checks of their structure, kept per process only after the first verdict (`agent_hub.subscriptions.verdict._signed_epoch`).
-- The cost warm: about 8,000 time texts read with `strptime` (`agent_hub.crypto.encoding.parse_time`, about 45 ms), and up to about 30 ms more in a call that ran a full collection of the garbage collector on a heap that was not frozen.
-- With the seed's `VACUUM (ANALYZE)` the release statement `shared.RELEASED` of develop took 65-130 ms in the same decision (JIT compiling), which #1930 repairs (its entry A11).
-- Besides, the decision read the limits and the newest readings of the organization's subscriptions twice (once for its rows of "My subscriptions", once for itself), about 7 ms, and judged each window's use twice for its binding window.
-- Repair by #1942: `parse_time` reads the fields by their places (the same answer for every input), every write of a subscription record has the check of its stored bytes made in a worker outside the request, and the job `subscriptions.warm_signatures` makes every check at the hub's start, before it serves, and every hour; a verdict that meets bytes not checked yet still checks them.
-- Also by #1942: the rows take the limits and readings the decision read (`summary.shared_rows` with `held` and `readings`), `quotas.binding_window` judges each window once, and the moment of a reset time is kept (`quotas._reset`); the median of the decision fell from 50.5 to 38.6 ms.
-- After #1942 with the statement of #1930 (`tests/platform/hub/models/test_access_candidates_timing.py`, five runs on a one-core work VM, each the slowest of 20 calls): right after a restart 48.3-54.2 ms with one owner and 48.7-55.3 ms with ten owners, warm 42.2-86.7 ms and 40.8-60.9 ms.
-- In 1,600 further decisions with a breakdown of each call (the same work VM): no call over 100 ms, a median of 38.8 ms with one owner and 39.5 ms with ten owners, a worst call of 70.8 ms, and no `COMMIT` over 2.0 ms.
-- Ten owners cost about 1 ms more than one: one read of each owner's key (`verdict.Writers`) and the device's eligibility for them.
-- The 239 ms call of an earlier run (a `COMMIT` of 188.6 ms) did not come back, and the row is not its cause: the decision log's row of 1,000 candidates holds 240 KB of JSON before and 41-45 KB after compression, about 49 KB of WAL per decision, and 300 commits of such a row took at most 0.40 ms (0.12 ms for 10 candidates), at most 2.5 ms during a checkpoint.
-- The 115 ms call of an earlier run did not come back either; the only call over 100 ms the breakdown found is the first decision without the start job (about 100 ms of the thread's time for the 1,000 signature checks), which the job prevents.
-- Not known: the cause of the two calls of the earlier runs; what the breakdown records per call is the thread's time, the statements' time, the `COMMIT`, full collections, waits for the pool, checkpoints and autovacuum workers.
-
 ## Statements
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
@@ -2208,6 +2203,15 @@ A read of another table that no index fits, found by #1382 (2026-12-16); its cos
 - No index covers `read_at` or `org_id` (the recipient's index is `notification_recipient (recipient_id, created_at DESC, id DESC)`), so it reads every notification of the user, read ones too; nothing caps a user's notifications or removes them except the cleanup of an orphaned user (`agent_hub.auth.jobs.USER_ROWS`).
 - Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
 - In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
+
+A `COMMIT` over 100 ms in a request that decides a session's model access, found by #1942 (2026-12-21); its cause is not known.
+
+### A12
+
+- The `COMMIT` of the transaction of an access decision at 1,000 candidates (`agent_hub.models.access.decide`, which appends its row with every candidate to `hub.access_decision`): 188.6 ms in one decision of 180 (239 ms in all) in a timing run of #1942 on a one-core work VM, the other decisions about 50 ms.
+- Not the row: the row of 1,000 candidates holds 240 KB of JSON before and 41 to 45 KB after compression (about 49 KB of WAL per decision); 300 commits of such a row took at most 0.40 ms (0.12 ms for 10 candidates), at most 2.5 ms during a checkpoint with many dirty buffers, and no `COMMIT` of 1,600 further decisions took more than 2.0 ms.
+- [V7](#v7) records a `COMMIT` of 168.8 ms in run 10 of the volume test as well.
+- Repair: none; the cause (the work VM's disk, the server, a lock) is not known.
 
 ## Candidates the owner must decide
 

@@ -6,6 +6,7 @@ bytes not checked yet checks them itself."""
 
 from __future__ import annotations
 
+import logging
 import secrets
 from collections.abc import Iterator
 from typing import Any
@@ -16,6 +17,7 @@ import pytest
 from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
@@ -107,12 +109,54 @@ def test_the_job_judges_page_by_page_and_at_most_what_is_kept(
     assert set(_verdicts(keys, [pair for pair in pairs if pair[0] in first]).values()) == {verdict.VERIFIED}
 
 
-def test_the_job_runs_at_the_start_and_every_hour(keys: Keys, checks: list[bytes]) -> None:
+def test_the_job_runs_right_after_the_start_and_every_hour_without_holding_the_start(
+    keys: Keys, checks: list[bytes]
+) -> None:
     _records(keys, 2)
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.warm_signatures"]
-    assert (job.at_start, job.interval_seconds, job.initial_delay_seconds) == (True, 3600.0, 3600.0)
+    # no job `at_start`: `JobRunner.prepare` neither waits for it nor fails the start for it
+    assert (job.at_start, job.interval_seconds, job.initial_delay_seconds) == (False, 3600.0, 0.0)
     assert job.run(keys.hub.app.state.hub) == 2
     assert len(checks) == 2
+
+
+def test_a_failing_owner_or_platform_state_leaves_the_rest_to_the_job(
+    keys: Keys, checks: list[bytes], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger=verdict.LOG.name)
+    reader, writer = keys.bill.scene.reader.id, keys.bill.scene.writer.id
+    _records(keys, 2)
+    broken = UUID(_further(keys, writer))
+    original = verdict.of_records
+
+    def failing(connection: Any, pairs: list[tuple[UUID, UUID]], *args: Any, **kwargs: Any) -> dict[UUID, str]:
+        if any(owner == UUID(writer) for _record, owner in pairs):
+            connection.execute("SELECT 1/0")  # a failed statement inside the owner's savepoint
+        return original(connection, pairs, *args, **kwargs)
+
+    monkeypatch.setattr(verdict, "of_records", failing)
+    assert _warm(keys) == 2  # the reader's two; the writer's record failed and is left to the requests
+    assert len(checks) == 2
+    assert [record.getMessage() for record in caplog.records] == [
+        f"subscriptions.warm_signatures owner_failed owner={writer} error=DivisionByZero"
+    ]
+    # the verdict of the record left out checks it in the request, as every miss
+    checks.clear()
+    monkeypatch.setattr(verdict, "of_records", original)
+    assert _verdicts(keys, [(broken, UUID(writer))]) == {broken: verdict.VERIFIED}
+    assert len(checks) == 1
+    # a platform state that cannot be read leaves out its page, logged by the kind of the failure
+    caplog.clear()
+
+    def unreadable(connection: Any, root_key: bytes) -> None:
+        raise CryptoError("log_chain")
+
+    monkeypatch.setattr(verdict, "platform_state", unreadable)
+    assert _warm(keys) == 0
+    assert [record.getMessage() for record in caplog.records] == [
+        "subscriptions.warm_signatures platform_unreadable error=CryptoError"
+    ]
+    assert reader  # the reader's records were judged above
 
 
 def _sealed(record: str, owner: str, signer: Identity, kind: str = "claude_subscription") -> dict[str, Any]:

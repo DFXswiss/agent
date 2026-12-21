@@ -29,15 +29,18 @@ and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
 40 ms of an access decision right after a restart): every write of a subscription record has the check of the bytes it
 stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`),
-and the job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` at the hub's start,
-before it serves, and every hour after (`warm`). A verdict that meets bytes not checked yet - a check still in the
-worker, a changed key, a record beyond `SIGNED_KEPT` - checks them itself, as before: no check is ever skipped.
+and the job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` right after the
+hub's start and every hour after (`warm`; it never holds the start up, and a failure of one owner leaves the others to
+it). A verdict that meets bytes not checked yet - a check still in the worker, a changed key, a record beyond
+`SIGNED_KEPT`, a decision in the first moments after a start before the job has judged its records - checks them
+itself, as before: no check is ever skipped.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -65,6 +68,8 @@ from agent_hub.log.wraps import cred_readers
 from agent_hub.orgs.logs import member_orgs, platform_state, verified_log
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.subscriptions")
+"""The log of `warm`'s failures (`subscriptions.warm_signatures ...`)."""
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
 KINDS = frozenset({SUBSCRIPTION, "openai_subscription"})
 """The subscription kinds this rule judges, each sealed under the owner's `CK` (`agent_hub.crypto.credential.KINDS`):
@@ -225,18 +230,58 @@ def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
 def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
     """The verdict of every stored subscription record of both `KINDS`, at most `SIGNED_KEPT` of them by ID,
     `WARM_PAGE` records per transaction of `connect` (module docstring): the signature checks are then made before a
-    request asks for them. Nothing is written; the number of records judged."""
+    request asks for them. Nothing is written; the number of records judged. It only fills the kept checks, which every
+    verdict makes itself when they are missing, so a failure never stops it: a page whose verified platform state cannot
+    be read (`platform_state`) and an owner whose records cannot be judged (a log that does not verify, `verified_log`;
+    a failed statement, in a savepoint of its own) are logged by the kind of the failure and left out, and the next page
+    or owner goes on (`_owner`)."""
     after, judged, kinds = UUID(int=0), 0, sorted(KINDS)
     while judged < SIGNED_KEPT:
         with connect() as connection:
             page = connection.execute(_WARM, (kinds, after, min(WARM_PAGE, SIGNED_KEPT - judged))).fetchall()
             if not page:
                 break
-            pairs = [(row[0], row[1]) for row in page]
-            of_records(connection, pairs, platform_state(connection, root_key), kinds=kinds)
-        judged += len(page)
+            platform = _platform(connection, root_key)
+            if platform is not _UNREADABLE:
+                owners: dict[UUID, list[tuple[UUID, UUID]]] = {}
+                for record, owner in page:
+                    owners.setdefault(owner, []).append((record, owner))
+                for owner, pairs in owners.items():
+                    judged += _owner(connection, owner, pairs, platform, kinds)
         after = page[-1][0]
     return judged
+
+
+_UNREADABLE: Any = object()
+"""The answer of `_platform` for a platform state that could not be read."""
+
+
+def _platform(connection: Connection, root_key: bytes) -> Any:
+    """The verified platform state for one page of `warm`, or `_UNREADABLE` (logged with the kind of the failure)."""
+    try:
+        with connection.transaction():
+            return platform_state(connection, root_key)
+    except Exception as error:  # `warm` only fills a cache; the requests check themselves
+        LOG.warning("subscriptions.warm_signatures platform_unreadable error=%s", type(error).__name__)
+        return _UNREADABLE
+
+
+def _owner(
+    connection: Connection,
+    owner: UUID,
+    pairs: list[tuple[UUID, UUID]],
+    platform: PlatformState | None,
+    kinds: list[str],
+) -> int:
+    """`of_records` for the records of one owner in a savepoint of its own; the number judged, 0 when it failed
+    (logged with the owner and the kind of the failure, never its text)."""
+    try:
+        with connection.transaction():
+            of_records(connection, pairs, platform, kinds=kinds)
+    except Exception as error:  # `warm` only fills a cache; the requests check themselves
+        LOG.warning("subscriptions.warm_signatures owner_failed owner=%s error=%s", owner, type(error).__name__)
+        return 0
+    return len(pairs)
 
 
 def _author(identity: Identity) -> str | None:

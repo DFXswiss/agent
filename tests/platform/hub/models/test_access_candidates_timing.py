@@ -1,20 +1,26 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 section 6, pull request #1942): the access decision of a session
-(`access.decide`, called in the request path of the placement of a main session and of a child session) answers
-within 100 ms for each call at 1,000 candidates of one organization - further subscriptions released for it, each
-with a complete reading, of one owner and of ten owners -, warm and right after a restart of the hub, whose start runs
-the job `subscriptions.warm_signatures` before it serves. Every statement of it stays within the budget
-(`statement_budget`).
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, pull request #1942): the two requests that decide the
+model access of a session in their transaction - the creation of a task with its main session (`POST /v1/tasks`,
+`agent_hub.sessions.lifecycle.place`) and the registration of a child session (`POST /v1/device/operations` with
+`subagent.request`, `agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further
+subscriptions released for it, each with a complete reading, of one owner and of ten owners). Each request is timed by
+the hub itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over
+of the request to the last byte of its answer) and by the client, every single request.
 
-Before #1942, on the base 70325f5 with the same seed on a one-core work VM, the decision took 134-167 ms right after a
-restart (1,000 signature checks, about 40 ms, and the checks of the records' structure) and 64-99 ms warm (about
-8,000 time texts read with `strptime`, about 45 ms). This file needs the release statement of #1930: without it the
-statement alone takes 65-130 ms here after the seed's `VACUUM (ANALYZE)` (JIT compiling). The figures after #1942
-are in finding F3 of `docs/platform/hub-call-inventory.md`. The volume is an estimate (#1930 names "a few dozen"
-released subscriptions in production)."""
+Three series per request: warm; right after a restart whose job `subscriptions.warm_signatures` has run (the process's
+kept checks, time texts and reset times emptied, the pool's connections replaced by new ones - no prepared plan, cold
+catalog caches - then the job); and right after such a restart before the job has run, when the decision checks every
+signature in the request (`BEFORE_JOB`: reported, not bounded - an open overrun, recorded with the violations V7 and
+V33 of `docs/platform/hub-call-inventory.md`). Every statement stays within the budget (`statement_budget`).
+
+This file needs the release statement of #1930: without it the statement alone takes 65-130 ms here after the seed's
+`VACUUM (ANALYZE)` (JIT compiling). The volume is an estimate (#1930 names "a few dozen" released subscriptions in
+production)."""
 
 from __future__ import annotations
 
 import json
+import logging
+import re
 import secrets
 import time
 from collections.abc import Callable, Iterator
@@ -28,25 +34,34 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
 from agent_hub.models import quotas
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import summary, verdict
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _decide, _session, _settings
+from tests.platform.hub.models.test_access import T0, _settings
+from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.orgs.support import REGISTERED, insert_identity
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import window
 
-pytestmark = [pytest.mark.timing, pytest.mark.timeout(900)]
+pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 CANDIDATES = 1_000
 TRIES = 20
+BEFORE_JOB = 3
+"""Requests per route right after a restart before the job has run (reported, not bounded: violations V7 and V33)."""
 SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "hub.scope_epoch", "hub.org_member")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 1_048_576, "vm_slots_total": 512, "vm_slots_free": 512}
+"""Room for every session the series place on the scene's device."""
 
 
 @pytest.fixture(autouse=True)
@@ -140,78 +155,105 @@ def estate(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDatabase)
                 readings,
             )
             cursor.execute("ANALYZE " + ", ".join(SEEDED))
+        _obeying(keys)
         quiet(migrated_db, *SEEDED)
 
 
-def _restart() -> None:
-    """What a restart of the hub empties of the process: the kept signature checks, time texts and reset times."""
+def _restart(keys: Keys) -> None:
+    """What a restart of the hub empties: the process's kept signature checks, time texts and reset times, and the
+    pool's connections - each replaced by a new one, without a prepared plan and with cold catalog caches."""
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
     summary.ms_text.cache_clear()
     quotas._reset.cache_clear()
+    _new_connections(keys)
 
 
-def _timed(call: Callable[[], object], before: Callable[[], object], tries: int) -> list[float]:
-    """The duration of each of `tries` calls in seconds (ADR-1191 section 2: every single call); `before` runs ahead
-    of each one, outside the measure."""
+def _new_connections(keys: Keys) -> None:
+    """Every connection of the pool closed and replaced by a new one, as after a restart: a closed connection given
+    back is discarded and the pool opens another (psycopg_pool); the requests open what they need beyond it."""
+    pool = keys.hub.pool
+    held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
+    for connection in held:
+        connection.close()
+        pool.putconn(connection)
+    pool.wait()
+
+
+def _decided(keys: Keys) -> int:
+    """How many decisions the log holds that looked at every candidate."""
+    return int(
+        keys.rows("SELECT count(*) FROM hub.access_decision WHERE jsonb_array_length(candidates) >= %s", CANDIDATES)[0][
+            0
+        ]
+    )
+
+
+def _timed(
+    keys: Keys, call: Callable[[], object], before: Callable[[], object], tries: int, caplog: pytest.LogCaptureFixture
+) -> list[tuple[float, float]]:
+    """`(hub, client)` seconds of each of `tries` requests: the hub's own measure of the request (module docstring)
+    and the client's; `before` runs ahead of each, outside the measure. Each request decided over every candidate."""
     found = []
     for _ in range(tries):
         before()
+        decided = _decided(keys)
+        caplog.clear()
         started = time.perf_counter()
         call()
-        found.append(time.perf_counter() - started)
+        client = time.perf_counter() - started
+        lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+        assert len(lines) == 1, [record.getMessage() for record in caplog.records]
+        assert _decided(keys) == decided + 1
+        found.append((float(lines[0].group(3)) / 1000, client))
     return found
 
 
 @pytest.mark.usefixtures("estate")
-def test_the_access_decision_answers_within_100_ms_at_a_thousand_candidates(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_candidates(
+    keys: Keys, caplog: pytest.LogCaptureFixture
 ) -> None:
-    now = keys.hub.clock()
-    context = keys.hub.app.state.hub
-    sessions: list[str] = []
-    made: list[int] = []
-    original = credential_format.verify_credential
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    desk, ops = _desk(keys), keys.bill.meter.ops
+    desk.online(keys.device, ROOM)
+    desk.set_capacity(keys.device, ROOM)
+    task, parent = desk.started()
+    desk.walk(parent, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[parent] = (task, desk.wg)
 
-    def counted(record: Any, key: bytes) -> dict[str, object]:
-        made.append(1)
-        return original(record, key)
+    def main_session() -> None:
+        assert desk.create(keys.bill.scene.writer).status_code == 200
 
-    monkeypatch.setattr(credential_format, "verify_credential", counted)
-
-    def started() -> None:
-        sessions.append(_session(keys))
-        made.clear()
-
-    def decided() -> None:
-        order = _decide(keys, sessions[-1], now)
-        assert order is not None
-        assert order.kind == "subscription"
-        assert made == []  # no signature check in the request: the job or the earlier decisions made them
+    def child_session() -> None:
+        body = {**ops.request(parent, "subagent.request"), "child_model": "claude-fable-5-2"}
+        response = ops.register(body)
+        assert response.status_code == 200, response.text
 
     jobs_ms: list[float] = []
 
     def restarted() -> None:
-        _restart()
+        _restart(keys)
         begun = time.perf_counter()
-        assert verdict.warm(lambda: transaction(context.pool), keys.hub.config.platform_root_key) == CANDIDATES
+        assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) == CANDIDATES
         jobs_ms.append((time.perf_counter() - begun) * 1000)
-        started()
+        _new_connections(keys)  # the job used the new connections: the request gets new ones again
 
-    figures = {
-        "decide, right after a restart and the start job": _timed(decided, restarted, TRIES),
-        "decide, warm": _timed(decided, started, TRIES),
+    routes = (("POST /v1/tasks", main_session), ("POST /v1/device/operations subagent.request", child_session))
+    figures: dict[str, list[tuple[float, float]]] = {}
+    for name, call in routes:
+        figures[f"{name}, warm"] = _timed(keys, call, lambda: None, TRIES, caplog)
+        figures[f"{name}, after a restart and the job"] = _timed(keys, call, restarted, TRIES, caplog)
+    reported = {
+        f"{name}, after a restart before the job": _timed(keys, call, lambda: _restart(keys), BEFORE_JOB, caplog)
+        for name, call in routes
     }
-    with keys.hub.pool.connection() as connection:
-        candidates = connection.execute(
-            "SELECT jsonb_array_length(candidates) FROM hub.access_decision WHERE session_id = %s", (sessions[-1],)
-        ).fetchone()
-    assert candidates == (CANDIDATES,)
     print(
         "".join(
-            f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
-            for name, found in figures.items()
+            f"\nE-87 {name}: hub {max(hub for hub, _client in found) * 1000:.1f} ms, client"
+            f" {max(client for _hub, client in found) * 1000:.1f} ms (slowest); hub ms"
+            f" {[round(hub * 1000, 1) for hub, _client in found]}"
+            for name, found in {**figures, **reported}.items()
         )
         + f"\nE-87 job subscriptions.warm_signatures (outside any request): ms {[round(ms, 1) for ms in jobs_ms]}"
     )
-    assert all(max(found) < BOUND for found in figures.values()), figures
+    assert all(max(max(item) for item in found) < BOUND for found in figures.values()), figures
