@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
@@ -211,6 +212,51 @@ def test_only_the_session_s_own_task_and_never_an_opted_out_link(checkpoints: Ch
     assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
     switch_on(checkpoints)
     assert "merge_request" in merge(ops, session)[1]["merge_request"]
+
+
+def test_an_opt_out_under_an_older_key_epoch_still_holds(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 1 of b684213: a key rotation never re-tags a link, so the registration's link tag (computed under the
+    workgroup's current key, epoch 2) does not name the row the person set `off` under epoch 1. The hub reads the
+    opt-out from its own links of the pull request for the session's task (`core_pull_task` -> `pr_involvement` ->
+    `pr_link_auto_merge`), whatever their epoch: `opt_out`, nothing queued. Red on b684213, which queued the request."""
+    desk = ops.desk
+    assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
+    session = finished(checkpoints, ops)
+    task = task_of(ops, session)
+    old = link_tag(FINISHED * 10)  # the link's tag under the key of epoch 1
+    involvement, operation = uuid7(), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'created', %s, now(), now())",
+        involvement,
+        desk.wg,
+        old,
+        task,
+        session,
+        "A" * 379,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT %s, r.org_id, r.id, %s, %s, %s, %s, 'created', 'operation', now() FROM hub.core_repo r"
+        " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
+        involvement,
+        FINISHED,
+        task,
+        session,
+        operation,
+        desk.org,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, 'off', '{}'::jsonb, %s, now())",
+        desk.wg,
+        old,
+        checkpoints.scene.writer.id,
+    )
+    newer = {**target(), "pull": {"epoch": 2, "tag": link_tag(FINISHED)}}
+    refused = {"error": "rights_denied", "reason": "opt_out"}
+    assert merge(ops, session, merge_target=newer)[1]["merge_request"] == refused
+    assert desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
 
 def test_a_session_s_agent_keeps_no_route_of_its_own(checkpoints: Checkpoints) -> None:

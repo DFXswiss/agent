@@ -405,11 +405,19 @@ OWN = (
 )
 """The base of a pull request the hub keeps linked to exactly the session's task (`for_task`); no row otherwise."""
 OPT_OUT = (
-    "SELECT (SELECT setting FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
+    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r"
+    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s AND ct.task_id = %(task)s"
+    " JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.pr_link_auto_merge s ON s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag AND s.setting = 'off'"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s)"
+    " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
+    " AND setting = 'off'),"
     " (SELECT enabled FROM hub.auto_merge_release WHERE wg_id = %(wg)s)"
 )
-"""The person's opt-outs `for_task` honours: the link's own setting and the workgroup's switch, in one statement, each
-by its primary key."""
+"""The person's opt-outs `for_task` honours, in one statement: a link of the session's task that names the pull request
+and is set `off`, read from the hub's own links under every key epoch they were tagged with (as
+`agent_hub.automerge.hubfacts._CANDIDATE` reads them; a key rotation never re-tags a link), or the link the
+registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
 PIN = (
     "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha, epoch, tag,"
     " answer, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -501,7 +509,7 @@ def _for_task(
     if found is None:
         return {"error": "not_found"}
     base = str(found[0])
-    refused_here = _scope_refusal(connection, wg, target, base)
+    refused_here = _scope_refusal(connection, wg, target, base, org=org, task=task)
     if refused_here is not None:
         return {"error": "rights_denied", "reason": refused_here}
     try:
@@ -522,16 +530,25 @@ def _for_task(
     return {"merge_request": made}
 
 
-def _scope_refusal(connection: Connection, wg: UUID, target: Target, base: str) -> str | None:
+def _scope_refusal(
+    connection: Connection, wg: UUID, target: Target, base: str, *, org: UUID, task: UUID
+) -> str | None:
     """Why a session's request is outside its scope (module docstring), None when it is not: a release base
-    (`release_pull`), a link the person set off (`opt_out`), the workgroup's switch off (`switch_off`)."""
+    (`release_pull`), a link the person set off under any key epoch (`opt_out`, `OPT_OUT`), the workgroup's switch off
+    (`switch_off`)."""
     if is_release(base):
         return "release_pull"
-    setting, enabled = cast(
-        tuple[Any, Any],
-        connection.execute(OPT_OUT, {"wg": wg, "epoch": target.epoch, "tag": target.tag}).fetchone(),
-    )
-    if setting == "off":
+    params = {
+        "org": org,
+        "repo": target.repo.lower(),
+        "number": target.number,
+        "task": task,
+        "wg": wg,
+        "epoch": target.epoch,
+        "tag": target.tag,
+    }
+    off, enabled = cast(tuple[Any, Any], connection.execute(OPT_OUT, params).fetchone())
+    if off:
         return "opt_out"
     return "switch_off" if enabled is False else None
 
