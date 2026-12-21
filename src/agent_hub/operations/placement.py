@@ -163,15 +163,21 @@ def device_for(
     whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child that takes
     the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the request is
     refused. `runtime`: the child runs another program than its task (a review subagent of the second program,
-    ADR-1882, `agent_hub.agents.review_child`) and goes only to a device that announced that program's runtime - the
-    parent's device only when it announced it -, else None."""
+    ADR-1882, `agent_hub.agents.review_child`) and goes only to another device that announced that program's runtime
+    and takes a remote child (`capacity.move`), never to the parent's device (ADR-1882 amendment of 2026-12-21: the
+    parent's runner would start it without its program), else None - the request is denied, never started on the
+    wrong program."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
     # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
     old = below_minimum(connection, parent_device)
-    parent_runs = runtime is None or announced(connection, parent_device, runtime)
+    # a child of its own program never stays with its parent (ADR-1882 amendment of 2026-12-21): the parent's runner
+    # starts a child it keeps before any device state lists it, from the registration answer, which names no program -
+    # it would start the task's program on the child's model and refuse it (`model_not_served`); another device starts
+    # the child from its entry of the device state, which names its program and model
+    parent_runs = runtime is None
     if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
         # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
         # or, on a parent below the minimum runner version or one without the child's program, is refused
@@ -195,7 +201,10 @@ def device_for(
         (
             (item, fit)
             for item, fit in judged
-            if item.device_id == own and room_key(item, fit) == NOT_STRAINED and room(connection, item, now)
+            if parent_runs
+            and item.device_id == own
+            and room_key(item, fit) == NOT_STRAINED
+            and room(connection, item, now)
         ),
         None,
     )
