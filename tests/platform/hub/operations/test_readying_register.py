@@ -436,3 +436,47 @@ def test_auto_merge_records_at_most_the_bound_of_hub_readies_per_head(ops: Ops, 
         assert readying.attempts(connection, repo, 7, HEAD) == readying.MAX_ATTEMPTS
         connection.execute("UPDATE hub.core_pull SET head_sha = %s", ("b" * 40,))
         assert readying.ordered(connection, repo, 7, "b" * 40, head_key="j" * 43, now=now) == readying.RECORDED
+
+
+@pytest.mark.parametrize("written", ["older_done", "not_a_draft"])
+def test_a_ready_that_happened_is_never_told_as_failed(ops: Ops, facts: Any, written: str) -> None:
+    """Review 1 of #1939: `failed` looks past the newest hub Ready of the head - when an older one of the head was
+    written (`done`) or the reader's row no longer shows a draft at that head (a person marked it ready meanwhile), a
+    newer one that ended without the write is no failure, and the task is told nothing."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        for age in (timedelta(minutes=5), timedelta(0)):
+            assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now - age) == readying.RECORDED
+        keys = connection.execute("SELECT org_id, key FROM hub.core_pull_intent ORDER BY recorded_at").fetchall()
+        outcomes = ["done", "stale"] if written == "older_done" else ["stale", "stale"]
+        for (org, key), outcome in zip(keys, outcomes, strict=True):
+            connection.execute(
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, key, outcome, now),
+            )
+        if written == "not_a_draft":
+            assert readying.failed(connection, repo, 7, HEAD, now) == "stale"  # still a draft: a real failure
+            connection.execute("UPDATE hub.core_pull SET draft = false")
+        assert readying.failed(connection, repo, 7, HEAD, now) is None
+
+
+def test_a_target_that_is_not_the_tie_is_refused_before_any_fact_is_read(
+    ops: Ops, facts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1939: the plaintext is compared with the hub's tie right after the reader's row is read, so a
+    mismatched target is `not_own` without the assessor running."""
+
+    class Unasked:
+        def assess(self, connection: Any, pull: Any) -> Assessment | None:
+            raise AssertionError("the assessor ran for a target that is not the tie")
+
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, task, session, draft=False)  # a reason `_reason` would answer otherwise (`facts_unavailable`)
+    monkeypatch.setattr(readying, "FactsAssessor", Unasked)
+    foreign = {**target(), "number": 8}
+    assert ops.register(ops.request(session, TYPE, ready_target=foreign)).json()["ready_target"] == {
+        "refused": "not_own"
+    }

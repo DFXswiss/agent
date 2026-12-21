@@ -16,7 +16,9 @@ at most `PAGES` pages, so intents deferred for want of facts never starve newer 
 as
 `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `live.CLAIMED`):
 
-0. Outside every transaction the writer resolves what the write needs before anything is claimed
+0. First the read-only revalidation of step 1 (the reader's row, the hub's facts, the writer for the organization)
+   without a lock: an intent it defers or refuses costs no read of GitHub (Review 1 of #1939). Only for an intent the
+   hub would claim now, outside every transaction, the writer resolves what the write needs before anything is claimed
    (`AppWriter.ready_node`, Review 2 of #1939): the organization's scope, a token of the write and the pull request's
    node ID. While one of them is missing for now (`scope_unknown`, a token not given, a read that failed) nothing is
    claimed or recorded and the next pass asks again; one that will never come (outside a known scope, a pull request
@@ -129,10 +131,18 @@ def _prepared(pool: Any, row: Sequence[Any], writer: Any) -> str | policy.Writte
     """Step 0, before any claim (Review 2 of #1939): the scope, the token and the node ID of the pull request
     (`AppWriter.ready_node`), asked outside every transaction. The node ID; a `Written` refusal that will not change;
     `DEFERRED` while one of them is missing for now (nothing is claimed or recorded: the next pass asks again); None
-    when the reader's row no longer allows the write (the claim records why)."""
+    when the reader's row or the hub's facts no longer allow the write (the claim records why). The writer is asked
+    only for an intent the hub would claim now (Review 1 of #1939): the read-only revalidation of step 1 - the
+    reader's row, the facts and the writer for the organization - runs first, so an intent deferred for want of facts
+    or of the writer costs no read of GitHub, on the App's quota the merge executor shares."""
     with transaction(pool) as connection:
         pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
-    if pull is None or not _allowed_now(pull, row):
+        if pull is None or not _allowed_now(pull, row):
+            return None
+        found = _refusal_of(connection, pull)
+    if found == live.DEFERRED:
+        return live.DEFERRED
+    if found is not None:
         return None
     try:
         found = writer.ready_node(_pinned(pull, row))

@@ -157,10 +157,10 @@ read before the token, with a permission of its own and a mint more per write, s
 ON_PULL: Mapping[str, str] = {**META, "pull_requests": "write"}
 """An A38 review comment (`REVIEW`): the A38 guard counts it only on a pull request, so `issues` is not asked."""
 DRAFT = frozenset({"contents"})
-"""What a draft change of `github.update_pull_request` also writes (`writes_of`), and auto-merge's Ready step
-(`github.ci_ready`) with it: GitHub refuses the GraphQL mutations `markPullRequestReadyForReview` and
+"""What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutation
 `convertPullRequestToDraft` to an installation token without `contents: write` (`FORBIDDEN`, "Resource not accessible
-by integration"), also when it holds `pull_requests: write`."""
+by integration"), also when it holds `pull_requests: write`. A runner writes no Ready (WP-29b of ADR-1932, ADR-1939):
+the hub marks a draft ready with its own writer."""
 WANTED: Mapping[str, Mapping[str, str]] = {
     # exactly the endpoints the type's path calls, pre-check included (ADR-681 section 2; GitHub's "Permissions
     # required for GitHub Apps", as GitHub enforces them on a private repository); a type not named here gets `META`.
@@ -195,9 +195,6 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # auto-merge's start of the CI gate of a head without light checks (ADR-695, owner decision of 2026-12-14): the
     # pull request's head (`GET /pulls/{n}`) and `POST /actions/workflows/{workflow}/dispatches`
     "github.ci_dispatch": {**META, "actions": "write", "pull_requests": "read"},
-    # auto-merge's Ready step (ADR-695, owner decision of 2026-12-14): the pull request (`GET /pulls/{n}`) and the
-    # GraphQL mutation `markPullRequestReadyForReview`, which GitHub refuses without `contents: write` (`DRAFT`)
-    "github.ci_ready": {**META, "pull_requests": "write", **dict.fromkeys(DRAFT, "write")},
     # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head and the default branch
     # (`GET /contents/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a cancel
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},

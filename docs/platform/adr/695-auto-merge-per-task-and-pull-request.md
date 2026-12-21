@@ -5,6 +5,7 @@ Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
+Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except a runner without `ready.hub` where the hub cannot write for the organization.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -519,10 +520,13 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
-   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
-   The device marks it with the merge account (`markPullRequestReadyForReview`, which needs `contents: write`), only while the head is the ordered one and the pull request still a draft, and the task is told (`readied`).
-   The device hands `readied` only when the mutation went through; when the call fails, for example with GitHub's 403 for a merge account without `pull_requests: write`, it tells the task instead that the pull request is still a draft, with the code (`not_ready`).
-   Since ADR-1298 the hub's order is no permit: the device runs the Ready rule itself on the head it read and sends the mutation only under its permit; a refusal sends nothing and tells the task `ready_refused` with `ready_rule=<code>`.
+   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub marks it ready for review once per head (`conditions.ready_wanted`, recorded as `readied`).
+   Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the merge executor's writer, and the task is told (`readied`).
+   A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
+   third told with the reason `stopped`); where the hub has no writer for the organization, a runner without
+   `ready.hub` still gets the order of before and judges it with its own rule, and a runner with it writes nothing, so
+   the task is told once per head (`not_ready` with `ready_writer_unavailable`) that a person marks it ready.
+   Before ADR-1939 the hub ordered the device, which ran the Ready rule of ADR-1298 itself and wrote the mutation with the merge account.
    What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
    The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.
    A person's draft hold (`held`, `pending`, `unavailable`) always blocks the Ready step.
@@ -540,7 +544,8 @@ Then the hub orders the merge at once, with the head and the method in the attem
 
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
 - An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
-- The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `ready_refused`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
+- The hub orders the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`dispatch_failed`, `no_workflow`), and a new head or a start of the gate by hand goes on.
+  The Ready step is the hub's own write since ADR-1939 and is bounded at three attempts per head instead (point 8).
 - When a link moves to another device while its attempt's outcome is pending, the new device records the attempt `outdated`, and the hub's `settled` then answers the old device that it no longer awaits the attempt.
   A merge the old device carried out for that attempt therefore gets no `pr.auto_merge` row `merged`.
   Closing the gap needs the hub to take an outcome from a device the link is no longer assigned to; that is its own pull request.

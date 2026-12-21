@@ -167,6 +167,9 @@ NO_WORKFLOW = "no_workflow"
 NOT_READY = "not_ready"
 """The hub's `tell` of its own Ready of the head that ended without the write (WP-29b, Review 2 of #1939): the pull
 request is still a draft and the hub asks for it again; runners before WP-29b knew the event as their own notice."""
+HUB_OUTDATED = "hub_outdated"
+"""The reason of the device's own `not_ready` notice for an older hub's `ready` order, which this device does not
+carry out (WP-29b, Review 1 and 2 of #1939, `hub_outdated_tell`)."""
 NOT_DISPATCHED = "dispatch_failed"
 """The device's own notice of a `dispatch` whose call failed otherwise, with the failure's code (`dispatch`)."""
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}\.ya?ml$")
@@ -1099,6 +1102,12 @@ NOT_READY_TEXTS: Mapping[str, str] = {
         " for this organization now (its writer is not set up), and this device writes no Ready, so it stays a draft."
         " Ask a person to mark it ready; the hub marks it ready itself once it can."
     ),
+    HUB_OUTDATED: (
+        "Pull request {repo}#{number} is finished at head {head}, and the hub asked this device to mark the draft ready"
+        " for review, but this device writes no Ready any more and the hub is older than that"
+        " (ready_rule=hub_outdated), so it stays a draft. Ask a person to mark it ready; once the hub is updated it"
+        " marks it ready itself."
+    ),
 }
 """The notices of a `not_ready` tell with a reason (Review 2 of #1939): the hub stopped asking for the head's Ready,
 or it has no writer for the organization; a `not_ready` without a reason has `TELL_TEXTS["not_ready"]`."""
@@ -1169,6 +1178,20 @@ def tell_text(tell: object, repo: str, number: int) -> str | None:
         refuser=refuser,
         refuser_lower="the" + refuser[3:] if refuser.startswith("The ") else refuser,
     )
+
+
+def hub_outdated_tell(wanted: object) -> dict[str, Any]:
+    """The device's own `not_ready` notice for an older hub's `ready` order (`watch`, step 7): the head the order names
+    (its key and, where given, the head in the clear), the reason `HUB_OUTDATED` and no code. Once per head and reason,
+    like every notice (`watch._tell_notice`)."""
+    sha = _field(wanted, "head_sha")
+    return {
+        "event": NOT_READY,
+        "reason": HUB_OUTDATED,
+        "code": None,
+        "head_key": _field(wanted, "head_key"),
+        "head_sha": sha if isinstance(sha, str) and ops.SHA_RE.fullmatch(sha) else None,
+    }
 
 
 async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any] | None:

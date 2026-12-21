@@ -23,8 +23,9 @@ change - is decided as before, never refused for it. For a runner that announced
   hub ties pull requests only in coordinated repositories, so `not_coordinated` when the runner's plaintext repository
   is no listed, coordinated repository of the task's organization (`COORDINATED`) - the hub has no facts of it, so it
   never marks it ready -, else `not_own`;
-- the tied pull request's repository is no longer listed or coordinated (`hub.core_repo`, `hub.core_pull`):
-  `not_coordinated`; it names another repository, number or organization than the runner's plaintext: `not_own`;
+- the tied pull request names another repository, number or organization than the runner's plaintext: `not_own`,
+  before any fact of it is read; its repository is no longer listed or coordinated (`hub.core_repo`,
+  `hub.core_pull`): `not_coordinated`;
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
@@ -114,11 +115,15 @@ NEWEST = (
     "SELECT i.recorded_at,"
     " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
     "   AND r.outcome <> 'claimed' LIMIT 1),"
-    " (SELECT max(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
+    " (SELECT max(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key),"
+    " EXISTS (SELECT 1 FROM hub.core_pull_intent d JOIN hub.core_pull_intent_run w ON w.org_id = d.org_id"
+    "   AND w.key = d.key AND w.outcome = 'done' WHERE d.repo_id = i.repo_id AND d.number = i.number"
+    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub')"
     " FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s"
     " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
 )
-"""The newest hub Ready of a head with its outcome and when it was claimed, if it ran at all (`failed`)."""
+"""The newest hub Ready of a head with its outcome and when it was claimed, if it ran at all, and whether any hub
+Ready of the head was written (`failed`)."""
 COORDINATED = (
     "SELECT 1 FROM hub.core_repo WHERE org_id = %s AND lower(full_name) = lower(%s) AND unlisted_at IS NULL"
     " AND coordinated"
@@ -212,7 +217,7 @@ def writes_for(org: UUID) -> bool:
     return found is None or str(org).lower() in found
 
 
-def decide(
+def decide(  # noqa: PLR0911 - one check, its refusals in their order (module docstring)
     connection: Connection,
     operation_type: str,
     facts: ReadyFacts | None,
@@ -240,9 +245,11 @@ def decide(
         coordinated = connection.execute(COORDINATED, (org, repo)).fetchone() is not None
         return Decision(code=CODE, reason="not_own" if coordinated else "not_coordinated")
     pull = pull_store.read_pull(connection, tie[0], int(tie[1]))
+    if pull is not None and not _same(pull, org, repo, number):
+        # the tag ties another pull request, or one of another organization, than the plaintext: refused before any
+        # fact of the pull request is read (the assessor never runs for a target that is not the tie)
+        return Decision(code=CODE, reason="not_own")
     reason = _reason(connection, pull, head_sha)
-    if reason is None and pull is not None and not _same(pull, org, repo, number):
-        reason = "not_own"  # the tag ties another pull request, or one of another organization, than the plaintext
     if reason is not None or pull is None:
         return Decision(code=CODE, reason=reason or "not_coordinated")
     return Decision(pull=pull, head_sha=head_sha, link=(wg_id, tag.epoch, tag.tag))
@@ -327,32 +334,37 @@ def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str) 
 
 def failed(connection: Connection, repo_id: UUID, number: int, head_sha: str, now: datetime) -> str | None:
     """Why the Ready of exactly this head that auto-merge marks readied did not happen (Review 2 of #1939), None when it
-    was written (`done`) or still waits:
+    still waits, when any hub Ready of the head was written (`done`, also an older one than the newest), or when the
+    reader's row no longer shows an open draft at that head (a person marked it ready, or the head moved on) - a Ready
+    that happened is never told as failed (Review 1 of #1939):
 
     - the newest hub Ready's run outcome - `stale` (the pull request or the facts no longer allowed it), `failed` or
       `refused:<code>` -, or `EXPIRED` when it never ran within `store.LIVE_WINDOW`;
     - `UNSETTLED` when it was claimed and has no outcome after `CLAIM_WINDOW` (the hub stopped between the claim and the
-      write, or the transaction of the outcome failed) while the reader's row still shows the draft at that head - a
-      claim whose pull request is no draft any more was written and is settled by that row;
+      write, or the transaction of the outcome failed);
     - `ORPHANED` when there is no hub Ready of the head at all while the reader's row shows the draft at that head and
       the hub can write for the organization now: an older hub's order to a device that no longer writes Ready, or a
       Ready the hub had no writer for (`automerge.store._readied`).
 
     Auto-merge tells the task and wants the Ready again (`agent_hub.automerge.store._ready_failed`). One statement on
-    `core_pull_intent_pull`, and the reader's row of the pull request only for a claim without an outcome or no
-    intent."""
+    `core_pull_intent_pull`, and the reader's row of the pull request only when it found no written Ready."""
     row = connection.execute(NEWEST, (repo_id, number, head_sha)).fetchone()
     if row is None:
         pull = _draft_at(connection, repo_id, number, head_sha)
         return ORPHANED if pull is not None and writes_for(pull.org_id) else None
-    recorded_at, outcome, claimed_at = row
+    recorded_at, outcome, claimed_at, written = row
+    if written or outcome == "done":
+        return None  # a hub Ready of the head was written: a later one that ended without the write is no failure
+    found: str | None
     if outcome is None and claimed_at is None:
-        return EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
-    if outcome is None:
-        if claimed_at > now - CLAIM_WINDOW:
-            return None
-        return UNSETTLED if _draft_at(connection, repo_id, number, head_sha) is not None else None
-    return None if outcome == "done" else str(outcome)
+        found = EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
+    elif outcome is None:
+        found = UNSETTLED if claimed_at <= now - CLAIM_WINDOW else None
+    else:
+        found = str(outcome)
+    if found is None or _draft_at(connection, repo_id, number, head_sha) is None:
+        return None  # still waiting, or the reader's row shows no draft at the head any more (written, or moved on)
+    return found
 
 
 def _draft_at(connection: Connection, repo_id: UUID, number: int, head_sha: str) -> pull_store.Pull | None:

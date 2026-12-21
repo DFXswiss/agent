@@ -1557,13 +1557,16 @@ async def answered(
         except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
     # WP-29b of ADR-1932: the hub marks a draft ready itself and orders no device; an older hub's `ready` order is left
-    # alone (this device writes no Ready), and its `readied` is not handed, since nobody marked the draft
+    # alone (this device writes no Ready), its `readied` is not handed, since nobody marked the draft, and the task is
+    # told instead that the draft stays a draft until the hub is updated (Review 1 and 2 of #1939; the updated hub
+    # wants the Ready of that head again by itself, `agent_hub.operations.readying.failed`)
     ordered = {link.report_key for link, _wanted in found["ready"]}
     found["tell"] = [
         (link, tell)
         for link, tell in found["tell"]
         if _field(tell, "event") != "readied" or link.report_key not in ordered
     ]
+    found["tell"] += [(link, automerge.hub_outdated_tell(wanted)) for link, wanted in found["ready"]]
     await _carried_orders(env, found["dispatch"], automerge.dispatch, found["tell"])
     if deliverer is not None:
         await _told(deliverer, links, found["tell"])

@@ -59,6 +59,7 @@ again by the same rule (a hold that did not read yet waits), claims it, writes o
 merge executor's writer (`AppWriter.ready`, GraphQL `markPullRequestReadyForReview` with `WRITE` of exactly the
 repository), and records `done`, `refused:<code>` or `failed`.
 Before anything is claimed the writer resolves what the write needs (`AppWriter.ready_node`): the organization's scope, a token of the write and the node ID; while one is missing for now the intent stays unclaimed for the next pass, one that will never come is recorded `refused`.
+The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no read of GitHub on the App's quota the merge executor shares.
 The writer is the one the merge executor wires (`merge_executor` on, the shared provider); without it the registration refuses `hub_writer_unavailable` before an intent is recorded.
 A Ready never ends silently: when the newest hub Ready of a head ended without the write (`stale`, `refused:<code>`,
 `failed`, or not run within the window; `readying.failed`) and the link's auto-merge state marks that head readied -
@@ -72,6 +73,9 @@ The retries are bounded per head like merges (`automerge.store.MAX_REFUSALS`): a
 `readying.MAX_ATTEMPTS` (3) hub Ready intents of one head, a session's counted as well; the failure that reaches the
 bound is told once with the reason `stopped` (a person marks it ready, or a new head starts afresh), and afterwards
 nothing is recorded, written, audited or told for that head.
+A Ready that happened is never told as failed: when any hub Ready of the head was written (`done`, also an older one
+than the newest), or the reader's row no longer shows an open draft at that head (a person marked it ready
+meanwhile), `readying.failed` finds no failure.
 
 ### 3. Auto-merge's Ready is the hub's write as well
 
@@ -83,7 +87,7 @@ A runner that announced `ready.hub` writes no Ready: there the head stays marked
 head (`not_ready` with the reason `ready_writer_unavailable`, audited) that a person marks it ready; once the hub can
 write for the organization, the head is wanted again (below, section 5).
 Otherwise, when the hub records nothing, it forgets the Ready and wants it again on the next report.
-A runner of this change ignores an older hub's `ready` order and hands its `readied` notice only when no such order came with it.
+A runner of this change ignores an older hub's `ready` order and hands its `readied` notice only when no such order came with it; instead it tells the task once per head that the draft stays a draft until the hub is updated (`not_ready` with `ready_rule=hub_outdated`, `automerge.hub_outdated_tell`).
 
 ### 4. Nothing of the rule stays on the device
 

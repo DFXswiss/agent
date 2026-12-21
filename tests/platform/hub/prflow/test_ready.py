@@ -108,7 +108,7 @@ def test_a_ready_the_facts_or_the_pull_request_no_longer_allow_is_stale(
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     writer = Writer()
     assert ready.run_pass(hub_pool, clock(), writer) == {"stale": 1}
-    assert writer.written == []
+    assert (writer.written, writer.prepared) == ([], [])  # refused before any read of GitHub
     assert _runs(owner) == {key: "stale"}
 
 
@@ -127,9 +127,12 @@ def test_without_facts_or_a_writer_for_the_organization_it_waits(
     Fixed.found = CLEAN
     assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": 1}
     assert (writer.written, _runs(owner), _claims(owner)) == ([], {}, set())
+    # Review 1 of #1939: a deferred intent costs no read of GitHub (the App's quota the merge executor shares)
+    assert writer.prepared == []
     policy.set_hand_over(True)
     assert ready.run_pass(hub_pool, clock(), writer) == {"done": 1}
     assert _runs(owner) == {key: "done"}
+    assert len(writer.prepared) == 1
 
 
 def test_a_refusal_of_github_is_recorded_once(
