@@ -21,7 +21,7 @@ from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.monitoring.test_github_budgets import item, report
+from tests.platform.hub.monitoring.test_github_budgets import SESSION_A, SESSION_B, item, report
 
 CAPACITY = "/v1/platform/github-capacity"
 NO_CONTRACT = {"contract": False}
@@ -94,6 +94,26 @@ def test_a_change_of_the_limit_github_names_is_kept_and_shown(watch: Watch) -> N
     installation = next(entry for entry in found if entry["identity"] == "installation:31")
     assert installation["limit"] == 12500
     assert installation["hours"][-1]["limit"] == 12500
+
+
+def test_a_budget_named_twice_in_one_report_adds_up_as_two_reports(watch: Watch) -> None:
+    """The report's minutes, hours, windows and wait counters are one statement each for all its budgets (ADR-1191,
+    Review 2 of 4ac0b44: a report at the contract's maximum); one device can carry two reporters of one budget (the CI
+    controller and its runner's daemon), so a budget named twice adds up as before, never failing the report."""
+    _hour(watch, 0)
+    first = item(watch, 5000, counted={"read": 4}, held={"read": 1}, longest={"read": 9}, sessions=[SESSION_A])
+    second = item(watch, 4000, counted={"read": 6}, held={"read": 2}, longest={"read": 3}, sessions=[SESSION_B])
+    answer = report(watch, watch.shared, first, second)
+    assert answer.status_code == 200, answer.text
+    figures = "rate_limit, remaining_min, counted_read, held_read, longest_read"
+    assert watch.desk.rows(f"SELECT {figures} FROM hub.github_budget_count") == [(6750, 4000, 10, 3, 9)]
+    assert watch.desk.rows(f"SELECT {figures} FROM hub.github_budget_hour") == [(6750, 4000, 10, 3, 9)]
+    assert watch.desk.rows("SELECT cardinality(sessions) FROM hub.github_budget_window") == [(2,)]
+    waits = watch.desk.rows("SELECT lane, waits, longest_s FROM hub.github_quota_wait WHERE identity <> 'any'")
+    assert waits == [("read", 3, 9)]
+    audits = watch.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'")
+    assert audits == [(2,)]  # one audit row per budget and lane of the report, as before
+    assert watch.desk.rows("SELECT rate_limit FROM hub.github_limit_change") == [(6750,)]
 
 
 def _hours(watch: Watch, identity: str = "installation:31") -> list[Any]:

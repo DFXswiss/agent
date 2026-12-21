@@ -49,6 +49,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   Only a word of a window that has not ended counts (for the hub's meter only a reading, never a hold alone), so several reporters, one of them idle with an old word, never write rows that alternate every ten seconds.
 - The agent tool's `github capacity [--hours N]` prints the same answer, so a local agent and the hosted orchestrator have the same action (E-91).
 - The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within 100 ms (ADR-1191).
+- A report (`POST /v1/device/github-budgets`) writes the minutes, the hours, the windows' sessions, the changes of the limit and the wait counters of all its budgets in one statement each, and sends its statements in pipeline mode (`store.record`), so a report at the contract's maximum of 64 budgets stays within 100 ms (ADR-1191); one statement per budget took up to 107.9 ms there.
 
 ### 2a. The hub's own clients
 

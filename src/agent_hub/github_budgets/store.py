@@ -115,12 +115,20 @@ replaces a newer, lower one), and a word of an earlier window changes no figure.
 device is alive."""
 
 
-HOUR_UPSERT = (
+_HOUR_ROWS = (
     "INSERT INTO hub.github_budget_hour AS h (identity, resource, hour, rate_limit, remaining_min,"
     " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
     " longest_write, longest_read, longest_background)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-    " ON CONFLICT (identity, resource, hour) DO UPDATE SET rate_limit = GREATEST(h.rate_limit, EXCLUDED.rate_limit),"
+    " SELECT i, r, %s, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb FROM unnest(%s::text[], %s::text[], %s::integer[],"
+    " %s::integer[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[],"
+    " %s::integer[], %s::integer[], %s::integer[]) AS t(i, r, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb)"
+)
+"""The rows of one report or pass for the hour, one per identity and resource (`_add`), in one statement (ADR-1191:
+a report names up to `routes.MAX_BUDGETS` budgets)."""
+
+HOUR_UPSERT = (
+    _HOUR_ROWS + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
+    " rate_limit = GREATEST(h.rate_limit, EXCLUDED.rate_limit),"
     " remaining_min = LEAST(h.remaining_min, EXCLUDED.remaining_min),"
     " counted_write = h.counted_write + EXCLUDED.counted_write,"
     " counted_read = h.counted_read + EXCLUDED.counted_read,"
@@ -137,11 +145,7 @@ as the minute row, but the higher limit of the hour wins, so the capacity view m
 GitHub named in it (`capacity`). Only for a word whose window touches the hour (`_add`)."""
 
 HOUR_ADD = (
-    "INSERT INTO hub.github_budget_hour AS h (identity, resource, hour, rate_limit, remaining_min,"
-    " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
-    " longest_write, longest_read, longest_background)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-    " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
+    _HOUR_ROWS + " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
     " counted_write = h.counted_write + EXCLUDED.counted_write,"
     " counted_read = h.counted_read + EXCLUDED.counted_read,"
     " counted_background = h.counted_background + EXCLUDED.counted_background,"
@@ -158,14 +162,14 @@ remaining stay; a new row takes the old word's limit as both, so it names no con
 
 LIMIT_CHANGE = (
     "INSERT INTO hub.github_limit_change (identity, resource, at, rate_limit)"
-    " SELECT %s::text, %s::text, %s::timestamptz, %s::integer"
-    " WHERE %s::integer IS DISTINCT FROM (SELECT c.rate_limit FROM hub.github_limit_change c"
-    " WHERE c.identity = %s AND c.resource = %s ORDER BY c.at DESC LIMIT 1)"
+    " SELECT t.i, t.r, %s::timestamptz, t.l FROM unnest(%s::text[], %s::text[], %s::integer[]) AS t(i, r, l)"
+    " WHERE t.l IS DISTINCT FROM (SELECT c.rate_limit FROM hub.github_limit_change c"
+    " WHERE c.identity = t.i AND c.resource = t.r ORDER BY c.at DESC LIMIT 1)"
     " ON CONFLICT (identity, resource, at) DO NOTHING"
 )
-"""A limit GitHub named that differs from the newest one kept (`hub.github_limit_change`, ADR-1914): read backwards
-through the primary key, one row. Only a word of a window that has not ended asks (`_add`), so an idle reporter's old
-word never writes rows that alternate with a live reporter's."""
+"""The limits GitHub named that differ from the newest one kept (`hub.github_limit_change`, ADR-1914), one statement
+for a report or pass: each read backwards through the primary key, one row. Only a word of a window that has not ended
+asks (`_add`), so an idle reporter's old word never writes rows that alternate with a live reporter's."""
 
 
 def touches(reset: float | None, now: datetime) -> bool:
@@ -184,7 +188,9 @@ MINUTE_UPSERT = (
     "INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min,"
     " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
     " longest_write, longest_read, longest_background)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " SELECT i, r, %s, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb FROM unnest(%s::text[], %s::text[], %s::integer[],"
+    " %s::integer[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[],"
+    " %s::integer[], %s::integer[], %s::integer[]) AS t(i, r, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb)"
     " ON CONFLICT (identity, resource, minute) DO UPDATE SET rate_limit = EXCLUDED.rate_limit,"
     " remaining_min = LEAST(hub.github_budget_count.remaining_min, EXCLUDED.remaining_min),"
     " counted_write = hub.github_budget_count.counted_write + EXCLUDED.counted_write,"
@@ -200,68 +206,141 @@ MINUTE_UPSERT = (
 """The counts, holds and longest holds added to the minute (`hub.github_budget_count`), the lowest remaining wins."""
 
 
-def _add(
-    connection: Any,
-    name: tuple[str, str],
-    word: tuple[int, int],
-    lanes: tuple[Mapping[str, int], Mapping[str, int], Mapping[str, int]],
-    now: datetime,
-    *,
-    reset: float | None,
-    minute_row: bool = True,
-    limit_word: bool = True,
-) -> None:
-    """The minute (unless `minute_row` is False), the hour and a change of the limit of one budget
-    `(identity, resource)` with GitHub's word `(limit, remaining)` of the window ending at `reset` (module docstring),
-    a statement each by key:
+@dataclass(frozen=True)
+class _Word:
+    """One budget of a report or pass for `_add`: GitHub's word `(limit, remaining)` of the window ending at `reset`,
+    and the counted, held and longest figures per lane; `limit_word` whether it may name a change of the limit."""
 
-    - a word whose window touches the hour (`touches`) goes into the hour with its counts (`HOUR_UPSERT`);
-    - an older word adds only its counts and holds (`HOUR_ADD`), and nothing at all without any - an idle reporter's
-      word of an ended window never reads as consumption of a later hour;
-    - a change of the limit only from a word whose window has not ended, and only where `limit_word` (the hub's meter:
-      only from a reading of GitHub, never from a hold alone).
-    """
-    (identity, resource), (limit, remaining) = name, word
-    minute = now.replace(second=0, microsecond=0)
+    identity: str
+    resource: str
+    limit: int
+    remaining: int
+    reset: float | None
+    figures: tuple[int, ...]
+    limit_word: bool = True
+
+
+def _figures(lanes: tuple[Mapping[str, int], Mapping[str, int], Mapping[str, int]]) -> tuple[int, ...]:
     counted, held, longest = lanes
-    figures = (
+    return (
         *(int(counted.get(lane, 0)) for lane in LANES),
         *(int(held.get(lane, 0)) for lane in LANES),
         *(int(longest.get(lane, 0)) for lane in LANES),
     )
-    if minute_row:
-        connection.execute(MINUTE_UPSERT, (identity, resource, minute, limit, remaining, *figures))
+
+
+def _merged(first: tuple[int, ...], second: tuple[int, ...]) -> tuple[int, ...]:
+    """Two words' figures of one budget in one report, as the upserts add them: counts and holds add up, the longer
+    hold wins."""
+    return (*(a + b for a, b in zip(first[:6], second[:6], strict=True)), *map(max, first[6:], second[6:]))
+
+
+def _hour_columns(hour: datetime, rows: Mapping[tuple[str, str], tuple[int, int, tuple[int, ...]]]) -> tuple[Any, ...]:
+    keys = sorted(rows)
+    return (
+        hour,
+        [key[0] for key in keys],
+        [key[1] for key in keys],
+        [rows[key][0] for key in keys],
+        [rows[key][1] for key in keys],
+        *([rows[key][2][index] for key in keys] for index in range(9)),
+    )
+
+
+def _add(connection: Any, words: Sequence[_Word], now: datetime, *, minute_row: bool = True) -> None:
+    """The minutes (unless `minute_row` is False), the hour and the changes of the limit of the budgets of one report
+    or pass (module docstring), one statement each for all budgets (ADR-1191), a budget named twice merged first as
+    the upserts would add it up one after the other:
+
+    - a word whose window touches the hour (`touches`) goes into the hour with its counts (`HOUR_UPSERT`);
+    - an older word adds only its counts and holds (`HOUR_ADD`, after the live words, so it never sets an hour's
+      limit), and nothing at all without any - an idle reporter's word of an ended window never reads as consumption
+      of a later hour;
+    - a change of the limit only from a word whose window has not ended, and only where `limit_word` (the hub's meter:
+      only from a reading of GitHub, never from a hold alone); the first such word of a budget, as `at` is the same.
+    """
+    minute = now.replace(second=0, microsecond=0)
     hour = minute.replace(minute=0)
-    if touches(reset, now):
-        connection.execute(HOUR_UPSERT, (identity, resource, hour, limit, remaining, *figures))
-    elif any(figures[:6]):
-        connection.execute(HOUR_ADD, (identity, resource, hour, limit, limit, *figures))
-    if limit_word and reset is not None and reset > now.timestamp():
-        connection.execute(LIMIT_CHANGE, (identity, resource, now, limit, limit, identity, resource))
+    minutes: dict[tuple[str, str], tuple[int, int, tuple[int, ...]]] = {}
+    live: dict[tuple[str, str], tuple[int, int, tuple[int, ...]]] = {}
+    old: dict[tuple[str, str], tuple[int, int, tuple[int, ...]]] = {}
+    limits: dict[tuple[str, str], int] = {}
+    for word in words:
+        name = (word.identity, word.resource)
+        found = minutes.get(name)  # as `MINUTE_UPSERT` one after the other: the last limit, the lowest remaining
+        minutes[name] = (
+            (word.limit, word.remaining, word.figures)
+            if found is None
+            else (word.limit, min(found[1], word.remaining), _merged(found[2], word.figures))
+        )
+        if touches(word.reset, now):
+            found = live.get(name)
+            live[name] = (
+                (word.limit, word.remaining, word.figures)
+                if found is None
+                else (max(found[0], word.limit), min(found[1], word.remaining), _merged(found[2], word.figures))
+            )
+        elif any(word.figures[:6]):
+            found = old.get(name)
+            figures = word.figures if found is None else _merged(found[2], word.figures)
+            old[name] = (word.limit, word.limit, figures) if found is None else (found[0], found[1], figures)
+        if word.limit_word and word.reset is not None and word.reset > now.timestamp():
+            limits.setdefault(name, word.limit)
+    if minute_row and minutes:
+        connection.execute(MINUTE_UPSERT, _hour_columns(minute, minutes))
+    if live:
+        connection.execute(HOUR_UPSERT, _hour_columns(hour, live))
+    if old:
+        connection.execute(HOUR_ADD, _hour_columns(hour, old))
+    if limits:
+        keys = sorted(limits)
+        connection.execute(
+            LIMIT_CHANGE, (now, [key[0] for key in keys], [key[1] for key in keys], [limits[key] for key in keys])
+        )
+
+
+WINDOW_UPSERT = (
+    "INSERT INTO hub.github_budget_window AS w (identity, resource, reset_at, sessions)"
+    " SELECT i, r, t, s::uuid[] FROM unnest(%s::text[], %s::text[], %s::timestamptz[], %s::text[]) AS u(i, r, t, s)"
+    " ON CONFLICT (identity, resource, reset_at) DO UPDATE SET sessions = ARRAY(SELECT DISTINCT s"
+    " FROM unnest(w.sessions || EXCLUDED.sessions) AS s ORDER BY s)"
+    # nothing new: no rewrite of the row (a report repeats the window's sessions every 10 s, ADR-1191)
+    " WHERE NOT w.sessions @> EXCLUDED.sessions"
+)
+"""The sessions of a report added to each budget's window (`hub.github_budget_window`), one statement for all budgets
+of the report (ADR-1191): one row per window, its sessions sorted and without duplicates as an array literal (each
+session matches the contract's UUID pattern), so the database neither groups nor sorts them."""
 
 
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
-    """Store one report of `device` (module docstring)."""
+    """Store one report of `device` (module docstring). The minutes, hours, windows, changes of the limit and wait
+    counters of all budgets are one statement each, and the statements go out in pipeline mode, as
+    `agent_hub.tasks.completion.report` sends its own: a statement whose answer the report does not read costs no
+    wait of its own, so a report at the contract's maximum (`routes.MAX_BUDGETS` budgets) stays within 100 ms
+    (ADR-1191)."""
+    with connection.pipeline():
+        _record(connection, device, items, now)
+
+
+def _record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
     hour = now.replace(minute=0, second=0, microsecond=0)
     held: list[defects.Held] = []
+    words: list[_Word] = []
+    windows: dict[tuple[str, str, datetime], set[str]] = {}
     for item in items:
         reset, seen = _time(item.reset), _time(min(item.seen, now.timestamp()))
         word = (device, item.identity, item.resource, item.limit, item.remaining, reset, seen, now)
         connection.execute(WORD_UPSERT, word)
-        lanes = (item.counted, item.held, item.longest)
-        name, figures = (item.identity, item.resource), (item.limit, item.remaining)
-        _add(connection, name, figures, lanes, now, reset=float(item.reset))
+        figures = _figures((item.counted, item.held, item.longest))
+        words.append(_Word(item.identity, item.resource, item.limit, item.remaining, float(item.reset), figures))
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
         if item.sessions:
-            connection.execute(
-                "INSERT INTO hub.github_budget_window (identity, resource, reset_at, sessions)"
-                " VALUES (%s, %s, %s, %s::uuid[])"
-                " ON CONFLICT (identity, resource, reset_at) DO UPDATE SET sessions = ARRAY(SELECT DISTINCT s"
-                " FROM unnest(hub.github_budget_window.sessions || EXCLUDED.sessions) AS s ORDER BY s)"
-                # nothing new: no rewrite of the row (a report repeats the window's sessions every 10 s, ADR-1191)
-                " WHERE NOT hub.github_budget_window.sessions @> EXCLUDED.sessions",
-                (item.identity, item.resource, reset, sorted(set(item.sessions))),
-            )
+            windows.setdefault((item.identity, item.resource, reset), set()).update(item.sessions)
+    if windows:
+        keys = sorted(windows)
+        literals = ["{" + ",".join(sorted(windows[key])) + "}" for key in keys]
+        connection.execute(WINDOW_UPSERT, (*([key[index] for key in keys] for index in range(3)), literals))
+    _add(connection, words, now)
     defects.budget_holds(connection, device, held, now)
     record_breakdown(connection, items, hour)
 
@@ -276,13 +355,14 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
     and the hub's own requests must not raise the floors of the executors' lanes (ADR-1051 section 3). The capacity
     view measures every consumer anyway through GitHub's remaining."""
     held: list[defects.Held] = []
+    words: list[_Word] = []
     for item in taken:
         if item.limit is not None and item.remaining is not None:
-            lanes = (item.counted, item.held, item.longest)
-            name, word = (item.identity, item.resource), (item.limit, item.remaining)
+            figures = _figures((item.counted, item.held, item.longest))
             reset = None if item.reset is None else float(item.reset)
-            _add(connection, name, word, lanes, now, reset=reset, minute_row=False, limit_word=item.read)
+            words.append(_Word(item.identity, item.resource, item.limit, item.remaining, reset, figures, item.read))
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
+    _add(connection, words, now, minute_row=False)
     defects.hub_holds(connection, held, now)
 
 

@@ -51,6 +51,15 @@ COUNT = (
     " ON CONFLICT (identity, resource, lane) DO UPDATE SET waits = w.waits + EXCLUDED.waits,"
     " longest_s = GREATEST(w.longest_s, EXCLUDED.longest_s), last_at = GREATEST(w.last_at, EXCLUDED.last_at)"
 )
+COUNTS = (
+    "INSERT INTO hub.github_quota_wait AS w (identity, resource, lane, waits, longest_s, first_at, last_at)"
+    " SELECT i, r, l, n, s, %s, %s FROM unnest(%s::text[], %s::text[], %s::text[], %s::bigint[], %s::integer[])"
+    " AS t(i, r, l, n, s)"
+    " ON CONFLICT (identity, resource, lane) DO UPDATE SET waits = w.waits + EXCLUDED.waits,"
+    " longest_s = GREATEST(w.longest_s, EXCLUDED.longest_s), last_at = GREATEST(w.last_at, EXCLUDED.last_at)"
+)
+"""`COUNT` for every lane of a report or pass in one statement (ADR-1191: a report names up to `routes.MAX_BUDGETS`
+budgets with three lanes each), a lane named twice added up first."""
 TOTALS = "SELECT identity, resource, lane, waits FROM hub.github_quota_wait ORDER BY identity, resource, lane"
 
 
@@ -96,8 +105,11 @@ def hub_holds(connection: Any, found: Sequence[Held], now: datetime) -> None:
 
 def _holds(connection: Any, found: Sequence[Held], now: datetime, *, source: str, device: UUID | None) -> None:
     rows: list[AuditRow] = []
+    lanes: dict[tuple[str, str, str], tuple[int, int]] = {}
     for item in found:
-        count(connection, item.identity, item.resource, item.lane, waits=item.held, longest=item.longest, now=now)
+        key = (item.identity, item.resource, item.lane)
+        waits, longest = lanes.get(key, (0, 0))
+        lanes[key] = (waits + item.held, max(longest, _seconds(item.longest)))
         rows.append(
             AuditRow(
                 at=now,
@@ -118,6 +130,11 @@ def _holds(connection: Any, found: Sequence[Held], now: datetime, *, source: str
                 },
             )
         )
+    if lanes:
+        keys = sorted(lanes)
+        columns = [[key[index] for key in keys] for index in range(3)]
+        figures = [[lanes[key][index] for key in keys] for index in range(2)]
+        connection.execute(COUNTS, (now, now, *columns, *figures))
     if rows:
         append_audits(connection, rows)
 
