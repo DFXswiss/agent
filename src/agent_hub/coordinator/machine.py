@@ -1,8 +1,11 @@
 """The state machine of the working mode `coordinator` (ADR-1417 section 3): a pure function without I/O.
 
-`decide(facts, state, now, make_id)` answers the next driver state from the facts the hub holds of the task's pull
+`decide(facts, state, now, make_id, why)` answers the next driver state from the facts the hub holds of the task's pull
 request (`Facts`, None while the task has none) and the stored driver state (`State`). A state that carries an order
 not delivered yet (`Order.delivered_at` None) is the one job the session is to get next (`agent_hub.notices`).
+Without facts the machine stays in `start` with `why`, auto-merge's reason why the hub keeps no pull request of the
+task (`State.start_reason`, `State.start_code`): a new reason is a new state; the first observed head and `closed`
+clear it.
 
 The order of the steps is today's process of the harness rules, moved unchanged from the model to the hub:
 
