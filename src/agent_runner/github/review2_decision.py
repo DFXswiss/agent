@@ -8,13 +8,11 @@ auto-merge attempt the hub ordered, the Ready rule and the facts of a merged pul
 take it from there and decide nothing of their own.
 
 - A base without a preferred model: its `review2_model`, as before; no device state is needed.
-- A base with one:
-  - no device state yet (after a restart, before the hub answered): `DecisionMissing` - the gates refuse as
-    `review_unreadable`, never a model of the device's own;
-  - a device state without `review2_models` (a hub before ADR-1882, which knows no preferred model and so requires the
-    base's `review2_model`): the base's `review2_model`;
-  - a device state with it: the model it names for the base, which must be one of the base's two models; any other
-    value, or no entry for the base, is `DecisionMissing`.
+- A base with one: the model the newest device state names for the base, which must be one of the base's two models.
+  Everything else is `DecisionMissing` (`MISSING`, `decision_missing review2_models`, ADR-820 sections 4 and 5): no
+  device state yet (after a restart, before the hub answered), a device state without `review2_models` (a hub before
+  ADR-1882, or a state of another form), no entry for the base, or another value. The gates then refuse visibly and
+  never take a model of the device's own - also not the base's `review2_model`.
 
 `take` is called with every device state the runner receives (`agent_runner.sessions.reconcile.sessions_step`).
 """
@@ -29,20 +27,27 @@ from agent_runner.github.approval_policy import PolicyInvalid
 FIELD = "review2_models"
 _UNSET: Any = object()
 _HELD: list[Any] = [_UNSET]
-"""The `review2_models` of the newest device state: `_UNSET` before the first, None for a hub that names none."""
+"""The `review2_models` of the newest device state: `_UNSET` before the first, `{}` for a state that names none."""
+MISSING = (
+    "decision_missing review2_models: the platform's Review 2 model of this base is not known on this device yet, so"
+    " nothing that depends on it passes; try again in a minute, and when it stays, tell the person"
+)
+"""The sentence of every refusal while the hub's decision is not known (printable ASCII)."""
 
 
 class DecisionMissing(PolicyInvalid):
     """The hub's decision of a base's Review 2 model is not known on this device (module docstring): every caller
-    treats it as a policy that does not load, so the gates refuse (`review_unreadable`) and the facts read `unread`."""
+    treats it as a policy that does not load, so the gates refuse (`review_unreadable`, with `MISSING`) and the facts
+    read `unread`."""
 
 
 def take(desired: Mapping[str, Any] | None) -> None:
-    """Keep the decision of the device state `desired` (None: no state, nothing changes)."""
+    """Keep the decision of the device state `desired` (None: no state, nothing changes); a state without the field,
+    or with a value of another form, names no decision."""
     if desired is None:
         return
     found = desired.get(FIELD)
-    _HELD[0] = dict(found) if isinstance(found, Mapping) else (None if FIELD not in desired else {})
+    _HELD[0] = dict(found) if isinstance(found, Mapping) else {}
 
 
 def forget() -> None:
@@ -60,8 +65,6 @@ def model(name: str, base: Any) -> str | None:
     held = _HELD[0]
     if held is _UNSET:
         raise DecisionMissing("no device state yet")
-    if held is None:
-        return fallback
     found = held.get(name)
     if found not in (fallback, preferred):
         raise DecisionMissing(f"review2_models names no model of the base {name}")

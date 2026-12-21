@@ -27,7 +27,7 @@ from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _order, _pinned, _pooled, _record
+from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _order, _pinned, _pooled, _put, _record
 from tests.platform.hub.orgs.support import new_id
 
 ASTRA, FABLE, CODEX = "gpt-6.3-astra", "claude-fable-5-2", "codex-app-server"
@@ -297,3 +297,36 @@ def test_no_production_log_reaches_a_review_child(keys: Keys, monkeypatch: pytes
         assert facts.logs
         assert facts.pinned is not None
         assert facts.pinned.family == "openai"
+
+
+def test_a_policy_that_does_not_load_gives_no_review_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`review_child.preferred_program` with a shipped policy that does not load: no model is a preferred Review 2
+    model, so the review request takes the ordinary path, which keeps the task's pin - no own combination."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    monkeypatch.setattr(hub_policy, "SHIPPED", {"schema": "broken"})
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("rejected", "params_invalid")
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+
+
+def test_a_task_of_the_second_program_takes_the_ordinary_path(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`review_child.decide` for a task pinned to the second program: its own subagents run that program already, so a
+    review request of the preferred model is an ordinary child of the task's pin - no own combination, no exception."""
+    _accepted(monkeypatch, accepted=True)
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    task, session = desk.started()
+    assert _pinned(keys, task) == [(CODEX, "openai", "subscription")]
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    ops = keys.bill.meter.ops
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
+    assert entries[child]["agent_program"] == CODEX  # the task's pin

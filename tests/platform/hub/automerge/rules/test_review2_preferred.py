@@ -115,8 +115,13 @@ def test_the_device_decides_nothing_for_a_base_with_a_preferred_model() -> None:
     with pytest.raises(review2_decision.DecisionMissing):  # no device state yet
         review2_decision.model("develop", base)
     assert isinstance(review2_decision.DecisionMissing("x"), approval_policy.PolicyInvalid)
-    review2_decision.take({"sessions": []})  # a hub before ADR-1882: it requires the base's model
-    assert review2_decision.model("develop", base) == FABLE
+    # a device state without the field (a hub before ADR-1882, or a state of another form) names no decision: the
+    # device refuses visibly and takes no model of its own, also not the base's `review2_model` (ADR-820 §4, §5)
+    for state in ({"sessions": []}, {"state": "pending_certification"}):
+        review2_decision.take(state)
+        with pytest.raises(review2_decision.DecisionMissing):
+            review2_decision.model("develop", base)
+    assert review2_decision.MISSING.startswith("decision_missing review2_models: ")
     for named in (FABLE, ASTRA):
         review2_decision.take({"review2_models": {"develop": named}})
         assert review2_decision.model("develop", base) == named
@@ -203,9 +208,16 @@ def test_the_merge_refuses_as_unreadable_while_the_decision_is_unknown(
             super().__init__(message)
             self.code = code
 
-    with pytest.raises(Refused) as refused:
-        asyncio.run(review_rule.refusal(rule_github(), RULE_REPO, 7, head=HEAD, base_ref="develop", failure=Refused))
-    assert str(refused.value).startswith("review_rule=review_unreadable: ")
+    # no device state, and a device state of an older hub without the field: refused visibly, never the base's model
+    for state in (None, {"sessions": []}):
+        review2_decision.take(state)
+        with pytest.raises(Refused) as refused:
+            asyncio.run(
+                review_rule.refusal(rule_github(), RULE_REPO, 7, head=HEAD, base_ref="develop", failure=Refused)
+            )
+        assert str(refused.value).startswith("review_rule=review_unreadable: ")
+        assert review2_decision.MISSING in str(refused.value)
+        assert refused.value.code == "rights_denied"
 
 
 def test_the_pull_request_answer_names_the_model_before_the_review_runs(

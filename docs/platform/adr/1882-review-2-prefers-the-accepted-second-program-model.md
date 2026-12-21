@@ -38,7 +38,8 @@ What stood in the way:
    No setting, feature switch or environment decides it, and nobody has to act when a program becomes accepted.
 3. **The device takes the decision.**
    The device state names it per base with a preferred model (`review2_models`); the device's gates - the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request - take it from there (`agent_runner.github.review2_decision`) and decide nothing of their own.
-   Before the first device state they refuse as a policy that does not load (`review_unreadable`); from a hub before this decision, which sends no field and requires the base's `review2_model`, they take that model; a base without a preferred model needs no device state.
+   While the device state names no decision for the base - before the first device state, from a hub before this decision, which sends no field, or without an entry for the base - they refuse visibly (`review_unreadable` with `decision_missing review2_models`, [ADR-820](820-a-device-decides-nothing.md) sections 4 and 5) and never take a model of their own, also not the base's `review2_model`.
+   A base without a preferred model needs no device state.
 4. **The reviewer of an accepted program.**
    A `subagent.request` of a session of a task of the first program that asks with the rights profile `review` for the preferred model of an accepted program gets a child that runs that program with its own combination (`hub.session_combination`, migration `20261221084416_session_combination`); the task and every other session of it keep the task's pin.
    The child's access is the task owner's own record of the program's family - the subscription where there is one, else the API key -, opened like that of any session of the program; no credential is copied.

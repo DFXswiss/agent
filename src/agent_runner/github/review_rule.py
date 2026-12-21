@@ -341,10 +341,14 @@ async def refusal(
     """The review check of a merge: raises `failure("rights_denied", message=...)` with `refusal_text` when the A38
     reviews of `head` do not let it merge (module docstring); nothing for a base without them. A policy that does not
     load refuses as `review_unreadable`."""
-    from agent_runner.github import approval_policy  # noqa: PLC0415
+    from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
         need = await requirement(client, repo, base_ref)
+    except review2_decision.DecisionMissing:  # the hub's decision is not known yet: refused visibly (ADR-820 §4, §5)
+        raise failure(
+            "rights_denied", message=f"{refusal_text('review_unreadable')} ({review2_decision.MISSING})"
+        ) from None
     except approval_policy.PolicyInvalid:
         raise failure("rights_denied", message=refusal_text("review_unreadable")) from None
     if need is None:
