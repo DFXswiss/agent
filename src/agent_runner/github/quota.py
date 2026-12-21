@@ -474,12 +474,12 @@ class Budget:
         if found is None:
             return None
         limit, remaining, reset = found
-        wait = self.recheck(DEFAULT_WAIT_S if reset is None else reset - now, now)
+        wait = DEFAULT_WAIT_S if reset is None else reset - now
         floors = self.floors(limit, now)
         if lane == "background":
-            return wait if remaining < floors["background"] else None
+            return self.recheck(wait, now) if remaining < floors["background"] else None
         if remaining < floors["read"]:
-            return wait
+            return self.recheck(wait, now)
         share = remaining / limit
         over = session is not None and self.spent.get(session, 0) > self.fair(now)
         if share < FAIR_FROM and over and self.behind(share, now):
