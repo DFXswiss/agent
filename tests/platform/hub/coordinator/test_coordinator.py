@@ -521,6 +521,36 @@ def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
     assert all(row.get("reason") != "session_ended" for row in hub)
 
 
+def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
+    """A main session a person's prompt started after the sweep read the facts (the facts saw the old one gone): the
+    wake reads the newest main session again under the task's locks and starts no second one beside it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    _ended(ops, session, "stopped", now)
+    later = now + openpulls.GUARD_AFTER + timedelta(minutes=1)
+    state = _state(ops, task)
+    assert state.order is not None
+    newer = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, %s, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        newer,
+        str(ops.device.id),
+        later,
+        task,
+    )
+    with transaction(ops.hub.pool) as connection:
+        row = lock_task(connection, task)
+        assert row is not None
+        config = ops.hub.app.state.hub.config
+        kept = store.wake(connection, row, state, later, online_seconds=config.device_online_seconds, effects=Effects())
+    assert kept == state  # the person's session is the newest: nothing starts
+    assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
+
+
 def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     """Gap 2 of the second live test: a new head that goes from `review_1` to `review_1` in one decision is audited
     with the new job's head, although the step stays the same."""
