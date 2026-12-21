@@ -130,7 +130,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - DFXswiss/app (ADR-1276 addendum of 2026-12-21, a constant of the hub, never a file of the repository): a switch is a camelCase name of `src/config/feature-flags.ts`.
   The values of `stg` and `prd` are `src/config/features/stg.json` and `prd.json`, which must read as objects of booleans without a repeated key and name the same switches.
   `feature-flags.ts` may change only inside its list `FEATURE_FLAG_NAMES`.
-  Neither declared class changes `scripts/build.sh`, `scripts/build-widget.sh` or a `.env*` file, and a bug fix changes no file of `src/config/features/` and not `feature-flags.ts`.
+  Neither declared class changes a file of `scripts/`, a `.env*` file or a file at the top of the repository other than Markdown (the build and its configuration, `config-overrides.js` among them), and a bug fix changes no file of `src/config/features/` and not `feature-flags.ts`.
   Every other repository keeps `src/agent_hub/features.json`.
 - The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.

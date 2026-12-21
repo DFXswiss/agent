@@ -376,6 +376,24 @@ def test_a_renamed_feature_flags_does_not_read() -> None:
     [
         "scripts/build.sh",
         "scripts/build-widget.sh",
+        # the rest of the production build chain (`npm run build`, `react-app-rewired`, `config-overrides.js`)
+        "scripts/generate-version.js",
+        "scripts/wallet-html.js",
+        "scripts/tailwind-postcss.js",
+        "scripts/maplibre-url.js",
+        "scripts/deploy-prd-by-hand.sh",
+        "scripts/new/anything.js",
+        "config-overrides.js",
+        "tsconfig.json",
+        "tsconfig.build.json",
+        "postcss.config.js",
+        "tailwind.config.js",
+        "start-widget.js",
+        "widget.html",
+        ".npmrc",
+        ".eslintrc.js",
+        "babel.config.js",
+        ".env.sample",
         ".env",
         ".env.production",
         "src/.env.staging",
@@ -390,6 +408,27 @@ def test_a_feature_may_not_touch_build_ci_or_dependencies(path: str) -> None:
     read = Read()
     assert check(read, feature("walletExpertMode"), [*CODE, Changed(path)]) == ("none", "class_paths")
     assert read.asked == []
+
+
+def test_a_file_moved_away_from_the_top_still_counts() -> None:
+    changed = [*CODE, Changed("src/overrides.js", previous="config-overrides.js")]
+    assert check(Read(), feature("walletExpertMode"), changed) == ("none", "class_paths")
+
+
+def test_markdown_at_the_top_is_no_build_file() -> None:
+    changed = [*CODE, Changed("README.md"), Changed("CONTRIBUTING.md")]
+    assert check(Read(), feature("walletExpertMode"), changed) == ("feature_off", None)
+
+
+def test_files_at_the_top_change_nothing_for_another_repository() -> None:
+    read = Read(repo="DFXswiss/agent")
+    changed = [*CODE, Changed("config-overrides.js"), Changed("tsconfig.json")]
+    assert check(read, BUGFIX, changed, repo="DFXswiss/agent") == ("bugfix", None)
+
+
+@pytest.mark.parametrize("path", ["config-overrides.js", "scripts/generate-version.js", "tsconfig.json"])
+def test_an_app_bug_fix_changes_no_build_file(path: str) -> None:
+    assert check(Read(), BUGFIX, [*CODE, Changed(path)]) == ("none", "class_paths")
 
 
 @pytest.mark.parametrize("migration_files", [True, None])

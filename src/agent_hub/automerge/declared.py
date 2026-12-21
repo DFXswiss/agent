@@ -38,8 +38,9 @@ repository's full name (`LAYOUTS`, without case), never by a file of the pull re
 `features/v1` above (`FEATURES_PATH`, snake_case names), except DFXswiss/app with the layout `app`: camelCase names,
 one flat JSON object of booleans per environment (`APP_STG_PATH`, `APP_PRD_PATH`, both naming the same switches, no
 duplicate key), read through `APP_NAMES_PATH`, which a declared class changes only inside its list
-`FEATURE_FLAG_NAMES` (`names_reason`); the build scripts that choose the environment's file and `.env*` files are
-paths no declared class changes, and a bug fix changes no switch file and not `APP_NAMES_PATH`.
+`FEATURE_FLAG_NAMES` (`names_reason`); the build and its configuration - every file of `scripts/`, `.env*` files and
+every file at the top of the repository but a Markdown file (`config-overrides.js`, `tsconfig*.json`, `package.json`,
+...) - are paths no declared class changes, and a bug fix changes no switch file and not `APP_NAMES_PATH`.
 """
 
 from __future__ import annotations
@@ -127,6 +128,9 @@ class Layout:
     """A file a declared class changes only inside its list of switch names (`names_reason`)."""
     except_: tuple[str, ...] = ()
     """Paths no declared class changes besides `EXCEPT`."""
+    root_files: bool = False
+    """Whether no declared class changes a file at the top of the repository other than a Markdown file (the build's
+    configuration lives there)."""
     bugfix_except: tuple[str, ...] = ()
     """Paths a bug fix does not change besides `EXCEPT` and `BUGFIX_EXCEPT`."""
 
@@ -137,7 +141,8 @@ APP = Layout(
     APP_NAME_RE,
     (APP_STG_PATH, APP_PRD_PATH),
     names_path=APP_NAMES_PATH,
-    except_=("scripts/build.sh", "scripts/build-widget.sh", ".env*"),
+    except_=("scripts/**", ".env*"),
+    root_files=True,
     bugfix_except=("src/config/features/**", APP_NAMES_PATH),
 )
 LAYOUTS = {"dfxswiss/app": APP}
@@ -220,6 +225,8 @@ def paths_reason(
     None. A declared `tests` reaches here only when the paths did not make the head `tests`."""
     found = _paths(changed)
     if name == TESTS or migration_files is not False or not found:
+        return "class_paths"
+    if layout.root_files and any("/" not in path and not path.endswith(".md") for path in found):
         return "class_paths"
     excepted = EXCEPT + layout.except_ + (BUGFIX_EXCEPT + layout.bugfix_except if name == BUGFIX else ())
     return "class_paths" if paths.matches(found, excepted) else None
