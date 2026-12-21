@@ -172,6 +172,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
             code={read.code}
             retry={readOn}
             testId="task.children.page.failed"
+            on="text"
             retryKey="work.page.children.retry"
             retryTestId="task.children.page.retry"
           />

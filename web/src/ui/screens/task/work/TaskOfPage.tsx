@@ -16,7 +16,8 @@ import '../../../../core/i18n/lazy/watching';
  * A read of a sub-page's list that failed, in words with its retry: above the list for a further page, instead of the
  * list for the first one - never as an empty list. The button goes while the page is read again: the focus waits on the
  * page's search field, never the body. `retryKey` and `retryTestId` name the button where a page names it its own way
- * (the children's "Try again", `task.children.page.retry`).
+ * (the children's "Try again", `task.children.page.retry`); `on` `text` puts the test ID on the sentence instead of the
+ * whole line, as the children's page of WM-08 had it (its markup stays exactly as before).
  */
 export function FailedRead({
   textKey,
@@ -25,6 +26,7 @@ export function FailedRead({
   testId,
   retryKey = 'watching.retry',
   retryTestId = `${testId}.retry`,
+  on = 'line',
 }: {
   readonly textKey: string;
   readonly code: string;
@@ -32,16 +34,18 @@ export function FailedRead({
   readonly testId: string;
   readonly retryKey?: string;
   readonly retryTestId?: string;
+  /** Where the test ID stands: the whole line (default) or its sentence alone. */
+  readonly on?: 'line' | 'text';
 }) {
   const { t, error } = useI18n();
   return (
     <p
       className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
       role="alert"
-      data-testid={testId}
+      data-testid={on === 'line' ? testId : undefined}
       data-code={code}
     >
-      <span>{t(textKey, { reason: error(code).title })}</span>
+      <span data-testid={on === 'text' ? testId : undefined}>{t(textKey, { reason: error(code).title })}</span>
       <button
         type="button"
         className="min-h-11 rounded border border-theme-border px-4 text-theme-text"
