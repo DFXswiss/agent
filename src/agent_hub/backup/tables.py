@@ -448,6 +448,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
+    TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
+    TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
