@@ -411,7 +411,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task;
-  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10)
+  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `withheld` - the hub withheld it from new sessions of the workgroup by its soft target of open sessions, `session_vm_order`, 05-runner.md §3.3.3, ADR-1872)
   - Type: counter
   - Labels: `result`
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)

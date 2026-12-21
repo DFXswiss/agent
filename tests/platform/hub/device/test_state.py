@@ -170,6 +170,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         # hardware name yet (ADR-1085 D15, fail closed)
         "vm_class": None,
         "default_cpus": None,  # KONZEPT E-84 point 2: no class, no size
+        "session_vm_order": {},  # ADR-1872: no session, no order of its VMs
         # ADR-1594: the hub's rule of the tests that run in a test VM, whatever the device's class
         "test_rule": test_rule.rule(fleet.hub.config.features),
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose

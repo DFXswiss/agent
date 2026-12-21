@@ -1163,6 +1163,24 @@ When the workgroup's `session_vm_cpus` changes:
 
 This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on it, new work goes to the new VM.
 
+#### 3.3.3 The hub's order of the running session VMs (ADR-1872)
+
+The hub decides which running session VMs of a workgroup take a new session and in which order, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8 GiB; `agent_hub.placement.density`, rule E-76: a device decides nothing).
+It names the result in the device state as `session_vm_order`: per workgroup ID `{order, withheld}`.
+The runner carries it out in step 2 of the placement (`VmManager._choose_once`, `lifecycle.hub_vm_order`) and decides nothing of it:
+
+- the running VMs of `order` come first, in that order, then every other running VM of the workgroup by VM ID (one the hub does not know yet, for example);
+- a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session;
+  while one is there they stop no VM of another workgroup for a slot;
+  when they give no VM for any reason the withheld VMs are taken in the hub's order, each through the room check (`_withheld_last`);
+  when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more with eviction (`_beyond_running`), so the hub's order never refuses or evicts a session the order by ID would have placed;
+  a withheld VM of another size or an older golden is passed over for that, as without the hub's order;
+- every VM still passes the room check of §3.3.1 before it is taken, and the size, golden and cordon rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
+
+Without the field (an older hub), or for a workgroup it does not name, step 2 keeps the order by VM ID.
+The preferred VMs of step 1 (§3.3: a resume's own VM, a pinned VM, a parent's VM) are not affected.
+How the hub decides - open sessions, crowded VMs, when it withholds and when it names a crowded VM last instead - is ADR-1872.
+
 ### 3.4 Capacity
 
 The real host is the only limit; there is no count of VM slots (ADR-364, `agent_runner/vm/capacity.py`).

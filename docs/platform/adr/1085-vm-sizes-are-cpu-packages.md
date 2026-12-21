@@ -10,7 +10,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.072 USD per package and hour (with 10 % referral included) is added but not put in force.
   The one catalogue of the offered sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /v1/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
-  These figures are those of device class M6, the only class sold; the operator's own devices form class M5 with its own size table (1-8 cores at 2 GiB per core, 16 cores with 48 GiB, disk 25-200 GiB, handed out several times over as today, without the disk-sum check), never charged and never offered to other organizations,
+  These figures are those of device class M6, the only class sold; the operator's own devices form class M5 with its own size table (1-8 cores at 2 GiB per core, 16 cores with 48 GiB, disk 15 GiB per core since the addendum of 2026-12-19, 15-240 GiB, handed out several times over as today, without the disk-sum check), never charged and never offered to other organizations,
   but its consumption is computed in USD with the hub's market prices like every consumption, and the hub derives the class from the device the work runs on (D15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -89,9 +89,9 @@ A clone never has less disk than the base it is cloned from, because Lima can gr
 The owner ordered on 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
 So the clone base of a work VM has the smallest disk of the device class's table, and each clone grows it to exactly the disk of its cores.
 A base cannot be smaller than the exported disk of its work image, because Lima creates no disk smaller than its source image.
-While the work image is built with the 50 GiB of `images/workvm.yaml`, a work VM whose cores give less keeps 50 GiB.
+A work image built with 50 GiB (before the addendum of 2026-12-19, which builds it with 15 GiB) gives a work VM whose cores give less its 50 GiB.
 That larger disk is the owner's decision for this case, not a deviation: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
-The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
+With the 15 GiB work image of that addendum the bases follow the class minimum, so every clone gets exactly the disk of its row.
 The disk checks reserve the disk a clone really gets, and its row records it.
 Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“.
 
@@ -296,8 +296,8 @@ Each point with its reason:
 4. 16 cores get 48 GiB RAM.
    Reason: the analogue of "the largest size gets the RAM the device has to spare"; the memory load of the M5 devices is about 41 %, and heavy tests are bound by RAM (about 6 GiB per Jest worker, about 44 GiB for 8 workers).
    If 48 GiB would reduce how many such VMs fit at once, it stays at 32 GiB; this is being verified.
-5. Disk 25, 25, 50, 100 and 200 GiB for 1, 2, 4, 8 and 16 cores.
-   Reason: today's 50, 100 and 200 GiB stay; 25 GiB is the smallest disk a VM works with, which is being verified.
+5. Disk 15, 30, 60, 120 and 240 GiB for 1, 2, 4, 8 and 16 cores: 15 GiB per core, as on class M6.
+   Replaced by the owner's decision of 2026-12-19 (addendum of that day); before, 25, 25, 50, 100 and 200 GiB.
 6. Session VMs on M5 have 4 cores and 8 GiB.
    Reason: the same RAM as now; sessions use about 245 of the 49'932 reserved core-hours.
 7. Deliberately different from M6: class M5 is handed out several times over as today, never charged, not offered to others or on the page, and valued at market prices; M6 is to be sold without handing out more cores than a device has (decided, not built: "What stays open").
@@ -425,7 +425,7 @@ Not built, each a follow-up:
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - The public page itself: a separate pull request (D14).
 - Removing the assignments of other organizations from the devices of class M5, which the scheduler no longer serves there once the switch `vm_classes` is on (D12, D15): an operation of the owner on the live hub, and switching it on in an environment is a one-line change of `src/agent_hub/features.json`.
-- The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size and its 25 GiB disks are being verified, and the owner can change the table (D15).
+- The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size is being verified (its disks follow the 15 GiB per core of the addendum of 2026-12-19), and the owner can change the table (D15).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
 - Overbooking: not ordered (for the disk it is excluded by D3).
@@ -479,6 +479,23 @@ Decision, for every guest:
 - A guest without the contract change `ADR-1085-vm-cpus` knows no error code `vm_size_invalid`: the runner gives it `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`guest_features.without_size_codes`, `code_for`), so every refusal reaches it at once and nothing hangs.
   Its `size` is refused like every size name; it asks again without a size and gets 1 core.
   A session whose VM or golden the runner does not know counts as such an older guest, as for every gate of `guest_features`.
+
+## Addendum 2026-12-19: 15 GiB of disk per vCPU on every class
+
+The owner's decision, in the owner's words: "15 GiB per vCPU for M5 (15/30/60/120/240) and M6 (15/30/60/120/180), all
+VM kinds", confirmed the same evening: "The owner explicitly confirms implementation now of the 15 GiB per vCPU rule as
+evaluated."
+
+1. Every newly provisioned VM - session, pool, work, test and every other kind - gets exactly 15 GiB of disk per vCPU on
+   class M5 as on class M6 (`contracts/vm/packages.json`); CPU, RAM, pricing and eligibility stay as they are.
+   Point 5 of D15 is replaced.
+2. The images (`images/workvm.yaml`, `images/golden.yaml`) are built at 15 GiB, the smallest disk of every class, so a
+   clone of 1 vCPU gets exactly 15 GiB and every larger size grows to exactly 15 GiB per vCPU.
+3. Lima grows a clone's disk and never shrinks it: a clone of an older, larger base keeps that base's disk, and every
+   booking and every recorded disk names that larger disk, never the smaller one of the cores (pull request #1858).
+   No existing VM is shrunk or recreated.
+4. A one-core work VM of 15 GiB holds the measured workloads because what a task installs lies on its encrypted task
+   volume as overlays and the reserve beside it is 1.5 GiB (`workvm-job crypt`, 13-work-vm.md).
 
 ## Addendum 2026-12-19: the disk is measured, the hub alone allocates (#1855)
 

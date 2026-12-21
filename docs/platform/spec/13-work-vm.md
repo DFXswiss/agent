@@ -71,7 +71,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 
 - Sizes (rule E-84, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N CPU cores, N a size of the table of its device's class; RAM and disk follow from that row and are never chosen on their own.
   Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
-  Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/25, 2/4096/25, 4/8192/50, 8/16384/100 and 16/49152/200.
+  Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120 and 16/49152/240 (15 GiB of disk per core as on `M6`, ADR-1085 addendum of 2026-12-19).
   The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid size is `vm_size_invalid` at once, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
@@ -86,10 +86,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   as it is.
   A VM never shrinks.
   Its disk never shrinks either, because Lima can grow the disk of a clone but cannot shrink it (2026-12-15, every start on class M5 had failed with "shrinking the disk (50GiB --> 25GiB) is not supported").
-  So the clone base of each slot has the smallest disk of the device class's table (15 GiB on M6, 25 GiB on M5; `service.Bases.disk_gib`, from `contracts/vm/packages.json`), and every clone grows it to exactly the disk of its cores.
-  A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; an image built with the 50 GiB of `images/workvm.yaml` therefore keeps its bases at 50 GiB.
+  So the clone base of each slot has the smallest disk of the device class's table (15 GiB on both classes since the ADR-1085 addendum of 2026-12-19; `service.Bases.disk_gib`, from `contracts/vm/packages.json`), and every clone grows it to exactly the disk of its cores.
+  A base is never smaller than the exported disk of its image, because Lima creates no disk smaller than its source image; `images/workvm.yaml` builds the image with 15 GiB (ADR-1085 addendum of 2026-12-19), so a base holds 15 GiB; an image built before with 50 GiB keeps its bases at 50 GiB until the device builds the new one.
   That a VM then holds a larger disk than its row is the owner's decision of 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
-  The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
+  With the 15 GiB image the bases follow the class minimum, so every clone gets exactly the disk of its row.
   The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
   A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
   If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
@@ -555,12 +555,19 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
   before the VM goes (`agent_runner.workvm.jobmemory`, §10).
 - `crypt SIZE_GIB` (the task's 64-byte volume key on stdin; helper version 4, ADR-776 section 4) opens the task volume:
-  a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve (4 GiB or a fifth
-  of it, whichever is more; below 1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
+  a file under `/var/lib/workvm-task` of at most `SIZE_GIB` and at most the free space less a reserve of 1.5 GiB (below
+  1 GiB refused), its blocks preallocated, as a plain dm-crypt device (aes-xts-plain64,
   no header; the key read as a key file, so the device key is the 64 bytes themselves), ext4 made on its first
   opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
   (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
   it; docker, containerd and the platform browser stop while their directories move.
+  What the task installs - `/usr`, `/opt`, `/srv`, `/var/cache`, `/var/lib/apt`, `/var/lib/dpkg` - is overlaid with its
+  upper layer on the volume (the image's tree below, nothing copied), so the task's installs and its files share one
+  encrypted pool; beside the volume grow only the journal (capped at 256 MiB by the image), the other logs, `/etc` and
+  other services' data under `/var/lib`, which the reserve holds.
+  Before, the reserve was 4 GiB or a fifth of the free
+  space and the installs landed beside the volume: on a 15 GiB disk (one vCPU) that left 4 GiB for them, while a
+  one-core work VM measured on 2026-12-19 had installed 6.4 GiB there (`tests/platform/images/test_workvm_sizing.py`).
   The whole opening holds a lock; a
   first opening is made under `volume.new` and each directory's copy under `<dir>.partial`, renamed only once
   complete, so an interrupted one is made again.

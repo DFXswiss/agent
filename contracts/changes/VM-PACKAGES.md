@@ -8,7 +8,8 @@ Not additive for the inputs that named a size; additive everywhere else, and eve
 - `vm/packages.json` (new data file, ADR-1085 D14, D15, D16): the one catalogue, one entry per device class.
   Each entry has `sold`, `overcommit`, `chips`, `sizes` (rows of `cpus`, `memory_mib` - a number or `device_budget` - and `disk_gib`) and `legacy_names`.
   Class M6 is sold and never handed out twice: 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120, 12/`device_budget`/180.
-  Class M5, the operator's own devices, is never sold and handed out several times over: 1/2048/25, 2/4096/25, 4/8192/50, 8/16384/100, 16/49152/200.
+  Class M5, the operator's own devices, is never sold and handed out several times over: 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120, 16/49152/240.
+  Its disks follow 15 GiB per core as on class M6 since the owner decision of 2026-12-19 (ADR-1085 addendum of that day); before, 25, 25, 50, 100 and 200 GiB.
   `error_code` and `message` are the code and the fixed sentence of `vm_size_invalid`.
 - `common.json`: `vm_cpus` (the sizes of every class: 1, 2, 4, 8, 12, 16), `vm_cpus_sold` (the sizes of the class sold: 1, 2, 4, 8, 12, the public offers), `vm_class` (a class name checked by its form only, `^[A-Z][A-Z0-9]{0,15}$`; which classes exist the catalogue says, today M6 and M5).
 - `api/device-state.response.json`: `vm_class` for the device and next to `vm_cpus` for every session, null for a device of a chip no class names; `api/platform-fleet.response.json` names it per device, null likewise.

@@ -1781,7 +1781,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     How the referral is paid is rule E-85 (pull request #1104), and how a whole Mac mini is booked is rule E-86 (pull request #1106).
     A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.
     Sizes, RAM and disk belong to a device class the hub keeps per device, one size table per class: class M6 (above) is the only class sold, offered and priced;
-    class M5, the operator's own devices, has the sizes 1, 2, 4, 8 and 16 cores (2 GiB per core up to 8, 48 GiB at 16; disk 25, 25, 50, 100, 200 GiB; decided on the owner's behalf, being verified),
+    class M5, the operator's own devices, has the sizes 1, 2, 4, 8 and 16 cores (2 GiB per core up to 8, 48 GiB at 16; disk 15, 30, 60, 120, 240 GiB - 15 GiB per core as on class M6, owner decision of 2026-12-19, ADR-1085 addendum of that day),
     is handed out several times over as today without the disk-sum check, so its devices hold no fewer VMs than before, and is never charged and never offered to another organization; the hub stores the class per device, derived once from its chip and set by a platform operator, and no member or device names it.
     A class is one configured entry of the catalogue (size table, sold, handed out several times over; its price in the price list by class); a device of an undefined class gets no VM until the operator sets a defined class.
     Exactly one class is sold today: a new class that is not sold needs no code change; a second sold class needs a code change in `agent_hub.vm_size`, the refusal sentence and the contract `vm_cpus_sold`.
