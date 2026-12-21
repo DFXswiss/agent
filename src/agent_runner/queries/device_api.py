@@ -262,9 +262,11 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
 async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:
     """The task's succeeded operations of `types` with their result event, as the hub registered them (the same
     `GET /v1/device/tasks/{task}`; `results.task_commits` uses them to attribute the commits a session made on another
-    device). Not a read of a session: no read scope applies, and nothing of it reaches a session. Fail closed - an
-    unreachable hub, a refusal, a task with another ID or a row without the contract's form yield nothing, so the
-    attribution falls back to this device's own operations."""
+    device, `results.task_pulls` the pull requests, and `results.task_verdicts` the verdicts `github.list_reviews`
+    lists). The caller names only the task of the requesting session, so no read scope applies: what reaches a
+    session is at most the verdicts of its own task for the pull request it asked for, which every reach of
+    `github.list_reviews` covers. Fail closed - an unreachable hub, a refusal, a task with another ID or a row
+    without the contract's form yield nothing, so the caller falls back to this device's own operations."""
     try:
         answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
     except ReadRefused:
