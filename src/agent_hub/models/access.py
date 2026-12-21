@@ -90,6 +90,10 @@ free access:
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access;
+- a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
+  among the organization's subscriptions also those of every organization its owner is an active admin of in which
+  its device acts (`admin_served`, `Scope.admin`; the one rule `agent_hub.subscriptions.shared.admin_orgs`): same
+  walk, same ranking, same limits - the decision, its DFX access and its credit stay the session's organization's;
 - **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
   the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
   Anthropic (DFX access, `platform`) is left out for every decision, whatever the settings allow, and offered as no
@@ -1537,7 +1541,7 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
     return None
 
 
-def admin_orgs_of(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
+def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
     """The organizations whose subscriptions serve a session of an admin's private organization besides its own
     (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
     while the switch `admin_private_accesses` is on - read from the membership rows at every decision, so a lost admin
@@ -1574,7 +1578,7 @@ class Reader:
     nothing suspends and resumes a child. With nothing free on its upstream it waits for the earliest release there
     (`order_of`), and fails only without any."""
     admin: tuple[UUID, ...] = ()
-    """The organizations an admin's private organization is served for besides `org` (`admin_orgs_of`, ADR-1907)."""
+    """The organizations an admin's private organization is served for besides `org` (`admin_served`, ADR-1907)."""
 
     def serves(self, step: str) -> bool:
         """The step can serve the session: its access kind is of the provider family the session is bound to
@@ -2115,7 +2119,7 @@ def _judge(
         waits=runs is not None and runs[3] is not None,
         locked=locked,
         gateway=_gateway(connection, facts),
-        admin=() if hosted is not None else admin_orgs_of(connection, facts),
+        admin=() if hosted is not None else admin_served(connection, facts),
     )
     fixed = _fixed(facts)
     walked = fixed or _program_order(connection, facts) or _walked(connection, facts, reader, hosted, runs)

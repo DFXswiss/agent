@@ -38,7 +38,7 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 
 ### 2. Selection and limits
 
-- The decision of a session's access (`agent_hub.models.access`) asks `released_in` for P and its organizations X (`Scope.admin`, `admin_orgs_of`), and the operator's pool serves when P or one of them is granted; the walk, the ranking, the eligibility and the limits are unchanged.
+- The decision of a session's access (`agent_hub.models.access`) asks `released_in` for P and its organizations X (`Scope.admin`, `admin_served`), and the operator's pool serves when P or one of them is granted; the walk, the ranking, the eligibility and the limits are unchanged.
 - Only organizations X the session's device acts in count (`shared.ON_DEVICE`): the runner admits no other (section 4), and a device of P that does not act in X carries no access of X.
 - A record keeps one access key (its ID) whoever uses it, so `hub.access_limit`, the readings, the placements and the probation of X's records count a session of P exactly as one of X.
 - P stays the organization of the decision: `access_decision.org_id`, its DFX access (`platform_step`), its credit and the notices of an outage are P's.
