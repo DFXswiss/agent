@@ -269,8 +269,17 @@ def not_in_session_next() -> str:
         f"{options} naming a path of this computer. The MCP tool `run` carries the files of "
         f"{', '.join(f'`{option}`' for option in (*STAGED_INPUTS, *STAGED_OUTPUTS))} instead: its `files` (name to "
         "base64) for an option that reads one, and the result's `outputs` for an option that writes one, each option "
-        "written in full after the command and naming only the file's name; `--config` stays refused."
+        "written in full after the command and naming only the file's name; `--config` stays refused. "
+        + SELF_REVOCATION
     )
+
+
+SELF_REVOCATION = (
+    "`agents revoke --all` and the revocation of this agent itself run in a session only while the hub decides them "
+    "by your user's step confirmation (switch `step_confirmation`, an account with a passkey, ADR-1750 gap G1); "
+    "otherwise your user revokes the agent in the web (Settings, agents) (`agent_platform.revoke`)."
+)
+"""The refusal of `agent_platform.revoke` in a session, named in the `next` of `not_in_session`."""
 
 
 class _Body(httpx.AsyncByteStream):

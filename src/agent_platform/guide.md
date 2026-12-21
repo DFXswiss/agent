@@ -2528,6 +2528,10 @@ when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`).
+While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
+passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
+decision; your user's other clients and the web then remove the revoked agents from the organizations
+(`cleanup: other_clients`).
 What an agent read
 before stays readable for it.
 
@@ -2671,7 +2675,8 @@ While the switch `step_confirmation` is on, every agent of an account with a pas
 `confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
 passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
 Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
-code, the laptop bridge and the commands that act on the computer the tool runs on.
+code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
+revoking yourself are refused too while the switch `step_confirmation` does not decide them.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task

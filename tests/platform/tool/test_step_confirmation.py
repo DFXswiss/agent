@@ -223,6 +223,7 @@ def test_without_the_confirmation_a_session_is_refused_the_revocation_of_itself(
         with pytest.raises(PlatformError) as caught:
             revoke.agents_revoke(account, None, True)  # type: ignore[arg-type]
         assert caught.value.code == "not_in_session"
+        assert relay.SELF_REVOCATION in str(caught.value.to_json()["next"])
         assert written == []
         assert not [call for call in account.calls if call[0] == "DELETE"]
     monkeypatch.setattr(relay, "relay_path", lambda: None)

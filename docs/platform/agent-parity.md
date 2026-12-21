@@ -524,7 +524,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: agents-revoke
   - Screen: settings/agents
-  - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
+  - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first; while the person's step confirmation decides, revoking all agents and revoking itself send the confirmed request first, write nothing before the decision and leave the clean-up to the user's other clients, ADR-1750 gap G1)
   - State: done
 - Action: agents-activity
   - Screen: settings/activity (the card "Security activity" at the end of the page "Account")
