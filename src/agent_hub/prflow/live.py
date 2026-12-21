@@ -536,7 +536,14 @@ def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Wri
     if not allowed:
         return "stale"
     return Write(
-        pull.full_name, int(number), view.head_ref, str(head_sha), str(kind), dict(detail), org=pull.org_id, base=view.base
+        pull.full_name,
+        int(number),
+        view.head_ref,
+        str(head_sha),
+        str(kind),
+        dict(detail),
+        org=pull.org_id,
+        base=view.base,
     )
 
 
