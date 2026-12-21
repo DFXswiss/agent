@@ -3322,6 +3322,8 @@ row a reader does not see.
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
     `summary.paused` counts the devices whose `pause` is set, online or not.
     `hardware_total` sums the hardware of the listed devices, after the cap (`agent_hub.platform.fleet.hardware_total`): `devices` the listed devices, `cpus` the logical CPUs (`capacity.cpus`) of the `cpus_devices` that reported a count above zero, `memory_total_mib` the installed RAM (`capacity.memory_total_mib`) of the `memory_devices` that reported it.
+    `hardware_total` also sums the disk (contracts/changes/FLEET-HARDWARE.md): `disk_total_bytes`, the volume sizes (`disk_limit_bytes` of the newest sample), and `disk_free_bytes`, the free space, both over the `disk_devices`, the listed devices that are online, whose newest sample is not stale and whose `disk_free_bytes` is not null; an offline device or an old sample adds nothing to them.
+    Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample's `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
     A sum of `hardware_total` is null while no listed device reported its figure, and it is never a share.
     These counts show what the devices run now; they are not the scheduler's occupancy, which also counts work reserved on a device before it has a VM.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).
@@ -5535,7 +5537,7 @@ Integers reject booleans.
 - Tool: `request_operation`
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
-  - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform goes on by itself at `until`;
+  - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
     a guest with the change `HOT-52-waiting` gets it at once)
 - Tool: `get_operation`
   - Arguments: `{operation_id,wait_seconds?≤30}`

@@ -95,7 +95,15 @@ def test_vm_stat_failures(text: str) -> None:
 
 
 def test_df() -> None:
-    assert parsers.parse_df(fixture("df.txt")) == (838309272 * 1024, 971298980 * 1024)
+    # used is the total less the available space of the APFS container (971298980 - 107305944 KiB), not the column
+    # `Used` of the one volume (838309272 KiB), so used and free space fit together
+    assert parsers.parse_df(fixture("df.txt")) == ((971298980 - 107305944) * 1024, 971298980 * 1024)
+
+
+def test_df_used_never_below_zero() -> None:
+    head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+    text = head + "/dev/disk3s5 100 10 120 9% /System/Volumes/Data\n"
+    assert parsers.parse_df(text) == (0, 100 * 1024)
 
 
 @pytest.mark.parametrize("text", ["", fixture("df-missing.stderr"), "Filesystem\n/dev/disk1 lots\n", "a\nb\nc\n"])
