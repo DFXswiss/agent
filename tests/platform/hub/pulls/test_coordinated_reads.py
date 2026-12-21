@@ -19,6 +19,7 @@ READER = {
     "pulls/handoff.py": "the webhook hand-off writes every listed repository the reader reads (ADR-1137 section 3)",
     "pulls/sync.py": "the job that writes the reader's list itself, with `coordinated` (ADR-1516 section 2)",
     "pulls/overview.py": "the counts of the overview, which take the repositories of the setting (ADR-1516 section 3)",
+    "pulls/history.py": "the snapshots of those counts and their persons, the same repositories (ADR-1516 section 8)",
     "github_access.py": "the organization's list half of the installation's scope: every repository the reader reads"
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
 }

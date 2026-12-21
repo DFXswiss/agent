@@ -9,11 +9,16 @@ ADR-1137 sections 2 and 3 finds the list before the first request) and every 10 
 `pulls.merge_obligations` reads every minute the merges of core pull requests the hub recorded and the core pull
 requests whose merge obligation is open, and opens, updates and closes their obligations from the hub's own review
 state (ADR-1153, `agent_hub.tasks.obligations.sweep_job`).
+
+`pulls.open_history` takes the snapshot of the open pull requests of every organization's overview setting once per
+slot of 30 minutes, the history of the chart of the Pull Requests page (`agent_hub.pulls.history`); it looks every
+minute for a slot without its row.
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
+from agent_hub.pulls import history
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
@@ -39,4 +44,5 @@ JOBS = (
         sync_overview,
         initial_delay_seconds=OVERVIEW_INTERVAL_SECONDS,
     ),
+    Job("pulls.open_history", history.PASS_SECONDS, history.run_job),
 )
