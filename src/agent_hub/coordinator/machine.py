@@ -813,7 +813,8 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
         labels=labels,
     )
     writes = tuple(replace(write, back=True) if write.id == found.id else write for write in state.writes)
-    return replace(state, order=order, writes=writes)
+    # the step's wait keeps its start: the delivery of the job the new one replaces (`_began`, Review 1 of #1950)
+    return replace(state, order=order, writes=writes, since=_began(state))
 
 
 def _settled(state: State, now: datetime) -> State:

@@ -367,6 +367,43 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
 
 
+def test_a_given_back_write_keeps_the_wait_of_the_running_review() -> None:
+    """Review 1 of #1950: the job `write_back` replaces a delivered `review_2` job, but the review's wait still counts
+    from that job's delivery, so no second `review_2` job comes before `REVIEW_WAIT` after it."""
+    found = facts(review1=clean(1), hub_writes=True)
+    ordered = step(found, State())
+    assert ordered.order is not None
+    late = NOW + timedelta(hours=3)
+    handed = replace(ordered, order=replace(ordered.order, delivered_at=late, session_id=UUID(int=7)))
+    [label] = handed.writes
+    failed = replace(handed, writes=(replace(label, claimed_at=NOW, outcome="refused:http_403"),))
+    back = step(found, failed, timedelta(hours=3, minutes=5))
+    assert back.order is not None
+    assert (back.order.kind, back.since) == (machine.WRITE_BACK, late)
+    given = replace(back, order=replace(back.order, delivered_at=late, session_id=UUID(int=7)))
+    assert step(found, given, timedelta(hours=6)) == given  # 3 hours after the review job's delivery: still waiting
+    again = step(found, given, timedelta(hours=7, seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.tries) == ("review_2", 2)
+
+
+def test_review_2_s_record_carries_its_answering_prompt_where_the_policy_names_the_model() -> None:
+    """ADR-1882: where the central policy names Review 2's model for the base, the run's prompt that the record names
+    carries the answering sentence instead of the posting sentence, and the guard copy still reads it clean."""
+    repo = "DFXswiss/agent"
+    assert texts.review2_model(repo, "develop") is not None
+    prompt = texts.run_prompt(2, repo, 7, HEAD, "develop")
+    assert texts.REVIEW2_ANSWER.format(run=2) in prompt
+    assert texts.REVIEW2_POSTING.format(run=2) not in prompt
+    write = machine.Write(make_id(), machine.REVIEW_COMMENT, HEAD, NOW, run=2, passes=1, model=_MODEL)
+    body = texts.review_record(write, repo, 7, "develop")
+    assert body.count(texts.REVIEW2_ANSWER.format(run=2).strip()) >= 2  # both lanes' prompts
+    assert a38_reviews.read_comment(body) == a38_reviews.Review(2, HEAD, "no_defect", 0)
+
+
+_MODEL = ("Anthropic", "Claude Fable 5.2", "claude-fable-5-2")
+
+
 def test_a_later_review_2_job_names_the_label_once_the_hub_s_write_ended() -> None:
     """Review 1 of #1950: once the hub's one label write of the head ended - `done` and the label removed since, or
     `stale` - a later `review_2` job of the head names the label for the session instead of telling it to set none."""
