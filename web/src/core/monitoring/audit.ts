@@ -340,6 +340,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.pull_ignores',
   'read.org.pull_open_counts',
   'read.org.pull_open_history',
+  'read.org.pull_open_list',
   'read.org.pull_overview',
   'read.org.pulls',
   'read.org.pulls_auto_fix',

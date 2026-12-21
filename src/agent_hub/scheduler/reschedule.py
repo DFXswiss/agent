@@ -14,10 +14,11 @@ of landing on the one with the lowest score: with a device the session is placed
 without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
 untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sessions.child_retry`) goes only to a
 device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
-device, room for a child, the subagent setting); without one it waits on and its task is left as it is. So does a first
-child that waits since its registration (rule E-92, `agent_hub.operations.placement.Waits`; its device needs
-`capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start it, so the
-hub ends it `stopped` (`child_retry.orphaned`), which also releases its parent's task. Each session
+device, room for a child, the subagent setting, and for a review child of its own program (ADR-1882) the program's
+runtime); without one it waits on and its task is left as it is. So does a first child that waits since its
+registration (rule E-92, `agent_hub.operations.placement.Waits`; its device needs `capacity.move` instead of
+`subagent.retry`) - and once its `subagent.request` ended, no device will start it, so the hub ends it `stopped`
+(`child_retry.orphaned`), which also releases its parent's task. Each session
 is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
 that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
@@ -131,7 +132,9 @@ def _one(
     # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
     running = load.with_model(connection, running, load.task_model(connection, task_id))
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: never on its
-    # parent's device, and only a placement (`agent_hub.sessions.child_retry`); waiting changes nothing of its task
+    # parent's device, only on a device that runs its own program when it has one (a review child of ADR-1882 on a
+    # first-program task, whose task's runtime above names none), and only a placement
+    # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task
     child = None if waiting_child is None else child_retry.candidates(connection, waiting_child, running, now)
     decision: Decision
     if child is not None:

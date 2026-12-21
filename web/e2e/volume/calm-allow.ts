@@ -36,8 +36,9 @@ const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are 
  * `/o/:org/skills` (WP-3; the organization skills came with ADR-433),
  * `/o/:org/monitoring` (WP-4; it passes since ADR-760 moved the devices to their own page), `/settings/preferences`
  * and `/settings/connections` (WP-5), the converted task pages `/o/:org`, `/o/:org/tasks` and `/o/:org/w/:wg`
- * (WP-1; their sub-pages are full lists), and the converted pull-request pages `/o/:org/pulls` and
- * `/o/:org/w/:wg/pulls` (WP-6; their sub-pages are full lists).
+ * (WP-1; their sub-pages are full lists), the converted pull-request page of a workgroup `/o/:org/w/:wg/pulls`
+ * (WP-6; its sub-pages are full lists), and the organization's overview `/o/:org/pulls` of ADR-1516 (a calm page
+ * without exception; its sub-pages are full lists).
  */
 export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/t/:task': TASK,
