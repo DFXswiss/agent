@@ -205,7 +205,11 @@ def test_the_features_the_hub_knows() -> None:
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
-    assert features.HEAD_READ_INSTALLATION == "head_read_installation"
+
+
+def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
+    """ADR-1778 section 9: the head read installation is the newest known feature and names no sealed event kind."""
+    assert features.FEATURES[-1] == features.HEAD_READ_INSTALLATION == "head_read_installation"
     assert features.HEAD_READ_INSTALLATION not in features.KIND_FEATURES.values()
 
 
