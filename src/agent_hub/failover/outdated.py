@@ -59,7 +59,7 @@ from agent_hub.operations import remote
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import DEVICE_OUTDATED, Decision, NoPlacement, choose
 from agent_hub.sessions import failover, prompts
-from agent_hub.sessions.derive import IDLE, RUNNER_NOT_UPDATED, SUSPENDED
+from agent_hub.sessions.derive import DEVICE_FAILED, IDLE, RUNNER_NOT_UPDATED, SUSPENDED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, refresh_task
@@ -188,7 +188,7 @@ def _monitor_successor(
     *,
     now: datetime,
     effects: Effects,
-    reason: str = failed.DEVICE_FAILED,
+    reason: str = DEVICE_FAILED,
 ) -> UUID:
     """The successor of a resting monitor session that holds no prompt (`failover.successor` creates none for it): a
     main session that continues it from the newest checkpoint, first transition `requested` with `reason` (`REASON`
