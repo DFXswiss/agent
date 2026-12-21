@@ -77,3 +77,10 @@ This is an amendment of [E-84](../KONZEPT.md#e-84) point 3 ("Alle Arten gleich")
 
 - A larger work VM from before the switch waits for its session to collect and release it, or for the idle rules of the runner; the rule never deletes it.
 - A CI job outside the platform's fleet (GitHub-hosted) is no VM of the platform and is not counted; no external call is added for it.
+
+## Addendum 1 (task 01a297b9, #1887): every confirmed end is sampled
+
+The one sample of state `deleted` of point 6 goes to every work VM whose deletion the runner confirmed (its row `deleted`), not only to test and CI VMs; an ordinary one names the purpose `work` and records nothing in `hub.test_vm`.
+Without it an ordinary work VM that was deleted stayed in the platform overview with its last `running` sample until the 15-minute grace ended.
+A login VM gets none (its session is a login request, no hub session), a VM whose deletion failed or whose runner went silent gets none and keeps the grace, and the first round of a process looks back that grace (`agent_runner.metrics.workvm.ENDED_FIRST`).
+`work_cap.TEST_SCOPES` is gone with its last reader, so the lines of `src/agent_runner/workvm/work_cap.py` named above moved up by three.

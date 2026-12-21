@@ -288,6 +288,14 @@
         "prd": false,
         "local": false
       }
+    },
+    "org_subscriptions": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
     }
   }
 }

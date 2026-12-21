@@ -171,12 +171,14 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import may_have_taken_effect, rate_pause, segment
 from agent_platform.orgs import find_org
+from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import body_json, format_time, parse_json
+from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "claude_subscription"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
@@ -351,11 +353,26 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
         raise
 
 
-def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
+def _org_author_key(account: Account, org: str, author: object) -> bytes:
+    """The key of a writer of an organization's subscription (ADR-1892): a reader of the organization's credential
+    key in its verified log - an active admin, an admin's agent that is not revoked, a device of the organization -,
+    or the actor; `author_not_writer` otherwise."""
+    if author == account.actor:
+        return account.key_of(account.actor)
+    log = account.org_log(org)
+    found = log.state.principals.get(author) if isinstance(author, str) else None
+    if found is None or author not in cred_readers([log.state], org, excluded(account, log)):
+        raise Unverifiable("author_not_writer")
+    return b64u_decode(found.sig, 32)
+
+
+def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None, org: str | None = None) -> bytes:
     """The key of the user, the actor, any other active agent of the user (ADR-432) or an entitled device; with
     `resigner` also of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer`
-    otherwise."""
+    otherwise. For an organization's subscription (`org`, ADR-1892) the readers of the organization's key."""
     author = header.get("author")
+    if org is not None:
+        return _org_author_key(account, org, author)
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
     sibling = account.sibling_key(author)
@@ -376,18 +393,22 @@ def open_own(
     answer: dict[str, Any],
     keys: dict[int, bytes],
     resigner: Resigner | None = None,
+    *,
+    org: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checked header and body of an own subscription record (module docstring); `Unverifiable` otherwise. Only
-    the re-seal after a rotation (`resign_replaced`) passes `resigner`."""
+    """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
+    organization (ADR-1892); `Unverifiable` otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
+    `resigner`."""
+    owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if (
-        answer.get("owner_id") != account.user_id
+        answer.get("owner_id") != owner
         or not isinstance(header, dict)
-        or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, account.user_id, KIND)
+        or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, owner, KIND)
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header, resigner)
+    key = _author_key(account, header, resigner, org)
     try:
         checked = verify_credential(record, key)
         ck = keys.get(int(str(checked["epoch"])))
@@ -568,13 +589,18 @@ def overview(account: Account, named: bool = True) -> dict[str, Any]:
 # --- login on a device ---
 
 
-def _device(account: Account, device: str | None, *, parallel: bool = False, screen: bool = False) -> Target:
+def _device(
+    account: Account, device: str | None, *, parallel: bool = False, screen: bool = False, org: str | None = None
+) -> Target:
     """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
     `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`; the default
     workgroup first, online only), with its keys from the verified logs (module docstring). Without one: `no_device`
     with the reason of `devicereq.serving_reason` (`device_not_assigned`, `device_offline`, `login_cli_missing` or
     `device_outdated`)."""
     purpose = SCREEN_LOGIN if screen else PARALLEL_LOGIN if parallel else LOGIN
+    if org is not None:  # an organization's subscription (ADR-1892): a device that reads the organization's key
+        found, keys, able = devicereq.org_serving_device(account, org, device, purpose)
+        return found, keys, PARALLEL_LOGIN in able
     found, keys, able = devicereq.serving_device(account, device, purpose)
     return found, keys, PARALLEL_LOGIN in able
 
@@ -683,14 +709,21 @@ def entry_of(raw: object) -> dict[str, Any]:
 
 
 def _seal_put(
-    account: Account, record_id: str, version: int, body: dict[str, Any], keys: dict[int, bytes]
+    account: Account,
+    record_id: str,
+    version: int,
+    body: dict[str, Any],
+    keys: dict[int, bytes],
+    *,
+    org: str | None = None,
 ) -> dict[str, Any]:
-    """Seal `body` as the next version of the own further subscription under the newest `CK` and `PUT` it with the
-    mirror of its use."""
+    """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
+    organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
+    use; a new record of the organization names it (`org_id`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
-        owner=account.user_id,
+        owner=account.user_id if org is None else org,
         kind=KIND,
         version=version + 1,
         epoch=latest,
@@ -700,7 +733,20 @@ def _seal_put(
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     mirror = body.get("use", {"pool": False, "orgs": []})
     put = {"record": record, "expected_version": version, "use": mirror}
+    if org is not None and version == 0:
+        put["org_id"] = org
     return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
+
+
+def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, dict[int, bytes]]:
+    """The organization a record of `GET /v1/subscriptions/{id}` belongs to (None for the user's own) and the keys it
+    opens with: the user's `CK` epochs, or those of the organization's key (ADR-1892)."""
+    owner = answer.get("owner_id")
+    if owner == account.user_id:
+        return None, account.cred_keys()
+    if not isinstance(owner, str):
+        raise unverified("response_invalid")
+    return owner, account.org_cred_keys(owner)
 
 
 def _create(account: Account, record_id: str, entry: dict[str, Any]) -> None:
@@ -727,11 +773,15 @@ def _create(account: Account, record_id: str, entry: dict[str, Any]) -> None:
         body.clear()
 
 
-def _start(account: Account, target: Target, record_id: str, entry: dict[str, Any]) -> dict[str, Any]:
+def _start(
+    account: Account, target: Target, record_id: str, entry: dict[str, Any], org: str | None = None
+) -> dict[str, Any]:
     """Write the record when the entry needs it, then send its `claude.login` (with its slot to a device that runs
-    logins side by side)."""
+    logins side by side); `org`: the login of the organization's subscription (ADR-1892), which names it."""
     device, keys, side = target
     body: dict[str, Any] = {"mode": entry["mode"], "subscription_id": record_id}
+    if org is not None:
+        body["owner"] = org
     if side:
         body["extended"] = True
     if entry.get("vnc") is True:
@@ -747,7 +797,7 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
             body.update({name: entry[name] for name in ("name", "note") if name in entry})
         if "email" in entry:
             body["email"] = entry["email"]
-        return submit(account, (device, keys), "claude.login", body, slot=record_id if side else None)
+        return submit(account, (device, keys), "claude.login", body, org=org, slot=record_id if side else None)
     except PlatformError as error:
         sent = error.fields.get("request_id")  # set by `submit` when the login may have been sent (its answer lost)
         if isinstance(sent, str):
@@ -802,14 +852,16 @@ def _run_login(
     *,
     parallel: bool = False,
     known: bool = False,
+    org: str | None = None,
 ) -> dict[str, Any]:
-    """Send the login of `record_id` (`known`: an existing record, `login --id`) and follow it up to `--wait`; a failure
-    after it was sent says what is running (`_resumable`)."""
+    """Send the login of `record_id` (`known`: an existing record, `login --id`; `org`: one of that organization,
+    ADR-1892) and follow it up to `--wait`; a failure after it was sent says what is running (`_resumable`)."""
     screen = getattr(args, "vnc", False) is True
     if screen:
         vnc.human_only(account)
-    target = _device(account, args.device, parallel=parallel or entry["extended"] or screen, screen=screen)
-    prepared = _start(account, target, record_id, {**entry, "vnc": screen})
+    wide = parallel or entry["extended"] or screen
+    target = _device(account, args.device, parallel=wide, screen=screen, org=org)
+    prepared = _start(account, target, record_id, {**entry, "vnc": screen}, org)
     try:
         found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
         taken = None
@@ -871,7 +923,13 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
                 raise PlatformError("invalid_argument", reason="primary")
             parallel = _own_mailbox(account, record_id)
             return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
-    raise PlatformError("not_found")
+    # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
+    answer = fetch(account, record_id)
+    org = None if answer is None else owner_keys(account, answer)[0]
+    if answer is None or org is None or answer.get("primary") is not False:
+        raise PlatformError("not_found")
+    parallel = _own_mailbox(account, record_id)
+    return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True, org=org)
 
 
 def _own_mailbox(account: Account, record_id: str) -> bool:
@@ -879,8 +937,9 @@ def _own_mailbox(account: Account, record_id: str) -> bool:
     answer = fetch(account, record_id)
     if answer is None:
         raise PlatformError("not_found")
+    org, keys = owner_keys(account, answer)
     try:
-        _header, body = open_own(account, record_id, answer, account.cred_keys())
+        _header, body = open_own(account, record_id, answer, keys, org=org)
     except Unverifiable as error:
         raise unverified(error.code) from None
     found = "mailbox" in body
@@ -993,12 +1052,15 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     point = None if args.click is None else _point(args.click)
     if point is not None and account.actor != account.user_id:
         raise PlatformError("invalid_argument", reason="human_only")
-    prepared = resume(account, args.request, ("claude.login",))
+    org = None if getattr(args, "org", None) is None else uuid_argument(args.org)
+    prepared = resume(account, args.request, ("claude.login",), org=org)
     view = read(account, prepared)
     before = _newest_frame(view)
     if point is not None or args.relay:
-        follow = {"click": point} if point is not None else {"relay": True}
-        submit(account, (prepared["device"], prepared["keys"]), "claude.login", follow, prepared["id"])
+        follow: dict[str, Any] = {"click": point} if point is not None else {"relay": True}
+        if org is not None:  # a follow-up of the organization's login names it as its root did (ADR-1892)
+            follow["owner"] = org
+        submit(account, (prepared["device"], prepared["keys"]), "claude.login", follow, prepared["id"], org=org)
         deadline = time.monotonic() + args.wait
         while True:
             view = read(account, prepared)
@@ -1046,8 +1108,13 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         if args.clear or found is not None:
             raise PlatformError("invalid_argument", reason="mailbox")
         record_id = uuid_argument(args.id)
-        device, keys, _side = _device(account, args.device, parallel=True)
-        prepared = submit(account, (device, keys), "mailbox.check", {"subscription_id": record_id})
+        answer = fetch(account, record_id)
+        org = None if answer is None else owner_keys(account, answer)[0]
+        device, keys, _side = _device(account, args.device, parallel=True, org=org)
+        request: dict[str, Any] = {"subscription_id": record_id}
+        if org is not None:  # the own mailbox of an organization's subscription (ADR-1892)
+            request["owner"] = org
+        prepared = submit(account, (device, keys), "mailbox.check", request, org=org)
         return {"subscription_id": record_id, **finish(prepared, wait(account, prepared, args.wait, STEPS))}
     if args.clear == (found is not None):
         raise PlatformError("invalid_argument", reason="mailbox")
@@ -1074,15 +1141,15 @@ def change(account: Account, record_id: str, edit: Any, resigner: Resigner | Non
             raise PlatformError("not_found")
         if answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
-        keys = account.cred_keys()
+        org, keys = owner_keys(account, answer)
         try:
-            header, body = open_own(account, record_id, answer, keys, resigner)
+            header, body = open_own(account, record_id, answer, keys, resigner, org=org)
         except Unverifiable as error:
             raise unverified(error.code) from None
         edit(body)
         version = int(str(header["version"]))
         try:
-            stored = _seal_put(account, record_id, version, body, keys)
+            stored = _seal_put(account, record_id, version, body, keys, org=org)
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
@@ -1790,6 +1857,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--click", help="X,Y: a person's click into the picture (fractions of width and height)")
     sub.add_argument("--relay", action="store_true", help="give the automation up: continue with link and code")
     sub.add_argument("--wait", type=int, default=10, help="seconds to wait for the next picture after a click")
+    sub.add_argument("--org", help="the login of a subscription of this organization (ADR-1892, its admins)")
     _register_mailbox(tree, group)
     sub = tree.command(
         group,
@@ -1859,3 +1927,6 @@ def register(tree: Tree) -> None:
         words="abo entfernen löschen remove delete subscription",
     )
     sub.add_argument("--id", required=True)
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
+
+    orgsubs.register(tree, group)

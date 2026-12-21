@@ -11,23 +11,43 @@ removes or changes the quota of an existing volume. So its content moves, and th
    file, so a block a clone shares with another file counts for each, as a copy writes it; never the apparent size,
    which counts the holes of a sparse VM disk), the container's free space, the slot accounts that run a process
    (`pgrep -u`: exit 0 runs, 1 idle, anything else an error, never idle), a volume or journal left by an earlier run,
-   and says `none` (no quota: nothing to do), `blocked` with every reason, or `ready`.
-2. `run` (root, only when `ready`): it adds the volume `NEW_NAME` without a quota at `STAGE` and checks that exactly
-   that new volume hangs there without a quota, copies the homes with `ditto` (owners, modes, ACLs and extended
-   attributes kept), keeps every file as sparse as its source (`allocated`: a copied file that holds more blocks than
-   its source plus `SLACK_BYTES` - a hole written as zeros - is written again in place with only its source's data
-   ranges, `resparse`; one that stays larger stops with `sparse_lost`), compares a manifest of both trees entry by
-   entry - each path with its kind, size, mode, owner, group, link target and, for a regular file, its SHA-256
-   (`manifest`) -, and checks again that no slot account runs a process. A difference stops before the swap: the source
-   still serves, untouched, and the copy stays at `STAGE`.
-   Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID: the source is renamed `OLD_NAME` and mounted at
-   `KEPT`, the copy is renamed `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`, and the `fstab` entry names it
+   what the copy cannot carry (`scan`: a socket, FIFO or device is `special`, a volume mounted inside the homes is
+   `mount`, a name of `SYSTEM_ENTRIES` at the volume root that is no directory of root is `system_entry`; an entry it
+   cannot read refuses as `scan`, never skipped), and says
+   `none` (no quota: nothing to do), `blocked` with every reason, or `ready`. It names the entries of `SYSTEM_ENTRIES`
+   the volume root holds (`skipped`): the operating system keeps them per volume, so they are neither copied nor
+   compared, and nothing else is left out.
+2. `run` (root, only when `ready`): it adds the volume `NEW_NAME` without a quota at `STAGE`, checks that exactly that
+   new volume hangs there without a quota and holds nothing but directories of root named in `SYSTEM_ENTRIES` (any other
+   entry, and any finding of its scan, is `stage`), and copies the homes entry
+   by entry (`copy`), never writing a hole as zeros, so the copy needs the allocated bytes of the plan and never the
+   apparent size of a disk:
+   - a regular file with a hole (`SEEK_HOLE` before its end) by `copyfile(3)` with `COPYFILE_DATA_SPARSE` and without
+     `COPYFILE_DATA`, so the copy writes only the source's data ranges and fails rather than fall back to a dense copy;
+     a file without a hole with `COPYFILE_DATA`; both with `COPYFILE_METADATA` (ACL, owner, mode, flags, times, extended
+     attributes), `COPYFILE_EXCL` (an existing entry is never overwritten) and `COPYFILE_NOFOLLOW`;
+   - a further hard link of a file as `link` to its first copy; a symbolic link as `symlink`, a directory as `mkdir`
+     (its metadata by `copyfile` with `COPYFILE_METADATA` once everything beneath it is copied);
+   - before each file the container must keep its size (allocated bytes; for a file without a hole the larger of those
+     and its length) plus `MARGIN_BYTES` free (`statvfs`), else `space`; after it the copy may hold at most
+     `SLACK_BYTES` more blocks than its source (`sparse_lost`) and must carry its kind, owner, group, mode, flags,
+     modification time and size (`metadata`). Each stops at once, before the next file.
+   Then it checks the whole copy against the allocated bytes of the source file by file (`sparse_lost`), compares a
+   manifest of both trees entry by entry - each path with its kind, size, mode, owner, group, flags, modification time,
+   link target, extended attributes, ACL, hard-link group and, for a regular file, its SHA-256 (`manifest`) -, and
+   checks again that no slot account runs a process. Any failure stops before the swap (an `OSError` of the copy as
+   `copy`): the source still serves, untouched, and the copy stays at `STAGE`.
+   Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID (`_place`, which renames a volume only while it
+   is mounted, as diskutil requires): the source is renamed `OLD_NAME` where it serves and then moved to `KEPT`, the
+   copy is renamed `accounts.VOLUME_NAME` at `STAGE` and then moved to `HOME_ROOT`, and the `fstab` entry names it
    (`volume.repair`). Any failure from the journal on - a command, a check of a step or the `fstab` repair - restores
    the source (`restore`) and reports `restored` or, when that fails too, `restore_failed` with the journal kept.
 3. `rollback` (root): `restore` from the journal - each step only where the state differs (by UUID, so also from any
-   step in between): the copy unmounted and renamed `NEW_NAME`, mounted at `STAGE`; the source renamed
-   `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`; the `fstab` entry names it again. It refuses while a slot account
-   runs a process. Data a work VM wrote after the swap stays on the copy.
+   step in between, a volume that hangs nowhere included): the copy renamed `NEW_NAME` where it hangs (mounted at
+   `STAGE` first when it hangs nowhere) and moved to `STAGE`; then the source renamed `accounts.VOLUME_NAME` where it
+   hangs (mounted at `HOME_ROOT` first when it hangs nowhere) and moved to `HOME_ROOT`; the `fstab` entry names it
+   again. Every mount names its mount point (`-mountPoint`), so nothing is ever mounted where macOS would choose. It
+   refuses while a slot account runs a process. Data a work VM wrote after the swap stays on the copy.
 
 Nothing here deletes, erases or reformats a volume. The source stays as `OLD_NAME` until a person removes it with
 `diskutil apfs deleteVolume` after checking the copy (runbook work-vms.md). After `run` and `rollback`, `workvm install`
@@ -37,20 +57,34 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
 - verified (diskutil(8)): `apfs list -plist`, `info -plist DEVICE`, `apfs addVolume CONTAINER APFS NAME -mountpoint
   PATH`, `rename DEVICE NAME`, `unmount DEVICE`, `mount -mountPoint PATH DEVICE`; a device may be a volume's UUID. No
   verb removes a quota.
-- verified (ditto(1)): `ditto SRC DST` copies the contents of SRC into DST and keeps ownership (as root), modes, ACLs
-  and extended attributes.
+- run on macOS 27.3 between two APFS volumes of one disposable disk image (2026-12-21): `ditto` writes the holes of a
+  sparse file as zeros (a 32 MiB file of 32 KiB allocated held 32 MiB after it), so it is not used;
+  `copyfile(3)` with `COPYFILE_METADATA | COPYFILE_DATA_SPARSE | COPYFILE_EXCL | COPYFILE_NOFOLLOW` kept the same file
+  at 32 KiB with its bytes, mode and extended attribute. copyfile.h defines `COPYFILE_DATA_SPARSE` as `1 << 27`, and
+  copyfile(3) says that only together with `COPYFILE_DATA` it may fall back to a full copy.
 - verified (du(1)): without `-A` du reports the allocated blocks, `-x` stays on one volume; verified (pgrep(1)): exit
-  0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_DATA` and `SEEK_HOLE` find
-  the data ranges of a file. Assumed: whether `ditto` keeps holes on APFS (not documented): `resparse` makes it
-  irrelevant, and the check by allocated blocks refuses a copy that lost them.
+  0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_HOLE` finds the first hole
+  of a file (its end when it has none); run on macOS 27.3: at offset 0 of an empty file it fails with `ENXIO`, so an
+  empty file is never asked.
+- run in isolated checks on macOS 27.3 on disposable APFS volumes of disk images only (2026-12-21, never on a device,
+  never with a real `fstab` or slot): the copy of a whole tree by `copy`, `scan` and `manifest`
+  (`scripts/probes/probe_unquota_copy.py`, all checks held); and `plan`, `migrate` and `rollback` with the real
+  diskutil against a temporary home root with an in-memory journal and a simulated `fstab` repair. The first such run
+  showed that `diskutil rename` refuses an unmounted volume ("Volume must be mounted"; the automatic restore then
+  served the source again), so `_place` renames only mounted volumes; with that, the swap, the rollback by UUID and
+  the automatic restore after a failed `fstab` repair held. A volume of an external disk image ignores owners until
+  `mount -u -o owners`; the copy then stops safely at `metadata` (a device's volumes are on its internal disk, which
+  keeps owners). Not run on a device yet: the migration itself.
 - verified read-only on macOS 27.3 (2026-12-19, 12 of 12 volumes): the keys `ContainerReference`, `CapacityFree`,
   `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and `CapacityInUse` of `diskutil apfs list -plist`, and
   `VolumeName` and `MountPoint` of `diskutil info -plist` by a volume's UUID (a missing key still refuses:
-  `workvm_unquota unreadable`). Not run on a device: the migration itself (`addVolume`, `rename`, `mount`, the copy).
+  `workvm_unquota unreadable`).
 """
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import errno
 import hashlib
 import json
@@ -59,6 +93,7 @@ import plistlib
 import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any, Protocol
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
@@ -66,6 +101,7 @@ from agent_runner.workvm import accounts, volume
 
 Run = Callable[[Sequence[str], float], object]
 Manifest = Mapping[str, tuple[object, ...]]
+Entries = Sequence[tuple[str, os.stat_result]]
 
 NEW_NAME = accounts.VOLUME_NAME + "Open"
 """The copy before the swap (and after a rollback)."""
@@ -78,14 +114,42 @@ JOURNAL = "/var/db/agent-workvm-unquota.json"
 MARGIN_BYTES = 2**30
 """Free space the container keeps beside the copy."""
 COPY_TIMEOUT = 12 * 3600.0
-"""The longest the copy may take (hundreds of GiB of VM disks)."""
+"""The longest `du` over the homes may take (hundreds of GiB of VM disks)."""
 DU = "/usr/bin/du"
-DITTO = "/usr/bin/ditto"
 PGREP = "/usr/bin/pgrep"
 CHUNK = 1 << 20
 SLACK_BYTES = CHUNK
 """How many more allocated bytes a copied file may hold than its source (block size, metadata): far below a hole of a
 VM disk written as zeros."""
+SYSTEM_ENTRIES = frozenset(
+    {
+        ".DocumentRevisions-V100",
+        ".fseventsd",
+        ".PKInstallSandboxManager",
+        ".PKInstallSandboxManager-SystemSoftware",
+        ".Spotlight-V100",
+        ".TemporaryItems",
+        ".Trashes",
+    }
+)
+"""The directories macOS keeps itself at the root of each volume (file system events, Spotlight, trash, versions,
+temporary items, installer sandboxes): a fresh volume has its own, so the copy leaves those of both volumes alone."""
+
+# copyfile.h of macOS 27 (copyfile(3)).
+COPYFILE_ACL = 1 << 0
+COPYFILE_STAT = 1 << 1
+COPYFILE_XATTR = 1 << 2
+COPYFILE_DATA = 1 << 3
+COPYFILE_METADATA = COPYFILE_ACL | COPYFILE_STAT | COPYFILE_XATTR
+COPYFILE_EXCL = 1 << 17
+COPYFILE_NOFOLLOW = (1 << 18) | (1 << 19)
+COPYFILE_DATA_SPARSE = 1 << 27
+XATTR_NOFOLLOW = 0x0001
+"""sys/xattr.h."""
+ACL_TYPE_EXTENDED = 0x00000100
+"""sys/acl.h: the one ACL type of macOS."""
+UF_COMPRESSED = 0x00000020
+"""sys/stat.h: transparent compression, which a copy may or may not keep; the content is compared instead."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +180,137 @@ class Plan:
     allocated: int = 0
     """The allocated bytes the homes hold (`allocated_bytes`): what the copy needs."""
     free: int = 0
+    skipped: tuple[str, ...] = ()
+    """The entries of `SYSTEM_ENTRIES` at the root of the homes: neither copied nor compared."""
+
+
+@dataclass(frozen=True)
+class Scan:
+    """What `copy` would copy below a root (`scan`)."""
+
+    entries: tuple[tuple[str, os.stat_result], ...] = ()
+    """Every entry to copy, by its path relative to the root, parents before their children, with its `lstat`."""
+    skipped: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
+    """`special`, `mount`, `system_entry`: what the copy cannot carry; empty when it can carry everything."""
+
+
+class Native(Protocol):
+    """The calls of the operating system the copy and the manifest need beyond `os` (`Darwin` on a device)."""
+
+    def copyfile(self, source: str, target: str, flags: int) -> None: ...
+
+    def xattrs(self, path: str) -> tuple[tuple[str, str], ...]: ...
+
+    def acl(self, path: str) -> str | None: ...
+
+
+def _library() -> Any:
+    """The C library with `errno` kept for each call (`copyfile`, `listxattr`, `getxattr` and the ACL calls)."""
+    return ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+
+
+class Darwin:
+    """`Native` of macOS: libSystem's `copyfile`, `listxattr`, `getxattr`, `acl_get_link_np` and `acl_to_text`; each
+    never follows a symbolic link, and each failure is an `OSError` with the call's `errno`."""
+
+    def __init__(self, library: Callable[[], Any] = _library) -> None:
+        self._library = library
+        self._loaded: Any = None
+
+    def _lib(self) -> Any:
+        if self._loaded is None:
+            lib = self._library()
+            # int copyfile(const char *from, const char *to, copyfile_state_t state, copyfile_flags_t flags)
+            lib.copyfile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
+            lib.copyfile.restype = ctypes.c_int
+            # ssize_t listxattr(const char *path, char *namebuff, size_t size, int options)
+            lib.listxattr.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+            lib.listxattr.restype = ctypes.c_ssize_t
+            # ssize_t getxattr(const char *path, const char *name, void *value, size_t size, u_int32_t position,
+            # int options)
+            lib.getxattr.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_char_p,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+                ctypes.c_int,
+            ]
+            lib.getxattr.restype = ctypes.c_ssize_t
+            # acl_t acl_get_link_np(const char *path_p, acl_type_t type)
+            lib.acl_get_link_np.argtypes = [ctypes.c_char_p, ctypes.c_int]
+            lib.acl_get_link_np.restype = ctypes.c_void_p
+            # char *acl_to_text(acl_t acl, ssize_t *len_p)
+            lib.acl_to_text.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            lib.acl_to_text.restype = ctypes.c_void_p
+            # int acl_free(void *obj_p)
+            lib.acl_free.argtypes = [ctypes.c_void_p]
+            lib.acl_free.restype = ctypes.c_int
+            self._loaded = lib
+        return self._loaded
+
+    @staticmethod
+    def _failed(call: str, path: str) -> OSError:
+        code = ctypes.get_errno()
+        return OSError(code, f"{call}: {os.strerror(code)}", path)
+
+    def copyfile(self, source: str, target: str, flags: int) -> None:
+        if self._lib().copyfile(os.fsencode(source), os.fsencode(target), None, flags) != 0:
+            raise self._failed("copyfile", source)
+
+    def xattrs(self, path: str) -> tuple[tuple[str, str], ...]:
+        """Every extended attribute of `path` with the SHA-256 of its value, sorted by name."""
+        lib, encoded = self._lib(), os.fsencode(path)
+        size = lib.listxattr(encoded, None, 0, XATTR_NOFOLLOW)
+        if size < 0:
+            raise self._failed("listxattr", path)
+        names = ctypes.create_string_buffer(size)
+        size = lib.listxattr(encoded, names, size, XATTR_NOFOLLOW)
+        if size < 0:
+            raise self._failed("listxattr", path)
+        found: list[tuple[str, str]] = []
+        for name in names.raw[:size].split(b"\0"):
+            if not name:
+                continue
+            length = lib.getxattr(encoded, name, None, 0, 0, XATTR_NOFOLLOW)
+            if length < 0:
+                raise self._failed("getxattr", path)
+            value = ctypes.create_string_buffer(length)
+            length = lib.getxattr(encoded, name, value, length, 0, XATTR_NOFOLLOW)
+            if length < 0:
+                raise self._failed("getxattr", path)
+            found.append((os.fsdecode(name), hashlib.sha256(value.raw[:length]).hexdigest()))
+        return tuple(sorted(found))
+
+    def acl(self, path: str) -> str | None:
+        """The extended ACL of `path` as text; None when it has none."""
+        lib = self._lib()
+        ctypes.set_errno(0)
+        handle = lib.acl_get_link_np(os.fsencode(path), ACL_TYPE_EXTENDED)
+        if not handle:
+            if ctypes.get_errno() in (0, errno.ENOENT):  # no ACL
+                return None
+            raise self._failed("acl_get_link_np", path)
+        try:
+            text = lib.acl_to_text(handle, None)
+            if not text:
+                raise self._failed("acl_to_text", path)
+            try:
+                return ctypes.string_at(text).decode()
+            finally:
+                lib.acl_free(text)
+        finally:
+            lib.acl_free(handle)
+
+
+DARWIN = Darwin()
+
+
+def free_bytes(path: str) -> int:
+    """The bytes the container of `path` has free (`statvfs`: an APFS volume without a quota shares its container)."""
+    found = os.statvfs(path)
+    return found.f_bavail * found.f_frsize
 
 
 @dataclass
@@ -125,11 +320,12 @@ class Host:
     run: Run
     read_file: Callable[[str], str | None]
     write_file: Callable[[str, str, int], None]
-    manifest: Callable[[str], Manifest] = field(default=lambda path: manifest(path))  # noqa: PLW0108 - defined below
+    manifest: Callable[[str], Manifest] = field(default=lambda path: manifest(path, DARWIN))
     repair: Callable[[], object] = field(default=lambda: None)
     allocated: Callable[[str], Mapping[str, int]] = field(default=lambda path: allocated(path))  # noqa: PLW0108
-    resparse: Callable[[str, str, Sequence[str]], object] = field(
-        default=lambda source, copy, paths: resparse(source, copy, paths)  # noqa: PLW0108 - defined below
+    scan: Callable[[str], Scan] = field(default=lambda path: scan(path))  # noqa: PLW0108 - defined below
+    copy: Callable[[str, str, Entries], object] = field(
+        default=lambda source, target, entries: copy(source, target, entries, DARWIN, free_bytes)
     )
 
 
@@ -238,50 +434,93 @@ def busy(host: Host, slot_accounts: Sequence[str]) -> list[str]:
     return found
 
 
-def manifest(root: str) -> dict[str, tuple[object, ...]]:
-    """Every entry below `root` on its own volume: kind, size, mode, owner, group, link target and, for a regular file,
-    its SHA-256 - what a copy must reproduce exactly."""
-    found: dict[str, tuple[object, ...]] = {}
+def _flags(info: os.stat_result) -> int:
+    """The BSD flags of an entry (macOS; 0 elsewhere) without `UF_COMPRESSED`."""
+    return int(getattr(info, "st_flags", 0)) & ~UF_COMPRESSED
+
+
+def scan(root: str) -> Scan:
+    """Every entry below `root` that `copy` copies, parents first (module docstring, 1): directories on the volume of
+    `root`, regular files and symbolic links. The root's own entries of `SYSTEM_ENTRIES` are left out and named when
+    they are directories of root, else `system_entry`; a socket, FIFO or device is `special`, a directory of another
+    volume `mount` - neither is ever left out silently. A directory or entry it cannot read is no omission either: it
+    refuses (`scan`)."""
+    try:
+        return _scan(root)
+    except OSError as error:  # `os.walk` would skip an unreadable directory silently: `_raise` makes it an error
+        raise RunnerError("workvm_unquota", "scan") from error
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def _scan(root: str) -> Scan:
+    entries: list[tuple[str, os.stat_result]] = []
+    skipped: list[str] = []
+    reasons: set[str] = set()
     device = os.lstat(root).st_dev
-    for top, dirs, files in os.walk(root):
-        dirs[:] = [name for name in dirs if os.lstat(os.path.join(top, name)).st_dev == device]
-        for name in [*dirs, *files]:
+    for top, dirs, files in os.walk(root, onerror=_raise):
+        descend: list[str] = []
+        for name in sorted([*dirs, *files]):
             path = os.path.join(top, name)
             info_ = os.lstat(path)
-            relative = os.path.relpath(path, root)
-            mode = stat.S_IMODE(info_.st_mode)
-            if stat.S_ISLNK(info_.st_mode):
-                found[relative] = ("link", os.readlink(path), info_.st_uid, info_.st_gid)
+            if top == root and name in SYSTEM_ENTRIES:
+                if stat.S_ISDIR(info_.st_mode) and info_.st_uid == 0:
+                    skipped.append(name)
+                else:
+                    reasons.add("system_entry")
             elif stat.S_ISDIR(info_.st_mode):
-                found[relative] = ("dir", mode, info_.st_uid, info_.st_gid)
-            elif stat.S_ISREG(info_.st_mode):
-                digest = hashlib.sha256()
-                with open(path, "rb") as handle:
-                    while chunk := handle.read(CHUNK):
-                        digest.update(chunk)
-                found[relative] = ("file", info_.st_size, mode, info_.st_uid, info_.st_gid, digest.hexdigest())
+                if info_.st_dev != device:
+                    reasons.add("mount")
+                else:
+                    entries.append((os.path.relpath(path, root), info_))
+                    descend.append(name)
+            elif stat.S_ISREG(info_.st_mode) or stat.S_ISLNK(info_.st_mode):
+                entries.append((os.path.relpath(path, root), info_))
             else:
-                found[relative] = ("other", stat.S_IFMT(info_.st_mode), mode, info_.st_uid, info_.st_gid)
-    return found
+                reasons.add("special")
+        dirs[:] = descend
+    return Scan(tuple(entries), tuple(skipped), tuple(sorted(reasons)))
 
 
-def _files(root: str) -> list[tuple[str, os.stat_result]]:
-    """Every regular file below `root` on its own volume, with its `lstat`."""
-    found: list[tuple[str, os.stat_result]] = []
-    device = os.lstat(root).st_dev
-    for top, dirs, files in os.walk(root):
-        dirs[:] = [name for name in dirs if os.lstat(os.path.join(top, name)).st_dev == device]
-        for name in files:
-            path = os.path.join(top, name)
-            info_ = os.lstat(path)
-            if stat.S_ISREG(info_.st_mode):
-                found.append((os.path.relpath(path, root), info_))
+def manifest(root: str, native: Native) -> dict[str, tuple[object, ...]]:
+    """Every entry `scan` finds below `root`: kind, owner, group, mode, flags, modification time, extended attributes
+    and ACL, for a symbolic link its target, for a regular file its size, its SHA-256 and its hard-link group (the
+    first path of the tree with its inode) - what a copy must reproduce exactly."""
+    entries = scan(root).entries
+    group: dict[int, str] = {}
+    for relative, info_ in entries:
+        if stat.S_ISREG(info_.st_mode) and info_.st_nlink > 1:
+            group[info_.st_ino] = min(group.get(info_.st_ino, relative), relative)
+    found: dict[str, tuple[object, ...]] = {}
+    for relative, info_ in entries:
+        path = os.path.join(root, relative)
+        common = (
+            info_.st_uid,
+            info_.st_gid,
+            stat.S_IMODE(info_.st_mode),
+            _flags(info_),
+            info_.st_mtime_ns,
+            native.xattrs(path),
+            native.acl(path),
+        )
+        if stat.S_ISLNK(info_.st_mode):
+            found[relative] = ("link", os.readlink(path), *common)
+        elif stat.S_ISDIR(info_.st_mode):
+            found[relative] = ("dir", *common)
+        else:
+            digest = hashlib.sha256()
+            with open(path, "rb") as handle:
+                while chunk := handle.read(CHUNK):
+                    digest.update(chunk)
+            found[relative] = ("file", info_.st_size, digest.hexdigest(), group.get(info_.st_ino), *common)
     return found
 
 
 def allocated(root: str) -> dict[str, int]:
-    """The allocated bytes of every regular file below `root` (`st_blocks`), by its path relative to `root`."""
-    return {relative: info_.st_blocks * 512 for relative, info_ in _files(root)}
+    """The allocated bytes of every regular file `scan` finds below `root` (`st_blocks`), by its relative path."""
+    return {relative: info_.st_blocks * 512 for relative, info_ in scan(root).entries if stat.S_ISREG(info_.st_mode)}
 
 
 def inflated(source: Mapping[str, int], copy: Mapping[str, int]) -> list[str]:
@@ -289,43 +528,67 @@ def inflated(source: Mapping[str, int], copy: Mapping[str, int]) -> list[str]:
     return sorted(path for path, size in copy.items() if size > source.get(path, 0) + SLACK_BYTES)
 
 
-def resparse(source_root: str, copy_root: str, paths: Sequence[str]) -> None:
-    """Write each copied file of `paths` again in place with only the data ranges of its source (`SEEK_DATA`,
-    `SEEK_HOLE`): its holes stay holes. The copy keeps its inode - owner, mode, ACLs and extended attributes - and gets
-    its source's times back; the source is only read."""
-    for relative in paths:
-        source_path, copy_path = os.path.join(source_root, relative), os.path.join(copy_root, relative)
-        info_ = os.lstat(source_path)
-        with open(source_path, "rb") as source, open(copy_path, "r+b") as copy:
-            copy.truncate(0)
-            offset = 0
-            while offset < info_.st_size:
-                try:
-                    start = os.lseek(source.fileno(), offset, os.SEEK_DATA)
-                except OSError as error:
-                    if error.errno == errno.ENXIO:  # no data after `offset`: the rest is a hole
-                        break
-                    raise
-                end = os.lseek(source.fileno(), start, os.SEEK_HOLE)
-                source.seek(start)
-                copy.seek(start)
-                left = end - start
-                while left > 0 and (chunk := source.read(min(CHUNK, left))):
-                    copy.write(chunk)
-                    left -= len(chunk)
-                offset = end
-            copy.truncate(info_.st_size)
-        os.utime(copy_path, ns=(info_.st_atime_ns, info_.st_mtime_ns), follow_symlinks=False)
+def holed(path: str, size: int) -> bool:
+    """`path` has a hole before its end (`SEEK_HOLE`; a file without one answers its end). An empty file has none:
+    `SEEK_HOLE` at its end fails with `ENXIO` (macOS 27.3 and Linux), so it is never asked."""
+    if size == 0:
+        return False
+    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        return os.lseek(handle, 0, os.SEEK_HOLE) < size
+    finally:
+        os.close(handle)
+
+
+def _carried(source: os.stat_result, target: os.stat_result) -> None:
+    """The copy has its source's kind, owner, group, mode, flags, modification time and, for a file, size."""
+
+    def facts(info_: os.stat_result) -> tuple[int, ...]:
+        size = info_.st_size if stat.S_ISREG(info_.st_mode) else 0
+        return (info_.st_mode, info_.st_uid, info_.st_gid, _flags(info_), info_.st_mtime_ns, size)
+
+    if facts(source) != facts(target):
+        raise RunnerError("workvm_unquota", "metadata")  # the source still serves, untouched
+
+
+def copy(source_root: str, target_root: str, entries: Entries, native: Native, free: Callable[[str], int]) -> None:
+    """Copy `entries` (`scan` of `source_root`) to `target_root` (module docstring, 2): never a hole as zeros, never
+    over an existing entry, each file only while the container keeps its size and `MARGIN_BYTES` free, and each entry
+    checked at once. The source is only read."""
+    first: dict[int, str] = {}
+    dirs: list[tuple[str, str, os.stat_result]] = []
+    for relative, info_ in entries:
+        source_path, target = os.path.join(source_root, relative), os.path.join(target_root, relative)
+        if stat.S_ISDIR(info_.st_mode):
+            os.mkdir(target, 0o700)
+            dirs.append((source_path, target, info_))
+        elif stat.S_ISLNK(info_.st_mode):
+            os.symlink(os.readlink(source_path), target)
+            native.copyfile(source_path, target, COPYFILE_METADATA | COPYFILE_NOFOLLOW)
+            _carried(info_, os.lstat(target))
+        elif info_.st_nlink > 1 and info_.st_ino in first:
+            os.link(first[info_.st_ino], target, follow_symlinks=False)
+        else:
+            sparse_ = holed(source_path, info_.st_size)
+            size = info_.st_blocks * 512 if sparse_ else max(info_.st_blocks * 512, info_.st_size)
+            if free(target_root) < size + MARGIN_BYTES:
+                raise RunnerError("workvm_unquota", "space")  # before the file: the container keeps its margin
+            data = COPYFILE_DATA_SPARSE if sparse_ else COPYFILE_DATA  # never both: no dense fallback
+            native.copyfile(source_path, target, COPYFILE_METADATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW | data)
+            copied = os.lstat(target)
+            if sparse_ and copied.st_blocks * 512 > info_.st_blocks * 512 + SLACK_BYTES:
+                raise RunnerError("workvm_unquota", "sparse_lost")
+            _carried(info_, copied)
+            first[info_.st_ino] = target
+    for source_path, target, info_ in reversed(dirs):  # children first: their copies no longer change the directory
+        native.copyfile(source_path, target, COPYFILE_METADATA | COPYFILE_NOFOLLOW)
+        _carried(info_, os.lstat(target))
 
 
 def sparse(host: Host) -> None:
-    """The copy at `STAGE` as sparse as the homes (module docstring, 2); `sparse_lost` when it cannot be."""
-    source = host.allocated(accounts.HOME_ROOT)
-    lost = inflated(source, host.allocated(STAGE))
-    if lost:
-        host.resparse(accounts.HOME_ROOT, STAGE, lost)
-        if inflated(source, host.allocated(STAGE)):
-            raise RunnerError("workvm_unquota", "sparse_lost")  # the source still serves, untouched
+    """No copied file at `STAGE` holds more blocks than its source (module docstring, 2); else `sparse_lost`."""
+    if inflated(host.allocated(accounts.HOME_ROOT), host.allocated(STAGE)):
+        raise RunnerError("workvm_unquota", "sparse_lost")  # the source still serves, untouched
 
 
 def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
@@ -343,7 +606,9 @@ def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
     needed = allocated_bytes(host, accounts.HOME_ROOT)
     if state.free < needed + MARGIN_BYTES:
         reasons.append("space")
-    return Plan("blocked" if reasons else "ready", tuple(reasons), serving, needed, state.free)
+    found = host.scan(accounts.HOME_ROOT)
+    reasons.extend(found.reasons)
+    return Plan("blocked" if reasons else "ready", tuple(reasons), serving, needed, state.free, found.skipped)
 
 
 def _must(host: Host, argv: Sequence[str], timeout: float = accounts.COMMAND_TIMEOUT) -> None:
@@ -351,45 +616,49 @@ def _must(host: Host, argv: Sequence[str], timeout: float = accounts.COMMAND_TIM
         raise RunnerError("workvm_unquota", argv[1] if argv[0] == accounts.DISKUTIL else argv[0].rsplit("/", 1)[-1])
 
 
+def _mount(host: Host, uuid: str, path: str) -> None:
+    """The volume `uuid` mounted at `path`, always with `-mountPoint` (never where macOS would choose, `/Volumes`)."""
+    _must(host, ["/bin/mkdir", "-p", path])
+    _must(host, [accounts.DISKUTIL, "mount", "-mountPoint", path, uuid])
+
+
 def _place(host: Host, uuid: str, name: str, path: str) -> None:
-    """The volume `uuid` named `name` and mounted at `path`, each step only where the state differs (idempotent)."""
+    """The volume `uuid` named `name` and mounted at `path`, each step only where the state differs (idempotent).
+
+    `diskutil rename` renames only a mounted volume (macOS 27.3: "Volume must be mounted"), so the rename comes first,
+    where the volume hangs; one that hangs nowhere (a step of an interrupted swap) is first mounted at `path`, the place
+    it is meant for. Then it is moved to `path` when it hangs elsewhere, and every step is read back by UUID."""
     current, mount = info(host, uuid)
     if current != name:
-        if mount is not None:
-            _must(host, [accounts.DISKUTIL, "unmount", uuid])
-            mount = None
+        if mount is None:
+            _mount(host, uuid, path)
         _must(host, [accounts.DISKUTIL, "rename", uuid, name])
+        current, mount = info(host, uuid)  # a rename may move the mount: read it again
+        if current != name:
+            raise RunnerError("workvm_unquota", "place")
     if mount is not None and not volume.same_place(mount, path):
         _must(host, [accounts.DISKUTIL, "unmount", uuid])
         mount = None
     if mount is None:
-        _must(host, ["/bin/mkdir", "-p", path])
-        _must(host, [accounts.DISKUTIL, "mount", "-mountPoint", path, uuid])
+        _mount(host, uuid, path)
     now, where = info(host, uuid)  # each step is checked, never assumed
     if now != name or where is None or not volume.same_place(where, path):
         raise RunnerError("workvm_unquota", "place")
 
 
-def _away(host: Host, uuid: str) -> None:
-    """The volume `uuid` out of `HOME_ROOT` (unmounted when it hangs there), so the other can be mounted."""
-    mount = info(host, uuid)[1]
-    if mount is not None and volume.same_place(mount, accounts.HOME_ROOT):
-        _must(host, [accounts.DISKUTIL, "unmount", uuid])
-
-
 def _swap(host: Host, old_uuid: str, new_uuid: str) -> None:
-    _away(host, old_uuid)
+    """The source renamed while it still serves, then moved to `KEPT`; only then the copy renamed at `STAGE` and moved
+    to `HOME_ROOT`: no two volumes ever carry `accounts.VOLUME_NAME`."""
     _place(host, old_uuid, OLD_NAME, KEPT)
-    _away(host, new_uuid)
     _place(host, new_uuid, accounts.VOLUME_NAME, accounts.HOME_ROOT)
     host.repair()
 
 
 def restore(host: Host, old_uuid: str, new_uuid: str) -> None:
-    """The source serves again (module docstring, 3), from whatever step the swap reached."""
-    _away(host, new_uuid)
+    """The source serves again (module docstring, 3), from whatever step the swap reached: the copy first gives up
+    `accounts.VOLUME_NAME` and `HOME_ROOT` (renamed where it hangs, mounted at `STAGE` when it hangs nowhere), then
+    the source takes both back."""
     _place(host, new_uuid, NEW_NAME, STAGE)
-    _away(host, old_uuid)
     _place(host, old_uuid, accounts.VOLUME_NAME, accounts.HOME_ROOT)
     host.repair()
 
@@ -415,7 +684,16 @@ def migrate(host: Host, slot_accounts: Sequence[str]) -> tuple[Plan, str]:
     if len(created) != 1 or created[0].quota != 0 or not at(host, created[0].uuid, STAGE):
         raise RunnerError("workvm_unquota", "stage")
     new_uuid = created[0].uuid
-    _must(host, [DITTO, accounts.HOME_ROOT, STAGE], COPY_TIMEOUT)
+    stage = host.scan(STAGE)
+    if stage.entries or stage.reasons:  # only macOS's own root directories, owned by root: nothing is overwritten
+        raise RunnerError("workvm_unquota", "stage")
+    homes = host.scan(accounts.HOME_ROOT)
+    if homes.reasons:  # changed since the plan
+        raise RunnerError("workvm_unquota", homes.reasons[0])
+    try:
+        host.copy(accounts.HOME_ROOT, STAGE, homes.entries)
+    except OSError as error:  # the source still serves, untouched; the copy stays at `STAGE`
+        raise RunnerError("workvm_unquota", "copy") from error
     sparse(host)
     if host.manifest(STAGE) != host.manifest(accounts.HOME_ROOT):
         raise RunnerError("workvm_unquota", "verify")  # the source still serves, untouched
