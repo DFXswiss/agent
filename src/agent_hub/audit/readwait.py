@@ -37,8 +37,10 @@ A chained first row is the very row the read would have appended at once (`at` t
 and detail); a chained repeat row is the row the sweeper would have appended, with `first_seq` in place of
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
-One write route takes the same way for its own audit row (migration `20261221090500_audit_wait_writes`, ADR-1191
-V51): `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, the only action of `ORDERED`, written with `record` in
+Two write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
+V51, and `20261221113000_audit_wait_head_read`, ADR-1778 section 9): `org.pull_overview` of
+`PUT /v1/orgs/{org}/pull-overview` and `github.head_read_installation` of
+`PUT /v1/github-identities/{id}/head-read-installation`, the actions of `ORDERED`, each written with `record` in
 the route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
 records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
 here, so the rows of one organization reach the chain in the order of their saves (the route's row lock orders the
@@ -46,8 +48,8 @@ saves of one organization; the passes append in `id` order). The route then decl
 (`agent_hub.audit.recorder.deferred`), so the write log adds no row of its own.
 
 The write log's first row of a key (`request.write` of an unchanged save, `request.refused` of a refused one) of the
-same route takes the way of a read's first row (`deferrable_write`): exactly the method and route template of `ROUTE`
-as the request pipeline writes them into the row's detail from the route it matched, never a path a client sent.
+same routes takes the way of a read's first row (`deferrable_write`): exactly the method and route template of one of
+`ROUTES` as the request pipeline writes them into the row's detail from the route it matched, never a path a client sent.
 `agent_hub.http.readlog` stores it in its own transaction, committed before the answer leaves, while the lock is
 held; its repeats are counted in its window and their `audit.repeat` row names it as `first_wait` like a read's. The
 check of the table admits such a row only with exactly that method and route, and a pass appends one only when it
@@ -91,13 +93,17 @@ FOUND_BATCH = 1000
 REPEAT_ACTION = "audit.repeat"
 FIRST_WAIT = "first_wait"
 """The detail key of a waiting repeat row whose first row waits too: that first row's `id` here."""
-ORDERED = ("org.pull_overview",)
-"""The action of the one write route that writes its row with `record` (module docstring)."""
+ORDERED = ("org.pull_overview", "github.head_read_installation")
+"""The actions of the write routes that write their row with `record` (module docstring)."""
 WRITE_LOG = ("request.write", "request.refused")
-"""The write log's actions (`agent_hub.http.writelog`) whose first row may wait here, for `ROUTE` only."""
+"""The write log's actions (`agent_hub.http.writelog`) whose first row may wait here, for `ROUTES` only."""
 ROUTE = ("PUT", "/v1/orgs/{org}/pull-overview")
-"""The one route (method and route template, as the request pipeline names them in the write log's detail) whose write
-log rows wait here (`deferrable_write`, module docstring)."""
+"""The overview's route (method and route template, as the request pipeline names them in the write log's detail) whose
+write log rows wait here (`deferrable_write`, module docstring)."""
+HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
+"""The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
+ROUTES = (ROUTE, HEAD_READ_ROUTE)
+"""Exactly the write routes whose own row (`ORDERED`) and write log rows wait here, method and route template each."""
 _ACTIONS = sorted(
     action for action in AUDIT_ACTIONS if action.startswith("read.") or action in (REPEAT_ACTION, *ORDERED, *WRITE_LOG)
 )
@@ -176,9 +182,9 @@ the statement reads no other waiting row however many wait)."""
 
 
 def deferrable_write(row: AuditRow) -> bool:
-    """Whether `row` is a write log row of `ROUTE` (module docstring): `request.write` or `request.refused` whose detail
-    names exactly that method and route template."""
-    return row.action in WRITE_LOG and row.detail.get("method") == ROUTE[0] and row.detail.get("route") == ROUTE[1]
+    """Whether `row` is a write log row of a route of `ROUTES` (module docstring): `request.write` or `request.refused`
+    whose detail names exactly the method and route template of one of them."""
+    return row.action in WRITE_LOG and (row.detail.get("method"), row.detail.get("route")) in ROUTES
 
 
 def record(connection: Connection, row: AuditRow) -> int | None:
@@ -267,7 +273,7 @@ def _skip(ident: int, why: str) -> None:
 
 def _accepted(ident: int, row: AuditRow) -> AuditRow | None:
     """`row`, or None when this release does not accept its form (`validate_row`), or when it is a write log row of
-    another route than `ROUTE` (`deferrable_write`): it is logged and left out of this process's later passes."""
+    a route outside `ROUTES` (`deferrable_write`): it is logged and left out of this process's later passes."""
     if row.action in WRITE_LOG and not deferrable_write(row):
         _skip(ident, f"is a write log row of no route that waits here ({row.action})")
         return None

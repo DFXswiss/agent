@@ -45,8 +45,10 @@ operation names.
   rights an active admin of the owning organization authorizes, on the same record, one more installation of the same
   App on another GitHub account for the central builds' head read alone (`set_head_read_installation`, the columns
   `head_read_installation_id` and `head_read_account_id`; both or neither, never the record's own chosen installation
-  or account, `400 request_invalid`). The chosen installation above is not touched. Every change appends
-  `github.head_read_installation` (target the record); the provider verifies it in the background.
+  or account, `400 request_invalid`). The chosen installation above is not touched. Every change writes
+  `github.head_read_installation` (target the record) through `agent_hub.audit.readwait.record`, and the write log's
+  rows of the route wait there too (`readwait.ROUTES`), so no request of it waits for a holder of the global audit lock
+  (ADR-1191); the provider verifies it in the background.
 """
 
 from __future__ import annotations
@@ -58,8 +60,9 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.audit.recorder import unchanged
+from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.credentials.eligibility import org_device_ids
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
@@ -534,7 +537,7 @@ def set_head_read_installation(
         "UPDATE hub.github_app SET head_read_installation_id = %s, head_read_account_id = %s WHERE identity_id = %s",
         (installation_id, account_id, identity_id),
     )
-    append_audit(
+    waiting = readwait.record(
         connection,
         AuditRow(
             at=now,
@@ -548,6 +551,8 @@ def set_head_read_installation(
             detail=chosen,
         ),
     )
+    if waiting is not None:
+        deferred()  # the row is committed with the change and waits for its place (`agent_hub.audit.readwait`)
     return chosen
 
 

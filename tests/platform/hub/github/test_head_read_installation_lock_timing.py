@@ -18,9 +18,9 @@ rows of the route reach the chain in the order of the writes with their details,
 more, and the authorization is the last one written. Synthetic data only.
 
 The hold is the one of the overview's lock test of #1889 (500 ms, 20 ms apart), so both routes are measured alike.
-The route's rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED` and the write log's routes),
-which #1889 brings for its own route; until this route is named there, it waits for the hold and this test fails
-(the violation of `docs/platform/hub-call-inventory.md`, V58)."""
+The route's rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED` and `ROUTES`, migration
+`20261221113000_audit_wait_head_read`); without it the route waits for the hold and this test fails, as measured for
+`docs/platform/hub-call-inventory.md` V58."""
 
 from __future__ import annotations
 

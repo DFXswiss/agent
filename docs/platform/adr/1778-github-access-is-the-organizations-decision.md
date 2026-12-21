@@ -162,7 +162,7 @@ It changes the one-installation reading of section 1.1 and of [ADR-1759](1759-on
   Every such refusal leaves the provider's own installation and its users untouched.
 - **Not changed**: the pull reader, the coordinator, the glance and the merge writer read and write only through the installation of section 1; the reader App of ADR-1137 has no head read installation; no write, merge or coordination permission is added, no grant is changed, and DEV and STG stay contained by ADR-1759 section 0.
 - **Tests**: `tests/platform/hub/dfx_app/test_head_read.py` (two accounts of the same App on synthetic doubles: the confirmed read, the primary unchanged, every refusal, revocation, staleness, the switch, the choice of the client at use), `tests/platform/hub/github/test_head_read_installation.py` (the route, the binding and the at-use decision on the real database), `tests/platform/hub/github/test_head_read_installation_timing.py` (ADR-1191, [V58](../hub-call-inventory.md#v58)) and `tests/platform/hub/github/test_head_read_installation_lock_timing.py` (the route under a held audit lock).
-- **Open under ADR-1191**: under a held audit lock the route waits for it like `.../installation` ([V58](../hub-call-inventory.md#v58)); its repair is the route-specific way of `agent_hub.audit.readwait` that #1889 brings, extended by this route once #1889 is on `develop`.
+- **ADR-1191**: the route's own row and its write log rows take the route-specific way of `agent_hub.audit.readwait` (#1889, extended by exactly this route, migration `20261221113000_audit_wait_head_read`), so no request of it waits for a holder of the global audit lock; [V58](../hub-call-inventory.md#v58) keeps its figures until a run of CI measures the route within the bound.
 
 ## Consequences
 

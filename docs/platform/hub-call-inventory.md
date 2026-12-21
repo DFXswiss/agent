@@ -1584,8 +1584,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - The same authorization again: 1 of 20 over, slowest 496.3 ms; the record's own installation, refused `400`: 1 of 20 over, slowest 403.7 ms; both the write log's first row of its key (`request.write`, `request.refused`), which waits for the lock the same way.
   - The job's statements beside them (`centralbuilds.jobs.head_allowed`, `binding.HEAD_READ_BOUND`) take no lock: none over 100 ms.
 - Measured: 2026-12-21 by #1890 at the hub (`agent_hub.http.timing`, ADR-1191 section 2) on a work VM with 1 core and PostgreSQL 16.
-- Repair: none on `develop` yet. The route's row and its write log rows can take the route-specific way of `agent_hub.audit.readwait` that #1889 brings for its own route (`ORDERED`, its write log route, the check of `hub.audit_read_wait`), extended by this route alone; measured on #1889's head merged with #1890 in a work VM, figures in #1890.
-  It needs #1889 on `develop` first, so the call stays a violation until that extension is in and a run of CI measures it within the bound.
+- Repair: #1890 after #1889's merge: the route's row and its write log rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED`, `ROUTES`, migration `20261221113000_audit_wait_head_read` widening the check of `hub.audit_read_wait` by exactly this route), the same test then measures every request and statement within the bound; figures of the work VM in #1890.
+  The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ### V53
 
