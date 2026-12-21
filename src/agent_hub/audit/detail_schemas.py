@@ -3131,6 +3131,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
+    "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
