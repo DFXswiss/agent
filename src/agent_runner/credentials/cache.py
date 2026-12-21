@@ -273,11 +273,6 @@ def author_key(context: Any, book: OrgBook, owner: str, author: str) -> bytes:
         # ADR-470: a platform device the verified platform log certifies now holds every user's `CK` through the
         # platform key; its key comes from that log (a user's records only, never an organization's)
         return b64u_decode(platform.certifications[platform.devices[author]].sig)
-    org = book.log(owner)
-    if platform is not None and org is not None and platform.status(author) == CERTIFIED and org.state.member(author):
-        # ADR-1892: an organization's records, written by a certified platform device of that organization, which
-        # holds the organization's key through the platform key
-        return b64u_decode(platform.certifications[platform.devices[author]].sig)
     if author not in cred_readers(states, owner, excluded):
         raise RecordRefused("wrap_unauthorized")
     for state in states:

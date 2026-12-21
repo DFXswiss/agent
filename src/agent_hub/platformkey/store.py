@@ -24,9 +24,7 @@ checks the device's certification against the verified platform log; everything 
   device, the signature verifies under the sending device's key;
 - `cred_wraps`: the user exists and `cred_epoch` is not beyond the user's current `CK` epoch, `platform_epoch` is
   stored, the signature verifies under the sending device's key. Who holds `CK` is not visible to the hub; the
-  recipients accept such a wrap only from a platform device their platform log certifies (ADR-470 section 3). The
-  owner may also be an organization (ADR-1892, its subscriptions): then only a platform device that is an active
-  member of it seals its key, and only such a device is handed the seal (`_cred_page`) - never every platform device.
+  recipients accept such a wrap only from a platform device their platform log certifies (ADR-470 section 3).
 
 A request is all or nothing (`400 wrap_unauthorized` for a rule, `401 signature_invalid` for a signature); a slot that
 holds a wrap already is ignored and counted in `ignored` - except a credential key whose stored wrapper is no active
@@ -167,26 +165,12 @@ def _held(connection: Connection, device: UUID) -> set[int]:
     return {int(row[0]) for row in rows}
 
 
-_MEMBER = (
-    "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = {owner} AND m.principal_id = %(device)s::uuid"
-    " AND m.removed_seq IS NULL)"
-)
-"""The platform device is an active member of the organization `{owner}`: the one condition under which it seals an
-organization's credential key for the platform key or is handed such a seal (ADR-1892)."""
-
-
-def _check_cred_wrap(
-    connection: Connection, item: dict[str, Any], signer: bytes, epochs: set[int], device: UUID
-) -> CredSlot:
+def _check_cred_wrap(connection: Connection, item: dict[str, Any], signer: bytes, epochs: set[int]) -> CredSlot:
     user, cred_epoch, platform_epoch = UUID(str(item["user_id"])), int(item["cred_epoch"]), int(item["platform_epoch"])
-    # the owner is a user or (ADR-1892) an organization the sending platform device is a member of: the newest epoch
-    # of its `cred` scope
     current = connection.execute(
-        "SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'cred' AND e.scope_id = %(owner)s"
-        " AND (EXISTS (SELECT 1 FROM hub.user_identity u WHERE u.user_id = %(owner)s) OR "
-        + _MEMBER.format(owner="%(owner)s")
-        + ")",
-        {"owner": user, "device": device},
+        "SELECT max(e.epoch) FROM hub.user_identity u"
+        " JOIN hub.scope_epoch e ON e.scope = 'cred' AND e.scope_id = u.user_id WHERE u.user_id = %s",
+        (user,),
     ).fetchone()
     newest = None if current is None or current[0] is None else int(current[0])
     if platform_epoch not in epochs or newest is None or cred_epoch > newest:
@@ -242,7 +226,7 @@ def put_device(
     for item in key_wraps:
         _check_key_wrap(item, signer, held, devices)
     for item in cred_wraps:
-        _check_cred_wrap(connection, item, signer, epochs, device)
+        _check_cred_wrap(connection, item, signer, epochs)
     stored = sum(_insert_key_wrap(connection, item, wrapped_by=device, now=now) for item in key_wraps)
     stored += sum(_insert_cred_wrap(connection, item, wrapped_by=device, now=now) for item in cred_wraps)
     ignored = len(key_wraps) + len(cred_wraps) - stored
@@ -281,26 +265,13 @@ def _after(text: str | None) -> tuple[str, int, int]:
 
 
 def _cred_page(
-    connection: Connection, device: UUID, held: list[int], after: str | None
+    connection: Connection, held: list[int], after: str | None
 ) -> tuple[list[dict[str, object]], str | None]:
-    """One page of the credential keys sealed for the platform key that the device is handed: every user's, and an
-    organization's only for a platform device that is an active member of it (ADR-1892, `_MEMBER`)."""
-    user, cred_epoch, platform_epoch = _after(after)
     rows = connection.execute(
-        "SELECT c.user_id, c.cred_epoch, c.platform_epoch, c.wrap, c.wrapped_by, c.sig FROM hub.platform_cred_wrap c"
-        " WHERE c.platform_epoch = ANY(%(held)s)"
-        " AND (c.user_id, c.cred_epoch, c.platform_epoch) > (%(user)s::uuid, %(cred)s, %(platform)s)"
-        " AND (NOT EXISTS (SELECT 1 FROM hub.org o WHERE o.id = c.user_id) OR "
-        + _MEMBER.format(owner="c.user_id")
-        + ") ORDER BY c.user_id, c.cred_epoch, c.platform_epoch LIMIT %(limit)s",
-        {
-            "held": held,
-            "user": user,
-            "cred": cred_epoch,
-            "platform": platform_epoch,
-            "device": device,
-            "limit": PAGE + 1,
-        },
+        "SELECT user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig FROM hub.platform_cred_wrap"
+        " WHERE platform_epoch = ANY(%s) AND (user_id, cred_epoch, platform_epoch) > (%s::uuid, %s, %s)"
+        " ORDER BY user_id, cred_epoch, platform_epoch LIMIT %s",
+        (held, *_after(after), PAGE + 1),
     ).fetchall()
     page = [
         {
@@ -331,7 +302,7 @@ def device_view(connection: Connection, device: UUID, after: str | None, root_ke
         UUID(str(row[0]))
         for row in connection.execute("SELECT device_id FROM hub.platform_key_wrap WHERE epoch = %s", (newest,))
     }
-    cred_wraps, next_after = _cred_page(connection, device, [int(row[0]) for row in own], after)
+    cred_wraps, next_after = _cred_page(connection, [int(row[0]) for row in own], after)
     return {
         "keys": certificates(connection),
         "wraps": [
@@ -364,31 +335,15 @@ def sharing(connection: Connection, owner: UUID | str) -> set[UUID]:
     return members & set(platform_devices(connection))
 
 
-_ORG_DEVICES = "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'device' AND removed_seq IS NULL"
-
-
-def org_members(connection: Connection, org: UUID | str) -> set[UUID]:
-    """The active platform devices that are members of the organization (ADR-1892): they run its tasks and read its
-    subscriptions once its credential key is sealed for the platform key."""
-    members = {UUID(str(row[0])) for row in connection.execute(_ORG_DEVICES, (str(org),))}
-    return members & set(platform_devices(connection))
-
-
-def platform_holders(connection: Connection, owner: UUID | str, *, org: bool = False) -> set[UUID]:
-    """The platform devices sharing an organization with the user (`org`: the platform devices of the organization
-    `owner`, ADR-1892), once the owner's credential key is sealed for the platform key at all (else none): they get
-    the owner's change notices."""
+def platform_holders(connection: Connection, owner: UUID | str) -> set[UUID]:
+    """The platform devices sharing an organization with the user, once the user's `CK` is sealed for the platform key
+    at all (else none): they get the user's change notices."""
     sealed = connection.execute("SELECT 1 FROM hub.platform_cred_wrap WHERE user_id = %s LIMIT 1", (str(owner),))
-    if sealed.fetchone() is None:
-        return set()
-    return org_members(connection, owner) if org else sharing(connection, owner)
+    return sharing(connection, owner) if sealed.fetchone() is not None else set()
 
 
-def readable_for_platform(connection: Connection, device: UUID | str, owner: UUID | str, *, org: bool = False) -> bool:
+def readable_for_platform(connection: Connection, device: UUID | str, owner: UUID | str) -> bool:
     """ADR-470: an active platform device may read the credential records of every user it shares an organization
     with, whether or not the user consented there (it opens them with `CK` sealed for the platform key; the hub hands
-    out ciphertext only). An organization's records (`org`, ADR-1892) only a platform device that is a member of that
-    organization, once the organization's key is sealed for the platform key."""
-    if org:
-        return UUID(str(device)) in platform_holders(connection, owner, org=True)
+    out ciphertext only). Never an organization's records."""
     return UUID(str(device)) in sharing(connection, owner)

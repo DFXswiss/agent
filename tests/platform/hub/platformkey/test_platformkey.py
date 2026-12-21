@@ -214,35 +214,6 @@ def test_a_platform_device_reads_the_records_of_the_users_it_serves(desk: Desk, 
         assert first.id not in {str(found) for found in org}
 
 
-def org_wrap(desk: Desk, signer: Actor) -> Json:
-    """The organization's credential key of epoch 1 sealed for the platform key of epoch 1 by `signer`."""
-    fields = {"user": desk.scene.org, "cred_epoch": 1, "platform_epoch": 1}
-    public = b64u_decode(crypto.platform_kem_public(secret(1)), 32)
-    wrap = crypto.wrap_cred_key(public, cred_key=secrets.token_bytes(32), **fields)  # type: ignore[arg-type]
-    sig = crypto.sign_cred_wrap(signer.identity.sig, wrap=wrap, **fields)  # type: ignore[arg-type]
-    return {"user_id": desk.scene.org, "cred_epoch": 1, "platform_epoch": 1, "wrap": wrap, "sig": sig}
-
-
-def test_an_organizations_key_stays_with_its_platform_devices(desk: Desk, two: tuple[Actor, Actor]) -> None:
-    """ADR-1892: an organization's credential key is sealed for the platform key only by a platform device that is a
-    member of the organization, and handed only to such devices - never to every platform device (KM-35, ADR-538)."""
-    first, second = two
-    member(desk, first)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(
-            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, now())",
-            (desk.scene.org,),
-        )
-    post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1), key_wrap(second, 1)]})
-    refused = desk.client(second).post("/v1/device/platform-key/wraps", json={"cred_wraps": [org_wrap(desk, second)]})
-    assert refused.json()["error"] == "wrap_unauthorized"
-    stored = desk.client(first).post("/v1/device/platform-key/wraps", json={"cred_wraps": [org_wrap(desk, first)]})
-    assert stored.json() == {"stored": 1, "ignored": 0}
-    handed = desk.client(first).get("/v1/device/platform-key").json()["cred_wraps"]
-    assert [item["user_id"] for item in handed] == [desk.scene.org]
-    assert desk.client(second).get("/v1/device/platform-key").json()["cred_wraps"] == []
-
-
 def test_a_row_of_a_decertified_wrapper_is_replaced(desk: Desk, two: tuple[Actor, Actor]) -> None:
     first, second = two
     post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1), key_wrap(second, 1)]})
