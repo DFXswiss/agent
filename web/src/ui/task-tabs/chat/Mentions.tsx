@@ -23,11 +23,13 @@
 //   Only an answered notice is ever dropped. A later prompt that names people clears the answered ones and keeps the
 //   failures. The fold has no cap and needs none: it gains at most one entry (a prompt event and at most
 //   `MENTION_MAX` people) per prompt the person sent that named people and whose call failed, prompts are sent one at
-//   a time by the person, and the fold lives as long as the page's composer - so it holds what the session produced
-//   and never loses a failure.
+//   a time by the person, and the notices are kept per task for the signed-in page load (below: until the page is
+//   loaded anew or the person signs out) - so what bounds them is the prompts the person sent in this page load, and
+//   no failure is lost.
 // - **Kept beyond the composer** (`useMentionNotices`): the notices belong to the task, not to one composer - an answer
 //   that arrives after the person left the chat or the terminal tab is kept, and the task's next composer (either
-//   input) shows it with its "Try again". They are held per signed-in store and start afresh after a sign-out.
+//   input) shows it with its "Try again". They are held per signed-in store and start afresh after a sign-out. While
+//   the switch is off they stay hidden and nothing of them is sent; once it is on again they stand as they were.
 // - **The bound of the hub**: one prompt names at most `MENTION_MAX` (20) people, the most the hub's route takes; a
 //   prompt that names more is not sent, and the composer says so calmly with the count, so nobody is cut silently.
 // - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt

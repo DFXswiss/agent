@@ -2581,12 +2581,14 @@ of work management").
       A later prompt that names people clears the answered ones and keeps the failures, folded or not
       (`noticesBefore` and `noticesAfter` of `Mentions.tsx`).
       The fold has no cap and needs none: it gains at most one entry - the prompt's event and at most 20 people
-      (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, the person sends prompts
-      one at a time, and the fold lives as long as the page's composer; so it holds what the session produced and
-      never loses a failure, and the composer never refuses a prompt for it.
+      (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, and the person sends
+      prompts one at a time.
       The notices belong to the task, not to one composer: an answer that arrives after the person left the chat or the
       terminal tab is kept, and the task's next composer shows it with its "Try again" (`useMentionNotices`); they are
-      kept per signed-in store and start afresh after a sign-out.
+      kept per task for the signed-in page load, until the page is loaded anew or the person signs out.
+      So what bounds them is the prompts the person sent in this page load: no failure is lost, and the composer never
+      refuses a prompt for it.
+      While the switch is off they stay hidden and nothing of them is sent; once it is on again they stand as they were.
   11. One prompt names at most 20 people, the most `POST /v1/tasks/{task}/mentions` takes (`USERS_MAX`); a prompt that
       names more is not sent, and the composer says calmly how many it names and that some must go - nobody is cut
       silently.
@@ -3001,12 +3003,12 @@ reused element of the web client a file of the package imports it and uses it be
   - time and the logs: `web/src/core/work/worklogs.ts:62` (`parseTaskTime`), `:80` (`rowTime`: the hub's time of a task row), `:119` (`loadWorkLogs`), `:153` (`logProblem`: what keeps a log from being sent), `:190` (`logWork`), `:215` (`writeNote`), `:230` (`voidWorkLog`);
   - the notes and the durations: `web/src/core/work/worklogs.ts:252` (`noteOf`), `:265` (`notesOf`: the sealed notes of a log and of a list), `:284` (`NotesKnown`), `:298` (`loadNotes`), `:341` (`applyLogChange`), `:356` (`logState`: live, voided or replaced), `:363` (`mayCorrect`), `:378` (`formatDuration`), `:393` (`parseDuration`);
   - the preferences: `web/src/core/work/preferences.ts:14` (`selectPreferences`), `:35` (`savePreference`), `web/src/ui/settings/sections/work-notifications/index.tsx:35` (`WorkNotificationsSection`: one change saved at a time, the others waiting in line);
-  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:52` (`useWatcherList`: the hub's count and first watchers), `:73` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`: a log applied while a page is read stands once), `:149` (`useNotes`), `:197` (`TimeSection`), `:448` (`LogForm`), `:907` (`LogRow`);
+  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:52` (`useWatcherList`: the hub's count and first watchers), `:73` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`: a log applied while a page is read stands once), `:149` (`useNotes`), `:197` (`TimeSection`), `:448` (`LogForm`), `:921` (`LogRow`);
   - the pages: `web/src/ui/screens/task/work/WatchersScreen.tsx:134` (`WatchersScreen`), `WorkLogsScreen.tsx:174` (`WorkLogsScreen`);
   - the shared parts of the sub-pages of the task page (also used by the children's sub-page of WM-08): `web/src/ui/screens/task/work/TaskOfPage.tsx:24` (`FailedRead`), `:66` (`TaskOfPage`: the retries and their focus belong to the task of the address);
-  - the notices of the mentions of a prompt input: `web/src/ui/task-tabs/chat/Mentions.tsx:81` (`MentionNotices`: with the fold), `:90` (`NO_NOTICES`), `:93` (`EARLIER`: at most three earlier notices one by one), `:118` (`noticesBefore`), `:127` (`noticesAfter`: the rule of the earlier failures and the fold, section 10 item 10);
-  - the notices kept for the task beyond a composer: `web/src/ui/task-tabs/chat/Mentions.tsx:148` (`HeldNotices`), `:159` (`heldNotices`: per signed-in store, afresh after a sign-out), `:179` (`useMentionNotices`), `:203` (`heldLatest`);
-  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:211` (`MentionPicker`), `:401` (`MentionNotice`), `MentionText.tsx:11` (`MentionText`), `ChatComposer.tsx:292` (`ComposerMentions`: the notice of both prompt inputs and the folded line);
+  - the notices of the mentions of a prompt input: `web/src/ui/task-tabs/chat/Mentions.tsx:83` (`MentionNotices`: with the fold), `:92` (`NO_NOTICES`), `:95` (`EARLIER`: at most three earlier notices one by one), `:120` (`noticesBefore`), `:129` (`noticesAfter`: the rule of the earlier failures and the fold, section 10 item 10);
+  - the notices kept for the task beyond a composer: `web/src/ui/task-tabs/chat/Mentions.tsx:150` (`HeldNotices`), `:161` (`heldNotices`: per task for the signed-in page load, afresh after a sign-out), `:181` (`useMentionNotices`), `:205` (`heldLatest`);
+  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:213` (`MentionPicker`), `:403` (`MentionNotice`), `MentionText.tsx:11` (`MentionText`), `ChatComposer.tsx:292` (`ComposerMentions`: the notice of both prompt inputs and the folded line);
   - the end-to-end helper of a further reader: `web/e2e/helpers/whiteboard.ts:60` (`addReader`);
   - focus after a commit: `web/src/ui/a11y/focusAfter.ts:9` (`useFocusAfter`: the same function on every render, so a page drops a target it no longer wants).
 - New beside an existing element (`REVIEW.md`, "Deviation"):
