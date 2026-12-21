@@ -30,6 +30,13 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
+
+@pytest.fixture(autouse=True)
+def _first_pass() -> None:
+    """Every test starts the job at the first case (the cursor is the process's own)."""
+    jobs._after[0] = store.FIRST
+
+
 HEAD = "c" * 40
 NUMBER = 41
 REPO = "invented-org/invented-core"
@@ -370,6 +377,19 @@ def test_an_answer_is_not_listed_once_a_new_turn_began(ops: Ops) -> None:
     assert _notices(ops) == []
 
 
+def _answered(ops: Ops, session: str, began: datetime) -> datetime:
+    """The listed answer reaches the session in the real order: the session takes the prompt and its turn begins
+    (`working` with the reason `platform_prompt` at `began`, the guest's clock), the device then reports `delivered`
+    (the hub's clock, which may be anything), and the turn ends a minute later; the turn's end."""
+    [notice] = _notices(ops)
+    _session(ops, session, "working", began, "platform_prompt")
+    # the report reaches the hub after the turn began: the hub's delivery time is later than the guest's turn start
+    ops.hub.clock.advance(max(0.0, (began - _now(ops)).total_seconds()) + 5)
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    _session(ops, session, "idle", began + timedelta(minutes=1))
+    return began + timedelta(minutes=1)
+
+
 def test_the_answers_stop_after_two_in_a_row(ops: Ops) -> None:
     """The bound of the runner before P9b: a session that ends its turns for the same reason again after the
     platform's answers is answered twice, then left to the people who see the cases in its audit."""
@@ -384,12 +404,7 @@ def test_the_answers_stop_after_two_in_a_row(ops: Ops) -> None:
         decided = _decide(ops, now + timedelta(minutes=5 * round_))
         if round_ < store.MAX_ANSWERS:
             assert decided == {"ordered": 1}
-            [notice] = _notices(ops)
-            assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
-            # the answer starts the session's next turn, which ends for the same reason
-            began = now + timedelta(minutes=5 * round_ + 1)
-            _turn(ops, session, began, "platform_prompt")
-            ended = began + timedelta(minutes=1)
+            ended = _answered(ops, session, now + timedelta(minutes=5 * round_ + 1))
         else:
             assert decided == {"exhausted": 1}
     assert [row for row in _events(ops, session) if row[0] in ("ordered", "final")] == [
@@ -412,7 +427,59 @@ def test_a_person_s_prompt_resets_the_count(ops: Ops) -> None:
     _turn(ops, session, now + timedelta(minutes=1))  # a person's prompt, not the answer, began this turn
     _report(ops, session, now + timedelta(minutes=2))
     assert _decide(ops, now + timedelta(minutes=5)) == {"ordered": 1}
+    # the row starts anew from here: the next answered turn that ends for the same reason is the second in a row
+    _report(ops, session, _answered(ops, session, now + timedelta(minutes=6)))
+    assert _decide(ops, now + timedelta(minutes=10)) == {"ordered": 1}
+    assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1, 2]
+
+
+def test_a_persons_prompt_between_two_cases_resets_the_count(ops: Ops) -> None:
+    """The answer was delivered and the case's turn is a platform prompt's, but a person's prompt began a turn between
+    the two cases: the row starts anew."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    _report(ops, session, now - timedelta(minutes=9))
+    assert _decide(ops, now) == {"ordered": 1}
+    _answered(ops, session, now + timedelta(minutes=1))  # that turn ends without a case
+    _turn(ops, session, now + timedelta(minutes=3))  # a person's turn
+    _turn(ops, session, now + timedelta(minutes=5), "platform_prompt")  # another platform prompt's turn
+    _report(ops, session, now + timedelta(minutes=6))
+    assert _decide(ops, now + timedelta(minutes=10)) == {"ordered": 1}
     assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
+
+
+def test_an_undelivered_answer_does_not_count(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    _report(ops, session, now - timedelta(minutes=9))
+    assert _decide(ops, now) == {"ordered": 1}
+    _turn(ops, session, now + timedelta(minutes=1), "platform_prompt")  # another prompt of the platform came first
+    _report(ops, session, now + timedelta(minutes=2))
+    assert _decide(ops, now + timedelta(minutes=5)) == {"ordered": 1}
+    assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
+
+
+def test_cases_that_wait_for_the_pull_request_state_never_hold_up_newer_ones(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More cases wait for a merge state that is not current than one pass takes: the pass goes on after its last case,
+    so the newer case is answered in the second pass, not never."""
+    _runner(ops)
+    monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
+    for _ in range(3):
+        _case(ops, current=False)
+    _case(ops)
+    now = _now(ops) + timedelta(minutes=1)
+    assert _decide(ops, now) == {store.UNKNOWN: 2}
+    assert _decide(ops, now) == {store.UNKNOWN: 1, "ordered": 1}
+    assert _decide(ops, now) == {}  # nothing after the full pass's last case: the end is reached
+    assert _decide(ops, now) == {store.UNKNOWN: 2}  # and the next pass starts at the first again
 
 
 def test_a_subagent_s_report_is_refused(ops: Ops) -> None:

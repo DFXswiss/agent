@@ -23,9 +23,11 @@ request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
    `nothing_open`; one with a conflict: `conflict` (resolving it is the work); one whose merge state is not current:
    undecided; every open one out of draft: `ready` (finished work). Else the answer names the open ones.
 4. **The bound** (`MAX_ANSWERS` in a row, the runner's before P9b): the answer of the session's previous case counts
-   when it was delivered and this turn is the platform's prompt that followed it (its `working` transition has the
-   reason `platform_prompt` and is not older than the delivery); past the bound `final` `exhausted` with the count -
-   the case stays in the audit (the device's `session.target_moved`) for the people of the workgroup.
+   when it was delivered, this turn is a platform prompt's (its `working` transition has the reason
+   `platform_prompt`) that began after the previous case's turn ended, and no prompt of a person began a turn between
+   the two turn ends - all on the guest's clock, since the device reports a delivery only after the session took the
+   prompt; past the bound `final` `exhausted` with the count - the case stays in the audit (the device's
+   `session.target_moved`) for the people of the workgroup.
 5. **The answer**: `ordered` with the rows of the open pull requests (`heads`) and the count, listed to the session's
    device by the notices of kind `moved_target` (`agent_hub.notices.moved_target`), which name them by repository and
    number; the device gets the hint `notice_now` after the commit.
@@ -42,7 +44,7 @@ the unique index keeps single, with its audit row (ADR-1191). The job decides ea
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -115,10 +117,14 @@ class Decided:
 _CASE_COLUMNS = "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at"
 _UNDECIDED = (
     f"SELECT {_CASE_COLUMNS} FROM hub.moved_target_event f WHERE f.event = 'found' AND f.at > %(since)s"
+    " AND (f.at, f.id) > (%(after_at)s, %(after_id)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = f.id"
     " AND d.event IN ('final', 'ordered')) ORDER BY f.at, f.id LIMIT %(limit)s"
 )
-"""The undecided cases of the last `SCAN_WINDOW`, oldest first (the partial index `moved_target_event_found`)."""
+"""The undecided cases of the last `SCAN_WINDOW` after the cursor `(at, id)`, oldest first (the partial index
+`moved_target_event_found`)."""
+FIRST: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+"""The cursor before every case."""
 _INSERT = (
     "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
     " reason, answers, heads, device_id, at) VALUES (%(id)s, %(case)s, %(org)s, %(wg)s, %(task)s, %(session)s,"
@@ -166,11 +172,12 @@ _PULLS = (
 )
 """The task's own pull requests in the hub's state (step 3; the index `core_pull_task_task`)."""
 _PREVIOUS = (
-    "SELECT o.answers, d.at FROM hub.moved_target_event o LEFT JOIN hub.moved_target_event d ON d.case_id = o.case_id"
-    " AND d.event = 'delivered' WHERE o.session_id = %s AND o.event = 'ordered' AND o.case_id <> %s"
-    " ORDER BY o.at DESC LIMIT 1"
+    "SELECT o.answers, f.turn_at, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id"
+    " AND d.event = 'delivered') FROM hub.moved_target_event o JOIN hub.moved_target_event f ON f.id = o.case_id"
+    " WHERE o.session_id = %s AND o.event = 'ordered' AND o.case_id <> %s ORDER BY o.at DESC LIMIT 1"
 )
-"""The session's previous answer and when it was delivered (step 4; the index `moved_target_event_session`)."""
+"""The session's previous answer: its count, the end of the turn its case reported (the guest's clock) and whether it
+was delivered (step 4; the index `moved_target_event_session`)."""
 
 
 def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]:
@@ -228,9 +235,12 @@ def record(connection: Connection, report: Report, now: datetime) -> str:
     return case_id
 
 
-def undecided(connection: Connection, now: datetime, limit: int) -> list[Case]:
-    """At most `limit` undecided cases of the last `SCAN_WINDOW`, oldest first."""
-    rows = connection.execute(_UNDECIDED, {"since": now - SCAN_WINDOW, "limit": limit}).fetchall()
+def undecided(connection: Connection, now: datetime, limit: int, after: tuple[datetime, UUID] = FIRST) -> list[Case]:
+    """At most `limit` undecided cases of the last `SCAN_WINDOW` after the cursor `after` (`(at, id)` of the last case
+    of the pass before), oldest first: cases that wait for the hub's pull request state (`UNKNOWN`) never hold up
+    newer ones (`agent_hub.movedtarget.jobs`)."""
+    params = {"since": now - SCAN_WINDOW, "after_at": after[0], "after_id": after[1], "limit": limit}
+    rows = connection.execute(_UNDECIDED, params).fetchall()
     return [Case(*row) for row in rows]
 
 
@@ -327,13 +337,21 @@ def pulls_of(connection: Connection, task_id: UUID) -> tuple[str, list[dict[str,
 
 
 def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str | None] | None) -> int:
-    """Step 4: how many answers in a row this one would be."""
+    """Step 4: how many answers in a row this one would be. The previous answer counts when it was delivered (whenever
+    the device reported it: it reports after the session took the prompt), this turn is a platform prompt's that began
+    after the previous case's turn ended, and no prompt of a person began a turn between the two cases' turn ends. Every
+    time compared is the guest's (the session's transitions and the cases' `turn_at`), never the hub's."""
     previous = connection.execute(_PREVIOUS, (case.session_id, case.id)).fetchone()
-    if previous is None or previous[1] is None or turn is None:
+    if previous is None or turn is None:
         return 1
-    answers, delivered_at = previous
+    answers, previous_end, delivered = previous
     started, reason = turn
-    return int(answers) + 1 if reason == PLATFORM_TURN and started >= delivered_at else 1
+    if not delivered or reason != PLATFORM_TURN or started <= previous_end:
+        return 1
+    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_at)).fetchone()
+    if person is not None and person[0] > previous_end:
+        return 1  # a person's prompt came between: the row starts anew
+    return int(answers) + 1
 
 
 def decide(connection: Connection, case: Case, now: datetime) -> Decided:
