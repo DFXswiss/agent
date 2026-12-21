@@ -1308,8 +1308,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
 - Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
 - So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
-- Per listed device it adds two dictionary reads, the comparisons of `share` and one subtraction (`disk_free`), and `hardware_total` sums the disk in one pass with at most three dictionary reads and two additions per device.
-- The answer grows by at most 32 bytes per device and 84 bytes for the sums, about 9.7 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
+- Per listed device it adds two dictionary reads, one call of `share` (its comparisons and one division) and one subtraction (`disk_free`), and `hardware_total` sums the disk in one pass with at most three dictionary reads and three additions per device.
+- The answer grows by at most 32 bytes per device (free space below 10 TB) and at most 90 bytes for the sums (88 at the volume above), at most about 9.8 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
 - V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
