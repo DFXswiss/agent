@@ -46,6 +46,6 @@ The owner decided that the controller starts these checks by itself on that one 
 
 - The release pull request `staging` -> `main` of a repository with the rule `release=staging>main` shows its heavy checks without anybody's command, and DFX Deployment can rely on them as the CI gate before the production deploy.
 - A heavy check that fails because of the platform (`error`) is run again by a person's command, as before; the controller retries no heavy check by itself.
-- The rule is code of the CI controller on the runner devices, which still decides its starts there (KONZEPT E-76, [runner-logic-inventory.md](../runner-logic-inventory.md)); moving the controller's decisions to the hub moves this one with them.
+- The rule is code of the CI controller on the runner devices, which still decides its starts there ([KONZEPT E-76](../KONZEPT.md#e-76), [runner-logic-inventory.md](../runner-logic-inventory.md)); moving the controller's decisions to the hub moves this one with them.
 - It takes effect with the release of the controller that carries it; nothing changes in the configuration.
 - DFXswiss/agent's own GitHub workflows keep ADR-863 and [ADR-1065](1065-a38-test-and-review-protocol.md) section 11: its heavy suites on the staging head still start by hand through `release suites`.

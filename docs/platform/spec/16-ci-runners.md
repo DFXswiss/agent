@@ -2229,7 +2229,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
-   The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), the owner's decision of 2026-12-21): the head of the pull request the release rule `staging` -> `main` serves queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`, `Head.release_heavy`); a restart restores their ends instead of running them again.
+   The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that

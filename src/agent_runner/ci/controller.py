@@ -2341,8 +2341,9 @@ class Controller:
 
     def _order_again(self, head: Head, run: Run) -> None:
         """A new manual command names a check of the head that ended `error` (ADR-889 manual start, module docstring
-        step 2a), or a heavy check whose end an earlier start left (`Run.restored`, ADR-1929): the ended run is replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status
-        `pending` "queued" until it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
+        step 2a), or a heavy check whose end an earlier start left (`Run.restored`, ADR-1929): the ended run is
+        replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status `pending` "queued" until
+        it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
         comment like every check; a person's command is what starts it, never the controller by itself."""
         run.attempt += 1
         run.tries, run.not_before, run.not_before_wall, run.awaiting = 0, None, None, None

@@ -1470,7 +1470,7 @@ def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path
     assert sorted(_started(link)) == started  # once per head: nothing starts again
     assert _statuses(github, "agent/suite")[-1][0] == "success"
     assert _statuses(github, "agent/e2e")[-1][0] == "success"
-    newest = [(state, text) for sha, context, state, text, _url in github.statuses if (sha, context) == (SHA, "agent/ci")]
+    newest = [(state, text) for sha, ctx, state, text, _url in github.statuses if (sha, ctx) == (SHA, "agent/ci")]
     assert newest[-1][0] == "success"
     assert newest[-1][1].endswith("3 of 3 passed")
     assert control.heads[(REPO, 9)].release_heavy
