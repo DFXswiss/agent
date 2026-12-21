@@ -834,8 +834,10 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
 @contextlib.contextmanager
 def _own_permissions() -> Iterator[None]:
     """Clients opened in the block read nothing of what the gates read (`app.READING` empty): the merge call runs while
-    the gates' reading scope is open (under the lock of `serialised`), and its widened token holds only the type's
-    permissions and `workflows` (ADR-681 section 2)."""
+    the gates' reading scope is open, and its widened token holds only the type's permissions and `workflows` (ADR-681
+    section 2). The merge call ran under the lock of `serialised` on the device's auto-merge path, which WP-29a (RG-04)
+    removed; since then only the parity copy of that path (`tests/platform/hub/automerge/rules/device_original.py`)
+    uses it."""
     token = app.READING.set(frozenset())
     try:
         yield

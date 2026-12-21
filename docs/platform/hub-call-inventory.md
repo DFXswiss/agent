@@ -604,16 +604,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On develop 7e5ea84: 50 candidates 222.6, 221.0, 164.9; 25 handed 203.9, 181.7, 159.6; 22 stopped 236.1, 236.0, 208.3; all 600 reports over 100 ms.
 - With #1794 at ff027bf: 50 candidates 20.5, 20.4, 12.2; 25 handed 15.1, 14.9, 12.9; 22 stopped 36.8, 36.1, 31.8; none of the 600 over 100 ms.
 - Since WP-29a (#1938, RG-04) the report orders no device to merge: a finished link the hub cannot hand to its executor waits `executor_unavailable`, `out_of_scope` or `constraints_unjudged` (`automerge.store._not_handed`), with no statement of its own beside the report's one read of the judged workgroups.
-- Measured by #1938 on develop 24d4eb6 and at its head 98d0bca with the docstrings of its next commit (the same code), one 1-core work VM (aarch64), PostgreSQL 16 on 127.0.0.1, slowest / p99 / median in ms of 200 reports after 20 warm ones.
-- The scene: the 50-candidate report of `reasons_timing.py` (`prepare`) with 24 candidates whose kept facts hold every condition; on develop they are ordered to the device (`merging`), at the head they wait.
-- The hand-over off, steady (each report after the first decides nothing new): develop 20.3 / 15.0 / 7.4, head 16.5 / 16.2 / 8.3 (`executor_unavailable`).
-- The hand-over on, the repository in scope, no kept constraints, steady: develop 15.1 / 15.0 / 7.5, head 15.9 / 15.8 / 8.4 (`constraints_unjudged`).
-- The same with the 24 states reset outside the timer before every report, so every report decides them anew (develop writes 24 orders, the head 24 waiting rows, each with its audit row), three runs each.
-- Hand-over off: develop 21.3 / 21.1 / 13.5, 28.0 / 22.1 / 13.3, 26.8 / 21.8 / 13.3; head 46.8 / 34.3 / 13.5, 45.2 / 28.1 / 13.2, 20.8 / 20.7 / 13.2.
-- Unjudged: develop 24.2 / 21.3 / 13.6, 21.2 / 20.9 / 13.5, 22.5 / 21.3 / 13.5; head 110.0 / 104.6 / 13.6, 37.7 / 37.1 / 13.4, 41.6 / 23.8 / 13.4.
-- The medians are equal on both sides; one head report took 110.0 ms, a violation of ADR-1191 section 1.
-- Review 2 of #1938 at ab9f92d measured develop and the head alternately on the same scene with the states reset before every report: develop 1 of 11,400 reports over 100 ms (107.8 ms, its `COMMIT` 130.1 ms); the head 2 of 10,800 (166.0 and 151.5 ms, their `COMMIT` 145.9 and 134.1 ms); the medians equal, the steady report's median at the head 1 to 2 ms above develop's.
-- Both sides break the 100 ms bound in the durable `COMMIT` of the report, so V17 is an open violation on develop and at the head of #1938, and #1938 does not repair it.
+- Measured by Review 1 of #1938 on develop 97075b4 against the head d2ce784 (with `_settled`, `_settle`, the stamp of `_write` and `_unhandable` of d3aaeaa), one 1-core work VM, PostgreSQL 16, slowest / p99 / median in ms of 200 reports after 20 warm ones.
+- The scene: the 50-candidate report of `reasons_timing.py` (`prepare`) with 25 finished candidates and the hand-over off; on develop they are ordered to the device (`merging`), at the head they wait `executor_unavailable`.
+- Steady (each report after the first decides nothing new): develop 100.9 / 20.5 / 12.5, one report over 100 ms; head 62.7 / 27.7 / 12.3, none over 100 ms.
+- The facts rebuilt before every report (a new build, so the head decides the waiting links anew): develop 66.0 / 41.0 / 13.0, head 60.2 / 30.3 / 13.7.
+- The states reset outside the timer before every report, so every report decides the 25 anew: develop 71.8 / 26.7 / 20.7, head 66.7 / 32.1 / 21.1.
+- The head does not make V17 slower: its medians are within 0.7 ms of develop's and its slowest reports are below develop's in every case; its p99 is higher in two cases (27.7 against 20.5 and 32.1 against 26.7 ms) and lower in one (30.3 against 41.0 ms), all far below 100 ms.
+- Earlier figures of #1938 at 98d0bca and ab9f92d, before d3aaeaa changed the report path, are superseded by these; among them Review 2 at ab9f92d found the reports over 100 ms on both sides in the report's durable `COMMIT` (develop 1 of 11,400, 107.8 ms with a `COMMIT` of 130.1 ms; head 2 of 10,800, 166.0 and 151.5 ms with `COMMIT`s of 145.9 and 134.1 ms).
+- V17 stays an open violation on develop, and #1938 does not repair it; #1959 repairs it after the owner's decision on the durability of the report's commit.
 - Cause, found by draft #1959: the report's durable `COMMIT` waits for a flush of the write-ahead log that stalls; the repair is #1959, which awaits a person's decision on the durability of that commit.
 - The measurement is a test outside the repository on the seed of `reasons_timing.py` (`prepare`), not committed, like #1751's.
 - On develop 82805c81 (platform-runner run 50408601991, job 155529333298, GitHub's runners) one of the five reports of `tests/platform/hub/contexts/test_untold_pass_timing.py` took 121.9 ms beside the pass.
