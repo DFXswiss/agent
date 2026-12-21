@@ -195,3 +195,39 @@ class Meter:
 
 METER = Meter()
 """The one meter of the hub process."""
+
+
+def wait_of(headers: Mapping[str, str], now: float) -> float:
+    """The seconds GitHub names for its rate limit (`retry-after`, else until `x-ratelimit-reset`), 0 when it names
+    none."""
+    for name, base in (("retry-after", 0.0), ("x-ratelimit-reset", now)):
+        value = _number(headers.get(name))
+        if value is not None:
+            return max(float(value) - base, 0.0)
+    return 0.0
+
+
+def limited(status: int, headers: Mapping[str, str]) -> bool:
+    """A `403` or `429` of GitHub's primary or secondary rate limit (`x-ratelimit-remaining: 0` or `retry-after`)."""
+    return status in (403, 429) and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)
+
+
+def measure(
+    identity: str | None,
+    status: int,
+    headers: Mapping[str, str],
+    *,
+    lane: str,
+    resource: str,
+    now: float,
+    rate_limited: bool = False,
+) -> None:
+    """One answer of a synchronous hub client into the meter (module docstring): its rate headers and one counted
+    request (a `304` none), and a held request when GitHub refused it for its rate limit (`limited`, or `rate_limited`
+    for a GraphQL `RATE_LIMITED` the caller read from the body). The clients without a guard of their own use it: the
+    merge writer, the release reader (`release.facts.Reader`) and the installation's own client
+    (`github_access._AppHttp`)."""
+    METER.headers(identity, headers, lane=lane, counted=status != 304, default=resource)
+    if rate_limited or limited(status, headers):
+        named = resource_of(headers.get("x-ratelimit-resource"), resource)
+        METER.held(identity, named, lane=lane, seconds=wait_of(headers, now))

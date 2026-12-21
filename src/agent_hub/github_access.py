@@ -345,7 +345,22 @@ class _AppHttp:
             body["repositories"] = [repo.split("/", 1)[1]]
         path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
         answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
+        self._measure(answer)
         return _minted(answer.json() if answer.status_code == 201 else None, permissions, repo, self._clock())
+
+    def _measure(self, answer: Any) -> None:
+        """An answer of the installation's own client in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914
+        section 2a): its rate headers and one counted request, a held one for GitHub's rate limit."""
+        from agent_hub.github_budgets import hub_meter  # noqa: PLC0415 - as the client module above
+
+        hub_meter.measure(
+            self.meter_identity,
+            answer.status_code,
+            answer.headers,
+            lane=hub_meter.READ,
+            resource=hub_meter.CORE,
+            now=self._clock(),
+        )
 
     def close(self) -> None:
         """Close the connections."""
@@ -406,6 +421,7 @@ class InstalledRepositories(_AppHttp):
                     params={"per_page": 100, "page": page},
                     headers={"Authorization": f"token {token}"},
                 )
+                self._measure(answer)
                 data = answer.json() if answer.status_code == 200 else None
                 repos = data.get("repositories") if isinstance(data, dict) else None
                 if not isinstance(repos, list):

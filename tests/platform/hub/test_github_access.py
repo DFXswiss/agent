@@ -31,6 +31,7 @@ from agent_hub.centralbuilds import store as centralstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool
 from agent_hub.features import Switches
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging import grants
 from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned, TokenUnavailable
@@ -250,6 +251,36 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     scope.refresh_installed()
     assert len(scope._installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
     source.close()
+
+
+def test_the_installation_s_own_client_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1914 section 2a (review finding 2 of 344b5f8): the installation's token mint and its reads of the installed
+    repositories are counted requests in the hub's meter, and a rate-limit answer is a held read; red before, when
+    `_AppHttp` was measured nowhere."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    rate = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4990", "x-ratelimit-reset": "1800000600"}
+
+    def github(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access_tokens"):
+            granted = json.loads(request.content)["permissions"]
+            body = {"token": "ghs_metadata", "expires_at": "2099-01-01T00:00:00Z", "permissions": granted}
+            return httpx.Response(201, headers=rate, json={**body, "repository_selection": "selected"})
+        if request.url.params["page"] == "1":
+            return httpx.Response(200, headers=rate, json={"repositories": [{"full_name": "synthetic-org/a"}] * 100})
+        return httpx.Response(403, headers={**rate, "x-ratelimit-remaining": "0"}, json={"message": "limit"})
+
+    found = github_access.installation_of(installation.config(github_api_url=API))
+    assert found is not None
+    source = github_access.InstalledRepositories(
+        found, transport=httpx.MockTransport(github), clock=lambda: 1_800_000_000.0
+    )
+    assert source() is None  # the second page met the rate limit: no answer, the scope keeps its last one
+    source.close()
+    [taken] = meter.drain()
+    assert taken.identity == hub_meter.identity_of(found.credentials.installation_id)
+    assert (taken.resource, taken.limit, taken.remaining) == ("core", 5000, 0)
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 3}, {"read": 1}, {"read": 600})
 
 
 NOW_EPOCH = 1_800_000_000.0

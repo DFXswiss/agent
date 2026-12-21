@@ -6,8 +6,8 @@
   adds), the same added to the hour of the receipt (`hub.github_budget_hour`, `HOUR_UPSERT`, for the capacity view of
   ADR-1914), and its sessions added to the window's (`hub.github_budget_window`, an update only adds). Every hold the
   report names is a defect (`defects.budget_holds`: the counter and an audit row, in every lane).
-- `record_hub`: one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a) into the same minute, hour and
-  limit changes, and its holds as defects with `source: hub`.
+- `record_hub`: one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a) into the same hour and limit
+  changes - never into the minute rows of the executors' view -, and its holds as defects with `source: hub`.
 - `record_apps`, `record_owners`, `apps`, `owners`: the webhook alarms (`view` module docstring) - each executor's
   newest word on its Apps' events and on the open pull requests of the owners with an active hook, and what is missing
   or silent.
@@ -186,9 +186,11 @@ def _add(
     word: tuple[int, int],
     lanes: tuple[Mapping[str, int], Mapping[str, int], Mapping[str, int]],
     now: datetime,
+    *,
+    minute_row: bool = True,
 ) -> None:
-    """The minute, the hour and a change of the limit of one budget `(identity, resource)` with GitHub's word
-    `(limit, remaining)` (module docstring), three statements by key."""
+    """The minute (unless `minute_row` is False), the hour and a change of the limit of one budget
+    `(identity, resource)` with GitHub's word `(limit, remaining)` (module docstring), a statement each by key."""
     (identity, resource), (limit, remaining) = name, word
     minute = now.replace(second=0, microsecond=0)
     counted, held, longest = lanes
@@ -197,7 +199,8 @@ def _add(
         *(int(held.get(lane, 0)) for lane in LANES),
         *(int(longest.get(lane, 0)) for lane in LANES),
     )
-    connection.execute(MINUTE_UPSERT, (identity, resource, minute, limit, remaining, *figures))
+    if minute_row:
+        connection.execute(MINUTE_UPSERT, (identity, resource, minute, limit, remaining, *figures))
     connection.execute(HOUR_UPSERT, (identity, resource, minute.replace(minute=0), limit, remaining, *figures))
     connection.execute(LIMIT_CHANGE, (identity, resource, now, limit, limit, identity, resource))
 
@@ -227,14 +230,18 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
 
 def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime) -> None:
     """Store one pass of the hub's own meter (`hub_meter`, ADR-1914 section 2a): every identity and resource with a
-    word of GitHub goes into the minute, the hour and the changes of the limit as a report does; every hold is a defect
-    (`defects.hub_holds`), also one of a client that has no word of GitHub yet (it then has no hour row to add to). No
-    word of a device: the platform's view of the executors' budgets (`views`) stays theirs."""
+    word of GitHub goes into the hour and the changes of the limit as a report does; every hold is a defect
+    (`defects.hub_holds`), also one of a client that has no word of GitHub yet (it then has no hour row to add to).
+    Never into the minute rows (`hub.github_budget_count`) or a device's word: those make the executors' view - the
+    rates, floors and holds `views` hands to the executors, the budget gauges and `GET /v1/platform/github-budgets` -,
+    and the hub's own requests must not raise the floors of the executors' lanes (ADR-1051 section 3). The capacity
+    view measures every consumer anyway through GitHub's remaining."""
     held: list[defects.Held] = []
     for item in taken:
         if item.limit is not None and item.remaining is not None:
             lanes = (item.counted, item.held, item.longest)
-            _add(connection, (item.identity, item.resource), (item.limit, item.remaining), lanes, now)
+            name, word = (item.identity, item.resource), (item.limit, item.remaining)
+            _add(connection, name, word, lanes, now, minute_row=False)
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
     defects.hub_holds(connection, held, now)
 

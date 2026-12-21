@@ -3,8 +3,9 @@ counted ones per session, once the hub took them.
 
 The client counts every request on the budget of its identity and resource (`quota.Budget.tally`) besides the daemon's
 meter; a report carries them only after an answer that named `breakdown: true` (an older hub refuses unknown fields),
-the largest first and in the contract's form; a report the hub did not take gives them back. Red on the old state: the
-meter counted them per daemon only, without identity, for the local textfile.
+the largest first and in the contract's form, and before that every collect drops them, so the first report with them
+names only its own interval; a report the hub did not take gives them back. Red on the old state: the meter counted
+them per daemon only, without identity, for the local textfile.
 """
 
 from __future__ import annotations
@@ -98,7 +99,11 @@ def test_a_report_carries_the_breakdown_only_once_the_hub_took_it() -> None:
     items, _taken = budgets.collect(ctx.github_settings.gates)
     assert "calls" not in items[0]
     assert "session_calls" not in items[0]
-    assert len(budget.calls) == 3  # kept for a hub that takes them
+    # dropped, not kept (review finding 3): the first report with the breakdown carries only its own interval, never
+    # everything since the process started - red before, when a hub without `breakdown: true` let them pile up
+    assert (budget.calls, budget.session_calls) == ({}, {})
+    _tally(budget, "github.comment", SESSION, "POST /repos/{r}/issues/*/comments", "counted", times=3)
+    _tally(budget, "outcomes", OTHER_SESSION, "GET /repos/{r}/pulls/*", "counted")
     items, taken = budgets.collect(ctx.github_settings.gates, breakdown=True)
     assert items[0]["calls"] == [
         {"kind": "github.comment", "endpoint": "POST /repos/{r}/issues/*/comments", "outcome": "counted", "count": 3},
@@ -115,13 +120,14 @@ def test_the_daemon_sends_the_breakdown_after_an_answer_that_names_it() -> None:
     hub = Hub()
     ctx = context(hub)
     budget = seen(gate(ctx).budget("core"))
-    _tally(budget, "github.comment", SESSION, "POST /repos/{r}/issues/*/comments", "counted")
+    _tally(budget, "github.comment", SESSION, "POST /repos/{r}/issues/*/comments", "counted", times=50)
     hub.answer = {"budgets": [], "valid_for": 60, "next": 10}
     asyncio.run(budgets.report(ctx))
     assert "calls" not in hub.reports[-1]["budgets"][0]
     hub.answer = {"budgets": [], "valid_for": 60, "next": 10, "breakdown": True}
     asyncio.run(budgets.report(ctx))
     assert "calls" not in hub.reports[-1]["budgets"][0]  # this answer names it: the next report carries it
+    _tally(budget, "github.comment", SESSION, "POST /repos/{r}/issues/*/comments", "counted")
     asyncio.run(budgets.report(ctx))
     sent: Any = hub.reports[-1]["budgets"][0]
     assert [(call["kind"], call["count"]) for call in sent["calls"]] == [("github.comment", 1)]

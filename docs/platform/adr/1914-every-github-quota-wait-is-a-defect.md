@@ -49,11 +49,15 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 ### 2a. The hub's own clients
 
 - The hub uses GitHub credentials of its own: the pull reader (`pulls.github_app.GitHubApp`) or the reader over the DFX App (`dfx_app.reader_app.ReaderApp`), the DFX App provider (`dfx_app.provider.DfxAppProvider`, its mints and the reads of its roles) and the merge writer (`merging.github_writer.AppWriter`).
-- They report no budget to themselves; each guards its quota itself (`RateGuard`, ADR-1137 section 3), and a throttled reader makes auto-merge wait `read_throttled`.
-- Each of them measures into one meter of the hub process (`agent_hub.github_budgets.hub_meter`): every answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`) and one counted request of its lane, and every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`) as a held one with the seconds of the wait.
-- The lanes follow the job a request is for: the readers and the provider are `read`, the merge writer is `write`.
-- The job `github_budgets.hub_meter` writes the meter every 10 seconds in one transaction into the minute, the hour and the limit changes, as a report does (`store.record_hub`), and every hold into the signal of section 4 with `source: hub`.
-- So the hub's installations appear in `GET /v1/platform/github-capacity` beside the executors' identities, and an installation that both use is one budget with both their counts.
+  So do the reader of the release facts (`release.facts.Reader`, a GraphQL read every 30 seconds) and the organization installation's own client (`github_access._AppHttp`: its token mints and the read of the installed repositories).
+- They report no budget to themselves; the readers and the provider guard their quota themselves (`RateGuard`, ADR-1137 section 3), and a throttled reader makes auto-merge wait `read_throttled`; a refused read of the release facts shows only as `facts_missing`.
+- Each of them measures into one meter of the hub process (`agent_hub.github_budgets.hub_meter`): every answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`) and one counted request of its lane.
+  Every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`, a `403`/`429` naming it, a GraphQL `RATE_LIMITED`) is a held one with the seconds of the wait.
+- The lanes follow the job a request is for: the readers, the provider and the installation's client are `read`, the merge writer is `write`.
+- The job `github_budgets.hub_meter` writes the meter every 10 seconds in one transaction into the hour and the limit changes (`store.record_hub`), and every hold into the signal of section 4 with `source: hub`.
+- It never writes the minute rows (`hub.github_budget_count`) or a device's word: those make the executors' view, from which the hub hands the executors the floors of their lanes (ADR-1051 section 3), the budget gauges and `GET /v1/platform/github-budgets`; the hub's own requests must not change them.
+  GitHub's remaining in an executor's word already shows every consumer of a shared installation, the hub included.
+- So the hub's installations appear in `GET /v1/platform/github-capacity` beside the executors' identities, and an installation that both use is one hour row with both their counts.
 - No runner changes; the clients run in the hub's jobs, never in an Agent API request, and the job's statements are the report's own statements by key (ADR-1191).
 
 ### 3. The target
@@ -84,6 +88,8 @@ No row of the new tables is deleted (E-66).
 
 - G1: `session_wait` names neither the operation nor the credential, so the audit row of a session's wait names the session and its task but no operation, identity or resource; carrying them needs a runner change and the runner version rule of E-89.
 - G2: No page of the web client shows the capacity yet; a calm page (E-70) with an overview per credential and the hours on a sub-page is a change of its own, and until then the agent tool and the route show it.
+- G5: The status and Ready writes of the pull request flow (`prflow.live.GitHubWriter`) are not measured: no start of the hub registers a writer yet (`prflow.live.WRITER` holds none), and its registered call (`prflow.live.Call`) answers status and body without GitHub's headers.
+  The change that registers the writer gives the call the headers and measures it through `hub_meter.measure` like the merge writer.
 
 ## Addendum 2026-12-21: the consumption by endpoint, caller and task
 

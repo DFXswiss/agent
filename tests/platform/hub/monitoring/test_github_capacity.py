@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.github_budgets import capacity, hub_meter, jobs
+from agent_hub.github_budgets import capacity, hub_meter, jobs, store
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.monitoring.support import Watch
@@ -238,6 +238,40 @@ def test_the_hub_s_own_clients_reach_the_capacity_view_and_every_hold_of_theirs_
     assert f'{metric}{{identity="{HUB_APP}",resource="graphql",lane="read"}} 2' in written
     # a hub identity without a wait yet has its zero line, so its first wait is an increase
     assert f'{metric}{{identity="{HUB_APP}",resource="core",lane="write"}} 0' in written
+
+
+def test_the_hub_s_own_requests_never_change_the_executors_view_or_floors(watch: Watch) -> None:
+    """Review finding 1 of 344b5f8: for an installation the hub and the executors share, a pass of the hub's meter adds
+    to the hour (the capacity view) but never to the minute rows the executors' view reads, so the rates, floors and
+    holds the hub hands the executors - and `GET /v1/platform/github-budgets` - stay theirs. Red before, when
+    `record_hub` wrote the minute rows too."""
+    _hour(watch, 0)
+    report(watch, watch.shared, item(watch, 5000, counted={"read": 40, "background": 20}))
+    with watch.hub.pool.connection() as connection:
+        before = store.views(connection, watch.now())
+    minutes = watch.desk.rows("SELECT * FROM hub.github_budget_count ORDER BY identity, resource, minute")
+    shown_before = admin(watch).browser.get("/v1/platform/github-budgets").json()["budgets"]
+    meter = hub_meter.Meter()
+    reset = int(watch.now().timestamp()) + 1800
+    for _ in range(500):
+        meter.reading("installation:31", "core", limit=6750, remaining=4000, reset=reset, lane="read", counted=True)
+    for _ in range(30):
+        meter.held("installation:31", "core", lane="read", seconds=60)
+    assert jobs.flush_hub_meter(watch.hub, meter) == 1
+    with watch.hub.pool.connection() as connection:
+        after = store.views(connection, watch.now())
+    assert after == before  # rates, floors, held, person_held and the alarms: unchanged
+    assert [(found.floors, found.held, found.person_held) for found in after] == [
+        (found.floors, found.held, found.person_held) for found in before
+    ]
+    assert watch.desk.rows("SELECT * FROM hub.github_budget_count ORDER BY identity, resource, minute") == minutes
+    assert admin(watch).browser.get("/v1/platform/github-budgets").json()["budgets"] == shown_before
+    assert shown_before[0]["held"] == {"write": 0, "read": 0, "background": 0}
+    # the hour holds both: the executors' 40 reads and the hub's 500, the hub's 30 held reads, GitHub's lower remaining
+    hour = watch.desk.rows(
+        "SELECT counted_read, held_read, remaining_min FROM hub.github_budget_hour WHERE identity = 'installation:31'"
+    )
+    assert hour == [(540, 30, 4000)]
 
 
 def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -> None:

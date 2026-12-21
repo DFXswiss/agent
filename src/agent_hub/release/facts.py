@@ -13,11 +13,15 @@
   `staging` into `main`), `stale_head` (another head), `facts_missing` (no facts, or none read within `MAX_AGE`),
   `stale_base` (`main` moved), `stale_tree` (GitHub's merge is not exactly `[base, head]` with the text's tree). A
   missing or stale fact refuses, never waits.
+- **Measured** (ADR-1914 section 2a): every answer of the reader goes into the hub's meter
+  (`agent_hub.github_budgets.hub_meter`, lane `read`), and an answer of GitHub's rate limit is a held read, a recorded
+  defect, not only a `read_error` that later shows as `facts_missing`.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -27,6 +31,7 @@ from uuid import UUID
 import httpx
 import psycopg
 
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ, SHA, USER_AGENT
 from agent_hub.merging.policy import TokenSource, TokenUnavailable
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
@@ -214,6 +219,7 @@ class Reader:
         try:
             answer = self._client.post("/graphql", json=payload, headers={"Authorization": f"token {token}"})
             if answer.status_code == 401:
+                self._measure(answer, None)
                 self._tokens.drop(REPO, READ, token, org=org)
                 token = self._token(org)
                 answer = self._client.post("/graphql", json=payload, headers={"Authorization": f"token {token}"})
@@ -221,13 +227,31 @@ class Reader:
             raise FactError("timeout") from None
         except httpx.TransportError:
             raise FactError("unreachable") from None
-        if answer.status_code != 200:
-            raise FactError(f"http_{answer.status_code}")
         try:
-            body = answer.json()
+            body = answer.json() if answer.status_code == 200 else None
         except ValueError:
             body = None
+        self._measure(answer, body)
+        if answer.status_code != 200:
+            raise FactError(f"http_{answer.status_code}")
         return parse_answer(body)
+
+    def _measure(self, answer: httpx.Response, body: Any) -> None:
+        """The answer in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914 section 2a): one counted request
+        with GitHub's rate headers, and a held one for GitHub's rate limit - a `403`/`429` naming it or a GraphQL
+        `RATE_LIMITED` -, so a refusal that the job keeps only as `facts_missing` is a recorded defect."""
+        errors = body.get("errors") if isinstance(body, dict) else None
+        rate = isinstance(errors, list) and any(isinstance(e, dict) and e.get("type") == "RATE_LIMITED" for e in errors)
+        identity = getattr(self._tokens, "meter_identity", None)
+        hub_meter.measure(
+            identity,
+            answer.status_code,
+            answer.headers,
+            lane=hub_meter.READ,
+            resource=hub_meter.GRAPHQL,
+            now=time.time(),
+            rate_limited=rate,
+        )
 
 
 def open_pulls(connection: Connection, orgs: Iterable[str]) -> list[tuple[UUID, int]]:

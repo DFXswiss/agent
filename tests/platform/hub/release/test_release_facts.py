@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
 from agent_hub.merging.policy import TokenUnavailable
 from agent_hub.release import facts
@@ -71,6 +72,44 @@ def reader(tokens: Tokens, body: Any, status: int = 200, seen: list[Any] | None 
         return httpx.Response(status, json=body)
 
     return facts.Reader(tokens, transport=httpx.MockTransport(handle))
+
+
+class MeteredTokens(Tokens):
+    """The fake provider with the installation the hub's meter names (`HubTokens.meter_identity`)."""
+
+    meter_identity = "installation:6080269"
+
+
+def test_every_read_of_the_release_facts_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1914 section 2a (review finding 2 of 344b5f8): every GraphQL read of the release reader is a counted read
+    of its installation, and GitHub's rate limit - a GraphQL `RATE_LIMITED` or a `403` naming it - is a held read, a
+    recorded defect, not only the `facts_missing` it later shows as; red before, when it was measured nowhere."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    rate = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "3000", "x-ratelimit-resource": "graphql"}
+    answers = [
+        httpx.Response(200, headers={**rate, "x-ratelimit-reset": "4000000000"}, json=answer()),
+        httpx.Response(200, headers=rate, json={"errors": [{"type": "RATE_LIMITED", "message": "limit"}]}),
+        httpx.Response(403, headers={**rate, "x-ratelimit-remaining": "0", "retry-after": "120"}, json={}),
+    ]
+    found = facts.Reader(MeteredTokens("o"), transport=httpx.MockTransport(lambda _request: answers.pop(0)))
+    assert found.read_one("o", NUMBER).head_sha == HEAD
+    with pytest.raises(facts.FactError, match="graphql_error"):
+        found.read_one("o", NUMBER)
+    with pytest.raises(facts.FactError, match="http_403"):
+        found.read_one("o", NUMBER)
+    found.close()
+    [taken] = meter.drain()
+    assert (taken.identity, taken.resource, taken.limit, taken.remaining) == (
+        "installation:6080269",
+        "graphql",
+        5000,
+        3000,
+    )
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 3}, {"read": 2}, {"read": 120})
+    # a token source without an installation (a test's fake) is measured nowhere
+    reader(Tokens("o"), answer()).read_one("o", NUMBER)
+    assert meter.drain() == []
 
 
 def _kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:

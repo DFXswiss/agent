@@ -25,7 +25,8 @@ requests of that identity and resource since the last report by type of work (`q
 `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `other`), endpoint (`quota.endpoint_of`, a fixed set) and
 outcome (`quota.OUTCOMES`: `counted` asked GitHub, the others were answered without a request) - `calls`, at most
 `MAX_CALLS` - and the counted ones per session (`session_calls`); the client counts them on the budget
-(`quota.Budget.tally`). The daemon only counts and reports; the hub keeps and shows them.
+(`quota.Budget.tally`). Before such an answer every collect drops them, so the first report that carries them names
+only its own interval. The daemon only counts and reports; the hub keeps and shows them.
 
 **The CI controller** (`agent_runner.ci`): a fourth consumer of the same App installation, with rate gates of its
 own. It collects its budgets the same way (`collect`) and hands its report over the local socket to the CI area of
@@ -173,12 +174,15 @@ def _line(context: Any, text: str) -> None:
 def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[dict[str, Any]], list[Taken]]:
     """The budget items of a report from rate gates by key (`client.RateGate`) and what it took of each budget (module
     docstring), at most `MAX_BUDGETS`; with `breakdown` (the hub's last answer took it) each item also carries the
-    requests by type, endpoint and outcome and the counted ones per session since the last report (ADR-1914)."""
+    requests by type, endpoint and outcome and the counted ones per session since the last report (ADR-1914). Those
+    are drained on every collect and dropped without `breakdown`, also for a budget the report leaves out: the first
+    report that carries them names only its own interval, never everything since the process started."""
     items: list[dict[str, Any]] = []
     taken: list[Taken] = []
     for key, gate in sorted(gates.items()):
         for resource, budget in sorted(gate.budgets.items()):
             if budget.limit is None or budget.remaining is None or budget.reset is None or len(items) >= MAX_BUDGETS:
+                budget.drained_calls()  # nobody takes them: dropped, so they never pile up
                 continue
             counted, held, longest = budget.drained()
             identity = identity_of(key)
@@ -197,8 +201,9 @@ def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[
             }
             calls: dict[tuple[str, str, str], int] = {}
             per_session: dict[str, int] = {}
+            drained = budget.drained_calls()
             if breakdown:
-                calls, per_session = budget.drained_calls()
+                calls, per_session = drained
                 item["calls"] = _calls(calls)
                 item["session_calls"] = _session_calls(per_session)
             items.append(item)

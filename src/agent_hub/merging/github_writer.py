@@ -182,9 +182,10 @@ class AppWriter:
         """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): one counted request with
         GitHub's rate headers, and a held one when GitHub refused it for its rate limit."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
-        hub_meter.METER.headers(self._identity(), answer.headers, lane=hub_meter.WRITE, counted=True, default=resource)
-        if answer.status_code in (403, 429) and _rate_limited(answer):
-            hub_meter.METER.held(self._identity(), resource, lane=hub_meter.WRITE, seconds=_wait_of(answer))
+        identity, now = self._identity(), time.time()
+        hub_meter.measure(
+            identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=now
+        )
 
     def _read(self, method: str, path: str, request: Pinned) -> httpx.Response:
         """A read: its answer, `WriterError` for a failed call or one other than `200` (a `404` too)."""
@@ -235,7 +236,8 @@ class AppWriter:
         if isinstance(errors, list) and any(
             isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors
         ):
-            hub_meter.METER.held(self._identity(), hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=_wait_of(answer))
+            wait = hub_meter.wait_of(answer.headers, time.time())
+            hub_meter.METER.held(self._identity(), hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=wait)
             raise WriterError("rate_limited")
         return found
 
@@ -352,16 +354,6 @@ class AppWriter:
 def _rate_limited(answer: httpx.Response) -> bool:
     """A `403` of GitHub's primary or secondary rate limit, which refuses nothing about the merge."""
     return answer.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in answer.headers
-
-
-def _wait_of(answer: httpx.Response) -> float:
-    """The seconds GitHub names for its rate limit (`retry-after`, else until `x-ratelimit-reset`), 0 when it names
-    none."""
-    for name, base in (("retry-after", 0.0), ("x-ratelimit-reset", time.time())):
-        value = answer.headers.get(name)
-        if value is not None and value.isdigit() and len(value) <= 15:
-            return max(float(value) - base, 0.0)
-    return 0.0
 
 
 def _json(answer: httpx.Response) -> dict[str, Any]:
