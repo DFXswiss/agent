@@ -286,7 +286,7 @@ class Source:
             await self.keep_sleep(self.poll)
             try:
                 answer = await self.post(WORK_START, {**body, "action": "poll"})
-            except Exception as error:  # the next ask decides; a lapsed grant ends only an attempt that never ran
+            except Exception as error:  # the next ask decides; a lapsed ticket ends only an attempt that never ran
                 self.log(f"runner.runplace keep_failed error={type(error).__name__}")
                 continue
             if answer.get("state") == "impossible":

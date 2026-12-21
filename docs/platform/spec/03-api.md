@@ -4773,7 +4773,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
-    A work grant belongs to the session's device; a run's grant names the device its attempt is placed on.
+    A work grant belongs to the session's device; a run's grant names the device its attempt is placed on until that device accepts it and holds its VM.
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
     The hub derives the RAM from the device class and the requested cores.
@@ -4784,7 +4784,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (the attempt's target, else `404 not_found`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).
     For an ended attempt the answer adds `keep_until`, until when the hub keeps its result open (`RESULT_KEEP` after the end); the target keeps its sealed copy that long.
-    A live attempt whose source no longer holds it (its session ends, its task closed, its operation ended, or before the start its ticket's grant, renewed for one attempt lease by every ask of the source, lapsed past the hub's grace) ends `cancelled` on this report and is answered so; the target stops.
+    A live attempt whose source no longer holds it (its session ends, its task closed, its operation ended, or before the start its ticket's time, renewed for one attempt lease by every ask of the source also after the ticket gave its grant back at `accepted`, lapsed past the hub's grace) ends `cancelled` on this report and is answered so; the target stops.
     A report of an attempt that ended answers its state; an `accepted` of a running attempt renews nothing.
     Stored in `hub.run_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
 - Endpoint: `POST /v1/device/run-placements/cancel` **(ADR-1776)**

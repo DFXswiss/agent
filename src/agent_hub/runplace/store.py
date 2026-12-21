@@ -70,7 +70,7 @@ TRANSFER_WINDOW = timedelta(hours=1)
 and places the run again: the longest one stream stays open (`agent_hub.runplace.stream.STREAM_SECONDS`)."""
 RUN_ATTEMPTS = 5
 """How many attempts of one ticket may end before their start (refused, lost, not transferred in time, or ended because
-the source let its grant lapse) before the ticket ends with the reason `wait`
+the source let its ticket's time lapse) before the ticket ends with the reason `wait`
 (`agent_hub.capacity.starts._dispatch_run`, `failed_attempts`)."""
 REASON_TRANSFER = "transfer_timeout"
 REASON_EXPIRED = "result_expired"
@@ -298,7 +298,7 @@ def place(
             expires,
         ),
     )
-    connection.execute(  # the grant of a live attempt lives one attempt lease (`source_gone`)
+    connection.execute(  # the ticket's time lives one attempt lease (`source_gone`), its grant until `accepted`
         "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL, expires_at = %s WHERE seq = %s",
         (target, memory_mib, expires, work_start),
     )
@@ -417,10 +417,10 @@ def ended_outcome(connection: Connection, work_start: int, now: datetime) -> dic
 
 def failed_attempts(connection: Connection, work_start: int) -> tuple[int, datetime | None]:
     """How many attempts of the ticket ended before their start (refused, lost, not transferred in time, or ended
-    because the source let its grant lapse, `SOURCE_GONE`) - at `RUN_ATTEMPTS` the ticket ends (module docstring), so a
-    source whose asks keep failing is not placed again without end - and when its newest attempt ended, None without
-    one: the backstop of a waiting ticket counts from there, as the source's own queue bound does. One statement over
-    the ticket's attempts (`run_placement_ticket`)."""
+    because the source let its ticket's time lapse, `SOURCE_GONE`) - at `RUN_ATTEMPTS` the ticket ends (module
+    docstring), so a source whose asks keep failing is not placed again without end - and when its newest attempt
+    ended, None without one: the backstop of a waiting ticket counts from there, as the source's own queue bound
+    does. One statement over the ticket's attempts (`run_placement_ticket`)."""
     row = connection.execute(
         "SELECT count(*) FILTER (WHERE started_at IS NULL AND (state IN ('refused', 'lost')"
         " OR (state = 'cancelled' AND reason = %s))), max(ended_at)"
@@ -549,11 +549,12 @@ def source_gone(connection: Connection, found: Attempt, now: datetime) -> str | 
     """Why the source no longer holds the live attempt `found`, None while it does: the hub, not a device, ends an
     attempt whose source is gone (rule E-76). Its task `closed` (`task_closed`), its session ending
     or ended (`SESSION_ENDED`, `session_ended`), its operation no longer accepted or executing (`operation_ended`);
-    before the start also its ticket's grant lapsed (`source_gone`: the source renews the grant of a live attempt for
-    one attempt lease with every ask, also while it streams the workspace, `agent_hub.capacity.starts._placed_run` and
-    `agent_runner.runplace.source`, so a source has the same time as a target before it counts as silent, and `lapsed`
-    grants the hub's own time away). One statement over primary keys; the ticket, its session and its task are there
-    by foreign keys, an operation that is not (no foreign key) counts as ended."""
+    before the start also its ticket's time lapsed (`source_gone`: the source renews the ticket's `expires_at` for one
+    attempt lease with every ask, also while it streams the workspace and after the grant went back at `accepted`,
+    `agent_hub.capacity.starts._placed_run` and `agent_runner.runplace.source`, so a source has the same time as a
+    target before it counts as silent, and `lapsed` grants the hub's own time away). One statement over primary
+    keys; the ticket, its session and its task are there by foreign keys, an operation that is not (no foreign key)
+    counts as ended."""
     row = connection.execute(
         "SELECT w.expires_at, s.state, t.state, o.state FROM hub.work_start w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.task t ON t.id = s.task_id"
@@ -575,8 +576,8 @@ def source_gone(connection: Connection, found: Attempt, now: datetime) -> str | 
 
 def _gone(connection: Connection, found: Attempt, now: datetime, reason: str) -> dict[str, Any]:
     """End the attempt `cancelled` with `reason` (`source_gone`), answered to its target, which stops and frees its VM.
-    Before the start and only for a lapsed grant the ticket stays open without a target: nothing ran, so a source that
-    asks again is judged anew; every other reason closes it."""
+    Before the start and only for a lapsed ticket time the ticket stays open without a target: nothing ran, so a
+    source that asks again is judged anew; every other reason closes it."""
     _end(connection, found.id, "cancelled", reason, now=now)
     if reason == SOURCE_GONE:
         connection.execute(

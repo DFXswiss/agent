@@ -15,6 +15,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import vm_size
 from agent_hub.capacity import disk, starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -183,11 +184,11 @@ def test_a_target_whose_measured_disk_the_hub_promised_since_takes_no_run(scene:
     a work VM there since that measurement; the run is judged with that reservation and goes to `A` (before: judged on
     the stale figures alone, `B` took it and its own check refused it)."""
     _, session = scene.task(state="working")
+    _, other = scene.task(state="working")  # before the figures: a new task brings the devices online with `ROOM`
     busy(scene, scene.short)
     need = disk.need_mib(1, "M6") // GIB
     measured(scene, scene.short, 500)
     measured(scene, scene.room, need + 5)
-    _, other = scene.task(state="working")
     scene.desk.execute(
         "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
         " expires_at, retry_at, closed_at, granted_at) VALUES (%s, %s, %s, 'work', 1, 2048, %s, %s, %s, %s, %s, %s)",
@@ -213,9 +214,7 @@ def test_a_placed_run_reserves_the_disk_its_clone_takes(scene: Moves) -> None:
     busy(scene, scene.short)
     measured(scene, scene.short, 500)
     base = 200 * GIB
-    scene.desk.online(
-        scene.room, {**ROOM, disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0, disk.BASE: base}
-    )
+    scene.desk.online(scene.room, {**ROOM, disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0, disk.BASE: base})
     scene.desk.execute(
         "UPDATE hub.device SET updated_at = %s WHERE id = %s", scene.now() - timedelta(seconds=30), scene.room.id
     )
@@ -558,18 +557,27 @@ def test_the_stores_own_checks_refuse_what_no_route_sends(scene: Moves) -> None:
 
 def test_the_declaration_decides_the_class_a_run_may_go_to(scene: Moves) -> None:
     """The run's resource declaration goes to the hub, and only a device whose class's table holds it may
-    take the run: a 1-core run that declares 15 GiB of disk fits the M6 table and is placed on the M6 device; one that
-    declares 25 GiB fits only the M5 table - no device of that class is a candidate here, so it waits `ineligible`
-    instead of running on a device whose VM would not match; a declaration no table holds is refused."""
-    placed(scene, scene.room, vm_class="M5")
+    take the run: a 12-core run that declares 180 GiB of disk fits only the M6 table and is placed on the M6 device;
+    a 16-core run that declares 240 GiB fits only the M5 table - no device of that class is a candidate here, so it
+    waits `ineligible` instead of running on a device whose VM would not match; a declaration no table holds is
+    refused. (The tables of both classes give a 1-core VM the same disk since develop's change of the M5 table.)"""
+    placed(scene, scene.room, vm_class="M6")
     placed(scene, scene.short, vm_class="M6")
+    assert vm_size.disk_gib(12, "M6") == 180
+    assert 12 not in vm_size.CLASSES["M5"].cpus
+    assert vm_size.disk_gib(16, "M5") == 240
+    assert 16 not in vm_size.CLASSES["M6"].cpus
     _, session = scene.task(state="working")
     client = scene.fleet.client(scene.short)
-    m6 = client.post(PATH, json=run(session, operation(scene, session), declared=_disk(15))).json()
-    assert (m6["state"], m6["device_id"]) == ("placed", scene.short.id)
-    m5 = client.post(PATH, json=run(session, operation(scene, session), 2, declared=_disk(25))).json()
+    m6 = client.post(PATH, json=run(session, operation(scene, session), cpus=12, declared=_sized(12, 180))).json()
+    assert m6["state"] == "placed", m6
+    m5 = client.post(PATH, json=run(session, operation(scene, session), 2, cpus=16, declared=_sized(16, 240))).json()
     assert m5 == {"state": "unplaced", "reason": starts.INELIGIBLE}
     assert client.post(PATH, json=run(session, operation(scene, session), 3, declared=_disk(99))).status_code == 400
+
+
+def _sized(cpus: int, gib: int) -> dict[str, Any]:
+    return {"cpus": cpus, "memory_mib": None, "disk_gib": gib}
 
 
 def _disk(gib: int) -> dict[str, Any]:

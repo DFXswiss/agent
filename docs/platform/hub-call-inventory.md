@@ -1709,7 +1709,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-19 by #1776 at the hub on a work VM; #1776 named it V50, V51, V53, V57 and V58, which #1844, #1807, #1762, #1891 and #1900 took on develop first.
 - The figures of every call of placed runs, measured by #1776 (until its Review 2 the held entry M62):
 
-- Calls of #1776 (rule E-92, ADR-1776, placed test runs): `POST /v1/device/work-start` with the kind `run` on its paths, `POST /v1/device/run-placements/report` (`accepted`, `alive`, `started`, `ended`) and `POST /v1/device/run-placements/cancel`.
+- Calls of #1776 (rule E-92, ADR-1776, placed test runs): `POST /v1/device/work-start` with the kind `run` on its paths, `POST /v1/device/run-placements/report` (`accepted`, `alive`, `started`, `ended`, `refused`) and `POST /v1/device/run-placements/cancel`.
 - The kind `run` of `POST /v1/device/work-start` is measured here on its own paths; the row of the route stays the violation [V23](#v23) of its other kinds, which these figures do not decide.
 - No call carries the stream: its frames pass on the devices' sockets `GET /v1/device/ws` (an open call of ADR-1191 section 5), handed on as background work of the sockets without a statement per frame (`agent_hub.runplace.stream`).
 - Volume: that of `tests/platform/hub/capacity/test_work_start_timing.py` (300 devices of the workgroup, 100,000 tasks, 500,000 ended and 20,000 resting sessions, 1,000,000 closed and 200 waiting tickets).
@@ -1756,7 +1756,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - `accepted` before 4.4/1.9, 3.4/2.0, 3.2/2.0, after 3.5/1.9, 3.9/1.9, 3.1/2.1; `alive` before 2.5/1.6, 3.0/1.8, 2.0/1.6, after 2.8/1.7, 2.9/1.7, 2.3/1.9; `started` before 2.8/1.8, 3.4/2.1, 2.5/1.9, after 2.5/1.9, 3.0/1.8, 2.5/2.1.
   - `ended` before 2.9/1.9, 3.0/2.1, 2.4/1.9, after 2.7/1.9, 2.9/1.9, 2.9/2.2; `ended` repeated before 2.8/2.0, 2.6/2.1, 2.4/1.9, after 2.1/1.8, 2.3/2.0, 2.7/2.0; meeting a poll (with the 21 ms hold) before 30.5/27.0, 35.1/26.8, 34.9/28.8, after 36.6/27.0, 33.5/26.5, 35.1/26.4.
   - Cancel (not changed) before 2.9/2.2, 2.6/2.3, 2.7/2.1, after 3.1/2.3, 2.5/2.2, 5.4/2.2; the poll of a live attempt (it renews the grant for one attempt lease) before 3.4/2.4, 2.6/2.1, 2.7/2.2, after 2.1/1.7, 2.4/1.7, 2.6/2.1.
-  - The report that finds the source gone (`run report, source gone`, after only; 20 per run, the four reasons in turn: an ended operation, an ending session, a closed task, a lapsed grant): 2.6/2.1, 3.0/2.2, 3.0/2.0.
+  - The report that finds the source gone (`run report, source gone`, after only; 20 per run, the four reasons in turn: an ended operation, an ending session, a closed task, a lapsed ticket time): 2.6/2.1, 3.0/2.2, 3.0/2.0.
   - Every report, poll and cancel stays far under the bound on both sides; the added statement is not measurable beyond the spread of the runs.
   - Ten earlier runs at bfc7414 and 14133a3 on another fresh work VM gave the slowest report `accepted` per run before 4.5, 5.1, 3.4, 6.3, 3.7 and after 5.7, 5.8, 10.6, 3.5, 3.3 ms (its other figures were not kept).
 - The admission at 29210dc: `store.failed_attempts` reads every attempt of the ticket with the end of the newest (`count(*) FILTER`, `max(ended_at)` over `run_placement_ticket`) instead of a filtered count, and `store.place` writes the grant's end (`expires_at`) with its target.
