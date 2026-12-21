@@ -33,6 +33,9 @@ ROOT_PER_MINUTE = 600
 # Failed signature checks per source (an IPv4 address or an IPv6 /64 network) and minute; beyond, signed requests of
 # that source are refused before the gate reads their body or looks up their key.
 FAILED_PER_MINUTE = 30
+# Entry reads of one deploy target per minute (ADR-849 section 3.5), its device and its members together, counted after
+# their authentication (`agent_hub.deploy.entries.read_limit`).
+DEPLOY_ENTRIES_PER_MINUTE = 60
 MAX_BUCKETS = 100_000
 SECONDS_PER_MINUTE = 60.0
 # Open live streams of one user in one hub process (03-api.md section 5): sized for every client a person runs at once,
@@ -50,6 +53,7 @@ PER_MINUTE = {
     "agent": SESSION_PER_MINUTE,
     "root": ROOT_PER_MINUTE,
     "failed": FAILED_PER_MINUTE,
+    "deploy_entries": DEPLOY_ENTRIES_PER_MINUTE,
 }
 
 

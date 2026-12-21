@@ -9,6 +9,7 @@ executor cannot pass (ADR-1316 D-7, decided per link and read once per report)."
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -25,7 +26,9 @@ from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, policy
+from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import requests as merge_requests
+from tests.platform.hub import installation
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     NEW_HEAD,
@@ -752,8 +755,10 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     its executor while it keeps no workgroup constraints (the executor would refuse every request), so the device keeps
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
-    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
-    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    on = installation.config(Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    provider = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
+    )
     with_tokens = SimpleNamespace(github_tokens=provider)
     shipped = merge_engine.WORKGROUP_CRITERIA  # the hub's check of the kept constraints (#1751)
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", merge_engine.no_kept_criteria)
@@ -770,8 +775,85 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     # anything but a provider (here an object without `token` and `drop`) keeps the hand-over off as well
     app._merging_started(SimpleNamespace(github_tokens=object()), cast(Any, on), run_jobs=False)
     assert policy.hands_over() is False
+    # ADR-1778: the shared provider's path needs nothing of the reader App - no `AGENT_HUB_GITHUB_APP_*`, provisioning
+    # record or API setting - only the organization it acts for
+    no_reader = installation.config(on.features, github_api_url=None)
+    no_reader.github_app = None
+    app._merging_started(with_tokens, cast(Any, no_reader), run_jobs=False)
+    assert policy.hands_over() is True
+    # without the organization the provider is not wired, so nothing is handed over
+    unorganized = installation.config(on.features, org=None)
+    app._merging_started(with_tokens, cast(Any, unorganized), run_jobs=False)
+    assert policy.hands_over() is False
+    # a provider that cannot say what its installation reaches has no scope: fail closed
+    blind = SimpleNamespace(github_tokens=SimpleNamespace(token=provider.token, drop=provider.drop))
+    app._merging_started(blind, cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    # without the provider the organization's own installation hands over only with its record's `writer=yes`
+    app._merging_started(
+        SimpleNamespace(), cast(Any, installation.config(on.features, github_writer=True)), run_jobs=False
+    )
+    assert policy.hands_over() is True
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
+
+
+def test_the_hand_over_reads_the_organizations_of_the_wired_token_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1751 with ADR-1778: auto-merge hands over only the organizations the executor's one token source
+    (`merging.jobs.source_of`) can give a writer's token for now - the shared provider's own `organizations`, else the
+    organization of its own installation with `writer=yes` -, and nothing without a source."""
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
+    on = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    ready = [frozenset({"0193002d-0000-7000-8000-0000000000AA"})]
+    provider = SimpleNamespace(
+        token=lambda *a, **k: "t", drop=lambda *a, **k: None, installed=frozenset, organizations=lambda: ready[0]
+    )
+    app._merging_started(SimpleNamespace(github_tokens=provider), cast(Any, on), run_jobs=False)
+    assert policy.hand_over_orgs() == frozenset({"0193002d-0000-7000-8000-0000000000aa"})
+    ready[0] = frozenset()  # the provider is not ready: no organization is handed over, read per report
+    assert policy.hand_over_orgs() == frozenset()
+    writer = installation.config(on.features, github_writer=True)
+    app._merging_started(SimpleNamespace(), cast(Any, writer), run_jobs=False)
+    assert policy.hand_over_orgs() == frozenset({installation.ORG_A})
+    assert merging_jobs.writable_of(SimpleNamespace(), on) is None  # no token source
+    app._merging_stopped(installed=False)
+
+
+def test_the_start_names_a_missing_writer_once(caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-1778: with the executor switched on and no token source the start writes one line with the reason, never a
+    value; with a source, or with the executor off, it writes none."""
+    on = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    off = installation.config(Switches("prd", frozenset()))
+    provider = SimpleNamespace(token=lambda *a, **k: "t", drop=lambda *a, **k: None, installed=frozenset)
+    cases = [
+        (SimpleNamespace(), on, "merging.writer_not_wired reason=not_writer"),
+        (
+            SimpleNamespace(),
+            installation.config(on.features, org=None),
+            "merging.writer_not_wired reason=no_token_source",
+        ),
+        (SimpleNamespace(github_tokens=object()), on, "merging.writer_not_wired reason=provider_invalid"),
+        (
+            SimpleNamespace(github_tokens=provider),
+            installation.config(on.features, org=None),
+            "merging.writer_not_wired reason=provider_no_organization",
+        ),
+        (
+            # a provider that cannot say what its installation reaches has no scope
+            SimpleNamespace(github_tokens=SimpleNamespace(token=provider.token, drop=provider.drop)),
+            on,
+            "merging.writer_not_wired reason=provider_no_scope",
+        ),
+        (SimpleNamespace(github_tokens=provider), on, None),
+        (SimpleNamespace(), off, None),
+    ]
+    for context, config, line in cases:
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="agent_hub.merging"):
+            app._merging_started(context, cast(Any, config), run_jobs=False)
+        found = [record.getMessage() for record in caplog.records if record.name == "agent_hub.merging"]
+        assert found == ([] if line is None else [line])
+    app._merging_stopped(installed=False)
 
 
 @pytest.mark.parametrize(
@@ -787,12 +869,15 @@ def test_the_hand_over_stays_off_while_a_switch_of_it_is_off(
     executor while `merge_criteria_hub` or `merge_executor` is off, so the device keeps carrying auto-merge out; a hub
     that handed over before hands nothing over once a switch is off at its next start."""
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
-    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    # the provider says what its installation reaches and the configuration names its organization (ADR-1778)
+    provider = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
+    )
     with_tokens = SimpleNamespace(github_tokens=provider)
-    both = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    both = installation.config(Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
     app._merging_started(with_tokens, cast(Any, both), run_jobs=False)
     assert policy.hands_over() is True
-    off = SimpleNamespace(features=Switches("dev", switched_on))
+    off = installation.config(Switches("dev", switched_on))
     app._merging_started(with_tokens, cast(Any, off), run_jobs=False)
     assert policy.hands_over() is False
     app._merging_stopped(installed=False)

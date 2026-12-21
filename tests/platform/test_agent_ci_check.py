@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 import textwrap
 from collections.abc import Mapping, Sequence
@@ -73,7 +76,17 @@ class Recorder:
         if argv[1:3] == ["scripts/ci_plan.py", "platform"]:
             assert env == {"EVENT": "pull_request", "BASE_REF": "develop"}
             return 0, self.plan
+        if argv == [f"{ci.IMAGE_RUST}/bin/rustc", "--version"]:
+            return self.rustc
+        if argv == [f"{ci.IMAGE_RUST}/bin/cargo", "--version"]:
+            return self.cargo
+        if argv == [f"{ci.IMAGE_PG}/16/bin/postgres", "--version"]:
+            return self.postgres
         raise AssertionError(argv)
+
+    rustc: tuple[int, str] = (0, "rustc 1.100.1 (20ddd0171 2026-11-25)\n")
+    cargo: tuple[int, str] = (0, "cargo 1.100.1 (840b83a10 2026-11-20)\n")
+    postgres: tuple[int, str] = (0, "postgres (PostgreSQL) 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)\n")
 
     @property
     def done(self) -> list[str]:
@@ -90,6 +103,9 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(ci, "ROOT", tmp_path)
     monkeypatch.setattr(ci, "pg_bin", lambda root=None: "/usr/lib/postgresql/16/bin")
     monkeypatch.setattr(ci.os, "cpu_count", lambda: 16)
+    # The VM these tests run in may be a work image with the CI toolchains; the suites below describe a VM without
+    # them unless a test says otherwise (test_the_work_images_toolchains_are_reused).
+    monkeypatch.setattr(ci, "image_owned", lambda path: False)
     return tmp_path
 
 
@@ -465,3 +481,178 @@ def test_the_real_steps_run_commands_in_the_workspace() -> None:
     assert steps.output([sys.executable, "-c", "print('x')"]) == "x\n"
     with pytest.raises(ci.CheckFailed):
         steps.output([sys.executable, "-c", "raise SystemExit(3)"])
+
+
+# --- the toolchains of the work image (images/README.md, "CI toolchains") -------------------------------------------
+
+
+def image(root: Path, monkeypatch: pytest.MonkeyPatch, rust: str | None = "1.100.1") -> None:
+    """A work image with the toolchains, and the head's pins."""
+    monkeypatch.setattr(ci, "image_owned", lambda path: True)
+    (root / "images").mkdir(exist_ok=True)
+    pins = {} if rust is None else {"rust": rust}
+    (root / "images/versions.json").write_text(json.dumps(pins), encoding="utf-8")
+
+
+def test_the_work_images_toolchains_are_reused(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    image(root, monkeypatch)
+    recorder = Recorder(plan="targets=tests/platform\n")
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    done = recorder.done
+    commands = {what: (argv, env) for what, (argv, env) in zip(done, recorder.ran, strict=True)}
+    # PostgreSQL: no apt-get; a fresh cluster of this job, then the server as before
+    assert "apt-get update" not in done
+    assert "PostgreSQL" not in done
+    assert commands["PostgreSQL of the work image"][0] == ["bash", "-c", ci.PG_CLUSTER_SCRIPT, "pg", "16"]
+    assert done.index("PostgreSQL of the work image") < done.index("PostgreSQL 5432")
+    # Rust: the image's toolchain first on PATH, the job's own CARGO_HOME, no rustup
+    assert "Rust (rustup)" not in done
+    assert "agent-ci: Rust of the work image (/opt/rust/toolchain)" in recorder.lines
+    opaque = commands["OPAQUE binding"][1]
+    assert opaque["PATH"].startswith("/opt/rust/toolchain/bin:")
+    assert opaque["CARGO_HOME"] == ci.CARGO_HOME
+    # Python: the image's wheels first into this job's own virtual environment, the index as fallback
+    pip = commands["pip install .[platform,platform-test,login] (image wheels first)"][0]
+    assert pip[-2:] == ["pip", ".[platform,platform-test,login]"]
+    assert f"--no-index --find-links {ci.IMAGE_WHEELS}" in pip[2]
+    assert done.index("virtual environment") < done.index(
+        "pip install .[platform,platform-test,login] (image wheels first)"
+    )
+    # Browser support stays
+    assert "Chromium (Playwright)" in done
+
+
+@pytest.mark.parametrize(
+    ("rust", "rustc"),
+    [
+        ("1.101.0", (0, "rustc 1.100.1 (x)\n")),  # the head pins another Rust than the image carries
+        ("1.100.1", (1, "")),  # a toolchain that does not run
+        (None, (0, "rustc 1.100.1 (x)\n")),  # a head without the pin
+    ],
+)
+def test_another_rust_falls_back_to_rustup(
+    root: Path, monkeypatch: pytest.MonkeyPatch, rust: str | None, rustc: tuple[int, str]
+) -> None:
+    image(root, monkeypatch, rust)
+    recorder = Recorder(plan="targets=tests/platform\n")
+    recorder.rustc = rustc
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    assert "Rust (rustup)" in recorder.done
+    opaque = recorder.ran[recorder.done.index("OPAQUE binding")][1]
+    assert not opaque["PATH"].startswith("/opt/rust")
+
+
+@pytest.mark.parametrize("broken", ["missing", "fails", "other version"])
+def test_a_toolchain_without_a_working_cargo_falls_back_to_rustup(
+    root: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    image(root, monkeypatch)
+    recorder = Recorder(plan="targets=tests/platform\n")
+    if broken == "missing":
+        monkeypatch.setattr(ci, "image_owned", lambda path: path.name != "cargo")
+    elif broken == "fails":
+        recorder.cargo = (127, "")
+    else:
+        recorder.cargo = (0, "cargo 1.99.0 (x)\n")
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    assert "Rust (rustup)" in recorder.done
+
+
+@pytest.mark.parametrize("broken", ["pg_ctl", "postgres", "pg_createcluster", "pg_lsclusters", "fails", "15"])
+def test_an_incomplete_or_other_postgresql_takes_apt(root: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
+    """A half-installed PostgreSQL (a removed binary, the cluster tools of postgresql-common missing), one whose
+    server does not run, or another major installs from apt as before."""
+    image(root, monkeypatch)
+    recorder = Recorder(plan="targets=tests/platform\n")
+    if broken == "fails":
+        recorder.postgres = (1, "")
+    elif broken == "15":
+        recorder.postgres = (0, "postgres (PostgreSQL) 15.9\n")
+    else:
+        monkeypatch.setattr(ci, "image_owned", lambda path: path.name != broken)
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    done = recorder.done
+    assert "PostgreSQL of the work image" not in done
+    assert [s for s in done if s in ("apt-get update", "PostgreSQL")] == ["apt-get update", "PostgreSQL"]
+    # Review 1 of agent#1854: on this image apt creates no cluster (the package is configured already, creation is
+    # off), so the job's own `main` comes from the cluster script before the server is restarted.
+    cluster = recorder.ran[done.index("PostgreSQL cluster of this job")][0]
+    assert cluster == ["bash", "-c", ci.PG_CLUSTER_SCRIPT, "pg", "16"]
+    assert done.index("PostgreSQL") < done.index("PostgreSQL cluster of this job") < done.index("PostgreSQL 5432")
+
+
+def test_the_legacy_suite_takes_the_images_postgresql_and_wheels(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    image(root, monkeypatch)
+    recorder = Recorder(files=["src/agent_cli/main.py"])
+    assert ci.main(["legacy"], ENV, recorder.steps) == 0
+    done = recorder.done
+    assert "PostgreSQL of the work image" in done
+    assert "apt-get update" not in done
+    assert "pip install .[test] (image wheels first)" in done
+    assert "Rust (rustup)" not in done  # the legacy suite builds no Rust
+    assert done.index("PostgreSQL of the work image") < done.index("cluster record")
+
+
+def test_only_what_root_owns_and_nobody_else_may_write_is_the_images(tmp_path: Path) -> None:
+    real = ci.image_owned  # this test takes no `root` fixture, so the function is the module's own
+    assert real(Path("/")) is True
+    assert real(tmp_path / "missing") is False
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert real(loop) is False
+    if os.getuid() != 0:
+        assert real(tmp_path) is False  # the test account's directory
+    writable = tmp_path / "w"
+    writable.mkdir()
+    writable.chmod(0o777)
+    assert real(writable / ".") is False
+
+
+@pytest.mark.parametrize(("clusters", "created"), [("16 main 5432 down postgres\n", False), ("", True)])
+def test_the_cluster_script_creates_main_only_when_the_vm_has_none(
+    tmp_path: Path, clusters: str, created: bool
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "pg_lsclusters").write_text(f"#!/bin/sh\nprintf '{clusters}'\n", encoding="utf-8")
+    (bin_dir / "pg_createcluster").write_text(f'#!/bin/sh\necho "$@" >"{tmp_path}/created"\n', encoding="utf-8")
+    for path in bin_dir.iterdir():
+        path.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", ci.PG_CLUSTER_SCRIPT, "pg", "16"],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    made = tmp_path / "created"
+    assert made.exists() is created
+    if created:
+        assert made.read_text(encoding="utf-8").split() == ["16", "main", "--port", "5432"]
+
+
+@pytest.mark.parametrize(("offline", "calls"), [(0, 1), (1, 2)])
+def test_the_wheels_step_falls_back_to_the_index(
+    root: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, offline: int, calls: int
+) -> None:
+    image(root, monkeypatch)
+    recorder = Recorder(files=["src/agent_cli/main.py"])
+    assert ci.main(["legacy"], ENV, recorder.steps) == 0
+    argv = recorder.ran[recorder.done.index("pip install .[test] (image wheels first)")][0]
+    log = tmp_path / "pip.log"
+    fake = tmp_path / "pip"
+    fake.write_text(
+        f'#!/bin/sh\necho "$*" >>"{log}"\ncase "$*" in *--no-index*) exit {offline};; esac\nexit 0\n', encoding="utf-8"
+    )
+    fake.chmod(0o755)
+    script = argv[2].replace(f"{ci.VENV}/bin/pip", str(fake))
+    done = subprocess.run(["bash", "-c", script, *argv[3:]], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == calls
+    assert "--no-index" in lines[0]
+    assert lines[0].endswith("-e .[test] pytest-xdist>=3.8")
+    if calls == 2:
+        assert "--no-index" not in lines[1]
+        assert "the index follows" in done.stdout

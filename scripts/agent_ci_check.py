@@ -29,6 +29,10 @@ and start only on a person's manual command.
    `web/.nvmrc`, Rust (`rustup`, the OPAQUE binding needs 1.85), a virtual environment with the package - and an
    account `ci`: PostgreSQL's `initdb` refuses root, and GitHub runs its jobs as such an account too. Only the guest
    tests that need root (`-m linux`) run as root, as `platform-guest-linux.yml` runs them with `sudo`.
+   A work image that carries them (images/README.md, "Node.js runtimes" and "CI toolchains") saves the installs:
+   PostgreSQL 16 without apt (a fresh cluster of this job), the Node.js of `web/.nvmrc`, the Rust of the head's pin
+   with this job's own CARGO_HOME, and the hash-checked wheels into this job's own virtual environment; each is used
+   only when root owns it and nobody else may write it, and anything else installs as before.
 4. **The suite** (`suite`), with the steps, options and coverage gates of its workflow: `platform` (the shards, the
    guest tests and `combine` in one VM with every CPU as an xdist worker), `legacy` (the shards with `fail_under`, then
    the `timing` tests without coverage), `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`,
@@ -42,7 +46,9 @@ check's VM (agent.dfx.swiss stores only its size, ADR-080 addendum of 2026-12-12
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -60,6 +66,28 @@ BROWSERS = "/opt/agent-ci/ms-playwright"
 HUB_PG = "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
 LEGACY_PG = "host=127.0.0.1 port=5432 user=agent dbname=postgres"
 RECORD_PG = "host=127.0.0.1 port=5433 user=agent dbname=postgres"
+NODE_SCRIPT = (
+    'set -euo pipefail; dir=$1 spec=$2; mkdir -p "$(dirname "$dir")"; '
+    'if found=$(timeout 30 workvm-node dir "$spec" 2>/dev/null) && [[ $found == /* && -d $found ]] '
+    '&& v=$(timeout 30 "$found/bin/node" --version 2>/dev/null) '
+    '&& [[ ${v#v} == "${spec#v}" || ${v#v} == "${spec#v}".* ]]; '
+    'then rm -rf "$dir"; ln -s "$found" "$dir"; '
+    '[ "$("$dir/bin/node" --version)" = "$v" ]; echo "agent-ci: Node.js $v of the work image ($found)"; exit 0; fi; '
+    '[[ $spec =~ ^[0-9]+$ ]] || { echo "agent-ci: web/.nvmrc names no major: $spec" >&2; exit 2; }; '
+    'arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); base="https://nodejs.org/dist/latest-v$spec.x"; '
+    'tmp=$(mktemp -d); sums=$(curl -fsSL --retry 3 "$base/SHASUMS256.txt"); '
+    'line=$(grep -E "^[0-9a-f]{64}  node-v[0-9.]+-linux-$arch\\.tar\\.xz$" <<<"$sums" | head -n 1 || true); '
+    '[ -n "$line" ] || { echo "agent-ci: no Node.js $spec for $arch" >&2; exit 1; }; file=${line##* }; '
+    'curl -fsSL --retry 3 -o "$tmp/$file" "$base/$file"; (cd "$tmp" && sha256sum -c --quiet <<<"$line"); '
+    'rm -rf "$dir"; mkdir -p "$dir"; tar -xJf "$tmp/$file" --strip-components=1 --no-same-owner -C "$dir"; '
+    'rm -rf "$tmp"'
+)
+"""The Node.js of `web/.nvmrc` at `NODE_DIR` (`$1`, spec `$2`): the work image's runtime when it has one for the spec
+(`workvm-node`, images/README.md "Node.js runtimes"), linked and not copied, once its node answers with a version of
+the spec; whatever stood at `NODE_DIR` before (a directory of an earlier cold run, an earlier link) is replaced, never
+linked into. Otherwise (an image before the side-by-side runtimes, a `.nvmrc` the image does not carry, a selector
+answer that cannot be used) the newest release of that major from nodejs.org, checked against the SHA-256 of its
+`SHASUMS256.txt` before it is unpacked."""
 PG_VERSION = "16"
 """PostgreSQL of Ubuntu 24.04, the CI image's base, as in the workflows' `postgres:16` service containers."""
 STATIC_PATHS = (
@@ -294,46 +322,121 @@ def tools(steps: Steps, suite: str) -> None:
     steps(["chown", "-R", f"{USER}:{USER}", str(ROOT)], what="the workspace belongs to ci")
 
 
+IMAGE_RUST = Path("/opt/rust/toolchain")
+"""The Rust toolchain of the work image (images/README.md, "CI toolchains"): its bin holds rustc and cargo."""
+IMAGE_WHEELS = Path("/opt/workvm-python/wheels")
+"""The hash-checked wheels of the CI's extras in the work image (images/workvm/python-ci.txt)."""
+IMAGE_PG = Path("/usr/lib/postgresql")
+PG_CLUSTER_SCRIPT = (
+    'pg_lsclusters -h | awk -v v="$1" \'$1 == v && $2 == "main" {f = 1} END {exit !f}\' '
+    '|| pg_createcluster "$1" main --port 5432'
+)
+"""A fresh cluster `main` of this job when the VM has none (the work image holds no cluster and runs no server)."""
+
+
+def image_owned(path: Path) -> bool:
+    """Whether `path` exists and its real path and every directory above it belong to root and nobody else may write
+    them: only then is it the work image's own, not something a job of the VM could have put there."""
+    try:
+        real = path.resolve(strict=True)
+        for part in (real, *real.parents):
+            info = part.lstat()
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                return False
+    except (OSError, RuntimeError):
+        return False
+    return True
+
+
+def image_rust(steps: Steps) -> bool:
+    """Whether the work image's Rust is exactly the pin of the head's `images/versions.json` (`rust`); any other
+    version, an unreadable pin or a toolchain that is not the image's takes rustup as before."""
+    try:
+        pin = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8")).get("rust")
+    except (OSError, ValueError):
+        return False
+    if not isinstance(pin, str):
+        return False
+    for tool in ("rustc", "cargo"):  # the OPAQUE build needs both; a toolchain without cargo is not the image's
+        if not image_owned(IMAGE_RUST / "bin" / tool):
+            return False
+        code, text = steps.read([str(IMAGE_RUST / "bin" / tool), "--version"], {})
+        if code != 0 or text.split()[1:2] != [pin]:
+            return False
+    return True
+
+
+def image_pg(steps: Steps) -> bool:
+    """Whether the work image's PostgreSQL is complete: the server binaries and the cluster tools of
+    postgresql-common, root's, and a `postgres` that answers with the major `PG_VERSION`. A half-installed or
+    removed one takes apt as before."""
+    bin_dir = IMAGE_PG / PG_VERSION / "bin"
+    tools = [bin_dir / name for name in ("initdb", "postgres", "pg_ctl")]
+    tools += [Path("/usr/bin/pg_createcluster"), Path("/usr/bin/pg_lsclusters")]
+    if not all(image_owned(tool) for tool in tools):
+        return False
+    code, text = steps.read([str(bin_dir / "postgres"), "--version"], {})
+    found = re.match(r"postgres \(PostgreSQL\) (\d+)\.", text)
+    return code == 0 and found is not None and found.group(1) == PG_VERSION
+
+
 def _install(steps: Steps, suite: str) -> None:
     if suite in ("platform", "legacy"):
-        steps(["apt-get", "-qq", "update"], what="apt-get update")
-        steps(
-            ["apt-get", "-qq", "install", "-y", "postgresql", "postgresql-contrib"],
-            {"DEBIAN_FRONTEND": "noninteractive"},
-            what="PostgreSQL",
-        )
+        if image_pg(steps):
+            steps(["bash", "-c", PG_CLUSTER_SCRIPT, "pg", PG_VERSION], what="PostgreSQL of the work image")
+        else:
+            steps(["apt-get", "-qq", "update"], what="apt-get update")
+            steps(
+                ["apt-get", "-qq", "install", "-y", "postgresql", "postgresql-contrib"],
+                {"DEBIAN_FRONTEND": "noninteractive"},
+                what="PostgreSQL",
+            )
+            # On an older image the package created `main` itself; on a work image whose PostgreSQL did not pass
+            # image_pg the package is configured already and cluster creation is off (images/README.md), so apt
+            # creates none: the job's own cluster comes from the script, which leaves an existing `main` alone.
+            steps(["bash", "-c", PG_CLUSTER_SCRIPT, "pg", pg_version()], what="PostgreSQL cluster of this job")
     if suite in ("platform", "web"):
         version = (ROOT / "web/.nvmrc").read_text(encoding="utf-8").strip()
-        steps(
-            [
-                "bash",
-                "-c",
-                'set -euo pipefail; arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); mkdir -p "$1"; '
-                'curl -fsSL "https://nodejs.org/dist/latest-v$2.x/node-v$(curl -fsSL '
-                'https://nodejs.org/dist/latest-v$2.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-linux-$arch.tar.xz" '
-                '| head -1 | sed "s/node-v//;s/-linux.*//")-linux-$arch.tar.xz" | tar -xJ --strip-components=1 -C "$1"',
-                "node",
-                NODE_DIR,
-                version,
-            ],
-            what=f"Node.js {version}",
-        )
+        steps(["bash", "-c", NODE_SCRIPT, "node", NODE_DIR, version], what=f"Node.js {version}")
     if suite == "web":
         return
     steps(["python3", "-m", "venv", VENV], what="virtual environment")
     extras = "test" if suite == "legacy" else "platform,platform-test,login"
     packages = [f".[{extras}]"] + (["pytest-xdist>=3.8"] if suite == "legacy" else [])
-    steps([f"{VENV}/bin/pip", "install", "-q", "-e", *packages], what=f"pip install .[{extras}]")
+    if image_owned(IMAGE_WHEELS):
+        # The image's wheels first, without the network; a head whose pyproject.toml needs other versions than the
+        # image's lock gets the index, as before. Both install into this job's own virtual environment.
+        pip = f"{VENV}/bin/pip"
+        steps(
+            [
+                "bash",
+                "-c",
+                f'{pip} install -q --no-index --find-links {IMAGE_WHEELS} -e "$@" || '
+                f'{{ echo "agent-ci: the image wheels do not fit this head; the index follows"; '
+                f'{pip} install -q -e "$@"; }}',
+                "pip",
+                *packages,
+            ],
+            what=f"pip install .[{extras}] (image wheels first)",
+        )
+    else:
+        steps([f"{VENV}/bin/pip", "install", "-q", "-e", *packages], what=f"pip install .[{extras}]")
     if suite == "platform":
         rust = {"CARGO_HOME": CARGO_HOME, "RUSTUP_HOME": RUSTUP_HOME}
-        steps(
-            ["bash", "-c", "curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --no-modify-path"],
-            rust,
-            what="Rust (rustup)",
-        )
+        path = tool_path()
+        if image_rust(steps):
+            # The image's toolchain on PATH; CARGO_HOME stays this job's, so the crates and the build are the job's.
+            steps.log(f"agent-ci: Rust of the work image ({IMAGE_RUST})")
+            path = f"{IMAGE_RUST}/bin:{path}"
+        else:
+            steps(
+                ["bash", "-c", "curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --no-modify-path"],
+                rust,
+                what="Rust (rustup)",
+            )
         steps(
             [f"{VENV}/bin/pip", "wheel", "-q", "--no-deps", "--wheel-dir", "/opt/agent-ci/wheel", "./native/opaque"],
-            {**rust, "PATH": tool_path()},
+            {**rust, "PATH": path},
             what="OPAQUE binding",
         )
         steps(

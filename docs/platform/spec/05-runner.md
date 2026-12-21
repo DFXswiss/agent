@@ -19,6 +19,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 - Python 3.12, one asyncio process, dependencies: `httpx`, `websockets`, `psycopg[binary]` 3, `cryptography` ≥ 50;
   optional extra `agent-runner[login]` adds Playwright for Python (§11.3). macOS arm64 only (KONZEPT §3).
+  The one exception: the central executor's own Linux aarch64 host, admitted only with `LOGIN_SANDBOX=container`, where the runner runs no VM (ADR-538 §2, central-executor.md §2).
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
   user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH, HOME}`
@@ -383,6 +384,10 @@ CPU and disk.
 - Name: `LOGIN_SANDBOX`
   - Default: `vm`
   - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology)
+  - Container: `container` – one container per login on the central executor's Linux aarch64 host, the only setting that admits a Linux host, refused on macOS (ADR-538 §2, central-executor.md §2)
+- Name: `LOGIN_CONTAINER_IMAGE`
+  - Default: unset
+  - Notes: the local image ID `sha256:<64 hex>` of the login containers; required with `LOGIN_SANDBOX=container`, refused (`config_invalid`) without it
 - Name: `GOLDEN_TEMPLATE`
   - Default: `images/golden.yaml` of the checkout
   - Notes: the build also reads `images/`, `src/agent_guest/` and `contracts/` next to the template; missing → `golden_source_missing` (KOR-03)
@@ -1157,6 +1162,24 @@ When the workgroup's `session_vm_cpus` changes:
 - pool VMs of another size than `VM_POOL_CPUS` take no session and are deleted at the next refill (`vm.pool_resized`), then refilled at the pool's size (§3.2).
 
 This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on it, new work goes to the new VM.
+
+#### 3.3.3 The hub's order of the running session VMs (ADR-1872)
+
+The hub decides which running session VMs of a workgroup take a new session and in which order, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8 GiB; `agent_hub.placement.density`, rule E-76: a device decides nothing).
+It names the result in the device state as `session_vm_order`: per workgroup ID `{order, withheld}`.
+The runner carries it out in step 2 of the placement (`VmManager._choose_once`, `lifecycle.hub_vm_order`) and decides nothing of it:
+
+- the running VMs of `order` come first, in that order, then every other running VM of the workgroup by VM ID (one the hub does not know yet, for example);
+- a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session;
+  while one is there they stop no VM of another workgroup for a slot;
+  when they give no VM for any reason the withheld VMs are taken in the hub's order, each through the room check (`_withheld_last`);
+  when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more with eviction (`_beyond_running`), so the hub's order never refuses or evicts a session the order by ID would have placed;
+  a withheld VM of another size or an older golden is passed over for that, as without the hub's order;
+- every VM still passes the room check of §3.3.1 before it is taken, and the size, golden and cordon rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
+
+Without the field (an older hub), or for a workgroup it does not name, step 2 keeps the order by VM ID.
+The preferred VMs of step 1 (§3.3: a resume's own VM, a pinned VM, a parent's VM) are not affected.
+How the hub decides - open sessions, crowded VMs, when it withholds and when it names a crowded VM last instead - is ADR-1872.
 
 ### 3.4 Capacity
 
@@ -4279,7 +4302,7 @@ Hermetic tests only (login-CLI double
 > Built with step P2 (§10.6b): the hub
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
-> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, ADR-538 §2), never in a nested VM.
+> On the hub host each login runs in a container of its own (`LOGIN_SANDBOX=container`, built as an opt-in setting by pull request #1860, proposed by pull request #1448 and open for the owner's confirmation, ADR-538 §2), never in a nested VM.
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
