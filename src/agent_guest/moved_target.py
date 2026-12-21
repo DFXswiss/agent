@@ -36,8 +36,14 @@ from typing import Any
 
 FIELD = "moved_target_rule"
 """The field of the session's start request and meta that holds the hub's rule."""
-TEXT_MAX = 262_144
-"""The longest final text the rule is applied to (characters); a longer one is cut there."""
+TEXT_MAX = 32_768
+"""The longest final text the rule is applied to (characters): a longer one is read from its end, where a turn's
+closing words - and the reason it stops - stand."""
+SENTENCE_MAX = 2_000
+"""The longest sentence the rule is applied to (characters): a longer one is read from its end. Some patterns
+(`negated` above all) take time that grows with the square of a sentence's length - 16,000 characters cost about
+0.4 s, an unpunctuated 256 KiB text about 100 s - and the turn's end waits for the check; with both bounds a text is
+matched in well under a second."""
 NAMES = (
     "sentences",
     "clauses",
@@ -139,8 +145,8 @@ def reason(rule: Compiled, text: str) -> str | None:
     found = rule.patterns
     reported = False
     last, before = "", ""
-    for raw in found["sentences"].split(text[:TEXT_MAX]):
-        sentence = " ".join(raw.split())
+    for raw in found["sentences"].split(text[-TEXT_MAX:]):
+        sentence = " ".join(raw.split())[-SENTENCE_MAX:]
         clauses = [found["negated"].sub(" ", clause) for clause in found["clauses"].split(sentence.casefold())]
         reported = reported or any(found["done"].search(clause) for clause in clauses)
         if _held(rule, last, found["parts"].split(clauses[0])[0], reported):

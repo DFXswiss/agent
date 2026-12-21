@@ -655,7 +655,8 @@ def test_the_final_text_of_a_stop_body() -> None:
     assert idle.final_text(None) is None
     assert idle.final_text({"last_assistant_message": 7}) is None
     assert idle.final_text({"last_assistant_message": "  "}) is None
-    assert idle.final_text({"last_assistant_message": "x" * (moved_target.TEXT_MAX + 5)}) == "x" * moved_target.TEXT_MAX
+    long = "a" * 5 + "x" * moved_target.TEXT_MAX
+    assert idle.final_text({"last_assistant_message": long}) == "x" * moved_target.TEXT_MAX  # its closing words
 
 
 # ------------------------------------------------------------------------------------------------ compaction addon

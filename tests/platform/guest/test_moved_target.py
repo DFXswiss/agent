@@ -9,6 +9,7 @@ JSON, so every case runs on the rule after a JSON round trip.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -360,10 +361,28 @@ def test_no_text_matches_nothing() -> None:
     assert moved_target.matches(RULE, "   ") is None
 
 
-def test_a_long_text_is_read_up_to_its_bound() -> None:
+def test_a_long_text_is_read_from_its_end_up_to_its_bound() -> None:
     filler = "All good. " * (moved_target.TEXT_MAX // 10)
-    assert moved_target.matches(RULE, filler + "develop moved again, so I wait.") is None
-    assert moved_target.matches(RULE, "develop moved again, so I wait. " + filler) == hub_rule.VERSION
+    assert moved_target.matches(RULE, "develop moved again, so I wait. " + filler) is None
+    assert moved_target.matches(RULE, filler + "develop moved again, so I wait.") == hub_rule.VERSION
+
+
+def test_a_long_sentence_is_read_from_its_end_up_to_its_bound() -> None:
+    words = "word " * (moved_target.SENTENCE_MAX // 5)
+    assert moved_target.matches(RULE, "develop moved again, so I wait " + words) is None
+    assert moved_target.matches(RULE, words + "develop moved again, so I wait.") == hub_rule.VERSION
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("unit", ["not waiting ", "x", "develop moved again so not ", "warte nicht "])
+def test_matching_is_bounded_whatever_the_text(unit: str) -> None:
+    """Review 1 of #1970: `negated` grows with the square of a sentence's length, and the turn's end waits for the
+    check. A 256 KiB text without a sentence end is matched within a second: only its last `TEXT_MAX` characters, in
+    sentences of at most `SENTENCE_MAX`."""
+    text = unit * (262_144 // len(unit))
+    started = time.perf_counter()
+    moved_target.matches(RULE, text)
+    assert time.perf_counter() - started < 1.0
 
 
 def test_the_rule_of_a_session_comes_from_its_meta() -> None:
