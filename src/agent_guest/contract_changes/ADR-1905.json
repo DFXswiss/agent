@@ -1,0 +1,7 @@
+{
+  "summary": "github.merge answers the hub's merge request (result_github_merge_requested) instead of a merge of the device.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_github_merge_requested"
+  ]
+}

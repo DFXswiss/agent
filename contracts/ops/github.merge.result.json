@@ -2,6 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/ops/github.merge.result.json",
   "title": "operation github.merge result",
-  "description": "Result of the operation type github.merge (03-api.md section 9); additionalProperties false, integers without booleans.",
-  "$ref": "objects.json#/$defs/result_github_merge"
+  "description": "Result of the operation type github.merge (03-api.md section 9); additionalProperties false, integers without booleans. Since ADR-1905 the hub's merge request (result_github_merge_requested); result_github_merge is the form of a merge a device carried out, kept for the records written before.",
+  "anyOf": [
+    {
+      "$ref": "objects.json#/$defs/result_github_merge_requested"
+    },
+    {
+      "$ref": "objects.json#/$defs/result_github_merge"
+    }
+  ]
 }

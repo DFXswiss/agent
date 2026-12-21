@@ -93,7 +93,9 @@ LOCAL_TEXTS = {
     "no_task": "The hub links the pull request to no task, and it merges only a pull request of a task.",
     "task_unreadable": "The workgroup of the pull request's task could not be read; name it with --wg.",
     "forbidden": "You have no write rights in the workgroup.",
-    "mode_needs_instruction": "A session never asks for a merge; a person or their hosted orchestrator does.",
+    "mode_needs_instruction": (
+        "This hub refuses merge requests of an agent acting as a session; a newer hub takes them as your user's."
+    ),
     "frozen": "The organization's merges are frozen (merge freeze).",
     "not_found": "The hub links the pull request to no task of this workgroup.",
 }

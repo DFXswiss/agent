@@ -29,6 +29,9 @@ NO_CI = {"requested": False, "present": None, "review1": None}
 LABELS_UNTOUCHED = object()
 """`request(label_ci=...)` or `request(review_once=...)` not given: the facts a current runner names (`NO_CI` for a type
 that sets labels, `NO_REVIEW` for a type that can write a review comment)."""
+MERGE_TARGET = {"repo": "DFXswiss/agent", "number": 1893, "head_sha": "a" * 40}
+"""`merge_target` a current runner names for a `github.merge` (ADR-1905): a pull request the hub of a test keeps no
+row of unless the test inserts one."""
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})
 NO_REVIEW = {
     "review": False,
@@ -105,6 +108,7 @@ class Ops:
         label_ci: Json | object | None = LABELS_UNTOUCHED,
         review_once: Json | object | None = LABELS_UNTOUCHED,
         merge_release: Json | object | None = LABELS_UNTOUCHED,
+        merge_target: Json | object | None = LABELS_UNTOUCHED,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -140,6 +144,11 @@ class Ops:
             merge_release = no_release if op_type == "github.merge" and local_check == "passed" else None
         if merge_release is not None:
             body["merge_release"] = merge_release
+        if merge_target is LABELS_UNTOUCHED:
+            # a current runner names the pull request and head of every `github.merge` (ADR-1905)
+            merge_target = dict(MERGE_TARGET) if op_type == "github.merge" and local_check == "passed" else None
+        if merge_target is not None:
+            body["merge_target"] = merge_target
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

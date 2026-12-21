@@ -8,10 +8,11 @@ judged it. This module is that check; `ready_shapes` and the GitHub client make 
 
 **What it asks** (`check`), at exactly the current head of the pull request, the first refusal that holds:
 
-1. `guard_owns_ready`: the repository's trusted `.github/pr-guard.json` on the default branch's tip (read as auto-merge
-   reads it, `automerge.trusted_config`) has `lifecycle.enabled` and `lifecycle.auto_ready`: its A38 guard owns Ready,
-   so the platform never marks such a pull request ready, also with both reviews - the guard or a person does.
-   A file that does not read in the guard's schema is `guard_unreadable`.
+1. Who asks is no condition (ADR-1905, the owner's decision of 2026-12-21): an authorized agent's session takes a
+   finished draft out of draft like a person. The former refusal `guard_owns_ready` - where the trusted
+   `.github/pr-guard.json` sets `lifecycle.auto_ready`, only the guard or a person marked ready - is withdrawn: it left
+   finished drafts of repositories whose guard no longer runs (DFXswiss/agent since ADR-871 phase 3, #1893) without
+   any way out but a person's click. `lifecycle.auto_ready` still lets a repository's own guard mark ready as well.
 2. The A38 review comments of the head, read with the merge's own rule (`review_rule.facts` and `review_rule.code`, the
    A38 guard's selection and parser, no parser of this module): a valid Review 1 and a Review 2 with `defects` 0 that
    both name exactly the head (or a head the visual baseline carry of ADR-1525 keeps for it), and, where the approval
@@ -53,14 +54,6 @@ PREFIX = "ready_rule="
 NODE_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{1,128}$")
 """The form of a pull request's node id as GitHub answers it (also `pull_update`)."""
 CODES: Mapping[str, str] = {
-    "guard_owns_ready": (
-        "The trusted .github/pr-guard.json of this repository gives Ready to its A38 guard (lifecycle.auto_ready): the"
-        " platform never marks its pull requests ready for review; the guard or a person does."
-    ),
-    "guard_unreadable": (
-        "The trusted .github/pr-guard.json of this repository could not be read in the guard's form, so who owns Ready"
-        " is not known; the pull request stays a draft."
-    ),
     "review_unreadable": "The A38 review comments of the head could not be read; the pull request stays a draft.",
     "review1_missing": (
         "Review 1 of this head is missing: a pull request leaves draft only after the Review 1 comment of exactly its"
@@ -120,12 +113,6 @@ def refusal_text(found: str, model: str | None = None, note: str | None = None) 
     return text if note is None else f"{text} ({note})"
 
 
-def guard_owns(config: Mapping[str, Any]) -> bool:
-    """Whether the trusted file gives Ready to the A38 guard (module docstring, point 1)."""
-    lifecycle = config.get("lifecycle")
-    return isinstance(lifecycle, Mapping) and lifecycle.get("enabled") is True and lifecycle.get("auto_ready") is True
-
-
 async def need_of(client: GitHubClient, repo: str, base_ref: str) -> review_rule.Requirement:
     """What Review 2 must name (module docstring, point 2): the merge's requirement where the approval policy asks for
     `a38` reviews, else both reviews without a model. `approval_policy.PolicyInvalid` for a policy that does not
@@ -141,13 +128,7 @@ async def check(client: GitHubClient, repo: str, number: int, pull: Mapping[str,
 
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE).lower()
     node = ops.text(pull.get("node_id"), NODE_ID_RE)
-    base_ref, default = await automerge._branches(client, repo, pull)
-    try:
-        config = await automerge.trusted_config(client, repo, default)
-    except automerge.Unread:
-        raise Denied("guard_unreadable") from None
-    if guard_owns(config):
-        raise Denied("guard_owns_ready")
+    base_ref, _default = await automerge._branches(client, repo, pull)
     try:
         need = await need_of(client, repo, base_ref)
     except review2_decision.DecisionMissing:  # the hub's decision is not known yet: refused visibly (ADR-820 §4, §5)

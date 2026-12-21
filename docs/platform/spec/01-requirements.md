@@ -1222,7 +1222,7 @@ row adds `R-` rows with their tests and replaces the row here.
   - Status: gebaut
   - As built today: Rights profiles per task or child as a voluntary restriction (types and read reach), enforced by hub, runner and guest, never more than the parent; built-in roles development, security, review, merge, read only;
     review verdicts, security reports, reviews and checks, `github.merge` with formal merge criteria and separate duties as workgroup settings that default to none ([A1](../KONZEPT.md#a-1), [ADR-094](../adr/094-rights-profiles-and-agent-roles.md)).
-    Since [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) no session merges: the hub refuses every `github.merge` of a session, also of the role merge, and merges itself (auto-merge, a person's merge order).
+    Since [ADR-1905](../adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) a session's `github.merge` is the hub's merge request of the task owner under that person's merge grant, and only the hub's executor merges (ADR-1660); the role still decides whether a session may ask.
   - Package: KOR-51
 - ID: K-43
   - Ref: [Idee 43](../KONZEPT.md#k-idee-43)

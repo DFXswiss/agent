@@ -57,6 +57,38 @@ class OpGuest(FakeGuest):
         return [value for name, value in self.calls if name == "answer_pending"]
 
 
+REQUEST_ID = "01a298ba-0000-7000-8000-000000001905"
+"""The ID of the merge request the kit's hub answers (`hub_request`)."""
+
+
+def hub_request(target: Mapping[str, Any], key: str, *, state: str = "queued") -> Json:
+    """The hub's merge request (`api/objects.json#/$defs/merge_request`) of the pull request and head `target` asks
+    for, queued as the task owner's under a grant (ADR-1660 section 2, ADR-1905)."""
+    return {
+        "id": REQUEST_ID,
+        "repo": str(target["repo"]).lower(),
+        "number": target["number"],
+        "base": "develop",
+        "head_sha": target["head_sha"],
+        "actor_kind": "user",
+        "actor_id": "01a20000-0000-7000-8000-000000000001",
+        "origin": "api",
+        "grant_id": "01a20000-0000-7000-8000-000000000002",
+        "order_id": None,
+        "policy_version": "policy-v1",
+        "idempotency_key": key,
+        "state": state,
+        "reason": None,
+        "cancel_requested": False,
+        "attempts": 0,
+        "merge_sha": None,
+        "created_at": "2026-12-21T12:00:00.000Z",
+        "updated_at": "2026-12-21T12:00:00.000Z",
+        "ended_at": None,
+        "blockers": None,
+    }
+
+
 @dataclass
 class OpsHub:
     """The operations endpoint of the hub (installed on the rig's hub instance)."""
@@ -105,9 +137,26 @@ class OpsHub:
         if self.raw:
             return 200, self.raw.pop(0)
         decided = None if self.decisions or self.decider is None else self.decider(body)
-        answer = self.decisions.pop(0) if self.decisions else (decided or {"state": "accepted"})
+        answer = self.decisions.pop(0) if self.decisions else (decided or self.accepted(body))
         hub.check("api/device-operations.response.json", answer)
         return 200, answer
+
+    def accepted(self, body: Json) -> Json:
+        """The kit's hub accepts everything; an accepted `github.merge` it answers as the hub does since ADR-1905: with
+        the hub's queued merge request of exactly the pull request and head the session asked for (`merged` counts
+        them), never with a merge of the device."""
+        if body.get("type") != "github.merge" or body.get("local_check") != "passed":
+            return {"state": "accepted"}
+        target = body.get("merge_target")
+        if target is None:
+            _header, opened = self.params_event()
+            params = opened["params"]
+            target = {"repo": params["repo"], "number": params["number"], "head_sha": str(params["head_sha"]).lower()}
+        self.merged.append(dict(target))
+        return {"state": "accepted", "merge_request": {"merge_request": hub_request(target, body["operation_id"])}}
+
+    merged: list[Json] = field(default_factory=list)
+    """The pull requests and heads the kit's hub took as merge requests (`accepted`)."""
 
     def params_event(self, index: int = -1) -> tuple[Json, Json]:
         """`(header, body)` of a registration's params event, checked with the device key and opened."""

@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub import compat
 from agent_hub.operations import releases
-from agent_runner.github import access, merge, merge_release, push
+from agent_runner.github import access, merge, merge_answer, merge_release, push
 from agent_runner.github.client import GitHubOptions
 from agent_runner.operations.extensions import CheckFailed, PrecheckResult
 from agent_runner.operations.settings import MergeCriteria
@@ -25,7 +25,7 @@ from agent_runner.operations.settings import MergeCriteria
 from . import light_answers
 from .conftest import REPO
 from .light_answers import base
-from .run10_kit import R10, MockDouble, known_user, refused, run10
+from .run10_kit import R10, MockDouble, hub_requested, known_user, refused, run10
 
 HEAD = "a" * 40
 PULL = {
@@ -97,17 +97,22 @@ def pull(base: object = "develop", head: object = "feature", repo: object = REPO
 
 
 NAMES = {"release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
-DESIRED = {"limits": {"api": 5, **NAMES}}
-"""A hub that names the release branches and takes `merge_release` (`agent_hub.operations.device_state`)."""
+DESIRED = {"limits": {"api": 8, **NAMES}}
+"""A hub that names the release branches, takes `merge_release` and `merge_target` (ADR-1905) and answers its merge
+request (`agent_hub.operations.device_state`)."""
 
 
 def hub_decides(r: R10) -> None:
-    """The hub's own rule on each registration (`agent_hub.operations.releases.refusal`, check H3c)."""
+    """The hub's own rule on each registration (`agent_hub.operations.releases.refusal`, checks H3c and H3d)."""
     original = r.ok.hub.handle
 
     def handle(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        found = body.get("merge_release")
-        code = releases.refusal(body["type"], None if found is None else releases.ReleaseFacts(**found))
+        found, target = body.get("merge_release"), body.get("merge_target")
+        code = releases.refusal(
+            body["type"],
+            None if found is None else releases.ReleaseFacts(**found),
+            None if target is None else releases.MergeTarget(**target),
+        )
         if code is not None:
             r.ok.hub.decisions.insert(0, {"state": "rejected", "error_code": code})
         return original(body)
@@ -200,15 +205,22 @@ def test_a_base_that_does_not_read_is_refused_by_the_pre_check(
         pull(base="develop", head="main", repo=None),  # a release-named branch of a deleted fork
     ],
 )
-def test_a_pull_request_that_is_no_release_is_merged(store_dsn: str, tmp_path: Path, found: dict[str, Any]) -> None:
+def test_a_pull_request_that_is_no_release_is_the_hub_s_merge_request(
+    store_dsn: str, tmp_path: Path, found: dict[str, Any]
+) -> None:
+    """ADR-1905: the registration names the release facts and the merge target, the hub answers its merge request,
+    and the executor returns it - the device never calls GitHub's merge."""
+    calls: list[str] = []
+
     async def body(r: R10) -> None:
         op = await r.run(await r.session(), "github.merge", MERGE)
-        assert op.state == "succeeded", op.answer
-        assert op.result is not None
-        assert op.result["merged"] is True
-        assert r.ok.hub.requests[0]["merge_release"] == {"base_release": False, "head_release": False}
+        hub_requested(r, op, HEAD)
+        (registration,) = r.ok.hub.requests
+        assert registration["merge_release"] == {"base_release": False, "head_release": False}
+        assert registration["merge_target"] == {"repo": REPO, "number": 1, "head_sha": HEAD}
 
-    released(store_dsn, tmp_path, {"pull": (200, found), "merge": MERGED}, body)
+    released(store_dsn, tmp_path, {"pull": (200, found), "merge": MERGED}, body, calls)
+    assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls
 
 
 def test_a_hub_that_names_no_release_branches_gets_no_facts(store_dsn: str, tmp_path: Path) -> None:
@@ -229,24 +241,70 @@ def test_a_hub_that_names_no_release_branches_gets_no_facts(store_dsn: str, tmp_
     released(store_dsn, tmp_path, {"merge": MERGED}, body)
 
 
-@pytest.mark.parametrize("moved", [pull(base="main"), pull(head="develop"), pull(head="topic")])
-def test_the_executor_merges_only_the_branches_the_hub_checked(
-    store_dsn: str, tmp_path: Path, moved: dict[str, Any]
-) -> None:
-    """A pull request retargeted (or given another head branch) after the hub's check: the executor's read right
-    before the merge call finds other branches than the pre-check reported, the operation fails `merge_outdated`, and
-    the merge call is never made."""
+def test_a_hub_before_the_merge_request_gets_no_target_and_nothing_merges(store_dsn: str, tmp_path: Path) -> None:
+    """A hub of `limits.api` 5 to 7 takes no `merge_target`: the runner sends none, and a hub of this change refuses
+    such a merge (`runner_outdated`); the device never merges in its place."""
     calls: list[str] = []
 
     async def body(r: R10) -> None:
+        r.ok.pipeline.env.desired = {"limits": {"api": 7, **NAMES}}
         op = await r.run(await r.session(), "github.merge", MERGE)
-        assert op.answer is not None
-        assert op.answer["status"] == "failed", op.answer
-        assert op.answer["error"] == {"code": "merge_outdated", "retryable": False, "message": merge.MOVED}
+        assert "merge_target" not in r.ok.hub.requests[0]
+        assert refused(op) == "runner_outdated"
 
-    released(store_dsn, tmp_path, {"pulls": [PULL, PULL, moved], "merge": MERGED}, body, calls)
+    released(store_dsn, tmp_path, {"pull": (200, PULL), "merge": MERGED}, body, calls)
     assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls
-    assert calls.count(f"GET /repos/{REPO}/pulls/1") >= 3
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "text"),
+    [
+        ({"error": "rights_denied", "reason": "no_grant"}, "rights_denied", merge_answer.MESSAGES["no_grant"]),
+        ({"error": "rights_denied", "reason": "release_pull"}, "rights_denied", merge_answer.MESSAGES["release_pull"]),
+        ({"error": "merge_outdated", "reason": "stale_head"}, "merge_outdated", merge_answer.MESSAGES["stale_head"]),
+        ({"error": "not_found"}, "not_found", merge_answer.NOT_KEPT),
+        ({"error": "rights_denied", "reason": "other"}, "rights_denied", merge_answer.MESSAGES["refused"]),
+    ],
+)
+def test_the_hub_s_refusal_of_the_merge_request_is_the_answer(
+    store_dsn: str, tmp_path: Path, answer: dict[str, Any], code: str, text: str
+) -> None:
+    """ADR-1905: the hub refused to ask the merge request (no grant of the person, a release, a moved head, a pull
+    request it does not keep): the operation fails with the hub's code and sentence, and nothing merges."""
+    calls: list[str] = []
+
+    async def body(r: R10) -> None:
+        r.ok.hub.decisions.append({"state": "accepted", "merge_request": answer})
+        op = await r.run(await r.session(), "github.merge", MERGE)
+        assert op.state == "failed", op.answer
+        assert op.answer is not None
+        assert (op.answer["error"]["code"], op.answer["error"]["message"]) == (code, text)
+
+    released(store_dsn, tmp_path, {"pull": (200, PULL), "merge": MERGED}, body, calls)
+    assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [None, {"merge_request": {"id": "x"}}, {"reason": "no_grant"}],
+)
+def test_without_the_hub_s_merge_request_nothing_merges(
+    store_dsn: str, tmp_path: Path, answer: dict[str, Any] | None
+) -> None:
+    """An accepted merge whose answer names no merge request (a broken hub), names one out of form or names no error:
+    the operation fails `upstream_error` and the device merges nothing in the hub's place."""
+    calls: list[str] = []
+
+    async def body(r: R10) -> None:
+        # a broken hub: answers out of its contract go past the kit's check (`raw`)
+        r.ok.hub.raw.append({"state": "accepted"} if answer is None else {"state": "accepted", "merge_request": answer})
+        op = await r.run(await r.session(), "github.merge", MERGE)
+        assert op.state == "failed", op.answer
+        assert op.answer is not None
+        assert (op.answer["error"]["code"], op.answer["error"]["message"]) == ("upstream_error", merge_answer.NO_ANSWER)
+
+    released(store_dsn, tmp_path, {"pull": (200, PULL), "merge": MERGED}, body, calls)
+    assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls
 
 
 def test_the_facts_and_the_names() -> None:
@@ -310,25 +368,6 @@ def test_a_protected_base(store_dsn: str, tmp_path: Path) -> None:
         assert refused(await r.run(await r.session(), "github.merge", MERGE)) == "branch_protected"
 
     scenario(store_dsn, tmp_path, {}, body)
-
-
-@pytest.mark.parametrize(
-    ("merged", "code"),
-    [
-        ((409, {"message": "Head branch was modified."}), "merge_outdated"),
-        ((405, {"message": "not mergeable"}), "rights_denied"),
-        ((422, {}), "upstream_error"),
-        ((200, {"merged": False, "sha": HEAD}), "upstream_error"),
-    ],
-)
-def test_github_answers_the_merge(store_dsn: str, tmp_path: Path, merged: tuple[int, Any], code: str) -> None:
-    async def body(r: R10) -> None:
-        op = await r.run(await r.session(), "github.merge", MERGE)
-        assert op.state == "failed"
-        assert op.answer is not None
-        assert op.answer["error"]["code"] == code
-
-    scenario(store_dsn, tmp_path, {"merge": merged}, body)
 
 
 def test_malformed_reviews_and_checks(store_dsn: str, tmp_path: Path) -> None:

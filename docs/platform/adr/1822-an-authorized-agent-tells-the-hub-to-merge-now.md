@@ -4,6 +4,7 @@ Status: Proposed (2026-12-19, on the owner's order of the same day).
 Builds on [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, grants, one executor) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (sessions never merge).
 The hosted orchestrator acts for its user as [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) and [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) say.
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) or [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
+Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): section 2's "never a session (`mode_needs_instruction`)" is withdrawn; a session's agent asks as its person, and a platform session asks with `github.merge`.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no

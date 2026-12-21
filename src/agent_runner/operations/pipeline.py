@@ -208,12 +208,15 @@ def _connection_of(op: Operation) -> dict[str, str]:
 
 def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     """What of an accepted answer the pipeline keeps with the checks for the executor: the hub's answer of a
-    `milestone.*` (ADR-1049 section 8, the executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
+    `milestone.*` (ADR-1049 section 8, the executor returns it), its merge request of a `github.merge` (ADR-1905, the
+    executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
     tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
     carries each out."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
+    if decision.merge_request is not None and op.type == merge_release.TYPE:
+        kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:
         kept[register.MAC_BOOKING] = decision.mac_booking
     if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
@@ -973,6 +976,7 @@ class Pipeline:
                         release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
+                        merge_targets=merge_release.hub_takes_target(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

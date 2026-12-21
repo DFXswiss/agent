@@ -17,8 +17,15 @@ when the hub's own records (ADR-1137, no GitHub read) show:
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
 request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
-decides, also between two concurrent requests). A session never requests a merge (`403 mode_needs_instruction`); the
-person's hosted orchestrator does for its person (ADR-1528).
+decides, also between two concurrent requests).
+
+Who may ask (ADR-1905, the owner's decision of 2026-12-21, superseding the refusal of sessions of ADR-1660 section 2):
+the person, through the web client, the agent tool, a locally connected agent, the person's hosted orchestrator
+(ADR-1528) or an agent session acting for the person - an agent is never refused for being an agent. Every request is
+the person's own: it needs the person's write rights and the person's merge grant of exactly the repository and base,
+and the executor revalidates everything before its single write. A platform session asks through its operation
+`github.merge` (`for_task`): the hub pins the request to the task owner, the person the session acts for (KONZEPT
+E-72), under the same checks.
 
 The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
 
@@ -366,12 +373,83 @@ def create(
     head_sha: str,
     key: str,
     now: datetime,
-    session: bool = False,
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring)."""
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when an
+    agent of the person (a session's agent included) sends it."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-    if session:
-        raise HubError("mode_needs_instruction")
+    return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
+
+
+TASK_REASONS = frozenset({"not_open", "base_mismatch", "stale_head", "frozen", "duplicate", "idempotency_mismatch"})
+"""The reasons of a refused request (`conflict`) that the session's operation names (`for_task`)."""
+
+
+def for_task(
+    connection: Connection,
+    owner: UUID,
+    wg: UUID,
+    *,
+    repo: str,
+    number: int,
+    head_sha: str,
+    key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    """The merge request a platform session asks for with its operation `github.merge` (ADR-1905): pull request `number`
+    of `repo` at exactly `head_sha`, into the base the hub's reader keeps for it, as the person the session acts for -
+    the task owner `owner`, whose write rights the registration checked (H2) - under that person's grant, with the
+    operation's ID as `key`, so a repetition of the registration answers the same request.
+
+    The answer is `{"merge_request": <request>}` or `{"error": <code>, "reason": <reason>?}` (no exception: the
+    registration that asks stays one transaction and records its own decision): `not_found` for a pull request of
+    another organization or not linked to the workgroup, `rights_denied` with `no_grant` or `release_pull` (a release
+    base: a release stays the person's own route of ADR-1821 and ADR-1660 section 1), `merge_outdated` with the reason
+    of a refused request (`TASK_REASONS`). Nothing is asked in another way than `create` asks it."""
+    name = repo.lower()
+    if not REPO_NAME.fullmatch(name):
+        return {"error": "params_invalid", "reason": "repo"}
+    org = rights.wg_org(connection, wg)
+    found = None if org is None else pull(connection, org=org, wg=wg, repo=name, number=number)
+    if found is None or not found.linked:
+        return {"error": "not_found"}
+    if is_release(found.base):
+        return {"error": "rights_denied", "reason": "release_pull"}
+    try:
+        with connection.transaction():  # a savepoint: a refusal leaves the registration's own writes as they are
+            made = _request(
+                connection, owner, wg, repo=name, number=number, base=found.base, head_sha=head_sha, key=key, now=now
+            )
+    except HubError as refused:
+        return _task_refusal(refused)
+    return {"merge_request": made}
+
+
+def _task_refusal(refused: HubError) -> dict[str, Any]:
+    """The refusal of a person's request (`_request`) in the form the session's operation names (`for_task`)."""
+    reason = (refused.detail or {}).get("reason")
+    if refused.code == "forbidden" and reason == "no_grant":
+        return {"error": "rights_denied", "reason": "no_grant"}
+    if refused.code == "conflict" and reason in TASK_REASONS:
+        return {"error": "merge_outdated", "reason": str(reason)}
+    if refused.code == "not_found":
+        return {"error": "not_found"}
+    return {"error": "rights_denied", "reason": "refused"}
+
+
+def _request(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    repo: str,
+    number: int,
+    base: str,
+    head_sha: str,
+    key: str,
+    now: datetime,
+) -> dict[str, Any]:
+    """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
+    rights."""
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
@@ -475,9 +553,7 @@ def _settled(row: tuple[Any, ...]) -> bool:
     return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
 
 
-def cancel(
-    connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
-) -> dict[str, Any]:
+def cancel(connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
     organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
     merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
@@ -488,8 +564,6 @@ def cancel(
     changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
     was marked between the two reads stays as it is."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-    if session:
-        raise HubError("mode_needs_instruction")
     row = connection.execute(_ONE, (request, wg)).fetchone()
     if row is None:
         raise HubError("not_found")

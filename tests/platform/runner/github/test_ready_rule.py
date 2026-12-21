@@ -1,6 +1,7 @@
 """ADR-1298 (owner order of 2026-12-15, after DFXswiss/agent#1290 was marked ready without any review of its head): no
 path of the platform takes a pull request out of draft unless a valid Review 1 and a clean Review 2 comment of exactly
-its current head exist, and never on a repository whose A38 guard owns Ready.
+its current head exist - for every requester, an authorized agent's session included, also where the trusted
+`.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905 withdrew `guard_owns_ready`).
 
 One regression test per layer: the pre-check of `github.update_pull_request` and `github.create_pull_request` through
 the operation pipeline against the GitHub double (`text_gate.ready_checked`, `text_gate.new_pull_draft`, the A38 guard's
@@ -207,26 +208,29 @@ def test_review_2_with_defects_or_of_another_model_keeps_the_draft(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_repository_whose_guard_owns_ready_is_never_marked_ready(
+def test_a_finished_draft_of_a_repository_with_auto_ready_leaves_draft_through_the_session(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """(e) The trusted `.github/pr-guard.json` gives Ready to the A38 guard: refused even with both reviews of the head;
-    a trusted file out of the guard's form is `guard_unreadable`."""
+    """(e) ADR-1905, the incident of #1893: the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (as
+    DFXswiss/agent's does), whose guard no longer runs. Red on the old state (`guard_owns_ready` even with both
+    reviews): the session's `draft: false` is refused while a review of the head is missing, and passes - the mutation
+    goes out once, under the rule's permit - once Review 1 and a clean Review 2 name exactly the head. Who asks is no
+    condition; the reviews of the head are."""
     github = start_github()
     head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head)
     guarded(github)
+    post(github, FIRST_RUN, head)
 
     async def body(r: R10) -> None:
         sid = await settled(r)
-        assert ready_code(await r.run(sid, UPDATE, READY)) == "guard_owns_ready"
-        github.double.world.add_commit(
-            {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": "{"}}}
-        )
-        assert ready_code(await r.run(sid, UPDATE, READY, key="broken")) == "guard_unreadable"
-        assert repo(github).pulls[1].draft is True
+        assert ready_code(await r.run(sid, UPDATE, READY)) == "review2_missing"
         no_mutation(github)
+        post(github, SECOND_RUN, head)
+        op = await r.run(sid, UPDATE, READY, key="finished")
+        assert op.state == "succeeded", op.answer
+        assert repo(github).pulls[1].draft is False
+        assert github.paths().count("POST /graphql") == 1
+        assert "guard_owns_ready" not in ready_rule.CODES
 
     run10(store_dsn, github, tmp_path, body)
 

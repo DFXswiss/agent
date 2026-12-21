@@ -1267,7 +1267,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
+Any agent of your user asks for a merge and cancels its request as your user, under your user's grant (ADR-1905): a local agent, the hosted orchestrator and an agent acting as a session alike; a platform session asks with its operation `github.merge`.
+An agent acting as a session never grants a merge, never freezes merges and never appoints a merge manager: the hub refuses those writes to it (`mode_needs_instruction`), so no agent grants itself a right.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
 **Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
@@ -2881,8 +2882,8 @@ Ask your user only where the answer does not follow
 from their instructions and the options differ materially (money, a release to production, an irreversible or
 outward-facing action, instructions that contradict each other): one question at a time, with your recommendation.
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
-own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
-destructive action with your user first.
+own merge rules (for example: only the owner merges into `main`; an agent asks the hub's executor for a merge and
+never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
 Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.

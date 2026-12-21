@@ -2305,6 +2305,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
 - **Nachtrag (Regel des Owners vom 2026-12-15):** „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
   Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
+- **Nachtrag (Entscheid des Owners vom 2026-12-21):** Die Regel, dass eine Person einen fertigen Draft aus dem Draft nimmt und dass ein Agent oder eine Session den Merge nie selbst anstösst, ist vollständig aufgehoben ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
+  Ein berechtigter Agent (Session, lokal verbundener Agent, gehosteter Orchestrator) nimmt einen fertigen Pull Request aus dem Draft und bittet den Hub um den Merge, für seine Person und mit deren Merge-Freigabe; der Executor des Hubs merged genau den festgehaltenen Head, sobald alle Bedingungen gelten.
+  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freigaben, Merge-Manager, Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -3612,8 +3615,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      `.github/a38.json`) oder nicht.
   3. **Der ganze Standard, nicht nur die Texte.**
      Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
-     A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
+     A38-Standard durch: zuerst der Draft-Pull-Request, ein eigener, erzeugter lokaler CI-Bericht
      zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
+     Ersetzt durch die Entscheidung des Owners vom 2026-12-21
+     ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): das frühere „nie selbst
+     ‚Ready‘“ gilt nicht mehr; die Session nimmt ihren fertigen Draft selbst aus dem Draft, sobald Review 1 und ein
+     mängelfreier Review 2 genau den aktuellen Head nennen (ADR-1298), und bittet den Hub um den Merge.
   4. **Fail-closed.**
      Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
      Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
@@ -3641,7 +3648,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   deshalb entscheidet der Hub den Geltungsbereich.
 - **Umsetzung:** teilweise – Punkt 1 (mit dem echten Modell), 2 und 4 für Kommentare und Pull-Request-Texte
   (`agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`).
-  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst und nie selbst „Ready“ als Prüfung
+  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst als Prüfung
   der Operationen, die Freigabe-Prüfung von ADR-871 für jedes Repository der Organisation); die Jobs eines
   Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
   `not_configured`).

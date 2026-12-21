@@ -126,6 +126,46 @@
             }
           ]
         },
+        "merge_request": {
+          "description": "github.merge (ADR-1905), only to a registration that named merge_target: the hub's answer, computed when it accepted the registration - the merge request it asked for the person the session acts for, which its executor revalidates and carries out at exactly the pinned head, or the refusal; the device's executor returns it as the result (merge_requested), or fails with its error. The device merges nothing itself",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "merge_request": {
+                  "$ref": "objects.json#/$defs/merge_request"
+                }
+              },
+              "required": [
+                "merge_request"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "the request was refused: the pull request is not one the hub keeps linked to the workgroup (not_found), the person has no merge grant of the repository and base or the pull request is a release (rights_denied with reason no_grant, release_pull or refused), the pull request is not open, changed its base or head, the organization is frozen or a request of the pull request is live (merge_outdated with reason not_open, base_mismatch, stale_head, frozen, duplicate or idempotency_mismatch), or the repository does not read (params_invalid with reason repo)",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "rights_denied",
+                    "merge_outdated",
+                    "params_invalid"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,31}$"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "mac_booking": {
           "description": "mac.request and mac.release while the hub decides bookings (switch mac_booking, a device that announced mac.booking; ADR-1106): the booking order the runner carries out - for mac.request the workgroup's booking the session now holds (booking_id), its end (ends_at, never before the end of its minimum period) and its minimum period in hours and the number of this assignment (holder_seq); for mac.release of the session that holds the booked Mac only booking_id. Absent: no booking decision, the Mac is ordered per task or session (ADR-325)",
           "oneOf": [

@@ -166,13 +166,14 @@ def test_at_the_cutover_an_admin_appoints_the_first_manager_and_nothing_else_is_
 
 
 def test_neither_a_session_nor_the_hubs_own_paths_need_a_merge_manager(checkpoints: Checkpoints) -> None:
-    """(d) A session's request is refused `mode_needs_instruction` as under #1660, with or without a manager;
+    """(d) A session's request is its person's since ADR-1905: without a grant of its person it is refused `no_grant`
+    like the person's, whether or not a manager exists (it never was `mode_needs_instruction` for want of a manager);
     auto-merge, a merge order and the coordinator enqueue and merge with no manager in the organization."""
     scene_, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     no_manager(checkpoints)
     pull(checkpoints, 73)
     agent = session_client(checkpoints, scene_.admin.id)
-    assert ask(checkpoints, agent, 73) == (403, {"error": "mode_needs_instruction"})
+    assert ask(checkpoints, agent, 73) == (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
     switch_on(checkpoints)
     order = UUID(open_order(checkpoints))
     engine, writer = Engine(), Writer()

@@ -112,7 +112,8 @@ installation's level; anything else is ``422`` with GitHub's message). The token
 so a test can move a base with a conflicting change; it answers the new commit id.
 
 `World.merge_pull` (``POST /_double/merges``, ``{"repo": "octo-org/hello", "number": 1, "login": "octo-user"}``)
-merges an open pull request as a person does on GitHub (ADR-1433: no session merges); it answers the merge commit id.
+merges an open pull request as a person or the hub's executor does on GitHub (ADR-1905: a session asks the hub, the
+device merges nothing); it answers the merge commit id.
 """
 
 from __future__ import annotations
@@ -1510,8 +1511,8 @@ class World:
 
     def merge_pull(self, raw: Any) -> str:
         """Merge an open pull request as a person does on GitHub, outside the API and its rules (``POST
-        /_double/merges``, ADR-1433: no session merges, a person or the hub does): a merge commit of the head into the
-        base by the seeded user `login`; the commit id. A pull request that is not open, a draft or does not merge
+        /_double/merges``, ADR-1905: the device merges nothing, a person or the hub does): a merge commit of the head
+        into the base by the seeded user `login`; the commit id. A pull request that is not open, a draft or does not merge
         cleanly is refused."""
         data = _object(raw, "merge request")
         _check_keys(data, {"repo", "number", "login"}, "merge request")

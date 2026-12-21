@@ -84,8 +84,8 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     "person's approval",
     # Merges (ADR-1660) are no entry since ADR-1750 (gap of the merge controls): the hub decides every merge write by
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
-    # acts for its user like the user's local agents, and an orchestrator made from a session is refused there as a
-    # session (`mode_needs_instruction`); a session never merges, the hub does (ADR-1433).
+    # acts for its user like the user's local agents; every agent asks for and cancels a merge as its user (ADR-1905),
+    # and only the grants, managers and the freeze are refused to a session's agent (`mode_needs_instruction`).
     # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
     ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
     ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
