@@ -162,6 +162,8 @@ class FakeDevice:
         self.work_images: list[dict[str, Any]] = [work_image_source("missing")]
         """The facts `workvm image list --json` prints (`work_image_source`), with its return code `work_images_rc`."""
         self.work_images_rc = 0
+        self.work_images_text: str | None = None
+        """What `workvm image list --json` prints instead of the document of `work_images` (None: the document)."""
         self.work_image_lists: list[list[str]] = []
         """Every `workvm image list` command."""
         self.mounts: set[Path] = set()
@@ -539,6 +541,8 @@ class FakeDevice:
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
         if args[:3] == ["workvm", "image", "list"]:
             self.work_image_lists.append(argv)
+            if self.work_images_text is not None:
+                return ru.Done(self.work_images_rc, self.work_images_text)
             return ru.Done(self.work_images_rc, document(self.work_images_rc == 0, *self.work_images))
         if args[0] in self.image_side:
             self.image_side[args[0]]()
@@ -979,14 +983,21 @@ def test_a_work_image_already_built_from_the_release_sources_counts_as_built(dev
         # the list cannot be read
         ("runner.error code=workvm_image_exists\n", [], 1),
         ("runner.error code=workvm_image_exists\n", [], 0),
+        # the list printed no JSON document, or nothing at all
+        ("runner.error code=workvm_image_exists\n", "not json\n", 0),
+        ("runner.error code=workvm_image_exists\n", "", 0),
     ],
 )
 def test_a_failed_work_image_build_stays_red_unless_the_ready_image_is_of_the_release(
-    device: FakeDevice, stderr: str, images: list[dict[str, Any]], rc: int
+    device: FakeDevice, stderr: str, images: list[dict[str, Any]] | str, rc: int
 ) -> None:
     device.image_rc["workvm"] = 1
     device.image_output["workvm"] = ("", stderr)
-    device.work_images, device.work_images_rc = images, rc
+    if isinstance(images, str):  # the raw output of the list instead of a document
+        device.work_images_text = images
+    else:
+        device.work_images = images
+    device.work_images_rc = rc
     assert main(device, "all", "--commit", NEW) == 4
     assert "release.images.workvm state=failed" in stripped(device)
     assert f"release.images.workvm.output {stderr.strip()}" in device.lines
