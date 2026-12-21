@@ -2,7 +2,8 @@
 of `agent_hub.operations.register`).
 
 A session starts a workflow only on the head branch of an open pull request of its own task, and only as the
-repository's default branch holds the workflow file. The hub never sees the parameters of an operation (they travel in
+repository's default branch held the workflow file at the branch's merge base with it (a workflow the branch itself
+changed or added is refused). The hub never sees the parameters of an operation (they travel in
 the encrypted `operation.params` event) and does not read GitHub, so it decides on the facts the registering device read
 at GitHub and names in the registration (`dispatch_pull`, `contracts/api/device-operations.request.json`): the
 workgroup epoch, the link tags (`crypto.pr_link_tag` of the repository and the number under that epoch's key, as a
