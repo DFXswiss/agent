@@ -230,6 +230,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_sample": (Kept(_user("owner_id"), ("credential_id", "bucket")),),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # FLEET-ASSIGNMENT: what a work VM carries, kept when it changes (a newer `ts` alone keeps nothing)
+        "workvm_assignment": (
+            Kept(
+                DEVICE,
+                ("vm_id", "session_id"),
+                watched=("role", "image", "executing", "check_id", "check_name", "head_sha"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
         "device_presence": (
             Kept(

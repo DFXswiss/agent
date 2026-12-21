@@ -55,6 +55,7 @@ from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import enrollments, fleet, invites, pause, retire, vm_class
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
+from agent_hub.sessions import work_cap
 from agent_hub.stream.publish import Audience, close_keys, publish
 from agent_hub.workgroups.routes import path_id
 
@@ -289,7 +290,9 @@ async def _fleet_answer(context: HubContext) -> bytes:
     as FastAPI would write it."""
     now = context.clock()
     online = context.config.device_online_seconds
-    body = await in_transaction(context, lambda c: fleet.overview(c, now, online))
+    # the hub's cap of the ordinary work VMs now (null while `work_vm_one_core` is off): the restriction a VM shows
+    cap = work_cap.work_max_cpus(context.config.features)
+    body = await in_transaction(context, lambda c: fleet.overview(c, now, online, cap))
 
     def encode() -> bytes:
         return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()

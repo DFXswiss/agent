@@ -94,6 +94,15 @@ TEST_VM = (
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO NOTHING"
 )
 """Record a test VM once (migration `20261219183000_test_vm`): its key is the VM ID and the session."""
+ASSIGNMENT = (
+    "INSERT INTO hub.workvm_assignment AS a (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
+    " check_name, head_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO UPDATE"
+    " SET device_id = EXCLUDED.device_id, ts = EXCLUDED.ts, role = EXCLUDED.role, image = EXCLUDED.image,"
+    " executing = EXCLUDED.executing, check_id = EXCLUDED.check_id, check_name = EXCLUDED.check_name,"
+    " head_sha = EXCLUDED.head_sha WHERE a.ts < EXCLUDED.ts"
+)
+"""Keep the newest assignment of each work VM and session (migration `20261221090000_workvm_assignment`): an older
+sample, one reported twice or one that arrives after a newer one changes nothing."""
 SINCE_JITTER = timedelta(seconds=1)
 """How far a reported `since` may lie from the stored one and still be the same wait (module docstring)."""
 
@@ -192,7 +201,40 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
         tested = test_vms(item, body, checked)
         if tested:
             cursor.executemany(TEST_VM, tested)
+        assigned = assignments(item, body, checked)
+        if assigned:
+            cursor.executemany(ASSIGNMENT, assigned)
     store_queue(item, body)
+
+
+def assignments(item: ItemContext, body: MetricsBody, checked: dict[tuple[str, str], bool]) -> list[tuple[Any, ...]]:
+    """The rows of `hub.workvm_assignment` the item names (migration `20261221090000_workvm_assignment`): per work VM
+    and session the newest sample of the item that carries an `assignment` and passed `check_entity`, sorted by key
+    (two items of one device lock the rows in the same order). A sample without one (an older runner) records
+    nothing; the table keeps the newest (`ASSIGNMENT`)."""
+    found: dict[tuple[str, str], tuple[Any, ...]] = {}
+    for sample in body.samples:
+        given = sample.assignment
+        if given is None or not checked.get((sample.entity_kind, sample.entity_id), False):
+            continue
+        key = (sample.entity_id, str(sample.session_id))
+        at = moment(sample.ts)
+        if key in found and found[key][3] >= at:
+            continue
+        check = given.ci
+        found[key] = (
+            sample.entity_id,
+            sample.session_id,
+            item.device,
+            at,
+            given.role,
+            given.image,
+            given.executing,
+            None if check is None else check.check_id,
+            None if check is None else check.check,
+            None if check is None else check.sha,
+        )
+    return [found[key] for key in sorted(found)]
 
 
 def test_vms(item: ItemContext, body: MetricsBody, checked: dict[tuple[str, str], bool]) -> list[tuple[Any, ...]]:
