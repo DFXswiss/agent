@@ -11,8 +11,9 @@ merge executor's token source and every other GitHub path then run the same code
     python -m agent_doubles.github --seed seed.json --host 127.0.0.1 --port 8790
 
 The repository names are the operator's choice: they are labels of synthetic data on the double, never repositories
-on GitHub. A name may match an entry of `core_repos.json` or of the merge mandate (`merging.MERGE_REPOS`) so that the
-organization's own core list and merge grants admit it; the data behind it is still synthetic.
+on GitHub. A name may match an entry of `core_repos.json` so that the organization's own core list admits it; the
+merge path admits it like any other repository of the organization's scope, kept, listed and coordinated
+(`merging.requests.PULL`); the data behind it is still synthetic.
 """
 
 from __future__ import annotations

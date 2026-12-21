@@ -210,6 +210,12 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+WARM_VM_POOL = "warm_vm_pool"
+"""The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
+addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
+`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
+back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+without the field (an older hub) counts as off. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -246,6 +252,7 @@ FEATURES = (
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    WARM_VM_POOL,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -56,6 +56,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useChanges } from '../repos/hooks';
+import { OpenPullHistory } from './OpenPullHistory';
 
 /** The address of the landing page of `org`. */
 export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
@@ -323,6 +324,8 @@ function Landing({ org }: { readonly org: string }) {
           <Heading org={org} />
           <ReadAt at={read.readAt} />
         </header>
+        {/* the open pull requests over time, at the top of the page (`OpenPullHistory`, ADR-1516 section 8) */}
+        <OpenPullHistory org={org} />
         <Read read={read} />
         {answer !== null &&
           (answer.repos.length === 0 ? (

@@ -397,7 +397,8 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)
-            manager.env.lima = Lima(harness.fake, prefix=PREFIX)
+            # the hub's switch `warm_vm_pool` on (ADR-1824): the warm VM this test hands to its session
+            manager.env.lima, manager.env.warm_pool = Lima(harness.fake, prefix=PREFIX), lambda: True
             manager.env.physical_mib = lambda: 32768 + 4 * 8400
 
             async def idle() -> float:  # the test machine's own load and disk do not decide here
@@ -445,7 +446,8 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert notified == (2, 2)  # pushed and the heartbeat brought forward per state change
     assert capacity == {"vm_memory_budget_mib": capacity["vm_memory_budget_mib"], "vm_memory_used_mib": 8400,
                         "vm_slots_total": capacity["vm_slots_total"], "vm_slots_free": capacity["vm_slots_total"] - 1,
-                        "pool_ready": 0, "cpus": os.cpu_count(), "memory_total_mib": 32768 + 4 * 8400,
+                        "pool_ready": 0, "vm_pool_cpus": 4, "cpus": os.cpu_count(),
+                        "memory_total_mib": 32768 + 4 * 8400,
                         "vms_running": 1, "sessions_active": 0, "work_vms_running": 0,
                         # the input of the capacity warning (DEVICE-CPU): the room beside the VM. The first
                         # heartbeat of a runner has no previous CPU reading, so it carries no load measurement, and

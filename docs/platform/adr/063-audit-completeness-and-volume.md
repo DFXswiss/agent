@@ -201,6 +201,20 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   log's work and statements stay within 4 ms and the writers' waits are those of their own queue
   (`tests/platform/hub/core/test_read_log_wait.py`); figures beside the API writes are in `hub-call-inventory.md`
   (V51, V52).
+- Proposed for the owner's decision, not decided (#1889, ADR-1191 V51), one route only: the audit rows of
+  `PUT /v1/orgs/{org}/pull-overview` take the way of the read log's rows above.
+  They are its own row `org.pull_overview`, written in the save's transaction (`agent_hub.audit.readwait.record`),
+  and the write log's first row of a key of exactly that method and route template (`request.write`,
+  `request.refused`, `readwait.deferrable_write`).
+  The sentence above that keeps the write log's rows appended as before stays true for every other route; the check of
+  `hub.audit_read_wait` and the passes admit no other route's write row.
+  What holds for these rows as for the reads: each is committed before the answer leaves, appended under the lock,
+  gapless and hash-linked, counted in `reads_waiting` meanwhile, and the rows of one organization keep the order of
+  their saves.
+  What changes for them: while the lock is held their place in the chain comes after rows of writers that committed
+  meanwhile, so their `seq` order can differ from their `at` order.
+  The amendment of ADR-1516 section 2 for V51 states the same; the owner confirms or rejects it before the change is
+  merged.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,

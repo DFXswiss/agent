@@ -14,10 +14,9 @@ from psycopg.rows import dict_row
 from agent_runner import vm_size
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import capacity
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import records, service
+from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import Pooled
 
@@ -36,8 +35,10 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
     return created
 
 
-def on_class(world: World, vm_class: str, **changes: Any) -> None:
+def on_class(world: World, vm_class: str, *, disk_free_gib: int | None = None, **changes: Any) -> None:
+    """The device's class and settings; `disk_free_gib`: its measured free disk (`World.disk_free_gib`, #1855)."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_class, **changes})
+    world.disk_free_gib = disk_free_gib
 
 
 def disks(world: World) -> list[int]:
@@ -133,8 +134,8 @@ def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> No
 
 
 def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
-    """Review 1 of #1304: two 1-core VMs of 15 GiB fit a quota of 60 GiB, two clones of a 50 GiB base do not."""
-    on_class(world, vm_size.M6, slots=3, disk_quota_gib=60, queue_seconds=2)
+    """Review 1 of #1304: two 1-core VMs of 15 GiB fit 60 GiB of free disk, two clones of a 50 GiB base do not."""
+    on_class(world, vm_size.M6, slots=3, disk_free_gib=60, queue_seconds=2)
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
     assert world.run(lambda vms: vms.request(session(), {"cpus": 1}))["created"] is True
@@ -145,7 +146,7 @@ def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
 
 
 def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
-    on_class(world, vm_size.M6, disk_quota_gib=40)
+    on_class(world, vm_size.M6, disk_free_gib=40)
     assert world.run(lambda vms: vms.can_start(1)) is True  # 15 GiB of one core
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
@@ -154,8 +155,8 @@ def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
 
 def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
     """Review 2 of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB, not the 60 GiB of its 4 cores. With one
-    entry and a quota of 135 GiB a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
-    on_class(world, vm_size.M6, disk_quota_gib=135)
+    entry and 135 GiB free a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
+    on_class(world, vm_size.M6, disk_free_gib=135)
     assert world.image is not None
     image = world.image
     world.known_bases[image] = 70
@@ -173,20 +174,17 @@ def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: Wor
     assert world.run(again) is True
 
 
-def test_the_room_of_the_device_counts_a_pool_entry_with_the_disk_of_its_base(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review of #1304 (ADR-1085 D3, no quota): with a 70 GiB base the pool entry holds 70 GiB and a 1-core clone
-    needs 70 GiB; a volume of 40 (reserve) + 70 + 69 GiB leaves 69 GiB, so the clone does not fit - counted with the
-    60 GiB of the pool's cores it would. The report of the slots counts the same disk."""
-    on_class(world, vm_size.M6)
+def test_the_room_of_the_device_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
+    """Review of #1304, measured (#1855): with a 70 GiB base the pool entry may take 70 GiB and a 1-core clone needs
+    70 GiB (charged with the base's real size, not its 15 GiB); 70 + 69 GiB free leave 69 GiB beside the pool entry, so
+    the clone does not fit - counted with the 60 GiB of the pool's cores it would. The report of the slots counts the
+    same disk."""
+    on_class(world, vm_size.M6, disk_free_gib=70 + 69)
     assert world.image is not None
     image = world.image
     world.known_bases[image] = 70
-    monkeypatch.setattr(service, "disk_total_gib", lambda _home: capacity.HOST_DISK_RESERVE_GIB + 70 + 69)
 
     async def body(vms: WorkVms) -> tuple[bool, int, int]:
-        vms.deps.disk_room_gib = service.disk_room_of(vm_size.M6, vms.deps.db, lambda: "/home")
         await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
         fits = await vms.can_start(1)
         return fits, vms.pool_gib, (await vms.slot_state()).disk_used_gib

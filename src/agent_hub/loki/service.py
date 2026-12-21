@@ -39,7 +39,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.loki import params as query_params
 from agent_hub.loki.params import Query
@@ -142,7 +142,8 @@ CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
 answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
 (`claims.answered`)."""
 OTHER_PROGRAM = (
-    "EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
+    "(EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
+    " OR EXISTS (SELECT 1 FROM hub.session_combination sc WHERE sc.session_id = s.id))"
 )
 """The session's task is pinned to another agent program than the first (`hub.task_combination`, ADR-1027): its access
 kinds `api_key` and `subscription` have the first program's names but are not Anthropic's (owner decision of
@@ -282,6 +283,12 @@ def _audit(
 def admit(connection: Connection, device: UUID, request: Request, now: datetime, *, configured: bool) -> Admission:
     """Admit one attempt (module docstring) inside the caller's transaction; `Refused` (audited) or `HubError`."""
     operation = _operation(connection, device, request)
+    # ADR-1882: the global audit lock first, as the registration of an operation holds it while it decides a review
+    # child of another provider (`agent_hub.agents.review_child.decide` reads whether the task read production logs):
+    # the two wait for each other, so a log query and such a child never both pass; the audit row below takes the same
+    # lock again (it is re-entrant); every holder of `LOCK` - this admission and a production-log claim
+    # (`agent_hub.loki.claims.claim`) - takes the audit lock first, so no deadlock arises
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute(LOCK)
     try:
         query = _checked(connection, operation, request, now, configured)

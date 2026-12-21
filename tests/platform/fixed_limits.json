@@ -42,6 +42,9 @@
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/pulls/history.py": {
+   "ORGS_MAX": "page"
+  },
   "src/agent_hub/supervision/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -1828,7 +1831,6 @@
    "RUN_COMMAND_LIMIT": "page",
    "RUN_OUTPUT_LIMIT": "size",
    "SYNC_LIMIT": "page",
-   "disk_max_gib": "external",
    "max_cpus": "setting",
    "work_max_cpus": "setting"
   },
@@ -4860,6 +4862,9 @@
   },
   "contracts/api/pulls-open-counts.response.json": {
    "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/pulls-open-history.response.json": {
+   "/properties/points/maxItems": "page"
   },
   "contracts/audit/org.pull_overview.json": {
    "/properties/before_count/maximum": "setting",

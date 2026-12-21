@@ -12,9 +12,10 @@ the request pipeline answers `503 unavailable` when that fails, so no read leave
 first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the
 row waits in `hub.audit_read_wait` for its place (`agent_hub.audit.readwait`, ADR-063 section 3 amendment of
 2026-12-18), so a read never waits for a writer of the chain (ADR-1191). The write log's rows are appended at once as
-before. Every further read of the key inside the window waits until the first row is stored and only counts. When the
-window ends - the sweeper runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one
-row `audit.repeat` with the IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most
+before, except those of the one route of `readwait.ROUTE`, which wait like a read's (ADR-1191 V51). Every further
+read of the key inside the window waits until the first row is stored and only counts. When the window ends - the
+sweeper runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row
+`audit.repeat` with the IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most
 `max_keys` windows are open: beyond that the oldest are ended early.
 
 Nothing of the read log's background work waits for the audit lock (ADR-063 section 3 amendment of 2026-12-19,
@@ -90,7 +91,8 @@ FIRST_WAIT_SECONDS = 30.0
 REPEAT_ACTION = "audit.repeat"
 DEFERRABLE = "read."
 """The actions whose first row waits in `hub.audit_read_wait` instead of waiting for the audit lock (the reads; the
-write log's `request.write` and `request.refused` are appended as before)."""
+write log's `request.write` and `request.refused` are appended as before, except those of the one route of
+`agent_hub.audit.readwait.ROUTE`, ADR-1191 V51)."""
 
 
 def _result(status: int) -> str:
@@ -284,11 +286,13 @@ class ReadLog:
     def _store_first(self, row: AuditRow) -> tuple[AuditRow, int | None, int | None]:
         """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
         (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
-        (`agent_hub.audit.readwait`), so it never waits for a writer of the chain (ADR-1191); every other row (the
-        write log's) is appended as before. The stored row, its `seq` when appended, its waiting `id` when not."""
+        (`agent_hub.audit.readwait`), so it never waits for a writer of the chain (ADR-1191); so is a write log row of
+        the one route of `readwait.ROUTE` (`readwait.deferrable_write`, ADR-1191 V51); every other row (the write log's
+        of every other route) is appended as before. The stored row, its `seq` when appended, its waiting `id` when
+        not."""
         with transaction(self._pool) as connection:
             placed = place(connection, row)
-            if not placed.action.startswith(DEFERRABLE):
+            if not (placed.action.startswith(DEFERRABLE) or readwait.deferrable_write(placed)):
                 stored = append_audit(connection, placed)
                 return stored.row, stored.seq, None
             appended = try_append_audits(connection, [placed])
