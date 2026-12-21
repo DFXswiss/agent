@@ -77,3 +77,22 @@ What stood in the way:
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-21 (continued): where the truth comes from and where the reviewer runs
+
+Production showed two refusals on the device before any Review 2 of decision 4 ran.
+
+1. **The request.**
+   The runner's check of `subagent.request` admitted only models of its packaged catalog, which lists the first program's models, so the reviewer request failed with `model_not_allowed` before the hub saw it.
+   The truth stays with the hub ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)): a request with the profile `review` whose model that catalog does not list passes the runner with its syntax checked only, and the runner names and reads no Review 2 model, policy or program list.
+   The hub decides it in check H4b: the reviewer of decision 4 gets its own combination, a pinned task's refusals stay as they were, and a task without a pin refuses a model its catalog does not offer (`model_not_allowed`).
+2. **The placement.**
+   A child the hub keeps on its parent's device is started there before any device state lists it, from the registration answer, which names no program; the reviewer then ran the first program on its model and was refused (`model_not_served`).
+   So a child with its own combination never stays on its parent's device (`agent_hub.operations.placement.device_for`), also not as a fallback, for a bound task or for a parent without `capacity.move`.
+   It goes to another device that announces the program's runtime and `capacity.move`, whose runner starts it from its device state entry with the program and the model.
+3. **The trade-off.**
+   Where only the parent's device runs the second program, the reviewer request is denied (`model_not_allowed`) and the merge waits for a Review 2 of the preferred model (decision 9); it never runs on the wrong program.
+4. **What remains.**
+   A child started on its parent's device still gets no program from the registration answer; this also holds for every subagent of a task pinned to the second program.
+   Lifting the placement rule needs the hub to name the child's program in that answer under a feature the runner announces, and the runner to start the child with it.
+   The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request through the runner's check, the hub, the placement, the device state, the record check and the merge gates.

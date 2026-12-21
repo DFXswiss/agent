@@ -1,0 +1,99 @@
+"""ADR-1882 decision 4 end to end: one Review 2 of a first-program task on the accepted second program, from the
+session's `subagent.request` to the merge gates (amendment of 2026-12-21).
+
+`test_review_child` registers the hub's body directly, so a refusal on the device before the hub cannot show there; in
+production the runner's formal check refused this request (`model_not_allowed`), and a child kept on its parent's
+device started without its program (`model_not_served`). Here the request starts as the session writes it - the model
+and the profile the coordinator's real Review 2 job names - and passes, in order:
+
+1. the runner's real formal check with the packaged catalog (`agent_runner.operations.checks.check`);
+2. the registration the runner sends for it (`child_model`, `child_profile`, `agent_runner.operations.register.build`)
+   at the real hub: H4b, the child's own combination, its access order on the owner's own record of the family;
+3. the placement on another device that runs the second program (`agent_hub.operations.placement.device_for`: never
+   the parent's device, whose runner would start the child without its program);
+4. that device's state and the runner's reading of it (`agent_runner.sessions.desired`), the program and the model it
+   starts the child with (`agent_runner.model.ordered.model_of`, `program_fields`);
+5. the hub's record of the child's model and the A38 record check against it (KONZEPT E-80,
+   `agent_runner.github.a38_models`: provider, the label `GPT-6.3 Astra`, the model number);
+6. the decision both merge gates take (the device's merge rule and the hub's auto-merge rule, `_gates`).
+
+Simulated are only the facts `test_review_child` simulates: the release's acceptance, the owner's record of the family
+and the devices' features."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_runner.github import a38_models
+from agent_runner.model import ordered, orders
+from agent_runner.operations import checks
+from agent_runner.sessions.desired import desired_sessions, program_fields
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_pinned import _order, _pinned, _record
+from tests.platform.hub.models.test_review_child import ASTRA, CODEX, _accepted, _gates, _instructed, _main, _record_of
+from tests.platform.runner.operations.test_checks import request as check_request
+
+SUBAGENT = "subagent.request"
+
+
+def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    # the session follows the coordinator's real Review 2 job
+    model, profile = _instructed()
+    assert (model, profile) == (ASTRA, "review")
+    # 1. the runner's formal check passes it on to the hub
+    params = {"purpose": "Review 2", "prompt": "Review pull request 7.", "model_id": model, "profile": profile}
+    checked = checks.check(check_request(SUBAGENT, params))
+    assert (checked["model_id"], checked["profile"]) == (ASTRA, "review")
+    # 2. the registration as the runner sends it; the hub decides the reviewer of decision 4
+    body: dict[str, Any] = {
+        **ops.request(session, SUBAGENT),
+        "child_model": checked["model_id"],
+        "child_profile": checked["profile"],
+    }
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert ops.operation(str(body["operation_id"]))[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        child,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+    kind, source = _order(keys, child)[:2]
+    assert (kind, source) == ("subscription", "own")
+    # 3. placed on the other device that runs the second program, never with its parent
+    assert answer.get("child_elsewhere") is True
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
+    # 4. that device's runner reads the child from its device state: the second program with the hub's model
+    found = keys.state(keys.issuer)
+    [desired] = [item for item in desired_sessions(found) if item.session_id == child]
+    assert desired.parent_session_id == session
+    assert desired.agent_program == CODEX
+    assert desired.program is not None
+    assert desired.program.model_id == ASTRA
+    assert program_fields(desired)["agent_program"] == CODEX
+    choice = ordered.model_of(None, desired, orders.Order(seq=1, kind=kind, source=source))
+    assert (choice.access, choice.model_id) == ("subscription", ASTRA)
+    # 5. the device reports the start on the model; the hub records it, and the review record is checked against it
+    desk = keys.bill.meter.desk
+    desk.walk(child, "vm_assigning", "prompt_delivering", device=keys.issuer)
+    desk.transition(child, "working", device=keys.issuer, model_access="subscription", model_id=ASTRA)
+    response = ops.fleet.client(ops.device).get(f"/v1/device/tasks/{task}")
+    assert response.status_code == 200, response.text
+    ran = [item["model_id"] for item in response.json()["sessions"] if item["depth"] > 0]
+    assert ran == [ASTRA]
+    assert a38_models.expected(ASTRA) == {"provider": "OpenAI", "model": "GPT-6.3 Astra", "model_number": ASTRA}
+    reasons, permitted = a38_models.verdict(_record_of(ASTRA), ran)
+    assert reasons == []
+    assert permitted == sorted(["OpenAI", "GPT-6.3 Astra", ASTRA])
+    # 6. both merge gates require the accepted model, from the parent's device state
+    _gates(keys.state(keys.device), ASTRA)
