@@ -481,8 +481,10 @@ def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(
         assert refused.value.code == "rights_denied"
         assert str(refused.value).startswith("ready_rule=review_unreadable: ")
         assert str(refused.value).endswith(f"({review2_decision.MISSING})")
-        # the rule read the trusted file of the default branch before it judged the reviews
-        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" in github.calls
+        # ADR-1905: the rule reads a person's draft hold (the issue timeline) first and no longer the trusted guard file
+        # (`guard_owns_ready` is withdrawn), then the approval policy before it judges the reviews
+        assert github.calls[0] == f"/repos/{RULE_REPO}/issues/7/timeline"
+        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" not in github.calls
     # with the hub's decision the requirement the rule judges by is that model, never `review_unreadable`
     for named in (FABLE, ASTRA):
         review2_decision.take({"review2_models": {"develop": named}})

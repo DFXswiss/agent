@@ -9,6 +9,7 @@ The queue takes one entry at a time without batching, with a check timeout of 15
 - Deviates from DESIGN.md: no
 - Summary: Every pull request into develop is merged through GitHub's merge queue, which runs the required check `check` of `platform-pr-check` on the pull request's merge result with the newest develop (and with the entries ahead of it in the queue) and merges only when that run passed.
   Two pull requests that each pass `check` alone can no longer turn `check` on develop red together; `platform-static` (lint, format, types) stays outside the queue (section 5).
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` is a required check now and runs on the queue as well.
 
 The owner, 2026-12-16, after the release pull request develop -> staging turned red:
 

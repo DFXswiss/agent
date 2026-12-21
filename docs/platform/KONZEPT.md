@@ -2189,6 +2189,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
+  Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
   ADR-902 ersetzt).
   Das
@@ -2210,6 +2211,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar.
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
+  Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
   Zwei Grenzen: Erstens wirken eigene
   Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
@@ -2262,6 +2264,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
+  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
@@ -2275,6 +2278,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
+- **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
+  Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
+  Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
+  Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
 
 <a id="e-60"></a>
 
@@ -2305,6 +2312,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
 - **Nachtrag (Regel des Owners vom 2026-12-15):** „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
   Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
+- **Nachtrag (Entscheid des Owners vom 2026-12-21):** Die Regel, dass eine Person einen fertigen Draft aus dem Draft nimmt und dass ein Agent oder eine Session den Merge nie selbst anstösst, ist vollständig aufgehoben ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
+  Ein berechtigter Agent (Session, lokal verbundener Agent, gehosteter Orchestrator) nimmt einen fertigen Pull Request aus dem Draft und bittet den Hub um den Merge, für seine Person und mit deren Merge-Freigabe; der Executor des Hubs merged genau den festgehaltenen Head, sobald alle Bedingungen gelten.
+  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freigaben, Merge-Manager, Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -3272,6 +3282,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+  **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
+  Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
 
 <a id="e-77"></a>
 
@@ -3612,8 +3624,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      `.github/a38.json`) oder nicht.
   3. **Der ganze Standard, nicht nur die Texte.**
      Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
-     A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
+     A38-Standard durch: zuerst der Draft-Pull-Request, ein eigener, erzeugter lokaler CI-Bericht
      zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
+     Ersetzt durch die Entscheidung des Owners vom 2026-12-21
+     ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): das frühere „nie selbst
+     ‚Ready‘“ gilt nicht mehr; die Session nimmt ihren fertigen Draft selbst aus dem Draft, sobald Review 1 und ein
+     mängelfreier Review 2 genau den aktuellen Head nennen (ADR-1298), und bittet den Hub um den Merge.
   4. **Fail-closed.**
      Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
      Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
@@ -3641,7 +3657,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   deshalb entscheidet der Hub den Geltungsbereich.
 - **Umsetzung:** teilweise – Punkt 1 (mit dem echten Modell), 2 und 4 für Kommentare und Pull-Request-Texte
   (`agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`).
-  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst und nie selbst „Ready“ als Prüfung
+  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst als Prüfung
   der Operationen, die Freigabe-Prüfung von ADR-871 für jedes Repository der Organisation); die Jobs eines
   Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
   `not_configured`).
@@ -4038,9 +4054,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-15
 - **Regel:**
   1. **Eine Runner-Version je Release.**
-     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
-     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
-     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+     Jedes Release hat eine Runner-Version, eine ganze Zahl (`agent_runner.sync.ws.RUNNER_VERSION`); der Hub eines Releases erwartet eine Mindestversion (`agent_hub.device.runner_version.MINIMUM`), die nie über der Version seines eigenen Releases liegt.
+     Beide stehen einmal im Repository, nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ergänzt am 2026-12-21 ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), in den Worten des Auftraggebers: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
+     Die Mindestversion steigt nur für den Betrieb von Lima-VMs (starten, stoppen, dimensionieren, verbinden), nie für eine Geschäftsregel; `runner_version.RAISES` nennt zu jeder Runner-Version Grund und Art (`vm` oder `rule`), und ein Test verweigert eine Mindestversion der Art `rule`.
   2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**
@@ -4202,6 +4219,44 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
 - **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+
+<a id="e-94"></a>
+
+### E-94 – Der Hub nimmt jede Webhook-Meldung an, die GitHub anbietet, und speichert jede vollständig
+
+- **Datum:** 2026-12-21
+- **Regel:** Verbindlich ist die folgende Anforderung.
+  Sie beschreibt den Soll-Zustand, nicht den heutigen Stand (Punkt 5).
+  1. **Jedes Ereignis.**
+     Der Hub abonniert jedes Webhook-Ereignis, das GitHub der Plattform ohne Kosten anbietet, und nimmt jede Meldung davon an.
+     Das gilt auch für ein Ereignis, das heute kein Ablauf nutzt, und für eines, das GitHub erst später einführt.
+  2. **Jede Meldung, vollständig und im Klartext.**
+     Jede angenommene Meldung wird vollständig und unverändert in der Agent-Datenbank gespeichert, mit den Kopfzeilen, die GitHub mitschickt, und im Klartext.
+     Das gilt für jedes Repository und für alles, was die Meldung trägt, auch für Texte und Code-Ausschnitte.
+  3. **Annehmen und Speichern zuerst.**
+     Das Annehmen und Speichern ist der erste Schritt und der wichtigste.
+     Das Nutzen der gespeicherten Meldungen ist ein nachgelagerter Schritt.
+     Kein nachgelagerter Schritt entscheidet darüber, ob eine Meldung angenommen oder gespeichert wird, und sein Fehler verliert keine Meldung.
+  4. **Es bleibt.**
+     Angenommen wird nur eine Meldung, deren Signatur zu einem aktiven Hook gehört.
+     Keine gespeicherte Meldung wird gelöscht ([E-66](#e-66)).
+     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)).
+  5. **Anforderung und Stand sind getrennt.**
+     Die Punkte 1 bis 4 sind die Anforderung.
+     Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme.
+- **Wortlaut:** „Jeder Webhook, den uns GitHub kostenlos anbietet, nehmen wir, jeden!
+  Jede Message wird gespeichert!
+  Danach müssen diese Informationen nützlich genutzt werden, das ist aber ein nachgelagerter Prozess, das Wichtigste ist Step 1, dass Webhooks von GitHub entgegengenommen und gespeichert werden.“
+  Auf die Frage, wie der Hub die vollständigen Meldungen speichern soll, die auch Texte und Code-Ausschnitte aus privaten Repositories enthalten: „Vollständig im Klartext.“
+  (Entscheid des Auftraggebers vom 2026-12-21; Schreibweise angeglichen.)
+- **Bezug:** Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7: Der Hub speichert die ganze Meldung im Klartext, für jedes Repository, nicht mehr nur versiegelte Felder ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Ändert [E-67](#e-67) für diese Meldungen: Gespeichert wird auch, was GitHub hält, samt den Code-Ausschnitten, die eine Meldung trägt, und auch doppelt (dieselbe Änderung über zwei Webhooks, die neue Tabelle neben `hub.github_delivery`); für alles andere bleibt E-67.
+  Ändert [E-83](#e-83) in einem Satz: Texte (Beschreibung, Kommentare) liegen mit der Meldung auch im Hub, nicht mehr nur bei GitHub.
+  Ändert [A25](#a-25) und [§5 Punkt 2](#k-5-b2) über E-83 hinaus für jedes Repository: Die Hub-Anwendung sieht jede gespeicherte Meldung im Klartext (Vermerk in A25).
+  Ergänzt [E-93](#e-93): Eine Meldung ist keine Lesung bei GitHub; die gespeicherten Meldungen sind der Eingang, aus dem die Agent-Datenbank nachgeführt wird, und die Hintergrundsynchronisierung holt nur nach, was als Meldung fehlt.
+  Erweitert die Ereignisse von [ADR-798](adr/798-github-limit-never-holds-up-work.md) Abschnitt 6 (acht) und A1.1 (elf) auf alle und ändert A1.1 (1 MiB, Prüfung des Besitzers für einen App-Hook), A1.2 (ein Hook gehört einem Besitzer) und A1.7 (einzeln gewählte Ereignisse; der Organisations-Webhook wird nicht mehr gelöscht).
+  [E-66](#e-66) und [E-87](#e-87) bleiben unverändert.
+- **Umsetzung:** offen – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4371,7 +4426,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
   die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
-  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  **Geändert durch [E-94](#e-94)** (2026-12-21): Für jedes Repository sieht die Hub-Anwendung jede gespeicherte Webhook-Meldung von GitHub im Klartext, mit allen Texten und Code-Ausschnitten, die sie trägt ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
@@ -4514,7 +4570,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Den Host des zentralen Ausführers hat der Auftraggeber am 2026-12-16 entschieden: den Hub-Host (D-538-2, geändert).
-    Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
+    Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate von `agy` (`images/atk-gate.json`: `codex_app_server` seit [ADR-1911](adr/1911-the-gate-record-needs-no-committed-run-report.md) `passed` true, `antigravity_cli` `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
 - Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
@@ -4538,6 +4594,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
     Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
   - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
+- Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
+  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
+    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
+    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
+    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
+    Was GitHub nicht zustellen konnte, holt nichts nach.
+  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).

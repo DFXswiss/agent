@@ -75,12 +75,13 @@ added what the first reading missed (the `additions-*` files):
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 142 | 10 | 4 | 156 |
-| medium | 195 | 23 | 13 | 231 |
-| low | 92 | 23 | 84 | 199 |
-| total | 429 | 56 | 101 | 586 |
+| high | 145 | 10 | 4 | 159 |
+| medium | 196 | 23 | 13 | 232 |
+| low | 92 | 23 | 86 | 201 |
+| total | 433 | 56 | 103 | 592 |
 
-586 items in 951 modules; 461 modules decide nothing (their line in the module table names why).
+592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -517,6 +518,7 @@ covers that.
   - Kind: admit, policy-check, fallback
   - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
   - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
+  - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -532,6 +534,29 @@ covers that.
   - Kind: admit, policy-check
   - Where: `src/agent_runner/github/merge.py` `ran_of` (383), `failed_earlier` (513), `_decide` (318-322)
   - Decides: that the merge gate requires a heavy check only when the app posted a status of it for the head under the current digest, or when its newest result under an earlier digest is `failure`.
+  - Package: WP-29
+- ID: RG-01
+  - Risk: high
+  - Verdict: moves
+  - Kind: policy-check, admit
+  - Where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of`, `hold_of`, `own_accounts`, `refusal`, `permit`; `src/agent_runner/github/ready_shapes.py` (the permit the client requires); called from `text_gate.ready_checked` and `pull_update`
+  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
+    Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
+  - Package: WP-29
+- ID: RG-02
+  - Risk: high
+  - Verdict: moves
+  - Kind: policy-check, local-state
+  - Where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)
+  - Decides: which A38 reviews a merge, an auto-merge attempt the hub ordered and the Ready rule need into a base, and which model Review 2 must name there - read from the policy shipped with the runner release and, since ADR-1882, from the device state's `review2_models`.
+    A change of that rule needed a runner release (`MINIMUM = 7`, withdrawn on 2026-12-21: `agent_hub.device.runner_version`).
+  - Package: WP-29
+- ID: RG-03
+  - Risk: high
+  - Verdict: moves
+  - Kind: policy-check
+  - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
+  - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -642,7 +667,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `merge` (448), `list_reviews` (177-191)
+  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; `_decide` is also called by the device auto-merge's `merge_checks` (`automerge.py` 691); the merge itself is the hub's merge request (`merge_answer`)
   - Decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
   - Package: WP-29
 - ID: GA-48
@@ -1449,6 +1474,13 @@ covers that.
   - Where: `src/agent_runner/sync/push.py` `Pusher._fail` (338), `_prepare` (302), `run` (625); `src/agent_runner/sync/outbox.py` `sync_fatal` (383), `clear_fatal` (388)
   - Decides: that the device stops sending anything to the hub (stored flag, survives restarts) until an operator clears it on the device, while its sessions keep running.
   - Package: -
+- ID: RG-04
+  - Risk: medium
+  - Verdict: moves
+  - Kind: policy-check
+  - Where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule it calls (`ready_rule.check`, 1077)
+  - Decides: that an auto-merge attempt the hub already ordered is refused on the device by the device's own copy of the text, review and light-check rules, so the outcome of a hub decision depends on the runner release.
+  - Package: WP-29
 - ID: AD-01
   - Risk: medium
   - Verdict: moves
@@ -1726,7 +1758,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, admit, choose
-  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `_declares` (572), `merge_check` (621, 637), `merge` (666, 703), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330);
+  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `merge_check` (621, 637), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330);
     `src/agent_runner/github/migration_numbers.py` `requirements_only` (787, called at 783), `REPAIR_TEXT` (117)
   - Decides: that `github.merge`, in the pre-check and again right before the merge call, refuses `merge_outdated` with the number to take when the pull request's new or changed migrations, read against the current tip of the base, take a number the base took meanwhile, take one twice, leave a gap or change a base migration; that a base without a declaration that fits checks nothing;
     that a rename which keeps the file's bytes and belongs to a repair the review decides (`REPAIR_TEXT`), or in an ID series changes only its `-- requires:` lines, does not block the merge, although the status `agent/migrations` stays red for it;
@@ -1736,7 +1768,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500), `RETARGETED` (85), `merge` (666-703)
+  - Where: `src/agent_runner/github/merge.py` `serialised` (529), `lock_key` (509), `LOCK_WAIT_S` (497), `LOCK_POLL_S` (499), `BUSY` (500); the device's merge call (`merge`, `RETARGETED`) is retired by ADR-1905, and the hub's executor writes the merge
   - Decides: that on a base that declares migration series this device merges one pull request at a time per repository and base, under an in-process lock and an advisory lock of its own store; that a merge waits at most 120 s for the one before it and then fails `timeout`, retryable; and that a base that changed while the merge waited is refused `merge_outdated`.
   - Package: WP-29
 - ID: EA-01
@@ -4572,6 +4604,7 @@ covers that.
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
 | additions for the runner settings | [additions-settings.md](runner-logic-inventory/additions-settings.md) | 1 |
 | additions for the Telegram bridge | [additions-telegram.md](runner-logic-inventory/additions-telegram.md) | 14 |
+| additions for the GitHub gates (ADR-1932) | [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md) | 4 |
 
 ## Modules
 
@@ -5324,7 +5357,7 @@ covers that.
 - Module: `src/agent_runner/github/autofix.py`
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
-  - Items: none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides)
+  - Items: RG-04
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`
@@ -5334,7 +5367,7 @@ covers that.
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
 - Module: `src/agent_runner/github/checks_rule.py`
-  - Items: none - reads the light checks the repository's trusted `.github/pr-guard.json` names and the newest run of each on one head (measurements, ADR-1153 decision 10); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
+  - Items: RG-03
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`
@@ -5391,6 +5424,8 @@ covers that.
   - Items: none - measures a merge's branches against the release branches the hub names, for the hub, which refuses (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/merge3.py`
   - Items: GA-51
+- Module: `src/agent_runner/github/merge_answer.py`
+  - Items: none - returns the hub's merge request of `github.merge` as the result and decides nothing (ADR-1905)
 - Module: `src/agent_runner/github/merge_base.py`
   - Items: GA-52, GA-53, GA-54
 - Module: `src/agent_runner/github/merge_commit.py`
@@ -5434,9 +5469,9 @@ covers that.
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
 - Module: `src/agent_runner/github/ready_rule.py`
-  - Items: none - reads the A38 review facts of one head with the merge's review rule and the trusted `.github/pr-guard.json` (measurements, ADR-1298); its refusal is the own check of `github.update_pull_request`, like `review_rule` of `github.merge`, and decides no work
+  - Items: RG-01
 - Module: `src/agent_runner/github/ready_shapes.py`
-  - Items: none - recognises the request shapes that take a pull request out of draft and the permit of the Ready rule (format, ADR-1298); the client's refusal is the backstop of that operation's own check, like `vendor_names`
+  - Items: RG-01
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`
@@ -5446,11 +5481,11 @@ covers that.
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
 - Module: `src/agent_runner/github/review2_decision.py`
-  - Items: none - keeps the hub's decision of the Review 2 model of each base from the device state (`review2_models`, ADR-1882) and hands it to the review rule; it decides nothing and refuses while the decision is unknown
+  - Items: RG-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
 - Module: `src/agent_runner/github/review_rule.py`
-  - Items: none - reads the A38 review facts of one head with the guard's own selection and parser and the base's rule from the shipped approval policy (measurements, ADR-1153); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
+  - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`
   - Items: GB-34
 - Module: `src/agent_runner/github/selection.py`

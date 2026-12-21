@@ -1282,6 +1282,10 @@
       "group": "credential"
     },
     {
+      "action": "github.head_read_installation",
+      "group": "credential"
+    },
+    {
       "action": "logs.release",
       "group": "settings"
     },

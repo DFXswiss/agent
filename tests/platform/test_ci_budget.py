@@ -20,14 +20,14 @@ REVIEW = "ci-after-review-1.yml"
 OPEN = "auto-release-pr.yaml"
 SOURCE = "platform-release-source.yml"
 GATE = "platform-release-gate.yml"
-# The Review 1 gate dispatches both jobs in the most expensive case. A release PR reuses its head's
+# The Review 1 gate dispatches both jobs for every feature PR (ADR-1921). A release PR reuses its head's
 # push and adds source validation, plus the release judgment for staging -> main.
 FANOUT = {
     "feature": (REVIEW, CHECK, STATIC),
     "develop": (CHECK, STATIC, OPEN, SOURCE),
     "staging": (CHECK, STATIC, OPEN, SOURCE, GATE),
     "main": (CHECK, STATIC),
-    "merge_group": (CHECK,),
+    "merge_group": (CHECK, STATIC),  # both required checks run on the merge result (ADR-1921)
 }
 LIMIT = 600
 
@@ -85,7 +85,7 @@ def files() -> dict[str, Any]:
 def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
     spent = {event: seconds(files, event) for event in FANOUT}
     assert all(0 < total <= LIMIT for total in spent.values()), spent
-    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 420}
+    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 540}
     # ADR-1478: the coordinator can start both before Review 1. That same gate checks the dispatch
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
@@ -134,7 +134,8 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        ("develop", ["check"]),
+        # ADR-1921: develop requires both light jobs; the merge result is the merge queue's (ADR-1471), not strict's
+        ("develop", ["check", "static"]),
         ("staging", ["check", "static", "release source branch"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],

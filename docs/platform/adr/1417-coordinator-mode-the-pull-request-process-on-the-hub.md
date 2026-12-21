@@ -128,6 +128,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 - Job: `closing`
   - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head (the owner's addition above).
     Ready follows the repository's own rules, as today: where the trusted `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`, as in DFXswiss/agent), the session requests nothing; elsewhere it requests `github.update_pull_request` with `draft: false`, which the platform grants only under ADR-1298.
+    Changed by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): the session requests `draft: false` in every repository, also where `lifecycle.auto_ready` is set (`coordinator.texts.READY`).
 - Job: `ask`
   - The session: asks the person with `human.question` in the hub's words.
 

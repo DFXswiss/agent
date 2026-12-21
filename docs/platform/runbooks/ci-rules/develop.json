@@ -20,6 +20,10 @@
           {
             "context": "check",
             "integration_id": 15368
+          },
+          {
+            "context": "static",
+            "integration_id": 15368
           }
         ]
       }

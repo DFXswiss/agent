@@ -103,6 +103,7 @@ Why they passed:
     The workflows and checks its `lifecycle` requires (`required_workflows`, the selected `conditional_workflows` and their `required_checks`) need a run on the head.
     The other workflows of `workflow_approval.workflows` count once they ran on the head: the gate of ADR-902 starts `platform-static` only for its paths (ADR-863 point 3), so a head without its run is no missing check, while a run that did not pass blocks.
     For this repository that is `check` of `platform-pr-check`, required, and `static` of `platform-static`, judged when it ran.
+    Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` of `platform-static` is required in `lifecycle` like `check`, and the gate starts it for every pull request, so a head without its run is a missing check here.
     The workflow runs and check runs of the head commit count whatever their event, so a release pull request's light checks, the push runs of its head commit (ADR-957), count as such; no release pull request is exempt.
     Per workflow (`created_at`, then ID) and per check name (ID) only the newest run decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled, neutral or failed is.
     A skipped check run is no success.

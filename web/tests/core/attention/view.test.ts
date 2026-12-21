@@ -60,7 +60,7 @@ describe('reasons and actions', () => {
       key: 'attention.reason.quota_choice.at',
       params: { time: '14:05' },
     });
-    // HOT-52: an operation waits for the GitHub account's quota and goes on by itself at that time
+    // HOT-52: an operation waits for the GitHub account's quota and is checked again at that time (ADR-1051 addendum)
     expect(reasonText('working', { reason: 'github_wait', wait_until: until }, options)).toEqual({
       key: 'attention.reason.github_wait.at',
       params: { time: '14:05' },
