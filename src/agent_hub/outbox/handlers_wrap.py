@@ -15,5 +15,12 @@ from agent_hub.outbox.bodies import WrapBody
 
 def handle(item: ItemContext, body: WrapBody) -> None:
     """Store the wrap (W3) and announce it after the commit."""
-    stored, kinds = wraps.store(item.connection, item.device, [body.wrap], now=item.now, root_key=item.push.root_key)
+    stored, kinds = wraps.store(
+        item.connection,
+        item.device,
+        [body.wrap],
+        now=item.now,
+        root_key=item.push.root_key,
+        org_admins=item.push.org_admins,
+    )
     item.after.append(lambda: wraps.publish_wraps(stored, kinds))
