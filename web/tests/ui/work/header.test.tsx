@@ -1410,6 +1410,147 @@ describe('"Create"', () => {
     expect(ids[1]).toBe(ids[0]);
   });
 
+  /** A second organization the member founded, with its own workgroup, readable in the world of `t`. */
+  async function secondOrg(t: WorkWorld): Promise<string> {
+    const other = new World(await idOf('second org'), await idOf('second wg'));
+    other.add(t.me);
+    await other.batch(t.me, [
+      { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: other.defaultWg, private: true },
+    ]);
+    ensureOrg(t.store, other.org);
+    setLog(t.store, other.org, other.log!);
+    addKeys(t.store, other.org, other.held.get(t.me.id)!);
+    for (const scope of [other.org, other.defaultWg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+    t.client.on(`GET /v1/orgs/${other.org}/issue-types`, () => ({ types: [] }));
+    return other.org;
+  }
+
+  /** Types `title` into the open form and submits it; the first `POST /v1/tasks` waits for `answer`. */
+  async function submitHeld(t: WorkWorld, title: string) {
+    const answer = held<unknown>();
+    let first = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (first) {
+        first = false;
+        return answer.promise;
+      }
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: title } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    return answer;
+  }
+
+  const ids = (t: WorkWorld) => t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+
+  it('keeps a capture whose answer is lost after the organization changed while it was on its way', async () => {
+    const { t } = await world();
+    const other = await secondOrg(t);
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    const answer = await submitHeld(t, 'On its way');
+    // another organization while the request is on its way (Back or Forward does the same): the dialog goes
+    act(() => setActiveOrg(t.store, other));
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+    // the answer is lost then: the task may be captured
+    await act(async () => answer.reject(new HubError('unavailable', 503)));
+    act(() => setActiveOrg(t.store, t.org));
+    await open();
+    // back home the capture is offered and finished as the same task, never as a second one
+    expect(screen.getByTestId('work.create.resume')).toBeInTheDocument();
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('On its way');
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(ids(t)).toHaveLength(2);
+    expect(ids(t)[1]).toBe(ids(t)[0]);
+  });
+
+  it('offers nothing when a capture lands or is refused after the organization changed while it was on its way', async () => {
+    for (const outcome of ['captured', 'refused'] as const) {
+      const { t } = await world();
+      const other = await secondOrg(t);
+      mount(t, `/o/${t.org}/x`);
+      await open();
+      const answer = await submitHeld(t, 'Landed');
+      act(() => setActiveOrg(t.store, other));
+      await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+      const id = ids(t)[0]!;
+      await act(async () =>
+        outcome === 'captured'
+          ? answer.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] })
+          : answer.reject(new HubError('request_invalid', 400)),
+      );
+      act(() => setActiveOrg(t.store, t.org));
+      await open();
+      // captured: nothing is left to finish; refused: nothing was captured - either way a blank form
+      expect(screen.queryByTestId('work.create.resume')).toBeNull();
+      expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+      cleanup();
+    }
+  });
+
+  it('keeps nothing of a capture on its way when the person signs out, lost or refused', async () => {
+    for (const failure of [new HubError('unavailable', 503), new HubError('request_invalid', 400)]) {
+      const { t } = await world();
+      mount(t, `/o/${t.org}/x`);
+      await open();
+      const answer = await submitHeld(t, 'Signed out');
+      // the sign-out ends the header with its kept captures
+      act(() => setActiveOrg(t.store, null));
+      await waitFor(() => expect(screen.queryByTestId('work.header')).toBeNull());
+      await act(async () => answer.reject(failure));
+      act(() => setActiveOrg(t.store, t.org));
+      await open();
+      expect(screen.queryByTestId('work.create.resume')).toBeNull();
+      expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+      cleanup();
+    }
+  });
+
+  it('still writes the type of a capture that lands after the organization changed, and offers nothing', async () => {
+    const { t } = await world();
+    const other = await secondOrg(t);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    const answer = await submitHeld(t, 'Typed');
+    act(() => setActiveOrg(t.store, other));
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+    const id = ids(t)[0]!;
+    t.client.on(`PUT /v1/tasks/${id}/fields`, () => ({ task: taskRow(t, { task_id: id, issue_type: 'story' }) }));
+    await act(async () =>
+      answer.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] }),
+    );
+    // the type follows the capture although its form went; a refusal of it would have no form to be said in
+    await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${id}/fields`)).toHaveLength(1));
+    expect(t.client.of(`PUT /v1/tasks/${id}/fields`)[0]!.body).toEqual({ issue_type: 'story' });
+    act(() => setActiveOrg(t.store, t.org));
+    await open();
+    expect(screen.queryByTestId('work.create.resume')).toBeNull();
+  });
+
+  it('lets Escape close the dialog again after a refusal: nothing was captured', async () => {
+    const { t } = await world();
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('request_invalid', 400);
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Refused' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'false');
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.title'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+  });
+
   it("keeps the overview's own capture form as before: Cancel with a kept request closes at once", async () => {
     const { t } = await world();
     t.client.on('POST /v1/tasks', () => {

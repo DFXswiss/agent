@@ -177,16 +177,32 @@ export function CaptureForm({
   const [later, setLater] = useState<string | null>(null);
   // the task captured while its custom values and labels are not written yet
   const [captured, setCaptured] = useState<TaskRow | null>(null);
-  const holding = busy || kept !== null || captured !== null;
+  // a close loses work only while a request is on its way, a request in doubt is kept or a captured task waits for
+  // "Save": a request the hub refused captured nothing, so Escape closes again
+  const holding = busy || (kept !== null && lost) || captured !== null;
   useEffect(() => onHolding?.(holding), [onHolding, holding]);
-  // the owner keeps the request whose answer was lost, with the workgroup and values it was sealed from (its input)
+  // whether the form is mounted: the outcome of a request that arrives after the form went (the dialog closed by another
+  // organization, a sign-out) reaches only the owner (`onKeep`), never the form's state
+  const alive = useRef(true);
   useEffect(() => {
-    if (onKeep === undefined) return;
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  /** A state update that only a mounted form takes (`alive`). */
+  const whileMounted = (update: () => void) => {
+    if (alive.current) update();
+  };
+  // the owner keeps the request whose answer was lost, with the workgroup and values it was sealed from (its input);
+  // while a request is on its way the owner holds it already (`submit`), and its outcome decides
+  useEffect(() => {
+    if (onKeep === undefined || busy) return;
     // only a request whose answer was lost: one the hub refused captured nothing
     if (kept === null || !lost) return onKeep(null);
     const [wg, sealed] = JSON.parse(kept.input) as [string, TicketValues];
     onKeep({ wg, values: sealed, work, custom, labels, kept });
-  }, [onKeep, kept, lost, work, custom, labels]);
+  }, [onKeep, busy, kept, lost, work, custom, labels]);
   // a sub-task takes its parent's topic (WM-03): with a parent chosen the topic field shows it and cannot change
   const level = offeredLevel(work.type, ownTypes);
   const lockTopic = workOn && level === 'subtask' && work.parent !== null;
@@ -305,8 +321,17 @@ export function CaptureForm({
               await prepareCapture(app.tasks, { ...ticket, ...(sent === 'todo' && { handling: sent }) })
             : // "One session" or "Orchestrator session": started with its first prompt
               await prepareStarted(app.tasks, { ...ticket, handling: sent });
-        setKept({ input, handling: same ? kept!.handling : sent, prepared, work: same ? kept!.work : work });
+        const sealed: Kept = {
+          input,
+          handling: same ? kept!.handling : sent,
+          prepared,
+          work: same ? kept!.work : work,
+        };
+        setKept(sealed);
         keptNow = true;
+        // the owner holds the request from the moment it goes: if the form goes before its answer (another
+        // organization, Back or Forward), a lost answer still finds it there with its task ID
+        onKeep?.({ wg: wgSent, values, work: sealed.work, custom, labels, kept: sealed });
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
         const posting = () => {
           posted = true;
@@ -316,20 +341,25 @@ export function CaptureForm({
           posting();
           row = await sendCapture(app.tasks, prepared);
         }
-        setKept(null);
-        setLost(false);
-        landed = true;
-        setCaptured(row);
+        if (alive.current) {
+          setKept(null);
+          setLost(false);
+          landed = true;
+          setCaptured(row);
+        }
+        // captured: nothing is left to finish, also when the form went meanwhile (its owner lets the request go)
+        else onKeep?.(null);
       }
       // type and parent follow in one write of the hub fields (WM-18); the form keeps them until the hub took them, so
-      // a refusal loses nothing and "Save" writes them again - also after another choice
+      // a refusal loses nothing and "Save" writes them again - also after another choice. After the form went they are
+      // still written; a refusal then has no form to be said in.
       const hubFields = workOn && !workWritten ? captureFields(workSent.type, workSent.parent?.task_id ?? null) : {};
       if (Object.keys(hubFields).length > 0) {
         try {
           await putFields(app.tasks, row, hubFields);
-          setWorkWritten(true);
+          whileMounted(() => setWorkWritten(true));
         } catch (failure) {
-          setWorkLater(sendErrorCode(failure));
+          whileMounted(() => setWorkLater(sendErrorCode(failure)));
           return;
         }
       }
@@ -339,10 +369,11 @@ export function CaptureForm({
         try {
           await writeTaskFields(app.tasks, row, set);
         } catch (failure) {
-          setLater(sendErrorCode(failure));
+          whileMounted(() => setLater(sendErrorCode(failure)));
           return;
         }
       }
+      if (!alive.current) return;
       setCaptured(null);
       setValues(EMPTY_VALUES);
       setWork(EMPTY_WORK);
@@ -353,14 +384,18 @@ export function CaptureForm({
       setDone(row.task_id);
       onClosed?.(row.task_id);
     } catch (failure) {
-      setCode(sendErrorCode(failure));
       // a failure before a request was kept (a check of the form, a unique value) says its own words, never the lost
-      // answer's, also while an earlier request is in doubt
-      let doubt = false;
+      // answer's, also while an earlier request is in doubt. Only a refusal of the hub captured nothing
+      // (`answerInDoubt`); the same request whose answer was lost before stays in doubt, a new one ("Capture as a new
+      // task") is judged by its own answer.
+      const doubt = keptNow && (answerInDoubt(failure, posted) || (same && lost));
+      if (!alive.current) {
+        // the form went while its request was on its way: its owner keeps the request only while it is in doubt
+        if (keptNow && !doubt) onKeep?.(null);
+        return;
+      }
+      setCode(sendErrorCode(failure));
       if (keptNow) {
-        // only a refusal of the hub captured nothing (`answerInDoubt`); the same request whose answer was lost before
-        // stays in doubt, a new one ("Capture as a new task") is judged by its own answer
-        doubt = answerInDoubt(failure, posted) || (same && lost);
         setLost(doubt);
         // a question stays while its request is in doubt: "Try again" sends it once more; else it is answered
         setAsking((now) => (now === null || !doubt ? null : 'cancel'));
@@ -368,8 +403,10 @@ export function CaptureForm({
       setCodeLost(doubt);
     } finally {
       sending.current = false;
-      if (landed) setAsking(null);
-      setBusy(false);
+      whileMounted(() => {
+        if (landed) setAsking(null);
+        setBusy(false);
+      });
     }
   };
   /** "Cancel" (and "Close anyway"): the form closes; a request kept for its retry stays with the form - or with the

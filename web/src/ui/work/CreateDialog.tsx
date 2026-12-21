@@ -11,6 +11,9 @@
 // button "Create" (`draft`, `onKeep`) - not by the form, which the dialog unmounts: opened again, the dialog says that
 // the last capture may have gone through and the form starts with it, so "Capture task" finishes it with the same task
 // ID; "Start a new task" lets it go, said truthfully. So a lost answer is never followed by a second task unasked.
+// The form hands each request to the owner the moment it goes, so a dialog closed while it is on its way - by another
+// organization, also through Back or Forward - loses nothing: its answer, arriving later, clears it (captured, refused)
+// or leaves it kept (lost).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';

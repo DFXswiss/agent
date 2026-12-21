@@ -297,16 +297,28 @@ function CreateButton({ org }: { readonly org: string }) {
     setOpen(false);
   }
   // the captures whose answer was lost, by organization, kept here while the dialog is closed (`CreateDialog.tsx`): the
-  // capture of one organization is never offered in another, and a visit to another one drops none
+  // capture of one organization is never offered in another, and a visit to another one drops none. The form hands a
+  // request over when it goes, so a dialog closed by another organization while the request is on its way leaves it
+  // here; its outcome reaches this place later (`onKeep` of `CaptureForm.tsx`). A sign-out ends the header and with it
+  // every kept capture: an outcome that arrives after that changes nothing.
   const [drafts, setDrafts] = useState<Readonly<Record<string, CaptureDraft>>>({});
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const keep = useCallback(
-    (draft: CaptureDraft | null) =>
+    (draft: CaptureDraft | null) => {
+      if (!alive.current) return;
       setDrafts((all) => {
         const next = { ...all };
         if (draft === null) delete next[org];
         else next[org] = draft;
         return next;
-      }),
+      });
+    },
     [org],
   );
   return (
