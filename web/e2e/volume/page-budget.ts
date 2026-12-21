@@ -30,7 +30,11 @@ export const HELD: ReadonlyMap<string, string> = new Map([
   // events), and side by side at the hub each of them takes 48 to 58 ms (#1395)
   ['route:/o/:org/t/:task/children', '[data-testid="task.children.page.rows"] [data-testid="task.children.item"]'],
   // the navigation of work management (WM-18): the topics and their key prefixes, read again at every visit side by
-  // side (`GET /v1/scopes/{org}/events` of `topic.profile` and of `topic.key`); each page marks the end of that read
+  // side (`GET /v1/scopes/{org}/events` of `topic.profile` and of `topic.key`); each page marks the end of that read.
+  // Before: none, the three pages are new (#1835). After, the in-app visit with the data set's 60 topics on the desktop
+  // and on the phone, measured by this gate at 7afd315: the list 17 and 43 ms, the full list 33 and 60 ms, the shell
+  // of a topic 13 and 34 ms, each request 5 to 11 ms at the hub. Since then the pages changed in their failure
+  // (`ReadState`), "Show all" (`Overview`) and the order of the full list, none of it in the read of a visit
   ['route:/o/:org/topics', '[data-testid="topics"][data-read="true"] [data-testid="topics.list.item"]'],
   [
     'route:/o/:org/topics/all',

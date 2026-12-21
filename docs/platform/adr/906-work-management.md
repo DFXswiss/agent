@@ -2598,6 +2598,9 @@ of work management").
      everything it shows again at every visit"), and mark when that read is back (`data-read`); the three pages are held
      to the page budget (`HELD` of `e2e/volume/page-budget.ts`, measured by `e2e/volume/topics.spec.ts` with the data
      set's 60 topics).
+     Their numbers: before, none (new pages); after, measured at 7afd315 in-app on the desktop and on the phone, the
+     list 17 and 43 ms, the full list 33 and 60 ms, the shell of a topic 13 and 34 ms, each request 5 to 11 ms at the
+     hub (bounds 100 and 400 ms, 50 ms).
      The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
      A visit to another topic is a visit of its own and reads them again.
      A failed read is said by the calm read state (`ReadState`): its reason and "Reload", which reads anew; a read of a
