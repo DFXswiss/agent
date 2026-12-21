@@ -25,9 +25,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Routes: 582 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 133 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 41 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
+- Since #1970: the new route `GET /v1/device/moved-target-rule` holds as [M65](#m65); the counts above include its row.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -248,6 +249,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Read on no rows in the volume test's scene: `operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`, `urgency_hold`, `org_device` and `vm` (production has rows, how many is not known here).
 - Their reads are per-task and per-session index probes, `org_device` per organization and a range over the device's VMs, so what runs 8 to 11 show for this call rests on that limit and does not cover the VM range at production's rows.
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 measured a session of the measured device, since #1382's sixth round the test measures a session of its own on another device.
+- Kind `session.target_moved` (ADR-1316 P9b, #1970): one audit item that stores a case of the moved-target check (`agent_hub.movedtarget.outbox`, one insert).
+  At the volume of `tests/platform/hub/movedtarget/test_movedtarget_timing.py` (60,000 case rows, 102,001 sessions, 220,000 transitions and operations), 200 pushes after 20 warm ones on one 1-core work VM: slowest / p99 / median 3.5 / 3.5 / 2.4 ms, 0 of 200 over 100 ms (2026-12-22).
 - Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
 - Since #1496 an `access_observation` `429` of an owner's own subscription also reads the time of the record's write, and a `quota` item of the own subscription that the usage endpoint refused decides again for a session waiting on it.
 - Their figures in `tests/platform/hub/models/test_program_limits_timing.py` (its volume of 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations; 20 pushes each, the slowest), base 250e7d1 and #1496 at ed23203 on the same 4-core work VM: the `429` 29.4 and 30.7 ms (medians about 9.6 and 10.0 ms); the refused reading 24.2 and 26.7 ms (medians about 20 and 23 ms).
@@ -819,6 +822,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured again 2026-12-17 at the final head of #1490 (code of eaed37c) on one 2-core work VM with PostgreSQL 16, interleaved base, head, base, head over two rounds, 200 requests per route and run after 20 warm ones, with the repository's `_measure` (slowest, p99 and median in ms), base 65dd025 (the merge base with develop, with #1503).
 - Kind `monitor` (`tests/platform/hub/monitorops/test_notices_timing.py`), GET: base 4.1, 4.1, 2.9 and 3.2, 2.9, 2.3; head 3.6, 3.6, 2.7 and 3.1, 3.1, 2.7.
 - Kind `monitor`, POST delivered: base 16.7, 16.5, 12.5 and 11.7, 11.6, 10.5; head 11.9, 11.8, 10.5 and 14.4, 13.1, 10.5; held, refused and a repeated delivered stay at or below 7.4 on both sides.
+- Kind `moved_target` (ADR-1316 P9b, #1970, `tests/platform/hub/movedtarget/test_movedtarget_timing.py`): 30 listed answers of the measured device beside 60,000 case rows of other sessions, 102,001 sessions and 220,000 transitions.
+  200 requests each after 20 warm ones on one 1-core work VM, slowest / p99 / median in ms: GET 4.8 / 4.7 / 2.5, delivered 3.4 / 3.4 / 2.0, held 3.3 / 3.2 / 1.9; 0 of 600 over 100 ms (2026-12-22).
 - Kind `supervision` (head only, `tests/platform/hub/supervision/test_supervision_timing.py`): 100 wakes of the measured device (99 listed), 20,000 rows of the last day of 2,000 idle main sessions on another device and 200,000 older rows, beside the monitor test's volume.
 - The rows of the other device's tasks are wakes, escalations and deliveries reported after the escalation, so the newest row of each of those tasks is such a late `delivered` row; the older rows hold all four events.
 - Its GET: 5.4, 5.4, 4.3 and 5.4, 5.4, 4.4; held 2.3, 2.3, 1.8 and 3.9, 3.5, 1.8; refused 2.6, 2.4, 1.8 and 5.2, 3.2, 1.8; delivered 3.1, 3.1, 2.5 and 3.8, 3.6, 2.6; delivered again 2.7, 2.6, 2.0 and 2.6, 2.6, 2.0.
@@ -2081,6 +2086,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
+### M65
+
+- Call: `GET /v1/device/moved-target-rule` (ADR-1316 P9b, #1970): the hub's moved-target text rule, a constant of the release (`agent_hub.movedtarget.rule.RULE`, about 30 KB); no statement besides the read audit.
+- Measured with `tests/platform/hub/movedtarget/test_movedtarget_timing.py` on one 1-core work VM with PostgreSQL 16, 200 requests after 20 warm ones, slowest / p99 / median in ms: 1.9 / 1.6 / 1.1; 0 of 200 over 100 ms.
+- Volume of the same test: 60,000 rows of `hub.moved_target_event`, 102,001 sessions, 220,000 transitions, 220,000 operations and 100,201 pull request links; the route reads none of them.
+- The job `movedtarget.decide` of the same check (no route), timed on one connection in the same run: the read of undecided cases 1.5 / 1.3 / 0.9, one decision 3.8 / 2.7 / 1.2, its read of the turn before a turn's start (by `session_transition_pkey`) 0.2 / 0.1 / 0.0, its read of the previous counted decision (by `moved_target_event_session`) 0.0 / 0.0 / 0.0.
+- Measured: 2026-12-22 by #1970 (head 3ade71c with the fixes of Review 1).
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2470,6 +2483,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/minted-handovers/confirm` | device | plain | not measured |
 | GET | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
+| GET | `/v1/device/moved-target-rule` | device | plain | holds [M65](#m65) |
 | GET | `/v1/device/notices` | device | plain | violation [V24](#v24) |
 | POST | `/v1/device/notices/{id}` | device | plain | violation [V24](#v24) |
 | POST | `/v1/device/operations` | device | plain | violation [V33](#v33) |

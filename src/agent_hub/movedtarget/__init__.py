@@ -8,7 +8,7 @@ the platform. Since P9b the runner no longer checks it; the parts are:
 - `routes`: `GET /v1/device/moved-target-rule`, the rule for the runner, which hands it to its sessions' guests;
   `device_state`: `moved_target_rule_version` of `GET /v1/device/state`, so a runner fetches the rule once per version.
 - `outbox`: the outbox audit `session.target_moved {rule, at}` a runner carries from the guest becomes a case
-  (`hub.moved_target_case`).
+  (`hub.moved_target_event`).
 - `store` and `jobs`: the job `movedtarget.decide` decides each case from the hub's own state - the pull requests of
   the task in the hub's pull request state (ADR-1137), the legitimate reasons to stop from its operations and
   sessions, and the bound of answers in a row - and orders the answer.
