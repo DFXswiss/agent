@@ -14,8 +14,13 @@ ran before (`FORMER`): the same children, in the same order, with the same paren
 The device's session list of the device state (`agent_hub.sessions.device_state.provide`, V1 of
 `docs/platform/hub-call-inventory.md`) is held the same way: its two reads (`LIVE_SQL`, `SESSIONS_SQL`) on every call in
 the prepared and in the generic plan, no parallel workers and no compilation (JIT) in their executed plans, the live
-sessions read by `session_device_live`, and its rows equal to the one statement it ran before, which took 90 to 150 ms
-here for one row (a parallel plan and its JIT, from an estimate of the device's history). Nothing here hides a call.
+sessions read by `session_device_open`, and its rows equal to the one statement it ran before, which took 90 to 150 ms
+here for one row (a parallel plan and its JIT, from an estimate of the device's history). The former statements and the
+counts of the volume are the test's own (`_reference`): only their rows count, so they run without parallel workers
+and JIT; every statement of the hub runs as the served hub runs it.
+
+`CLIENTS` clients of the device ask for its state at the same time from the hub's first request on, on the pools of the
+served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
@@ -26,13 +31,18 @@ from __future__ import annotations
 import gc
 import json
 import os
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
 from agent_hub.operations import remote
 from agent_hub.sessions import device_state
 from tests.platform.hub import statement_budget
@@ -42,6 +52,23 @@ from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_remote_children import _remote_child, _third
 from tests.platform.hub.quiet import quiet
+
+CLIENTS = 8
+"""Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
+concurrent_clients`), each with its own connection, signature and nonces."""
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
+    """The served hub's pools (`agent_hub.app`): the device pool with `open_pool`'s defaults and the general pool of
+    `GENERAL_POOL_MAX`, not the smaller pool of the other hub tests, so the requests here wait as they do in
+    production."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), general_size=GENERAL_POOL_MAX)
+    try:
+        yield pool
+    finally:
+        pool.close()
+
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source (module docstring); never set in CI."""
@@ -56,9 +83,10 @@ TASKS = 30_000
 LIVE_ELSEWHERE = 2_000
 """Running children on the whole hub whose parents run on the other device (none of the measured device's); as many
 children of such parents ended within the hour."""
-LIVE_INDEXES = frozenset({"session_device_live", "session_live"})
-"""The partial indexes of `hub.session` over the sessions that have not ended (`WHERE state NOT IN ('stopped',
-'failed')`), by device or alone: the first read of the device's session list uses one of them."""
+LIVE_INDEXES = frozenset({"session_device_open"})
+"""The partial index of `hub.session` over the device's sessions that have not ended (`WHERE state NOT IN ('stopped',
+'failed')`, hub migration `20261221143853_session_device_open`): the first read of the device's session list uses it,
+never the index of every live session of the hub."""
 OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
 
@@ -159,6 +187,16 @@ def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
     return [node, *(found for child in node.get("Plans", []) for found in _nodes(child))]
 
 
+def _reference(ops: Ops, sql: str, *params: Any) -> list[tuple[Any, ...]]:
+    """The rows of a statement of the test itself - a count of the volume, or a former statement whose result the
+    answers are compared with - never one of the hub's: only its result counts, not its plan, so it runs without
+    parallel workers and compilation (JIT), which made the former statements take over 100 ms on their own."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL jit = off")
+        connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+        return [tuple(row) for row in connection.execute(sql, params).fetchall()]
+
+
 def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, Any]:
     """The executed plan of `sql` (`EXPLAIN (ANALYZE, FORMAT JSON)`): its top object, with `JIT` when it compiled."""
     [(plan,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params).fetchall()
@@ -172,13 +210,8 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
     outcome = device_state.LOGS_READ_OUTCOME
     former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
     assert former != device_state.SESSIONS_SQL
+    expected = _reference(ops, former, outcome, device)
     with ops.hub.pool.connection() as connection:
-        with connection.transaction():
-            # the reference rows only: the former statement's result, not its plan - with the parallel workers and the
-            # compilation it chose it took over 100 ms itself, which is the violation this change removes from the route
-            connection.execute("SET LOCAL jit = off")
-            connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
-            expected = connection.execute(former, (outcome, device)).fetchall()
         assert expected, "the device lists its live session"
         for mode in ("auto", "force_generic_plan"):
             connection.execute(f"SET plan_cache_mode = {mode}")
@@ -218,23 +251,21 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
 ) -> None:
     ops, child = seeded
     device, now = UUID(ops.device.id), ops.hub.clock()
-    [(sessions,)] = ops.desk.rows("SELECT count(*) FROM hub.session")
-    [(on_device,)] = ops.desk.rows(
+    [(sessions,)] = _reference(ops, "SELECT count(*) FROM hub.session")
+    [(on_device,)] = _reference(
+        ops,
         "SELECT count(*) FROM hub.session c LEFT JOIN hub.session p ON p.id = c.parent_session_id"
         " WHERE c.device_id = %s OR p.device_id = %s",
-        ops.device.id,
-        ops.device.id,
+        device,
+        device,
     )
-    expected = ops.desk.rows(FORMER, ops.device.id, now - remote.RECENT)
+    expected = _reference(ops, FORMER, device, now - remote.RECENT)
     assert len(expected) == 1 + OWN_RECENT, expected
     assert child in {row[0] for row in expected}
     figures: dict[str, list[float]] = {}
     with ops.hub.pool.connection() as connection:
         found: list[list[dict[str, Any]]] = []
         figures["remote.listing"] = _calls(lambda: found.append(remote.listing(connection, device, now)))
-        figures["the former join (for the record)"] = _calls(
-            lambda: connection.execute(FORMER, (device, now - remote.RECENT)).fetchall()
-        )
         if not BEFORE:  # the plan names the index of this change
             params = {
                 "instruct": remote.INSTRUCT,
@@ -283,5 +314,48 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
             for name, values in figures.items()
         )
     )
-    held = {name: values for name, values in figures.items() if not name.endswith("(for the record)")}
-    assert all(max(values) < BOUND for values in held.values()), figures
+    assert all(max(values) < BOUND for values in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`CLIENTS` clients of the device ask for its state at the same time, `TRIES` times each, from the hub's first
+    request on: every single request at the hub (ADR-1191 section 2: its wait for a worker thread, a pool connection
+    and the database included) within 100 ms, the cold first ones included, and every answer the same."""
+    ops, _child = seeded
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    clients = [ops.fleet.client(ops.device) for _ in range(CLIENTS)]
+    answers: list[Any] = []
+    failures: list[str] = []
+    start = threading.Barrier(CLIENTS)
+
+    def run(client: Any) -> None:
+        start.wait()
+        for _ in range(TRIES):
+            response = client.get("/v1/device/state")
+            if response.status_code != 200:
+                failures.append(response.text)
+                return
+            body = response.json()
+            answers.append((body["sessions"], body["remote_children"]))
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    gc.collect()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = list(timer.seen)
+    print(
+        f"\nE-87 GET /v1/device/state, {CLIENTS} clients at once: worst {max(seen) * 1000:.1f} ms,"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" every call ms {[round(value * 1000, 1) for value in seen]}"
+    )
+    assert failures == [], failures
+    assert len(seen) == CLIENTS * TRIES, len(seen)  # every request, the cold first ones included
+    assert all(answer == answers[0] for answer in answers)
+    assert max(seen) < BOUND, sorted(seen)[-10:]

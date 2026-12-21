@@ -4013,6 +4013,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             "(parent_device_id, ended_at)"
             " WHERE ((parent_device_id IS NOT NULL) AND (parent_device_id IS DISTINCT FROM device_id))",
         ),
+        # ADR-1191, migration 20261221143853_session_device_open: the device's sessions that have not ended, by age,
+        # for the session list, the profiles and the failovers of the device state
+        ("session", "(device_id, created_at, id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
