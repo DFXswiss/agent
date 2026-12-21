@@ -652,7 +652,11 @@ function HardwarePart({ item, part }: { readonly item: DeviceItem; readonly part
   const raw = part === 'model' && item.hardware === null ? item.rawHardware : null;
   const value = raw ?? item.hardware?.[part] ?? null;
   return (
-    <span className="whitespace-nowrap" data-testid={`platform-fleet.device.${part}`} {...(raw !== null && { 'data-raw': '' })}>
+    <span
+      className="whitespace-nowrap"
+      data-testid={`platform-fleet.device.${part}`}
+      {...(raw !== null && { 'data-raw': '' })}
+    >
       {value ?? '–'}
     </span>
   );
@@ -905,15 +909,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // the hardware from `md` on, in columns of its own after the live values and the inventory (priority 2: left out of
   // a phone's row, which has the "Hardware" disclosure below the name instead); the table scrolls sideways inside its
   // card, so every column keeps its width and the name is never cut
-  const parts = PARTS.map(
-    (part): Column<DeviceItem> => ({
-      id: part,
-      header: t(HARDWARE_HEADERS[part]),
-      cell: (item) => <HardwarePart item={item} part={part} />,
-      priority: 2,
-      sortable: true,
-    }),
-  );
+  const parts = PARTS.map((part): Column<DeviceItem> => ({
+    id: part,
+    header: t(HARDWARE_HEADERS[part]),
+    cell: (item) => <HardwarePart item={item} part={part} />,
+    priority: 2,
+    sortable: true,
+  }));
   const figuresOf = (
     id: 'cores' | 'ram' | 'disk',
     value: (totals: HardwareTotals) => number | null,
