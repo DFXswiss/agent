@@ -584,8 +584,9 @@ The owner's words (about 20:45 UTC, verbatim): "ich will jetzt die richtige lös
 They are the approval of the container mode of the logins on the hub host (§2), and they exclude every interim: no transfer back to a person and no runner device with an organization's key, also while the 77 subscriptions of the organization DFX are not measured.
 
 **Who does what.**
-- **Owner**: every step with the platform root key ([platform-root-key.md](platform-root-key.md)): the invitation, the certification, the central certificate and, if needed, the platform access of DFX; and the rotation of DFX's key as an admin of DFX (any admin of DFX may run it).
-- **Operator** (the orchestrator): every other step, on the hub host as an administrator and through the hub's read-only owner connection.
+- **Operator** (the orchestrator, which holds the platform root key, [platform-root-key.md](platform-root-key.md)): every step, the root-key steps included (the central certificate and, if needed, the platform access of DFX), on the hub host as an administrator and through the hub's read-only owner connection.
+- **Owner**: no further step; the order above is the approval of the activation and of the root-key steps.
+- **An admin of DFX** (the owner or any other admin, with the admin's own `agent-platform`): the rotation of DFX's key, step 13.7, because only an admin holds and wraps it.
 
 **Why the 77 come back without a new login.**
 Since the transfer (19:54-20:02 UTC) no device holds DFX's current key and is elected, so nobody measures or renews them; the access tokens run out one by one, the refresh tokens stay valid.
@@ -623,20 +624,31 @@ Production follows as soon as DEV and STG are green; it waits for nothing else.
 ### 13.4 Install (operator, hub host)
 
 §2 "The hub host's settings": the service account, its rootless Docker engine with the delegated cgroup controllers, the login image of the release's Playwright version, `agent-runner service install --user <account> --profile platform` with `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE`.
-If an installation exists already (the one of runner version 6), §12 updates it instead.
-Check: `agent-runner doctor` as the service account, as in gate 2.
+**Production as found on 2026-12-21** (the operator's read): the hub host already runs `agent-runner.service` under the account `agentrun`, as the platform device `01a29803-a493-7e70-9b24-4d669a6228a8`, certified and online, on runner version 6.
+Its rootless Docker engine runs (`uidmap`, `dbus-user-session` and `docker-ce-rootless-extras` installed, `/etc/subuid` and `/etc/subgid` set, linger on).
+Missing, and done in this step in this order:
 
-### 13.5 Enrol, certify, name it (owner and operator, in one sitting)
+1. As root: the drop-in `Delegate=cpu cpuset io memory pids` for `user@.service` (for example `/etc/systemd/system/user@.service.d/delegate.conf`), `systemctl daemon-reload`, then a new login session of `agentrun` (or `systemctl restart user@<uid>.service`) so its user manager takes the controllers; check `cat /sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers` names `cpu memory pids`.
+2. As `agentrun`: the login image of the release's Playwright version in its rootless engine (§2 "The image"); its ID is `LOGIN_CONTAINER_IMAGE`.
+3. The runner of the current release with `LOGIN_SANDBOX=container` and that image in the unit: §12 by hand, `runner_update.py … all --commit <commit> --set LOGIN_CONTAINER_IMAGE=<image ID>` (Linux support of the script: #1946), and `LOGIN_SANDBOX=container` in the unit's environment in the form §12 describes.
 
-1. Owner: `agent-hub platform invite-device --key-file <key> --hub https://<hub>` - hand the code to the operator confidentially.
-2. Operator, as the service account: `agent-runner enroll --platform --hub https://<hub> --code <code>`; note the `device_id`.
-3. Owner: compare the `device_id`, then `agent-hub platform certify-pending --key-file <key> --hub https://<hub> --device <device id>`.
-4. Owner, at once: `agent-hub platform central --key-file <key> --hub https://<hub> --device <device id>`; check with `agent-hub platform central` that the device is under `valid`.
+Check: `agent-runner doctor` as `agentrun` shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready` (today `os` fails `unsupported` because `LOGIN_SANDBOX=container` is not set).
 
-With `LOGIN_SANDBOX=container` the host runs no VM and reports no VM capacity (§2), so no session can be placed on it between steps 3 and 4.
+### 13.5 Name it (owner's root key, run by the operator)
+
+The device is enrolled and certified already, so no invitation and no new certification: only the central certificate, at once after step 13.4 is green.
+
+```sh
+agent-hub platform central --key-file <root key file> --hub https://<hub> --device 01a29803-a493-7e70-9b24-4d669a6228a8
+agent-hub platform central --key-file <root key file> --hub https://<hub>   # the device is under `valid`
+```
+
+The owner's order of 2026-12-21 is the approval of this step; the orchestrator holds the root key and runs it as the operator.
+With `LOGIN_SANDBOX=container` the host runs no VM and reports no VM capacity (§2), so it takes no session before or after the certificate.
 Check: `agent-runner doctor` shows `hub` ok and `hardware_only` ok `central_executor`; the log shows `runner.platform_key`; `GET /v1/device/state` of any runner device names `measurement` and `requests` in `central.functions`.
+On DEV and STG, where no executor is enrolled yet, the invitation, `agent-runner enroll --platform` and `agent-hub platform certify-pending --device <id>` of §3 come first.
 
-### 13.6 DFX's workgroups (owner, only if needed)
+### 13.6 DFX's workgroups (operator with the root key, only if needed)
 
 If `platform_access` of 13.2 is false: `agent-hub platform grant-org-access --key-file <key> --hub https://<hub> --org <DFX>`.
 The executor then joins DFX by itself (ADR-471); check with the second read of 13.2 that it is listed.
