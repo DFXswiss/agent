@@ -154,7 +154,10 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
                 ? t('worknav.search.no-number', { number: kind.number })
                 : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
                   ? t('worknav.search.former', { key: lookup.key })
-                  : // the count in the plural form of the language ("1 result", "2 results")
+                  : options.length === 0
+                    ? // nothing to choose: no count and no word about the arrow keys
+                      t('worknav.search.options.none')
+                    : // the count in the plural form of the language ("1 result", "2 results")
                     t(
                       `worknav.search.options.${new Intl.PluralRules(locale).select(options.length) === 'one' ? 'one' : 'other'}`,
                       { count: formatNumber(options.length, locale) },

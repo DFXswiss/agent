@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
+import navDe from '../../../src/core/i18n/lazy/worknav.de.json';
+import navEn from '../../../src/core/i18n/lazy/worknav.en.json';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { addKeys, ensureOrg, setLog } from '../../../src/core/store/slices/orgs';
@@ -222,7 +224,10 @@ describe('the header search', () => {
       }),
     );
     expect(options()).toHaveLength(0);
-    expect(screen.getByTestId('work.search.status')).toHaveTextContent('0 results.');
+    // nothing to choose: a calm sentence of its own, no count and no word about the arrow keys
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^No results\.$/);
+    expect(navEn['search.options.none']).toBe('No results.');
+    expect(navDe['search.options.none']).toBe('Keine Ergebnisse.');
   });
 
   it('leads a title to the title search of the task overview, and closes with Escape', async () => {
