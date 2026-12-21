@@ -1,0 +1,16 @@
+# The organization's subscription of the second agent program
+
+ADR-1882 as amended on 2026-12-21 (owner decision: the subscription of the second program is held by the organization like its first-program subscriptions, ADR-1892).
+An organization holds one primary `openai_subscription` record under its credential key; every session of the organization pinned to the second program's family runs on it before its owner's own record.
+
+- `requests/program.login.request.json`: optional `owner`, the organization whose subscription an admin logs in (as `owner` of `claude.login`); the device stores the result as the organization's record under the organization's credential key.
+- `api/org-subscriptions.response.json`: optional `program_records`, the organization's primary records of the second program's subscription kind (at most one, `{kind, record}`), which every admin's client lists and seals again with every rotation of the organization's key.
+- No new form of the access order: the organization's record is ordered as a subscription of the organization (`access_order` with `source` `shared` and its `subscription_id`), which `common.json` already admits.
+- `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/device/credentials/{owner}/{kind}` take the organization as `owner` for that kind only, for a device that holds the organization's credential key; their bodies are unchanged.
+
+Roll-out: update the hub first, then the runners, then the agent tool.
+
+- An older hub answers no `program_records`; the tool reads the field only when it is there.
+- An older hub refuses `program.login` with an `org_id` (`403 forbidden`): the admin's login waits for the update of the hub.
+- An older runner refuses an order `shared` for a session of the second program (`order_invalid`) and the session takes the hub's next order; the owner's own record still serves it there.
+- An older runner ends a `program.login` whose body names `owner` with `upstream_error` before anything starts: the admin's login goes to an updated device.
