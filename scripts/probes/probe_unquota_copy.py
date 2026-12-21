@@ -16,7 +16,8 @@ detach failed), removes the image and the temporary directory only when nothing 
 leaves everything in place - saying so - when it verified nothing.
 
 In the volume `src` it builds a slot home as a work VM leaves it - a disk of 8 GiB apparent size with 4 MiB written
-(larger than the container's free space), a dense file, an empty file, a hard link, a symbolic link, an extended
+(larger than the container's free space), a disk of 1 GiB never written (one hole, it must stay without data), a
+dense file, an empty file, a hard link, a symbolic link, an extended
 attribute, an ACL, a hidden flag, a directory of mode 0500 with a time of its own and, as root, an owner other than
 root - and then runs the exact helpers of `agent_runner.workvm.unquota`:
 
@@ -175,6 +176,8 @@ def home(root: Path, as_root: bool) -> Path:
         handle.write(os.urandom(2 * MIB))
         handle.seek(8190 * MIB)
         handle.write(os.urandom(2 * MIB))
+    with open(vm / "blank", "wb") as handle:  # a disk never written: one hole, no data
+        handle.truncate(1024 * MIB)
     (vm / "dense").write_bytes(os.urandom(12 * MIB))
     (vm / "empty").write_bytes(b"")
     (vm / "config.yaml").write_text("cpus: 1\n")
@@ -225,6 +228,7 @@ def probe(image: Image) -> dict[str, Any]:
         "peak_bytes": free_before - lowest["free"],
         "source_allocated": source_allocated,
         "disk_allocated": copied.stat().st_blocks * 512,
+        "blank_allocated": (copied.parent / "blank").stat().st_blocks * 512,
         "manifest_equal": unquota.manifest(str(dst), unquota.DARWIN) == source_manifest,
         "inflated": unquota.inflated(unquota.allocated(str(src)), unquota.allocated(str(dst))),
     }
@@ -241,6 +245,7 @@ def probe(image: Image) -> dict[str, Any]:
         "scan_clean": not found.reasons,
         "disk_larger_than_free": result["disk"]["apparent"] > free_before,
         "disk_sparse_kept": result["copy"]["disk_allocated"] <= result["disk"]["allocated"] + unquota.SLACK_BYTES,
+        "blank_stays_a_hole": result["copy"]["blank_allocated"] <= unquota.SLACK_BYTES,
         "peak_within_allocated": result["copy"]["peak_bytes"] <= source_allocated + 16 * MIB,
         "manifest_equal": result["copy"]["manifest_equal"],
         "nothing_inflated": result["copy"]["inflated"] == [],

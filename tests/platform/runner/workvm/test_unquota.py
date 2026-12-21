@@ -321,17 +321,19 @@ def test_the_homes_move_and_the_source_is_kept_untouched() -> None:
 
 def test_a_disk_larger_than_the_free_space_moves_within_its_allocated_bytes() -> None:
     """The production rollout of #1855: a device with 61 GiB allocated in disks of 270 GiB apparent and 125 GiB free.
-    `ditto` wrote every hole as zeros and filled the container before anything could make the disk sparse again; the
-    copy now never holds more than the allocated bytes, at any moment, and never runs `ditto`."""
+    `ditto` wrote every hole as zeros and filled the container before anything could make the disk sparse again (this
+    fake's `ditto` does the same, and the base code stopped with `ditto` here after its plan said `ready`). What this
+    test shows is what `migrate` decides: the plan is `ready`, `ditto` never runs, the copy is handed the homes and the
+    stage, and the homes move. That the copy itself never holds more than the source's allocated bytes is shown on a
+    real file system by `test_the_copy_writes_only_data_ranges_and_never_more_than_the_source_holds`, and on APFS by
+    `scripts/probes/probe_unquota_copy.py`; the fake's copy only stands in for it here."""
     fake = device(free_gib=125, held_gib=61)
     fake.volumes[0].blocks = {DISK: 61 * GIB}
     fake.volumes[0].apparent = {DISK: 270 * GIB}
     assert unquota.plan(fake.host(), SLOTS).action == "ready"
-    unquota.migrate(fake.host(), SLOTS)
+    _, uuid = unquota.migrate(fake.host(), SLOTS)
     assert not any(call[0] == DITTO for call in fake.calls)
-    assert fake.peak == 61 * GIB
-    assert fake.free == 64 * GIB  # never below the margin
-    assert serving(fake).blocks == {DISK: 61 * GIB}
+    assert (serving(fake).uuid, serving(fake).tree) == (uuid, TREE)
 
 
 @pytest.mark.parametrize(
@@ -658,6 +660,8 @@ def _homes(root: Path) -> Path:
     (vm / "config.yaml").write_text("cpus: 1\n")
     os.chmod(vm / "config.yaml", 0o640)
     (vm / "empty").write_bytes(b"")  # macOS 27.3: `SEEK_HOLE` of an empty file is ENXIO
+    with open(vm / "blank", "wb") as handle:  # a disk never written: one hole, no data
+        handle.truncate(4 * MIB)
     os.link(vm / "config.yaml", vm / "config.hard")
     (vm / "current").symlink_to("disk")
     with contextlib.suppress(OSError):  # a file system without user attributes
@@ -727,6 +731,8 @@ def test_the_copy_writes_only_data_ranges_and_never_more_than_the_source_holds(
     assert not flags["config.hard"] & unquota.COPYFILE_DATA_SPARSE
     assert "config.yaml" not in flags  # a hard link of the copy, not a second copy
     assert flags["empty"] & unquota.COPYFILE_DATA  # an empty file has no hole
+    assert flags["blank"] & unquota.COPYFILE_DATA_SPARSE
+    assert os.lstat(target / "wvm00/lima/vm/blank").st_blocks * 512 <= unquota.SLACK_BYTES
     assert (target / "wvm00/lima/vm/empty").read_bytes() == b""
     assert unquota.manifest(str(target), native) == unquota.manifest(str(source), native)
     assert (
@@ -739,7 +745,7 @@ def test_the_copy_writes_only_data_ranges_and_never_more_than_the_source_holds(
 
 
 def test_a_copy_that_writes_a_hole_as_zeros_stops_at_that_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A copyfile that wrote the holes of the disk as zeros: `sparse_lost` right after that file, before any other."""
+    """A copyfile that wrote holes as zeros: `sparse_lost` right after the first file with a hole, before any other."""
     source, target = _homes(tmp_path / "homes"), tmp_path / "stage"
     target.mkdir()
     _sparse_or_skip(source / "wvm00" / "lima" / "vm" / "disk")
@@ -749,7 +755,7 @@ def test_a_copy_that_writes_a_hole_as_zeros_stops_at_that_file(tmp_path: Path, m
     with pytest.raises(RunnerError) as caught:
         unquota.copy(str(source), str(target), entries, native, lambda _: 1 << 40)
     assert caught.value.name == "sparse_lost"
-    assert [name for name, _ in native.calls] == ["config.hard", "current", "disk"]  # sorted: nothing after the disk
+    assert [name for name, _ in native.calls] == ["blank"]  # sorted: the first file, and nothing after it
 
 
 def test_the_copy_stops_before_a_file_the_container_cannot_hold(
