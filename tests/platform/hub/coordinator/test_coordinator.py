@@ -824,10 +824,12 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
 def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_decided(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #1958 (round 4): the audit rows of a decision are written last, after every read, wake and write
-    (the global audit lock always last, ADR-1191 section 3) - a pass in which the newest pull request audits its
-    `closed` and an older one's job starts a session starts it before any row; a kept older pull request that is
-    closed is decided `closed`, audited with its number, and then dropped."""
+    """Review 1 of #1958 (rounds 4 and 5): the global audit lock stays behind every read (ADR-1191 section 3) - every
+    pull request is read and decided first, then the pass's one wake (a start audits its session), then the rows: in a
+    pass in which the newest pull request's job starts a session while an older one is decided, no read of a pull
+    request follows the start and the older one's job wakes nothing more; in one in which the newest pull request
+    audits its `closed` and an older one's job starts a session, the start comes before every row. A kept older pull
+    request that is closed is decided `closed`, audited with its number, and then dropped."""
     now = _now(ops)
     task, session = _on(ops)
     other, _other_session = ops.session()
@@ -835,14 +837,8 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     repo = _pull(ops, task)  # the older pull request NUMBER
     second = _second_repo(ops)
     _another(ops, task, second, NUMBER + 5, "e" * 40)  # the newest one
-    # the newest one's job starts a session; the older one, seen first while that session runs, is not kept yet
-    _sweep(ops, now)
-    [started] = _main_sessions(ops, task)
-    assert store.OTHERS not in _driver(ops, task)
-    _ended(ops, started[0], "stopped", now)
-    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)  # the newest closes
     events: list[str] = []
-    recorded_audit, recorded_start = store.audit, openpulls.start_main
+    recorded_audit, recorded_start, recorded_facts = store.audit, openpulls.start_main, store._facts_of
 
     def audit(*args: Any, **kwargs: Any) -> None:
         events.append(f"audit {kwargs['detail']['step']}")
@@ -852,21 +848,56 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
         events.append("start")
         return recorded_start(*args, **kwargs)
 
+    def facts_of(*args: Any, **kwargs: Any) -> Any:
+        events.append("read")
+        return recorded_facts(*args, **kwargs)
+
     monkeypatch.setattr(store, "audit", audit)
     monkeypatch.setattr(openpulls, "start_main", start_main)
+    monkeypatch.setattr(store, "_facts_of", facts_of)
+    # the newest one's job starts the session after both reads; the older one's job, decided too, wakes nothing more
+    _sweep(ops, now)
+    assert events == ["read", "read", "start", "audit review_1", "audit review_1", "audit review_1"]
+    [started] = _main_sessions(ops, task)
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    assert (older.order.kind, older.order.woken) == ("review_1", None)
+    _ended(ops, started[0], "stopped", now)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)  # the newest closes
+    events.clear()
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(seconds=1))
-    # the newest one's `closed`, the older one's first job and its start: the start first, every row after it
-    assert events == ["start", "audit closed", "audit review_1", "audit review_1"]
+    # the newest one's `closed` and the older one's start: both read first, the start next, every row after it
+    assert events == ["read", "read", "start", "audit closed", "audit review_1"]
     assert _state(ops, task).step == "closed"
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "number": NUMBER}
-    assert hub[-3:] == [{"mode": "coordinator", "step": "closed"}, review1, {**review1, "reason": "session_ended"}]
+    assert hub[-2:] == [{"mode": "coordinator", "step": "closed"}, {**review1, "reason": "session_ended"}]
     # the older one closes: decided `closed` with its number, then dropped
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=1))
     assert store.OTHERS not in _driver(ops, task)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert hub[-1] == {"mode": "coordinator", "step": "closed", "number": NUMBER}
+
+
+def test_a_kept_state_of_the_newest_pull_request_beside_its_own_is_dropped(ops: Ops) -> None:
+    """Review 1 of #1958 (round 5): a kept state under `others` of a pull request that is open but no other one of the
+    pass - the task's newest, whose state is the driver state's own - drops without a decision and without a row."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    rows = len(audit_rows(ops.desk, "task.mode_driver"))
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('others', jsonb_build_object("
+        "%s::text, driver_state)) WHERE task_id = %s",
+        store.key_of(REPO, NUMBER),
+        task,
+    )
+    _sweep(ops, now + timedelta(minutes=1))
+    assert store.OTHERS not in _driver(ops, task)
+    assert len(audit_rows(ops.desk, "task.mode_driver")) == rows
 
 
 def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) -> None:

@@ -22,6 +22,7 @@ import pytest
 from agent_hub.coordinator import store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session, _sweep, _tied
@@ -281,6 +282,20 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     def kept() -> None:
         return None
 
+    online = ops.hub.app.state.hub.config.device_online_seconds
+    elsewhere, _elsewhere_session = ops.session()
+
+    def started() -> None:
+        with transaction(pool) as connection:
+            stepped = store.step(connection, task_id, now, None, online_seconds=online, effects=Effects())
+        assert stepped is not None
+        assert stepped.step == "review_1"
+
+    def without_session() -> None:
+        # the task's main sessions, the started one too, move to another task: the next decision starts one again
+        ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE task_id = %s AND depth = 0", elsewhere, task)
+        cleared()
+
     _timed(
         (
             ("others (_OPEN)", opened, kept),
@@ -290,3 +305,7 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     )
     [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
     assert len(value[store.OTHERS]) == OPEN - 1  # every older one decided and kept
+    # a pass whose wake starts a session: every read before it, only the write and the rows after it (Review 1, round 5)
+    _timed(((f"step ({OPEN} open pull requests, a start)", started, without_session),))
+    [(woken,)] = ops.desk.rows("SELECT driver_state -> 'order' ->> 'woken' FROM hub.task_mode WHERE task_id = %s", task)
+    assert woken is not None

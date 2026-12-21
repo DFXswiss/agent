@@ -76,7 +76,7 @@
       "pattern": "^[0-9a-f]{40}$"
     },
     "number": {
-      "description": "ADR-1417: only on a row of an open pull request of the task besides its newest one - that pull request's number (addendum Every open pull request)",
+      "description": "ADR-1417: only on a row of a pull request of the task besides its newest one, also its last row closed once it is merged or closed - that pull request's number (addendum Every open pull request)",
       "type": "integer",
       "minimum": 1
     }

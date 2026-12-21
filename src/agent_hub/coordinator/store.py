@@ -15,10 +15,11 @@
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` through the record's own writer
-  (`agent_hub.modes.store.keep_hub_driver`), and a new step is audited `task.mode_driver {mode, step}` by the hub: the
-  audit rows of every pull request of the decision (`_rows`) are written last in the transaction, after every read,
-  wake and write, so the global audit lock is always taken last (ADR-1191 section 3). The hub deletes nothing
-  (E-66): the row's history keeps every earlier
+  (`agent_hub.modes.store.keep_hub_driver`), and a new step is audited `task.mode_driver {mode, step}` by the hub.
+  The order of a decision keeps the global audit lock behind every read (ADR-1191 section 3): every pull request of the
+  task is read and decided first, then the pass's one wake (`_one_wake`; a start audits its session), then the state's
+  write and the audit rows of every pull request (`_rows`) last. The hub deletes nothing (E-66): the row's history
+  keeps every earlier
   state (`hub.keep_row`). While the hub keeps no pull request of the task, the state names why (`start_reason_of`,
   auto-merge's reasons of a link without facts, with `read_failed` and `read_throttled` GitHub's error and the account's
   quota, E-88), and a new reason or code is audited `task.mode_driver {mode, step, reason, read_*?}`, so a task that
@@ -482,37 +483,75 @@ def step(
     wakes = {"online_seconds": online_seconds, "effects": effects} if read is not None else None
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
-    after = _woken(connection, task, after, now, wakes)
-    rows, told = _rows(before, after, extra={})
+    # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
+    # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
+    decisions: list[Decision] = [Decision(None, {}, before, after)]
     # every other open pull request of the task: decided with its own state, its rows naming its number
-    others_after: dict[str, Any] = {}
     for found in others(connection, task_id, switches, now, read[0]) if read is not None else ():
         key = key_of(found.repo, found.number)
         was = machine.State.of(kept.get(key))
         decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
         if key not in kept:
             decided = first_seen(cast(machine.State, decided), found)
-        if decided is None:
-            continue  # seen first while its session's turn runs: kept from the first decision that judges its head
-        now_state = _woken(connection, task, decided, now, wakes)
-        more, new = _rows(was, now_state, extra={"number": found.number})
-        rows, told = rows + more, told or new
-        others_after[key] = kept[key] if key in kept and now_state == was else now_state.json(now)
+        if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
+            decisions.append(Decision(key, {"number": found.number}, was, decided))
+    open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, then dropped
-    for key, value in kept.items():
-        if key not in others_after:
-            rows += _closed(connection, task_id, machine.State.of(value), switches, now)
+    ended = [
+        _closed(connection, task_id, key, value, switches=switches, now=now)
+        for key, value in kept.items()
+        if key not in open_keys
+    ]
+    decisions = _one_wake(connection, task, decisions, now, wakes)
+    after = decisions[0].after
+    rows: list[dict[str, Any]] = []
+    told = False
+    others_after: dict[str, Any] = {}
+    for item in [*decisions, *(found for found in ended if found is not None)]:
+        more, new = _rows(item.before, item.after, extra=item.extra)
+        rows, told = rows + more, told or new
+        if item.key is not None and item.key in open_keys:
+            unchanged = item.key in kept and item.after == item.before
+            others_after[item.key] = kept[item.key] if unchanged else item.after.json(now)
     if after == before and not swapped and others_after == kept and set(others_after) == stored_keys:
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
     modes.keep_hub_driver(connection, task, MODE, state, now=now, audited=False)
-    # the audit rows of every pull request of the decision last, after every read, wake and write: the global audit
-    # lock is always taken last in a transaction (ADR-1191 section 3)
+    # the audit rows of every pull request of the decision last, after every read and the write
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, read[1] if read is not None and told else None)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
+    audit rows (its `number`), its state before and after."""
+
+    key: str | None
+    extra: dict[str, int]
+    before: machine.State
+    after: machine.State
+
+
+def _one_wake(
+    connection: Connection,
+    task: TaskRow,
+    decisions: list[Decision],
+    now: datetime,
+    wakes: dict[str, Any] | None,
+) -> list[Decision]:
+    """The wake of the pass (`wake`), after every read: the decisions in their order until one starts a session; the
+    rest keep their state, since a started session is no `gone` one and their wake would start nothing."""
+    found: list[Decision] = []
+    started = False
+    for item in decisions:
+        woken = item.after if started else _woken(connection, task, item.after, now, wakes)
+        started = started or woken is not item.after
+        found.append(item if woken is item.after else replace(item, after=woken))
+    return found
 
 
 _ONE = _PULLS.format(open=" AND r.full_name = %s AND p.number = %s")
@@ -520,20 +559,20 @@ _ONE = _PULLS.format(open=" AND r.full_name = %s AND p.number = %s")
 
 
 def _closed(
-    connection: Connection, task_id: UUID, was: machine.State, switches: Switches | None, now: datetime
-) -> list[dict[str, Any]]:
-    """The audit rows of a kept pull request besides the newest that is no longer open (`step`): merged or closed, it
-    is decided once more with its own facts - the machine's `closed` -, its rows naming its number; one the hub no
-    longer keeps as the task's (its link or its repository gone) is no pull request of the task any more and drops
-    without a decision, as before the addendum "Every open pull request"."""
-    if was.repo is None or was.number is None:
-        return []
-    pull = connection.execute(_ONE, (task_id, was.repo, was.number)).fetchone()
+    connection: Connection, task_id: UUID, key: str, value: dict[str, Any], *, switches: Switches | None, now: datetime
+) -> Decision | None:
+    """The decision of a kept pull request `key` (`key_of`) that is no pull request of the pass's others (`step`):
+    merged or closed, it is decided once more with its own facts - the machine's `closed` -, its rows naming its
+    number; it is dropped either way. One the hub no longer keeps as the task's (its link or its repository gone) is
+    no pull request of the task any more, and one still open is the task's newest (a kept state of it beside the
+    newest one's own): both drop without a decision (None)."""
+    repo, _, number = key.rpartition("#")
+    pull = connection.execute(_ONE, (task_id, repo, int(number))).fetchone()
     if pull is None or pull[3] == "open":
-        return []  # an open one is decided by the loop of `step`
+        return None
     found = _facts_of(connection, task_id, pull, switches, now, own=False)[0]
-    decided = machine.decide(found, was, now, lambda: UUID(uuid7()))
-    return _rows(was, decided, extra={"number": was.number})[0]
+    was = machine.State.of(value)
+    return Decision(key, {"number": int(number)}, was, machine.decide(found, was, now, lambda: UUID(uuid7())))
 
 
 def first_seen(state: machine.State, found: machine.Facts) -> machine.State | None:
@@ -560,8 +599,8 @@ def _woken(
     now: datetime,
     wakes: dict[str, Any] | None,
 ) -> machine.State:
-    """`wake` of a decided state when the sweep gives what a start needs (`online_seconds`, `effects`); a second wake
-    of the same pass finds the session the first one started and starts none."""
+    """`wake` of a decided state when the sweep gives what a start needs (`online_seconds`, `effects`); at most one
+    start in a pass (`_one_wake`)."""
     if wakes is None or wakes["online_seconds"] is None or wakes["effects"] is None:
         return state
     return wake(connection, task, state, now, online_seconds=wakes["online_seconds"], effects=wakes["effects"])
