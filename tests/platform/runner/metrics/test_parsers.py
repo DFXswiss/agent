@@ -101,10 +101,8 @@ def test_df() -> None:
 
 
 def test_df_used_never_below_zero() -> None:
-    text = (
-        "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
-        "/dev/disk3s5 100 10 120 9% /System/Volumes/Data\n"
-    )
+    head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+    text = head + "/dev/disk3s5 100 10 120 9% /System/Volumes/Data\n"
     assert parsers.parse_df(text) == (0, 100 * 1024)
 
 

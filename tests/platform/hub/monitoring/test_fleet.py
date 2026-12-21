@@ -237,6 +237,25 @@ def test_no_names_and_no_tasks(watch: Watch) -> None:
     }
 
 
+def assert_disk(found: dict[str, Any], own: dict[str, Any], fixture: dict[str, Any]) -> None:
+    """The free disk of the own device as the shared fixture shows it, and the disk sums of `hardware_total` over the
+    listed devices with a free space (contracts/changes/FLEET-HARDWARE.md)."""
+    # the free space of the device's volume: its sample's limit less its used bytes (8000 - 2000)
+    assert own["disk_free_bytes"] == fixture["devices"][0]["disk_free_bytes"] == 6000
+    disks = [
+        (item["latest"]["disk_limit_bytes"], item["disk_free_bytes"])
+        for item in found["devices"]
+        if item["disk_free_bytes"] is not None
+    ]
+    assert (8000, 6000) in disks
+    disk = {key: found["hardware_total"][key] for key in ("disk_total_bytes", "disk_free_bytes", "disk_devices")}
+    assert disk == {
+        "disk_total_bytes": sum(total for total, _ in disks),
+        "disk_free_bytes": sum(free for _, free in disks),
+        "disk_devices": len(disks),
+    }
+
+
 def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """M6 (`contracts/fixtures/api/platform-fleet.response/valid/figures.json`, which the web client renders and the
     agent tool prints as well): the group of every VM (broken, stopped, else its kind), the VMs of a device per group,
@@ -319,6 +338,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         len(reported),
     )
     assert set(fixture["hardware_total"]) == set(found["hardware_total"])
+    assert_disk(found, own, fixture)
     assert ids["removed"] not in devices
     # the agent VM's fresh memory sample raised an alarm; the foreign VM's is stale and counts no more
     watch.sample("vm", ids["agent"], watch.own, age=1, memory=MEMORY)
@@ -339,12 +359,14 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
     1376 GiB."""
     pairs = [(28, 96), (28, 96), (18, 64), (18, 64), (18, 128), (18, 128), (12, 32), (36, 256), (36, 512)]
     nine = [{"capacity": {"cpus": cpus, "memory_total_mib": gib * 1024}} for cpus, gib in pairs]
+    no_disk = {"disk_total_bytes": None, "disk_free_bytes": None, "disk_devices": 0}
     assert fleet.hardware_total(nine) == {
         "devices": 9,
         "cpus": 212,
         "cpus_devices": 9,
         "memory_total_mib": 1376 * 1024,
         "memory_devices": 9,
+        **no_disk,
     }
     unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
     assert fleet.hardware_total([*nine[:2], *unknown]) == {
@@ -353,6 +375,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 2,
         "memory_total_mib": 192 * 1024,
         "memory_devices": 2,
+        **no_disk,
     }
     assert fleet.hardware_total(unknown) == {
         "devices": 2,
@@ -360,6 +383,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        **no_disk,
     }
     assert fleet.hardware_total([]) == {
         "devices": 0,
@@ -367,7 +391,51 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        **no_disk,
     }
+
+
+def disk_sample(used: int | None, total: int | None) -> dict[str, Any]:
+    return {"disk_used_bytes": used, "disk_limit_bytes": total}
+
+
+def test_the_free_disk_of_a_device_is_its_limit_less_its_used_bytes() -> None:
+    """`disk_free`: the newest sample's `disk_limit_bytes` less its `disk_used_bytes`; null without a sample, without
+    either value, without a positive limit or when the used value exceeds the limit - never a full disk it did not
+    measure, and exactly where the sample's `disk_share` is null."""
+    tib = 2**40
+    assert fleet.disk_free(disk_sample(3 * tib // 4, tib)) == tib // 4
+    assert fleet.disk_free(disk_sample(tib, tib)) == 0  # really full
+    assert fleet.disk_free(disk_sample(0, tib)) == tib
+    assert fleet.disk_free(None) is None
+    for used, total in ((None, tib), (1, None), (0, 0), (5, 4)):
+        assert fleet.disk_free(disk_sample(used, total)) is None, (used, total)
+
+
+def test_the_hardware_total_sums_the_disk_of_the_devices_that_reported_it() -> None:
+    """`hardware_total`: the size and the free space of the volume of every listed device with `disk_free_bytes`, each
+    summed, with their number; a device without it (no sample, no limit) adds nothing and is not counted."""
+    gib = 2**30
+
+    def device(used: int | None, total: int | None) -> dict[str, Any]:
+        sample = disk_sample(used, total)
+        return {"capacity": {}, "latest": sample, "disk_free_bytes": fleet.disk_free(sample)}
+
+    listed = [
+        device(400 * gib, 1000 * gib),
+        device(100 * gib, 500 * gib),
+        device(None, None),
+        device(0, 0),
+        {"capacity": {}, "latest": None, "disk_free_bytes": None},
+    ]
+    found = fleet.hardware_total(listed)
+    assert (found["devices"], found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
+        5,
+        1500 * gib,
+        1000 * gib,
+        2,
+    )
+    assert fleet.hardware_total(listed[2:])["disk_total_bytes"] is None
 
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
