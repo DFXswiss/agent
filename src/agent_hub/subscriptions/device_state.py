@@ -53,10 +53,10 @@ def api_of(switches: Switches) -> int:
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field of this area."""
     orgs = sorted({org for org, _wg in request.view.assigned()})
-    row = request.connection.execute("SELECT kind FROM hub.device WHERE id = %s", (request.device_id,)).fetchone()
+    device = request.device()
     # the operator's pool reaches platform devices only
     platform = None
-    if row is not None and row[0] == "platform":
+    if device is not None and device.kind == "platform":
         platform = platform_state(request.connection, request.config.platform_root_key)
     duplicates = [
         str(owner)

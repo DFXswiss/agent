@@ -47,7 +47,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
 
 The field `central_builds` (ADR-538 section 4c point 3): for a platform device that announced `ci.central_build`, the
 builds placed on it that it builds or uploads (`agent_hub.centralbuilds.store.device_orders`); absent for every other
-device. The device's kind and features come from one read (`DEVICE`), also for `transfers` below.
+device. The device's kind and features come from the request's one read of the device row (`StateRequest.device`),
+also for `transfers` below.
 
 The fields of the operation protocol (`api` 3; `agent_hub.central.transfers` keeps the record `hub.central_transfer`
 they are read from), each a list of at most `PAGE` entries, oldest first:
@@ -255,17 +256,15 @@ def _routed(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
-DEVICE = "SELECT kind, features FROM hub.device WHERE id = %s"
-"""The device's kind and announced features in one read: the platform check and the features of the image builds
-(`central.builds`, `ci.central_build`) take no read of their own (ADR-1191: the device state is violation V1)."""
-
-
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The fields `central` and `central_builds` for the device of `request` (module docstring)."""
+    """The fields `central` and `central_builds` for the device of `request` (module docstring). The device's kind and
+    announced features come from the request's one read of the device row (`StateRequest.device`): the platform check
+    and the features of the image builds (`central.builds`, `ci.central_build`) take no read of their own (ADR-1191:
+    the device state is violation V1)."""
     root = request.config.platform_root_key
-    row = request.connection.execute(DEVICE, (request.device_id,)).fetchone()
-    platform = row is not None and row[0] == "platform"
-    features = frozenset(row[1] or ()) if row is not None else frozenset()
+    device = request.device()
+    platform = device is not None and device.kind == "platform"
+    features = device.features if device is not None else frozenset()
     executor = platform and store.is_executor(request.connection, request.device_id, root)
     head = platform_log.stored_head(request.connection) if executor else None
     window = request.config.device_online_seconds

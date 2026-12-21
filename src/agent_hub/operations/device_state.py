@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.device.features import SUBAGENT_RETRY, announced
+from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.operations import releases, remote
 
@@ -43,7 +43,7 @@ as amended 2026-12-19, `agent_hub.operations.reviews.other_model`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    follows = announced(request.connection, request.device_id, SUBAGENT_RETRY)
+    follows = request.announced(SUBAGENT_RETRY)
     return {
         "limits": {
             "api": API,

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -96,6 +96,19 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
 
 
 @dataclass(frozen=True)
+class DeviceRow:
+    """The requesting device's row as the sections read it (`StateRequest.device`)."""
+
+    kind: str | None
+    features: frozenset[str]
+    runner_meets: bool
+    """Its stored runner meets `agent_hub.device.runner_version.MINIMUM` (`meets_sql`)."""
+    vm_class: str | None
+    """Its stored class (`agent_hub.vm_size.class_sql`)."""
+    capacity: Any
+
+
+@dataclass(frozen=True)
 class StateRequest:
     """What a section provider may use: the transaction, the device, its verified view, the hub clock and config."""
 
@@ -104,6 +117,44 @@ class StateRequest:
     view: DeviceView
     now: datetime
     config: HubConfig
+    _device: list[DeviceRow | None] = field(default_factory=list, compare=False, repr=False)
+
+    def device(self) -> DeviceRow | None:
+        """The requesting device's row, read once per request (ADR-1191, V1): the sections asked for its kind, its
+        features, its runner's version and its class in 11 statements of the same row. Every provider reads in the
+        request's one repeatable-read snapshot (`agent_hub.device.routes`), so the one read gives each the value its
+        own read gave. None for a device without a row (the signature gate admits none)."""
+        if not self._device:
+            from agent_hub import vm_size  # noqa: PLC0415 - the sessions area's class rule imports this module
+            from agent_hub.device import runner_version  # noqa: PLC0415 - as above
+
+            row = self.connection.execute(
+                f"SELECT d.kind, d.features, {runner_version.meets_sql('d')}, {vm_size.class_sql('d')}, d.capacity"
+                " FROM hub.device d WHERE d.id = %s",
+                (self.device_id,),
+            ).fetchone()
+            self._device.append(
+                None
+                if row is None
+                else DeviceRow(
+                    kind=row[0],
+                    features=frozenset() if row[1] is None else frozenset(str(token) for token in row[1]),
+                    runner_meets=bool(row[2]),
+                    vm_class=row[3],
+                    capacity=row[4],
+                )
+            )
+        return self._device[0]
+
+    def announced(self, feature: str) -> bool:
+        """The device announced `feature` on its last connection (`agent_hub.device.features.announced`)."""
+        found = self.device()
+        return found is not None and feature in found.features
+
+    def runner_below(self) -> bool:
+        """Its stored runner is below the minimum or unknown (`agent_hub.device.runner_version.device_below`)."""
+        found = self.device()
+        return found is None or not found.runner_meets
 
 
 @dataclass(frozen=True)

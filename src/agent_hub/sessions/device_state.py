@@ -149,8 +149,8 @@ from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
-from agent_hub.device.features import SUBAGENT_RETRY, announced
-from agent_hub.device.state import Section, StateRequest
+from agent_hub.device.features import SUBAGENT_RETRY
+from agent_hub.device.state import DeviceRow, Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
@@ -216,6 +216,8 @@ class _Mains:
 
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
+    if not mains:  # no main session: every read below is of an empty list (ADR-1191, V1)
+        return _Mains(kept=set(), resumed={}, overflowed={}, offers={})
     resumed = request.connection.execute(
         RESUME_FROM_SQL,
         (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
@@ -234,9 +236,10 @@ def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
 
 def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     """`interrupt_at` of each session with an interrupt that has not taken effect (module docstring)."""
-    found = controls.pending_interrupts(
-        request.connection, [item["session_id"] for item in sessions if item["state"] in controls.INTERRUPTIBLE]
-    )
+    interruptible = [item["session_id"] for item in sessions if item["state"] in controls.INTERRUPTIBLE]
+    if not interruptible:  # no session that can take an interrupt: nothing to read
+        return
+    found = controls.pending_interrupts(request.connection, interruptible)
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
@@ -263,7 +266,12 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
     """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring);
     no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
-    found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
+    children = [item["session_id"] for item in sessions if item["depth"] > 0]
+    if not children:  # no child here: every read below is of an empty list (ADR-1191, V1)
+        return
+    found = remote.placed(request.connection, children)
+    if not found:  # no child whose parent runs elsewhere
+        return
     running = remote.with_jobs(request.connection, list(found))
     chains = _chains(request, list(found))
     for item in sessions:
@@ -283,7 +291,7 @@ def _chains(request: StateRequest, children: list[str]) -> dict[str, str]:
     """`retry_of` of each child placed here that is the hub's next attempt of a refused child
     (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name; only to
     a device that announced `subagent.retry` (an older runner refuses the field)."""
-    if not children or not announced(request.connection, request.device_id, SUBAGENT_RETRY):
+    if not children or not request.announced(SUBAGENT_RETRY):
         return {}
     rows = request.connection.execute(
         "SELECT id::text, retry_of::text FROM hub.session WHERE id = ANY(%s::uuid[]) AND retry_of IS NOT NULL",
@@ -374,7 +382,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
 
 
 LIVE_SQL = "SELECT s.id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-"""The device's sessions that have not ended (`provide`, first read), by the partial index `session_device_live`."""
+"""The device's sessions that have not ended (`provide`, first read), by the partial index `session_device_open`."""
 SESSIONS_SQL = (
     "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
     " COALESCE(u.model_access, 'auto'),"
@@ -423,14 +431,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     listed = [row for row in rows if request.view.reads_wg(row[3])]
     mains_read = _mains(request, listed)
     sessions = [_entry(request, row, mains_read) for row in listed]
-    below = runner_version.device_below(request.connection, request.device_id)
+    below = request.runner_below()
     _placed(request, sessions, below)
-    _interrupts(request, sessions)
-    _orders(request, sessions)
+    if sessions:  # without a session every read of these is of an empty list (ADR-1191, V1)
+        _interrupts(request, sessions)
+        _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
-    held = _moves(request, mains)
+    held = _moves(request, mains) if mains else set()
     # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
-    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains])
+    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains]) if mains else {}
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:
@@ -449,21 +458,18 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             for p in found.pending
         )
     ids = [item["event_id"] for item in pending]
-    agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
+    # without a pending prompt neither read can find one (ADR-1191, V1: two statements on an empty list per request)
+    agent: set[str] = prompts.via_agent(request.connection, ids) if ids else set()
+    withdrawn: set[str] = prompts.withdrawing(request.connection, ids) if ids else set()
     # the requesting device's row exists: the signature gate admitted it
-    device_class = cast(
-        tuple[str | None, Any],
-        request.connection.execute(
-            f"SELECT {vm_size.class_sql('d')}, d.capacity FROM hub.device d WHERE d.id = %s", (request.device_id,)
-        ).fetchone(),
-    )
+    device = cast(DeviceRow, request.device())
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
+    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
     return {
-        "vm_class": device_class[0],
+        "vm_class": device.vm_class,
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
-        "default_cpus": vm_size.default_cpus(device_class[0]),
+        "default_cpus": vm_size.default_cpus(device.vm_class),
         density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),

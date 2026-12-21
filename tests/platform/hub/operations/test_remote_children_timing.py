@@ -206,7 +206,7 @@ def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, A
 def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> None:
     """The device's session list of the device state (`device_state.provide`, V1): its two reads timed on every call,
     in the plan psycopg prepares and in the generic plan, no parallel workers and no compilation (JIT) in either read,
-    the live sessions read by `session_device_live`, and the rows equal to the one statement it ran before."""
+    the live sessions read by `session_device_open`, and the rows equal to the one statement it ran before."""
     outcome = device_state.LOGS_READ_OUTCOME
     former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
     assert former != device_state.SESSIONS_SQL

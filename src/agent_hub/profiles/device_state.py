@@ -33,7 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
+from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.profiles import store
 from agent_hub.profiles.model import (
@@ -71,8 +71,8 @@ def device_json(profile: Profile, *, lookups: bool, tools: bool) -> dict[str, An
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `agent_profiles` for the device of `request` (module docstring)."""
-    lookups = announced(request.connection, request.device_id, ORCHESTRATOR_LOOKUPS)
-    tools = announced(request.connection, request.device_id, PROFILE_TOOLS)
+    lookups = request.announced(ORCHESTRATOR_LOOKUPS)
+    tools = request.announced(PROFILE_TOOLS)
     wgs = [wg for _org, wg in request.view.assigned()]
     rows = request.connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')"
