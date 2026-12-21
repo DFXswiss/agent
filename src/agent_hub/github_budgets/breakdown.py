@@ -16,7 +16,9 @@ the lanes of `hub.github_budget_hour` give the share of background work.
 - `endpoints` and `callers`: the `top` largest by counted requests, each with its counted and all requests.
 - `tasks`: the `top` tasks by counted requests; `untasked`: the counted requests no task named (background work, the
   CI controller, a session the hub does not know).
-- `background_share`: the counted requests of the lane `background` over all counted ones (`hub.github_budget_hour`).
+- `background_share`: the counted requests of the lane `background` over all counted ones (`hub.github_budget_hour`:
+  the executors' and the hub's own clients' - `hub_meter`, ADR-1914 section 2a -, which never use `background`), while
+  the endpoints, callers and tasks name the executors' requests only.
 
 Every statement reads one identity and resource through the primary key's prefix and ranks in the database
 (`row_number`), so the answer holds at most `top` rows per list and hour (ADR-1191).

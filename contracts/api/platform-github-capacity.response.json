@@ -145,8 +145,9 @@
             }
           },
           "limits": {
-            "description": "Every change of the limit GitHub named (x-ratelimit-limit of the resource) within the window, oldest first: a report whose limit differed from the one kept before.",
+            "description": "The changes of the limit GitHub named (x-ratelimit-limit of the resource) within the window, the newest 50 of the budget, oldest first: a live word (its window had not ended) whose limit differed from the one kept before.",
             "type": "array",
+            "maxItems": 50,
             "items": {
               "type": "object",
               "properties": {

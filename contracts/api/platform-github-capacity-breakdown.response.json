@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-capacity-breakdown.response.json",
   "title": "GET /v1/platform/github-capacity/breakdown response",
-  "description": "The GitHub requests of one credential and resource by outcome, endpoint, caller and task, per hour (oldest first, only hours with a report) and over the window (03-api.md section 4.17, ADR-1914 addendum). `counted` asked GitHub and cost the quota; `not_modified`, `cached`, `fresh`, `coalesced` and `batched` did not (`saved`, `saved_share` of all requests). `untasked` is the counted requests no task named; `background_share` the counted requests of the background lane over all counted ones. A share is a fraction rounded to four places.",
+  "description": "The GitHub requests of one credential and resource by outcome, endpoint, caller and task, per hour (oldest first, only hours with a report) and over the window (03-api.md section 4.17, ADR-1914 addendum). `counted` asked GitHub and cost the quota; `not_modified`, `cached`, `fresh`, `coalesced` and `batched` did not (`saved`, `saved_share` of all requests). `untasked` is the counted requests no task named; `background_share` the counted requests of the background lane over all counted ones of the hour (the executors' and the hub's own clients', ADR-1914 section 2a); the endpoints, callers and tasks name the executors' requests only. A share is a fraction rounded to four places.",
   "type": "object",
   "properties": {
     "identity": {

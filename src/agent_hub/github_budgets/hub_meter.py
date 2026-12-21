@@ -59,12 +59,14 @@ class _Budget:
     held: dict[str, int] = field(default_factory=dict)
     longest: dict[str, int] = field(default_factory=dict)
     fresh: bool = False
+    read: bool = False
 
 
 @dataclass(frozen=True)
 class Taken:
     """One identity and resource as `drain` hands it to the store: the newest word (None before GitHub named one) and
-    the counted and held requests and the longest hold per lane since the last drain."""
+    the counted and held requests and the longest hold per lane since the last drain; `read` whether an answer of
+    GitHub came since (a hold alone names no new word, so it changes no limit, `store._add`)."""
 
     identity: str
     resource: str
@@ -74,6 +76,7 @@ class Taken:
     counted: Mapping[str, int]
     held: Mapping[str, int]
     longest: Mapping[str, int]
+    read: bool = False
 
 
 def _numbered(kind: str, value: object) -> str | None:
@@ -128,7 +131,7 @@ class Meter:
         with self._lock:
             budget = self._budgets.setdefault((identity, resource), _Budget())
             self._known.add((identity, resource))
-            budget.fresh = True
+            budget.fresh = budget.read = True
             if limit is not None and 0 < limit <= COUNT_MAX:
                 budget.limit = limit
             if remaining is not None and reset is not None and 0 <= remaining <= COUNT_MAX and reset <= TIMESTAMP_MAX:
@@ -180,12 +183,14 @@ class Meter:
                     dict(budget.counted),
                     dict(budget.held),
                     dict(budget.longest),
+                    budget.read,
                 )
                 for (identity, resource), budget in sorted(self._budgets.items())
                 if budget.fresh
             ]
             for budget in self._budgets.values():
-                budget.counted, budget.held, budget.longest, budget.fresh = {}, {}, {}, False
+                budget.counted, budget.held, budget.longest = {}, {}, {}
+                budget.fresh = budget.read = False
             return taken
 
     def restore(self, taken: list[Taken]) -> None:
@@ -194,6 +199,7 @@ class Meter:
             for item in taken:
                 budget = self._budgets.setdefault((item.identity, item.resource), _Budget())
                 budget.fresh = True
+                budget.read = budget.read or item.read
                 for lane, value in item.counted.items():
                     budget.counted[lane] = min(budget.counted.get(lane, 0) + value, COUNT_MAX)
                 for lane, value in item.held.items():

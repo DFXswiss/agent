@@ -10,7 +10,10 @@
 -- `hub.github_budget_hour` adds the executors' reports up per identity, resource and hour exactly as
 -- `hub.github_budget_count` does per minute (an update only adds counts and holds, takes the longer hold, the lower
 -- remaining and the higher limit), so the capacity view reads at most one row per budget and hour instead of sixty.
--- It is filled from the minute rows kept since 2026-12-12 once, here; from then on each report writes both.
+-- A report's word (limit, remaining) counts for an hour only while its window touches the hour (`store.record`): an
+-- executor reports every budget it ever saw, also one whose window ended long ago, and that old word must not read as
+-- consumption of every later hour. The table starts empty: the minute rows kept since 2026-12-12 cannot tell a word
+-- of an ended window from a live one (they keep no reset), so they are not copied.
 --
 -- `hub.github_quota_wait` counts the waits per identity, resource and lane: the requests a report names as held per
 -- lane (`write`, `read`, `background`), and the waits a runner reports for the operations of a session
@@ -36,13 +39,6 @@ CREATE TABLE hub.github_budget_hour (
 );
 CREATE INDEX github_budget_hour_hour ON hub.github_budget_hour (hour);
 
-INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, counted_write, counted_read,
-  counted_background, held_write, held_read, held_background, longest_write, longest_read, longest_background)
-SELECT identity, resource, date_trunc('hour', minute), max(rate_limit), min(remaining_min), sum(counted_write),
-  sum(counted_read), sum(counted_background), sum(held_write), sum(held_read), sum(held_background),
-  max(longest_write), max(longest_read), max(longest_background)
-FROM hub.github_budget_count GROUP BY identity, resource, date_trunc('hour', minute);
-
 CREATE TABLE hub.github_quota_wait (
   identity    text        NOT NULL CHECK (identity = 'any' OR identity ~ '^((account|installation|app):[0-9]{{1,20}}|key:[0-9a-f]{{32}})$'),
   resource    text        NOT NULL CHECK (resource ~ '^[a-z_]{{1,32}}$'),
@@ -57,7 +53,8 @@ CREATE TABLE hub.github_quota_wait (
 -- `hub.github_limit_change` keeps every change of the limit GitHub names for an identity and resource
 -- (`x-ratelimit-limit` of the resource): a report whose limit differs from the newest row adds one, so a change of
 -- an installation's limit (GitHub raises it with the repositories and users of the organization) is visible over
--- time. It is filled once from the minute rows, one row for each minute whose limit differs from the minute before.
+-- time. Only a word of a window that has not ended counts (`store.LIMIT_CHANGE`), so an idle reporter's old word
+-- never writes rows that alternate with a live one. It starts empty for the same reason as the hour table.
 CREATE TABLE hub.github_limit_change (
   identity    text        NOT NULL CHECK (identity ~ '^((account|installation|app):[0-9]{{1,20}}|key:[0-9a-f]{{32}})$'),
   resource    text        NOT NULL CHECK (resource ~ '^[a-z_]{{1,32}}$'),
@@ -66,13 +63,6 @@ CREATE TABLE hub.github_limit_change (
   PRIMARY KEY (identity, resource, at)
 );
 CREATE INDEX github_limit_change_at ON hub.github_limit_change (at);
-
-INSERT INTO hub.github_limit_change (identity, resource, at, rate_limit)
-SELECT identity, resource, minute, rate_limit FROM (
-  SELECT identity, resource, minute, rate_limit,
-    lag(rate_limit) OVER (PARTITION BY identity, resource ORDER BY minute) AS before
-  FROM hub.github_budget_count
-) found WHERE before IS DISTINCT FROM rate_limit;
 
 REVOKE ALL ON hub.github_limit_change FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.github_limit_change TO {writer};

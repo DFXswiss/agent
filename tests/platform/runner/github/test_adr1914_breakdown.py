@@ -116,6 +116,23 @@ def test_a_report_carries_the_breakdown_only_once_the_hub_took_it() -> None:
     assert budget.session_calls == {SESSION: 3, OTHER_SESSION: 1}
 
 
+def test_a_report_keeps_the_largest_labels_of_all_its_budgets_within_the_hub_s_bounds() -> None:
+    """Review 2 of 4ac0b44: the hub writes a report's breakdown in one statement, so a report carries at most
+    `MAX_CALLS` labels and `MAX_SESSION_CALLS` session counts in all its budgets together, the largest of the report."""
+    hub = Hub()
+    ctx = context(hub)
+    first = seen(gate(ctx).budget("core"))
+    second = seen(gate(ctx).budget("graphql"))
+    for number in range(300):
+        _tally(first, "keeper", None, f"GET /repos/{{r}}/a{number}", "counted", times=2)  # 600 requests
+        _tally(second, "keeper", None, f"GET /repos/{{r}}/b{number}", "counted", times=1 + (number < 150))
+    items, _taken = budgets.collect(ctx.github_settings.gates, breakdown=True)
+    lengths = [len(item["calls"]) for item in items]
+    assert sum(lengths) == budgets.MAX_CALLS == 400
+    assert lengths == [300, 100]  # the 300 labels of 2 and 100 of the 150 labels of 2 in the other budget
+    assert all(call["count"] == 2 for item in items for call in item["calls"])
+
+
 def test_the_daemon_sends_the_breakdown_after_an_answer_that_names_it() -> None:
     hub = Hub()
     ctx = context(hub)

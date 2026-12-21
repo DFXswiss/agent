@@ -35,14 +35,18 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 
 ### 2. The measurement
 
-- The hub adds every budget report up per identity, resource and hour (`hub.github_budget_hour`, migration `20261221151506_github_capacity`), as it does per minute; the migration fills the table once from the minute rows kept since 2026-12-12.
+- The hub adds every budget report up per identity, resource and hour (`hub.github_budget_hour`, migration `20261221151506_github_capacity`), as it does per minute.
+- A report's word (limit, remaining) counts for an hour only while its window touches the hour (its reset lies after the hour's start, `store.touches`): an executor reports every budget it ever saw, also one whose window ended long ago, and that word must not read as consumption of every later hour.
+  An older word adds only its counts and holds, and without any it writes no hour row.
+- The table starts empty: the minute rows kept since 2026-12-12 keep no reset, so they cannot tell an ended window's word from a live one and are not copied.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
 - An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the lowest remaining.
   It counts every consumer of the credential, also requests no executor counted, and it holds for a window of any length.
 - An hour's `margin` is that lowest remaining, in requests and as a share of the limit; `counted` and `held` are the requests the executors sent and held per lane, and the held ones are unmet demand.
 - The summary names the peak hour, the 95th percentile hour (nearest rank), the margin at the peak, the hours with a hold of the lane `write` or `read`, and whether the peak is above the target (`over_target`).
 - The summary is per identity and resource, because GitHub's limit is per resource.
-- Every change of the limit GitHub names for an identity and resource is kept (`hub.github_limit_change`, filled once from the minute rows) and listed in the view (`limits`), so a change of an installation's limit is visible over time.
+- Every change of the limit GitHub names for an identity and resource is kept (`hub.github_limit_change`) and the newest 50 of the window are listed in the view (`limits`), so a change of an installation's limit is visible over time.
+  Only a word of a window that has not ended counts (for the hub's meter only a reading, never a hold alone), so several reporters, one of them idle with an old word, never write rows that alternate every ten seconds.
 - The agent tool's `github capacity [--hours N]` prints the same answer, so a local agent and the hosted orchestrator have the same action (E-91).
 - The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within 100 ms (ADR-1191).
 
@@ -100,7 +104,8 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 ### What the executors report
 
 - The client counts every request on the budget of its identity and resource (`quota.Budget.tally`), besides the daemon's meter: by type of work (`quota.CALLER`: an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`), endpoint (`quota.endpoint_of`, a fixed set without names) and outcome (`quota.OUTCOMES`), and the counted ones per session.
-- The report (`POST /v1/device/github-budgets`) carries them per budget as `calls` (at most 500, the largest first) and `session_calls` (at most 200), once the hub's answer named `breakdown: true`.
+- The report (`POST /v1/device/github-budgets`) carries them per budget as `calls` and `session_calls`, once the hub's answer named `breakdown: true`: at most 400 labels and 200 session counts in all budgets of the report together, the largest of the report; the hub refuses a report with more.
+  The hub writes them in one statement each, and at that number a report at the contract's maximum stays within 100 ms (a statement of 3,200 labels took 126 ms on a work VM); production reports about a dozen budgets with a few dozen labels each, so nothing is dropped there.
 - A hub that does not name it gets reports without them, because its contract refuses unknown fields; until then every collect drops them, so the first report that carries them names only its own interval.
 - The runner carries out something an older one does not, so `RUNNER_VERSION` rises to 8 with a reason of the kind `rule` (`agent_hub.device.runner_version.RAISES`, CONTRIBUTING.md); `MINIMUM` stays, because the hub needs nothing from it: an older runner simply sends no breakdown, and the order of a release is unchanged.
 - The CI controller sends its own the same way, all of the type `ci`.
@@ -125,7 +130,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - G3: the hub's own GitHub requests (section 2a) are in the capacity view per lane and every hold of theirs is a recorded defect, but they are not broken down by endpoint, caller or task: they reach `hub.github_budget_hour`, not `hub.github_call_hour` or `hub.github_task_hour`.
   The breakdown's endpoint set (`agent_runner.github.quota.endpoint_of`) is the runner's, which the hub does not import; a breakdown of the hub's clients needs a fixed endpoint set of the hub and is a change of its own.
-  Until then the breakdown's `background_share` and callers cover the executors' requests only, and the capacity view's `counted` of an hour includes the hub's.
+  Until then the breakdown's endpoints, callers and tasks cover the executors' requests only, while its `background_share` and the capacity view's `counted` come from `hub.github_budget_hour` and include the hub's own requests of a shared installation (which never use the lane `background`).
 - G4: Git fetches (`git-upload-pack`) do not count against the REST quota and are left out.
 
 ## Consequences

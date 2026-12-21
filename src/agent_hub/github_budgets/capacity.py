@@ -17,9 +17,13 @@ executors' reports added up - the highest limit GitHub named, the lowest remaini
 - `counted` per lane: the requests the executors sent; `held` per lane: the requests they held for the quota - demand
   the budget did not meet - and `longest` the longest hold.
 
-**The changes of the limit** (`hub.github_limit_change`, `store.LIMIT_CHANGE`): every time a report names another
-limit than the one kept last for an identity and resource (`x-ratelimit-limit` of the resource), a row; the view lists
-those of the window (`limits`), so a change of an installation's limit is visible.
+**The changes of the limit** (`hub.github_limit_change`, `store.LIMIT_CHANGE`): every time a live word (its window
+has not ended) names another limit than the one kept last for an identity and resource (`x-ratelimit-limit` of the
+resource), a row; the view lists the newest `MAX_LIMITS` of the window per budget (`limits`), so a change of an
+installation's limit is visible.
+
+**The hours take a word only while its window touches them** (`store.touches`): an idle reporter keeps reporting the
+word of a window that ended long ago; it adds its counts and holds, never its remaining, so it names no consumption.
 
 **The summary of a budget** (`Summary`), over the hours with a report:
 
@@ -102,11 +106,19 @@ class Summary:
     over_target: bool
 
 
+MAX_LIMITS = 50
+"""The changes of the limit one budget lists at most (`limits`, the newest of the window; the contract's `maxItems`).
+GitHub changes an installation's limit with the repositories and users of its organization, a handful of times a
+week; a row is written only for a live word that names another limit (`store.LIMIT_CHANGE`)."""
+MAX_LIMIT_ROWS = 2000
+"""The rows of `hub.github_limit_change` one read takes at most (the newest of the window), so the statement stays
+bounded whatever the table holds (ADR-1191)."""
 LIMITS = (
     "SELECT identity, resource, at, rate_limit FROM hub.github_limit_change WHERE at >= %s AND at < %s"
-    " ORDER BY identity, resource, at"
+    " ORDER BY at DESC LIMIT %s"
 )
-"""The changes of the limit GitHub named in the window (`hub.github_limit_change`, through its index on `at`)."""
+"""The newest changes of the limit GitHub named in the window (`hub.github_limit_change`, through its index on `at`),
+at most `MAX_LIMIT_ROWS`."""
 
 
 @dataclass(frozen=True)
@@ -169,8 +181,13 @@ def budgets(connection: Any, now: datetime, hours: int) -> list[Budget]:
             Hour(row[2], int(row[3]), int(row[4]), _lanes(row[5:8]), _lanes(row[8:11]), _lanes(row[11:14]))
         )
     changes: dict[tuple[str, str], list[tuple[datetime, int]]] = {}
-    for identity, resource, at, limit in connection.execute(LIMITS, (start, end + timedelta(hours=1))).fetchall():
-        changes.setdefault((str(identity), str(resource)), []).append((at, int(limit)))
+    rows = connection.execute(LIMITS, (start, end + timedelta(hours=1), MAX_LIMIT_ROWS)).fetchall()
+    for identity, resource, at, limit in rows:  # newest first: the newest `MAX_LIMITS` of each budget
+        listed = changes.setdefault((str(identity), str(resource)), [])
+        if len(listed) < MAX_LIMITS:
+            listed.append((at, int(limit)))
+    for listed in changes.values():
+        listed.reverse()  # oldest first, as the answer lists them
     return [
         Budget(
             identity,

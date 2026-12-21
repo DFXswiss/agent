@@ -99,9 +99,9 @@
             }
           },
           "calls": {
-            "description": "The requests of this budget since the last report by type of work (an operation type, keeper, outcomes, auto_merge, auto_merge_attempt, ci, other), endpoint (a fixed set without names) and outcome (counted asked GitHub; the others were answered without a request of the quota), the largest first; only after an answer that named `breakdown: true` (ADR-1914 addendum).",
+            "description": "The requests of this budget since the last report by type of work (an operation type, keeper, outcomes, auto_merge, auto_merge_attempt, ci, other), endpoint (a fixed set without names) and outcome (counted asked GitHub; the others were answered without a request of the quota), the largest first; only after an answer that named `breakdown: true` (ADR-1914 addendum). At most 400 in all budgets of the report together (the hub refuses a report with more, `400 request_invalid`): the executor keeps the largest of the report.",
             "type": "array",
-            "maxItems": 500,
+            "maxItems": 400,
             "items": {
               "type": "object",
               "properties": {
@@ -140,7 +140,7 @@
             }
           },
           "session_calls": {
-            "description": "The counted requests of this budget per session since the last report, the largest first (ADR-1914 addendum); the hub maps each session to its task.",
+            "description": "The counted requests of this budget per session since the last report, the largest first (ADR-1914 addendum); the hub maps each session to its task. At most 200 in all budgets of the report together (the hub refuses a report with more): the executor keeps the largest of the report.",
             "type": "array",
             "maxItems": 200,
             "items": {

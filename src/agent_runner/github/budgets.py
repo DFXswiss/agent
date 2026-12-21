@@ -78,8 +78,11 @@ MAX_SESSIONS = 200
 MAX_APPS = 20
 MAX_EVENTS = 100
 MAX_OWNERS = 100
-MAX_CALLS = 500
-"""The breakdown items of one budget a report carries at most (the largest; the hub's `routes.MAX_CALLS`)."""
+MAX_CALLS = 400
+"""The breakdown items a report carries at most in all its budgets together, the largest of the report (the hub's
+`routes.MAX_CALLS`, which refuses a report with more): the hub writes them in one statement within 100 ms."""
+MAX_SESSION_CALLS = 200
+"""The session counts a report carries at most in all its budgets together (the hub's `routes.MAX_SESSION_CALLS`)."""
 HELD_ALERT = "github_person_held"
 LOW_ALERT = "github_budget_low"
 APP_ALERT = "github_app_events"
@@ -146,7 +149,22 @@ def _session_calls(found: Mapping[str, int]) -> list[dict[str, Any]]:
         if count > 0 and _SESSION_RE.fullmatch(session)
     ]
     rows.sort(key=lambda row: (-row["count"], row["session"]))
-    return rows[:MAX_SESSIONS]
+    return rows[:MAX_SESSION_CALLS]
+
+
+def _largest(items: list[dict[str, Any]], field_name: str, bound: int) -> None:
+    """Keep the `bound` largest entries of `field_name` over all items of a report (each item's list stays largest
+    first); the smaller ones are dropped from the breakdown, which shows the largest anyway."""
+    ranked = sorted(
+        (
+            (-row["count"], index, position)
+            for index, item in enumerate(items)
+            for position, row in enumerate(item[field_name])
+        ),
+    )
+    keep = {(index, position) for _count, index, position in ranked[:bound]}
+    for index, item in enumerate(items):
+        item[field_name] = [row for position, row in enumerate(item[field_name]) if (index, position) in keep]
 
 
 def reporter_for(context: Any) -> Reporter:
@@ -208,6 +226,9 @@ def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[
                 item["session_calls"] = _session_calls(per_session)
             items.append(item)
             taken.append(Taken(key, resource, identity, budget, counted, held, longest, calls, per_session))
+    if breakdown:
+        _largest(items, "calls", MAX_CALLS)
+        _largest(items, "session_calls", MAX_SESSION_CALLS)
     return items, taken
 
 

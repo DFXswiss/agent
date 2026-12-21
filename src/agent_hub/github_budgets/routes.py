@@ -47,7 +47,7 @@ from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -88,8 +88,13 @@ class Lanes(BaseModel):
     background: Count
 
 
-MAX_CALLS = 500
-"""The breakdown items of one budget a report may carry (`agent_runner.github.budgets.MAX_CALLS`)."""
+MAX_CALLS = 400
+"""The breakdown items a report may carry in all its budgets together, and so in one (`agent_runner.github.budgets.
+MAX_CALLS`): the hub writes them in one statement (`store.CALL_UPSERT`), which stays within 100 ms at this number
+(ADR-1191; 3,200 took 126 ms on a work VM). Production reports about a dozen budgets with a few dozen labels each."""
+MAX_SESSION_CALLS = 200
+"""The session counts a report may carry in all its budgets together (`agent_runner.github.budgets.MAX_SESSION_CALLS`),
+written in one statement as well (`store.TASK_UPSERT`)."""
 Kind = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.]{0,63}$")]
 Endpoint = Annotated[str, StringConstraints(pattern=r"^(GET|POST|PATCH|PUT|DELETE|HEAD) /[A-Za-z0-9_./{}*-]{0,200}$")]
 Outcome = Literal["counted", "not_modified", "cached", "fresh", "coalesced", "batched"]
@@ -128,7 +133,7 @@ class BudgetItem(BaseModel):
     longest: Lanes
     sessions: Annotated[list[Session], Field(max_length=MAX_SESSIONS)]
     calls: Annotated[list[CallItem], Field(max_length=MAX_CALLS)] = []
-    session_calls: Annotated[list[SessionCall], Field(max_length=MAX_SESSIONS)] = []
+    session_calls: Annotated[list[SessionCall], Field(max_length=MAX_SESSION_CALLS)] = []
 
 
 Event = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
@@ -157,6 +162,15 @@ class ReportRequest(BaseModel):
     budgets: Annotated[list[BudgetItem], Field(max_length=MAX_BUDGETS)]
     apps: Annotated[list[AppItem], Field(max_length=MAX_APPS)] = []
     owners: Annotated[list[OwnerItem], Field(max_length=MAX_OWNERS)] = []
+
+    @model_validator(mode="after")
+    def _breakdown_bounded(self) -> ReportRequest:
+        """The breakdown of the whole report within `MAX_CALLS` labels and `MAX_SESSION_CALLS` session counts."""
+        if sum(len(found.calls) for found in self.budgets) > MAX_CALLS:
+            raise ValueError(f"a report carries at most {MAX_CALLS} calls in all its budgets")
+        if sum(len(found.session_calls) for found in self.budgets) > MAX_SESSION_CALLS:
+            raise ValueError(f"a report carries at most {MAX_SESSION_CALLS} session_calls in all its budgets")
+        return self
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:

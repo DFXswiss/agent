@@ -114,9 +114,19 @@ def test_a_breakdown_outside_the_contract_is_refused(watch: Watch) -> None:
         {**base, "calls": [call("keeper", "GET no-slash", "counted", 1)]},
         {**base, "calls": [call("keeper", PULL, "guessed", 1)]},
         {**base, "calls": [call("keeper", PULL, "counted", 0)]},
-        {**base, "calls": [call("keeper", PULL, "counted", 1)] * 501},
+        {**base, "calls": [call("keeper", PULL, "counted", 1)] * 401},
         {**base, "session_calls": [{"session": "not-a-session", "count": 1}]},
     ):
         refused = client.post(PATH, json={"budgets": [bad]}, extensions=NO_CONTRACT)
         assert refused.status_code == 400, refused.text
+    # the bounds hold for the whole report (Review 2 of 4ac0b44): 2 x 201 labels, 2 x 101 session counts
+    two = [
+        {**item(watch, 100, identity=f"installation:{n}"), "calls": [call("keeper", PULL, "counted", 1)] * 201}
+        for n in (1, 2)
+    ]
+    assert client.post(PATH, json={"budgets": two}, extensions=NO_CONTRACT).status_code == 400
+    session = watch.session(watch.shared, watch.mine.default_wg)[1]
+    counts = [{"session": session, "count": 1}] * 101
+    two = [{**item(watch, 100, identity=f"installation:{n}"), "session_calls": counts} for n in (1, 2)]
+    assert client.post(PATH, json={"budgets": two}, extensions=NO_CONTRACT).status_code == 400
     assert watch.desk.rows("SELECT count(*) FROM hub.github_call_hour") == [(0,)]

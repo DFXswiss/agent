@@ -18,15 +18,17 @@ Marked `timing` like the other volume tests of the hub: it runs without the cove
 
 from __future__ import annotations
 
+import json
 import statistics
 import time
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_hub.github_budgets import capacity, hub_meter, jobs
+from agent_hub.github_budgets import capacity, hub_meter, jobs, routes
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -161,16 +163,8 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     hub_time = HubTime(stack)
     monkeypatch.setattr(watch.hub.app, "middleware_stack", hub_time)
     reader, device = admin(watch).browser, watch.fleet.client(watch.shared)
-    budgets = [item(watch, 4000, identity=f"installation:{n}", counted={"read": 3}) for n in range(1, 11)]
-    budgets[0] = item(watch, 300, identity="installation:1", held={"read": 2}, longest={"read": 4})
-    budgets[1] = item(watch, 300, identity="installation:2", held={"write": 1, "read": 1}, longest={"write": 2})
-    sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(20)]
-    for entry in budgets:  # the breakdown of a busy executor: 50 labels and 20 sessions per budget
-        entry["calls"] = [
-            {"kind": f"kind_{n % 6}", "endpoint": f"GET /repos/{{r}}/e{n}", "outcome": "counted", "count": 1 + n}
-            for n in range(50)
-        ]
-        entry["session_calls"] = [{"session": session, "count": 2} for session in sessions]
+    sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(routes.MAX_SESSIONS)]
+    reports = _largest_reports(watch, sessions)
     for _run in range(RUNS):
         answer = reader.get(CAPACITY, params={"hours": "168"})
         assert answer.status_code == 200, answer.text
@@ -178,18 +172,59 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
         day = reader.get(BREAKDOWN, params={"identity": "installation:3", "hours": "24", "top": "25"})
         assert day.status_code == 200, day.text
         assert len(day.json()["by_hour"]) == 24
-        sent = device.post(PATH, json={"budgets": budgets})
-        assert sent.status_code == 200, sent.text
+        for budgets in reports:
+            sent = device.post(PATH, json={"budgets": budgets})
+            assert sent.status_code == 200, sent.text
     for method, path in MEASURED:
         seconds = hub_time.seconds[(method, path)]
         _figures(f"{method} {path}", seconds)
-        assert len(seconds) == RUNS
+        assert len(seconds) == RUNS * (len(reports) if path == PATH else 1)
         over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
         assert not over, f"{method} {path}: {len(over)} requests over 100 ms: {over}"
     passes = _hub_meter_passes(watch)
     _figures("job github_budgets.hub_meter", passes)
     over = [f"{value * 1000:.1f} ms" for value in passes if value > BOUND_S]
     assert not over, f"github_budgets.hub_meter: {len(over)} passes over 100 ms: {over}"
+
+
+BODY_BYTES = 1024 * 1024
+"""The body bound of `POST /v1/device/github-budgets` (`agent_hub.http.routing.REQUEST_BODY_BYTES`, 1 MiB)."""
+
+
+def _budget(watch: Watch, number: int, sessions: list[str]) -> dict[str, Any]:
+    """One budget with holds in every lane (an audit and a counter row each) and the window's `sessions`."""
+    held = {"write": 1, "read": 2, "background": 3}
+    found = item(watch, 300, identity=f"installation:{number}", counted={"read": 3}, held=held, longest={"read": 4})
+    found["sessions"] = sessions
+    found["calls"], found["session_calls"] = [], []
+    return found
+
+
+def _largest_reports(watch: Watch, sessions: list[str]) -> list[list[dict[str, Any]]]:
+    """The two largest reports the route takes (Review 2 of 4ac0b44: the report at the contract's maximum), each with
+    `MAX_BUDGETS` budgets, holds in every lane and `MAX_SESSIONS` sessions of the window per budget, and a breakdown of
+    `MAX_CALLS` labels and `MAX_SESSION_CALLS` session counts in the whole report (`routes.ReportRequest`):
+
+    - a: the breakdown spread over every budget;
+    - b: the breakdown in one budget.
+    """
+    labels = [
+        {"kind": f"kind_{n % 10}", "endpoint": f"GET /repos/{{r}}/e{n // 10}", "outcome": "counted", "count": 1 + n}
+        for n in range(routes.MAX_CALLS)
+    ]
+    counts = [{"session": session, "count": 2} for session in sessions[: routes.MAX_SESSION_CALLS]]
+    spread = [_budget(watch, n, sessions) for n in range(1, routes.MAX_BUDGETS + 1)]
+    for index, label in enumerate(labels):
+        spread[index % len(spread)]["calls"].append(label)
+    for index, count in enumerate(counts):
+        spread[index % len(spread)]["session_calls"].append(count)
+    one = [_budget(watch, n, sessions) for n in range(1, routes.MAX_BUDGETS + 1)]
+    one[0]["calls"], one[0]["session_calls"] = labels, counts
+    for name, budgets in (("a", spread), ("b", one)):
+        size = len(json.dumps({"budgets": budgets}).encode())
+        assert size <= BODY_BYTES, size
+        print(f"report {name}: budgets={len(budgets)} calls={routes.MAX_CALLS} bytes={size}")
+    return [spread, one]
 
 
 HUB_IDENTITIES = 4

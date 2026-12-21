@@ -96,6 +96,80 @@ def test_a_change_of_the_limit_github_names_is_kept_and_shown(watch: Watch) -> N
     assert installation["hours"][-1]["limit"] == 12500
 
 
+def _hours(watch: Watch, identity: str = "installation:31") -> list[Any]:
+    return watch.desk.rows(
+        "SELECT rate_limit, remaining_min, counted_read, held_read FROM hub.github_budget_hour"
+        " WHERE identity = %s ORDER BY hour",
+        identity,
+    )
+
+
+def test_an_idle_reporter_s_word_of_an_ended_window_names_no_consumption_of_later_hours(watch: Watch) -> None:
+    """Review 2 finding 1 of 4ac0b44: an executor keeps reporting the word of a window that ended long ago; it never
+    goes into a later hour's remaining - without counts or holds it writes no hour row, with them it adds only those.
+    Red before: every later hour showed `used` 4500 of 5000, share 0.9, with nothing counted."""
+    _hour(watch, 0)
+    old = {**item(watch, 500, counted={"read": 7}), "limit": 5000}
+    report(watch, watch.shared, old)  # a live word: hour 0 shows used 4500
+    _hour(watch, 2)
+    idle = {**old, "counted": {**old["counted"], "read": 0}}
+    report(watch, watch.shared, idle)  # two hours later, the same word of the ended window, nothing counted
+    assert _hours(watch) == [(5000, 500, 7, 0)]  # no row for the idle hour
+    report(
+        watch, watch.shared, {**idle, "counted": {**idle["counted"], "read": 3}, "held": {**idle["held"], "read": 1}}
+    )
+    assert _hours(watch) == [(5000, 500, 7, 0), (5000, 5000, 3, 1)]  # counts and the hold, no consumption
+    found = admin(watch).browser.get(CAPACITY, params={"hours": "24"}).json()["budgets"][0]
+    assert [hour["used"] for hour in found["hours"]] == [4500, 0]
+    assert (found["summary"]["hours"], found["summary"]["p95_used"]) == (2, 4500)
+
+
+def test_the_hub_meter_takes_an_old_word_into_no_later_hour_and_no_limit_from_a_hold(watch: Watch) -> None:
+    """The same for the hub's meter: a pass with only holds carries the newest word of a window that ended; the hour
+    takes the holds, not the old remaining, and no change of the limit comes from it (Review 2 findings 1 and 2)."""
+    _hour(watch, 0)
+    meter = hub_meter.Meter()
+    reset = int(watch.now().timestamp()) + 600
+    meter.reading(HUB_APP, "core", limit=5000, remaining=200, reset=reset, lane="read", counted=True)
+    jobs.flush_hub_meter(watch.hub, meter)
+    _hour(watch, 2)
+    meter.held(HUB_APP, "core", lane="read", seconds=30)  # a pass of a hold alone, with the word of hour 0
+    [taken] = meter.drain()
+    assert (taken.remaining, taken.reset, taken.read) == (200, reset, False)
+    meter.restore([taken])
+    jobs.flush_hub_meter(watch.hub, meter)
+    assert _hours(watch, HUB_APP) == [(5000, 200, 1, 0), (5000, 5000, 0, 1)]
+    assert watch.desk.rows("SELECT rate_limit FROM hub.github_limit_change WHERE identity = %s", HUB_APP) == [(5000,)]
+
+
+def test_an_idle_reporter_s_old_limit_never_alternates_with_a_live_one(watch: Watch) -> None:
+    """Review 2 finding 2 of 4ac0b44: two reporters of one installation, one idle with the word of an ended window
+    and another limit; only the live word's change is kept, however often both report. Red before: a row every
+    report, alternating between the two limits, kept forever (E-66)."""
+    _hour(watch, 0)
+    ended = {**item(watch, 900, reset_in=-60), "limit": 5000}
+    other, _ = watch.fleet.platform_device()
+    for _ in range(5):
+        report(watch, watch.shared, {**item(watch, 9000), "limit": 12500})
+        report(watch, other, ended)
+        watch.hub.clock.advance(10)
+    rows = watch.desk.rows("SELECT rate_limit FROM hub.github_limit_change WHERE identity = 'installation:31'")
+    assert rows == [(12500,)]
+    found = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"][0]
+    assert [change["limit"] for change in found["limits"]] == [12500]
+
+
+def test_the_limits_of_a_budget_are_bounded_to_the_newest(watch: Watch) -> None:
+    """The read of the changes of the limit is bounded (`capacity.MAX_LIMITS` per budget, the contract's `maxItems`)."""
+    _hour(watch, 0)
+    for number in range(capacity.MAX_LIMITS + 5):
+        report(watch, watch.shared, {**item(watch, 100), "limit": 1000 + number})
+        watch.hub.clock.advance(1)
+    found = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"][0]
+    limits = [change["limit"] for change in found["limits"]]
+    assert limits == [1000 + number for number in range(5, capacity.MAX_LIMITS + 5)]  # the newest, oldest first
+
+
 def test_only_platform_admins_read_it_and_the_hours_are_bounded(watch: Watch) -> None:
     assert watch.world.user().browser.get(CAPACITY).status_code == 403
     reader = admin(watch).browser
