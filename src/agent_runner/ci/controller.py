@@ -2222,7 +2222,6 @@ class Controller:
                 if run.check_id is not None:
                     await self._cancel(run.check_id, reason)  # sent again until the runner takes it (`cancels`)
                 run.state, run.reason = "cancelled", reason
-                self._unwait(run)
                 self.metrics.ended["cancelled"] += 1
             if superseded and posts_check(repository, run):
                 with contextlib.suppress(GitHubUnavailable):
@@ -2788,7 +2787,6 @@ class Controller:
         except LinkRefused as refused:
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
-            self._unwait(run)
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return True
         self._unwait(run)
