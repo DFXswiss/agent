@@ -6,8 +6,8 @@ VMs sampled within the last 30 s, each with 60 raw samples of the 15-minute grac
 The job runs every 15 s in a worker thread of every hub process (`agent_hub.jobs.runner`), beside the requests of that
 process. Its statements used to read the raw samples: the newest sample of every entity of the last 30 s by a `DISTINCT
 ON` over every sample of that window, and the session of each work VM by a `DISTINCT ON` over every raw sample of each
-work VM. On a 1-core work VM with PostgreSQL 16 the second took 59 to 69 ms alone and 110 to 200 ms beside a request,
-and a run of the job 104 to 112 ms. Now both read `hub.metric_latest` (`stream.FRESH`, `stream.WORKVM_AUDIENCE`).
+work VM. On a 1-core work VM with PostgreSQL 16 the second took 59 to 73 ms alone and 110 to 200 ms beside a request,
+and a run of the job 104 to 148 ms. Now both read `hub.metric_latest` (`stream.FRESH`, `stream.WORKVM_AUDIENCE`).
 
 Measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape, owner = the job): `RUNS` runs
 one after another; printed per statement shape its runs, largest and median, and the largest run of the job. The
