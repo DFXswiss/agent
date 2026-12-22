@@ -71,9 +71,11 @@ import {
   type ListFigures,
   listPage,
   obligationsKey,
+  figuresAgeOf,
   figuresKey,
+  filteredListKey,
+  filtersOf,
   isPersonListOf,
-  personListKey,
   type PullLink,
   removeLink,
   setLinkAssignee,
@@ -306,12 +308,15 @@ function listQuery(
   limit: number,
   obligations = false,
   person: string | null = null,
+  age: string | null = null,
 ): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
   else params.set('state', obligations ? 'obligation' : 'open');
-  // only the one page asks for one person's list (the feature `pulls_one_page`, PULLS-ONE-PAGE)
+  // only the one page asks for one person's list (the feature `pulls_one_page`, PULLS-ONE-PAGE) and for the pull
+  // requests older than an age (the feature `pulls_age_filter`, PULLS-AGE-FILTER)
   if (person !== null) params.set('person', person);
+  if (age !== null) params.set('age', age);
   if (cursor !== null) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return params.toString();
@@ -336,8 +341,9 @@ async function readPage(
   limit: number,
   obligations = false,
   person: string | null = null,
+  age: string | null = null,
 ): Promise<Page> {
-  const query = listQuery(task, cursor, limit, obligations, person);
+  const query = listQuery(task, cursor, limit, obligations, person, age);
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
@@ -390,13 +396,19 @@ export async function loadLinks(
   wg: string,
   task: string | null,
   more = false,
-  options: { readonly autoFix?: boolean; readonly obligations?: boolean; readonly person?: string | null } = {},
+  options: {
+    readonly autoFix?: boolean;
+    readonly obligations?: boolean;
+    readonly person?: string | null;
+    readonly age?: string | null;
+  } = {},
 ): Promise<void> {
   const { store } = context;
   const obligations = options.obligations === true;
   const person = task === null ? (options.person ?? null) : null;
+  const age = task === null ? (options.age ?? null) : null;
   const key =
-    person !== null ? personListKey(wg, person, obligations) : obligations ? obligationsKey(wg) : listKey(wg, task);
+    filteredListKey(wg, person, age, obligations) ?? (obligations ? obligationsKey(wg) : listKey(wg, task));
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
@@ -407,7 +419,7 @@ export async function loadLinks(
   let page: Page;
   try {
     const cursor = more ? known!.nextCursor : null;
-    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations, person);
+    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations, person, age);
   } catch (error) {
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
@@ -518,7 +530,7 @@ export async function refreshCounts(context: TasksContext, org: string, wg: stri
   const lists = context.store.getState().pulls.lists;
   const keys = Object.keys(lists).filter(
     (key) =>
-      (key === listKey(wg, null) || key === figuresKey(wg) || isPersonListOf(key, wg)) &&
+      (key === listKey(wg, null) || figuresAgeOf(key, wg) !== undefined || isPersonListOf(key, wg)) &&
       lists[key]?.counts !== undefined,
   );
   await Promise.all(keys.map((key) => refreshListCounts(context, org, wg, key)));
@@ -526,13 +538,19 @@ export async function refreshCounts(context: TasksContext, org: string, wg: stri
 
 /** The hub's figures of the workgroup's whole open list, for every person (`counts`, `stale_people`, `open_people`),
  *  under `figuresKey`: one row of the first page, whose row is not kept; the one page reads them for its filter of the
- *  responsible person whoever is chosen (PULLS-ONE-PAGE). A failed read keeps the figures it had. */
-export async function loadFigures(context: TasksContext, org: string, wg: string): Promise<void> {
+ *  responsible person whoever is chosen (PULLS-ONE-PAGE). With `age` (the feature `pulls_age_filter`, PULLS-AGE-FILTER)
+ *  the figures of the pull requests older than it, under their own key. A failed read keeps the figures it had. */
+export async function loadFigures(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  age: string | null = null,
+): Promise<void> {
   const generation = context.store.generation;
-  const key = figuresKey(wg);
+  const key = figuresKey(wg, age);
   const newest = beginRead(context.store, key);
   try {
-    const page = await readPage(context, org, wg, null, null, 1);
+    const page = await readPage(context, org, wg, null, null, 1, false, null, age);
     if (context.store.generation !== generation || !newest()) return;
     listPage(context.store, key, [], null, true, page.figures);
   } catch (error) {
@@ -540,15 +558,13 @@ export async function loadFigures(context: TasksContext, org: string, wg: string
   }
 }
 
-/** The person of a list of one person (`personListKey`), null for every other list. */
-const personOf = (key: string, wg: string, obligations = false): string | null =>
-  isPersonListOf(key, wg, obligations) ? key.slice(personListKey(wg, '', obligations).length) : null;
-
-/** `refreshCounts` of one list. */
+/** `refreshCounts` of one list: the person and the age of a filtered list (`filtersOf`) or of a list of figures
+ *  (`figuresAgeOf`) go with its read. */
 async function refreshListCounts(context: TasksContext, org: string, wg: string, key: string): Promise<void> {
   const generation = context.store.generation;
+  const filters = filtersOf(key, wg) ?? { person: null, age: figuresAgeOf(key, wg) ?? null };
   try {
-    const page = await readPage(context, org, wg, null, null, 1, false, personOf(key, wg));
+    const page = await readPage(context, org, wg, null, null, 1, false, filters.person, filters.age);
     // an answer after a sign-out writes nothing into the next person's store
     if (context.store.generation !== generation) return;
     if (page.figures.counts !== null) setListCounts(context.store, key, page.figures);
@@ -612,12 +628,15 @@ export async function setAssignee(
   // a list of one person (only the one page reads them), the open list and the list of open obligations alike, holds
   // other links once a link's person changed: read anew (`loadLinks` writes nothing after a sign-out)
   for (const key of persons) {
-    await loadLinks(context, org, link.wg, null, false, { autoFix: true, person: personOf(key, link.wg) });
+    await loadLinks(context, org, link.wg, null, false, { autoFix: true, ...filtersOf(key, link.wg) });
   }
   const owed = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg, true));
   for (const key of owed) {
-    const person = personOf(key, link.wg, true);
-    await loadLinks(context, org, link.wg, null, false, { autoFix: true, obligations: true, person });
+    await loadLinks(context, org, link.wg, null, false, {
+      autoFix: true,
+      obligations: true,
+      ...filtersOf(key, link.wg, true),
+    });
   }
 }
 

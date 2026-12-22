@@ -16,7 +16,9 @@ export const HISTORY_DAYS = [1, 7, 30] as const;
 export type HistoryDays = (typeof HISTORY_DAYS)[number];
 export const DEFAULT_HISTORY_DAYS: HistoryDays = 30;
 
-export type PointState = 'complete' | 'partial' | 'missing';
+/** `absent`: a complete snapshot from before the hub counted the pull requests per age (only with an age, ADR-1516
+ *  section 11): a gap like `partial` and `missing`, never a zero. */
+export type PointState = 'complete' | 'partial' | 'missing' | 'absent';
 
 export interface HistoryPoint {
   /** The start of the slot, Unix milliseconds. */
@@ -37,13 +39,16 @@ export interface OpenHistory {
   /** When the hub took its newest snapshot (its freshness), null without one. */
   readonly latestAt: number | null;
   readonly points: readonly HistoryPoint[];
+  /** With an age: the first slot whose snapshot holds the figures by age, null while none does; undefined without an
+   *  age (ADR-1516 section 11). */
+  readonly ageSince?: number | null;
 }
 
 function invalid(): never {
   throw new OverviewError('response_invalid');
 }
 
-const STATES: readonly PointState[] = ['complete', 'partial', 'missing'];
+const STATES: readonly PointState[] = ['complete', 'partial', 'missing', 'absent'];
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
 function time(value: unknown): number | null {
@@ -63,38 +68,46 @@ function point(value: unknown): HistoryPoint {
   return { at: when, open: open as number | null, state: state as PointState };
 }
 
-/** The address of the read of `org` for the window and the person. */
-export function historyTarget(org: string, days: HistoryDays, person: string | null): string {
+/** The address of the read of `org` for the window, the person and the age (`24h`, `3d`, `7d`, null for every age). */
+export function historyTarget(org: string, days: HistoryDays, person: string | null, age: string | null = null): string {
   const query = new URLSearchParams({ days: String(days) });
   if (person !== null) query.set('person', person);
+  if (age !== null) query.set('age', age);
   return `/v1/orgs/${encodeURIComponent(org)}/pulls/open-history?${query.toString()}`;
 }
 
-/** The history of `org` (module comment). */
+/** The history of `org` (module comment); with `age` each point counts the pull requests older than it at that time. */
 export async function loadOpenHistory(
   context: TasksContext,
   org: string,
   days: HistoryDays,
   person: string | null,
+  age: string | null = null,
 ): Promise<OpenHistory> {
-  const body = await context.client.request('GET', historyTarget(org, days, person));
+  const body = await context.client.request('GET', historyTarget(org, days, person, age));
   if (
     !isRecord(body) ||
     !isCount(body.slot_seconds) ||
     body.slot_seconds === 0 ||
     !HISTORY_DAYS.includes(body.days as HistoryDays) ||
     !(body.person === null || typeof body.person === 'string') ||
-    !Array.isArray(body.points)
+    !Array.isArray(body.points) ||
+    // with an age the hub names it and the first slot of its figures; without one neither
+    (age === null ? body.age_since !== undefined : body.age !== age || body.age_since === undefined)
   ) {
     invalid();
   }
+  const points = body.points.map(point);
+  // an absent figure exists only with an age
+  if (age === null && points.some((item) => item.state === 'absent')) invalid();
   return {
     slotSeconds: body.slot_seconds,
     days: body.days as HistoryDays,
     person: body.person,
     firstAt: time(body.first_at),
     latestAt: time(body.latest_at),
-    points: body.points.map(point),
+    points,
+    ...(age !== null && { ageSince: time(body.age_since) }),
   };
 }
 

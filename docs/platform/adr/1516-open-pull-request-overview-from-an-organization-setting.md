@@ -6,6 +6,7 @@ Amended 2026-12-19 by the owner's decision on one entry "Pull Requests" (#1828):
 Amended 2026-12-19 by the owner's order of the open pull requests over time (section 8): the chart stands open at the top of the landing page, above its summary (C6, C14; ADR-796 section 10); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page (section 9, the feature `pulls_one_page`): `/o/:org/pulls` shows every view of the pull requests on one page in place of the calm overview of section 4, and the workgroup pages lead there.
 Amended 2026-12-21 by the owner's second order (section 9): the filter "Responsible person" with its numbers per person stands at the very top, above the chart, and filters the whole page.
+Amended 2026-12-22 by the owner's order of the age filter (section 11, the feature `pulls_age_filter`): "> 24h", "> 3d" and "> 7d" beside the person filter replace the figure "Older than 24 h", and the chart counts per age.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -179,6 +180,27 @@ It sets the order of the page below and moves the numbers per responsible person
 - The page declares itself as the page that shows everything (`data-calm-page="full-list"`, `Page` with `fullList`); its long lists stay windowed with "Load more", and no entry of `web/e2e/volume/calm-allow.ts` is added.
 - E-61 holds: the workgroup's views move to this page and their former addresses lead here, so every view keeps one place.
 
+### 11. The age filter at the top
+
+The owner's order of 2026-12-22, verbatim, about the choices "älter als 24 h 318 · sollte 0 sein": "das entspricht nicht meiner vorstellung von schöner ux. oben beim filter soll man nach person filtern können (kann man jetzt schon) und dort soll man auch auswählen können "> 24h" und dann bekommt man in diagramm und co nur pr angezeigt die älter sind als 24h. zusätzlich als option bitte auch noch "> 3d" und ">7d"".
+The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/features.json`, contracts/changes/PULLS-AGE-FILTER.md); while it is off, section 9 stands as it is.
+
+- Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
+- Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the workgroup's list and the merged pull requests, and the page of one repository; the sentence beside the filters names both.
+- The choice stands in the address as `age` (`24h`, `3d`, `7d`) and goes with the links between the pages, so a reload, back and a shared link show it again; the former `age=stale` of the figure "Older than 24 h" reads as `24h`.
+- The figure "Older than 24 h" with its "should be 0", the old pull requests per person in the choices of the person filter and the list's own filter "Age" leave the page: the age filter replaces them.
+- The hub filters and counts: every read of the page takes the query `age`, and the web client counts nothing (E-58).
+- One definition of age for the whole page: the time since GitHub opened the pull request, as the central synchronizer stored it (`hub.core_pull.created_at`).
+- A pull request opened exactly 24 hours, 3 days or 7 days before the hub's time is not older than that bound.
+- A link of a workgroup is sealed and names no pull request in the clear; its age is the one of the pull request that the link's involvement rows name in the clear for the core organization (`hub.core_pull_task`, under the involvement row's own ID, ADR-1137 section 6).
+- For a link the hub cannot name that way (a repository outside the core list, or a person's link without an involvement row that names it), the closest time the hub holds is the time of the link itself; this decision is recorded here.
+- The chart counts at each slot the pull requests that were open and older than the chosen age at that time, never today's old ones projected back.
+- The snapshots of section 8 therefore count, from the very rows the job reads for each complete snapshot, the open pull requests older than 24 hours, 3 days and 7 days, in total and per responsible person and workgroup (migration `20261222132551_core_pull_open_history_age`), whatever the switch, so the figures exist once it is switched on.
+- A snapshot written before the migration holds no such figure: its point is `absent`, the chart shows a gap there and one sentence says since when the figures exist, never a zero and never an estimate.
+- Every read stays one bounded statement or the reads of section 8; the figures of the 100 ms bound are in [hub-call-inventory.md](../hub-call-inventory.md).
+- The full list of every open pull request of the setting's repositories (#2021, its section 10) follows the age filter as well; whichever of the two changes reaches `develop` second connects them.
+- The number 11 leaves 10 to that change.
+
 ## Rejected alternatives
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.
@@ -189,6 +211,8 @@ It sets the order of the page below and moves the numbers per responsible person
 - The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
 - A history rebuilt from `created_at`, `closed_at` and the change feed: it would miss every pull request closed before the listing and count a reopened one as open across its closed spans.
 - Gaps filled by the neighbours or drawn as zero: a figure the hub never counted would look like a count.
+- The age filter's chart from today's old pull requests projected back, or the slots before the migration estimated from `created_at`: a pull request closed since would be missing and the figure would not be the one of that time.
+- A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
 
 ## Consequences
 
