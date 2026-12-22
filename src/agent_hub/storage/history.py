@@ -19,7 +19,9 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   and the rows in them stay keep tables. Class `owner-exception` holds a table whose named rows the owner explicitly
   excepted from E-66 (KONZEPT part D): the executors' GitHub budget reports, deleted by the fold that folded them.
 
-Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
+Every table of the schema `hub` is in exactly one of these three, or append-only: a table whose `hub.refuse_change()`
+trigger guards its deletes or its truncation. A table whose only such trigger guards its updates is no append-only
+table but in `EXEMPT` (`github_budget_report`: inserted, locked and deleted by the fold, never changed). The
 catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
 and the static guard there fails for a `DELETE FROM hub.<t>`, an `ON CONFLICT ... DO UPDATE` or a `SET <col> = NULL`
 of `src/agent_hub` whose table none of them covers.

@@ -1862,17 +1862,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Hypothesis, not proven: the overruns are stalls of the write-ahead log's flush on the work VM's disk - each is a `COMMIT` whose statements had ended, the median `COMMIT` stays under 1 ms, no checkpoint was logged during the passes of fcd15ff's failed run, and a job of develop overran in the same environment.
   The test folds one report at the contract's maximum per pass, which the lower bounds of 9275c94 do not shrink, so the WAL of that `COMMIT` did not grow or shrink with them.
 - Open measurement: the fold file on a CI timing runner (job `timing`), which tells a disk of the work VM from the work of the pass.
-- Measured: 2026-12-21 and 2026-12-22 by #1914 at the hub (`agent_hub.http.timing` for the route, the whole transaction of each pass and its `COMMIT` for the job) on a work VM with 1 core and PostgreSQL 16, serially under coverage.
-- Repair: none; no bound was raised.
+- Measured: 2026-12-21 (2ea9666, fac9a7e, fffb43a, cd7eda0, c8a239f) and 2026-12-22 (12a0c96, eaa4156, fcd15ff, 9275c94) by #1914 at the hub (`agent_hub.http.timing` for the route, the whole transaction of each pass and its `COMMIT` for the job) on a work VM with 1 core and PostgreSQL 16, since 12a0c96 serially under coverage.
+- Repair: #1914 (open), for the route: the move of the hours, the limit changes, the breakdown and the defects out of the request into the job `github_budgets.fold`, in its commit fffb43a, and the bound of 400 labels and 200 session counts per report.
+  For the fold's `COMMIT` none yet: the work per pass lowered to 8 reports and a work of 250 in 9275c94 did not end the overruns; no bound was raised and no run on CI yet.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ### V61
 
 - Call: `GET /v1/platform/github-capacity/breakdown` (ADR-1914 addendum, new with #1914), the requests of one GitHub credential per hour by outcome, endpoint, caller and task.
 - Cells over 100 ms: on #1914's code before 7aad3acb, whose breakdown read up to 168 hours (never pushed, so no head of the branch holds it; 7aad3acb, the breakdown's first commit, records the figure), the first, cold statement over 168 hours took 271.2 ms (the outcomes over 50,400 rows of `hub.github_call_hour`), on a work VM with 1 core; its other figures were not recorded.
-- Measured: today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M66](#m66) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows) on a work VM with 1 core and PostgreSQL 16.
+- Measured: 2026-12-21 (the 271.2 ms, and cd7eda0) and 2026-12-22 (12a0c96) by #1914 at the hub (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16; today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M66](#m66) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows).
   100 requests a run, median / p99 / slowest in ms, none over 100 ms: on cd7eda0 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75; on 12a0c96 serially under coverage (`tests/platform/hub/monitoring/test_github_breakdown_read_timing.py`) 48.46 / 65.93 / 86.79, 43.58 / 48.13 / 65.78.
-- Repair: the cap of the window to 24 hours (`breakdown.MAX_HOURS`, the request's `hours` 1 to 24), in 7aad3acb; no run on CI yet.
+- Repair: #1914 (open), the cap of the window to 24 hours (`breakdown.MAX_HOURS`, the request's `hours` 1 to 24), in its commit 7aad3acb; no run on CI yet.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ## Held
