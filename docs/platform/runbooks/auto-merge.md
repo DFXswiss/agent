@@ -36,9 +36,10 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.**
    In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it, the A38 guard's
-   status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
-   `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11).
+   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push; no required status
+   check, by the owner's order of 2026-12-21, the ADR-1921 correction).
+   Auto-merge itself takes the A38 guard's status, or, in a repository in `a38.guard_removed` of the approval policy,
+   which runs no guard, the gate's `agent/approval` from the App `check_app_id` (ADR-871 second addendum of 2026-12-11).
    The merge method follows the rulesets: the device reads the methods a base allows and the hub orders a merge commit when allowed, else a squash (DFXswiss/agent: a squash).
    Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules.
    A
@@ -129,12 +130,14 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - A pull request that switches a feature on (or off) for staging or production is in no class: a person merges it.
 - The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
-- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
+- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).
+  Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## Merge orders of a person (ADR-1433)
 
-[ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (owner's rule of 2026-12-16): merging is the hub's work, and no session merges.
+[ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (owner's rule of 2026-12-16): merging is the hub's work.
+Since [ADR-1905](../adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) an authorized agent, a session included, asks the hub's executor for a merge as its person; nothing but the executor merges.
 An admin of the organization sets a merge order centrally: merge every pull request of the tasks of one person in one repository into `develop`, opened until an optional end.
 
 ```sh

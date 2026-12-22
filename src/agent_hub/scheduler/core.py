@@ -23,6 +23,11 @@ that fails one point is no candidate, whatever its score:
    runner is below the version this hub release expects, or named none, gets no work
    (`agent_hub.device.runner_version`); the placement log names it `below_minimum_version`;
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);
+2a. **opens a subscription the session may run on** (`Candidate.reaches`, `agent_hub.scheduler.reach`, task 01a29cae):
+   for a session whose access may be a subscription, a device that holds the key of none of the subscriptions it may
+   run on (for `auto` also the owner's own API key), or whose runner refused each of them, is no candidate while
+   another candidate the scheduler could choose opens one (`agent_hub.scheduler.load.with_reach`) - the session then
+   waits for room there rather than fail on a device that opens none; the placement log names it `subscriptions`;
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
    **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would
@@ -164,6 +169,9 @@ DEVICE_FAILED = "device_failed"
 COMBINATION_UNAVAILABLE = "combination_unavailable"
 """The workgroup has devices, but none announces the runtime of the agent program the task is pinned to (ADR-1027,
 `agent_hub.scheduler.load.no_runtime`): the session waits for such a device."""
+NO_SUBSCRIPTION = "subscriptions"
+"""The point a device that opens none of the subscriptions the session may run on fails on in the placement log
+(point 2a, `Candidate.reaches`)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
@@ -511,6 +519,9 @@ class Candidate:
     credential key)."""
     org_only: bool = False
     """Assigned only through the organization (its keys come by catch-up)."""
+    reaches: bool = True
+    """False for a device that opens none of the subscriptions the session may run on while another candidate does
+    (point 2a, `agent_hub.scheduler.load.with_reach`)."""
     pinned_vm: str | None = None
     """A chosen VM (only its room counts); None when no VM is chosen or the chosen one is gone."""
     unpaid: bool = False
@@ -679,14 +690,16 @@ class Judged:
 
 
 def _absent(item: Candidate) -> str | None:
-    """The first of the points online, the minimum runner version, keys, paid and the task's model a candidate fails
-    on (module docstring, points 1-3)."""
+    """The first of the points online, the minimum runner version, keys, a subscription it opens, paid and the task's
+    model a candidate fails on (module docstring, points 1-3)."""
     if not item.online:
         return "offline"
     if item.below_minimum:
         return BELOW_MINIMUM_VERSION
     if not item.keys:
         return "keys"
+    if not item.reaches:
+        return NO_SUBSCRIPTION
     if item.unpaid:
         return "unpaid"
     return None if item.runs_model else "outdated"
@@ -695,7 +708,8 @@ def _absent(item: Candidate) -> str | None:
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
-    the minimum runner version, KONZEPT E-89), `keys`, `unpaid`, `outdated` (it does not run
+    the minimum runner version, KONZEPT E-89), `keys`, `subscriptions` (it opens no subscription the session may run
+    on while another candidate does, point 2a), `unpaid`, `outdated` (it does not run
     the task's chosen model), `none` (the device never
     reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
     session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
@@ -862,10 +876,11 @@ def choose(
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
     it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
     smallest occupancy once it takes the work, then the lowest stored score, then the turn of the round); `avoid`: a
-    device the session's failed start was on, left out of the devices the whole judgment found eligible while another
-    one is (module docstring): points 7 and 8 are judged over all candidates first, so avoiding a device never makes
-    a strained or failing one eligible. A chosen device the session's failed start was on is no preference for that
-    attempt: it is avoided like any other device (rule E-78 point 6, the log names `preferred=<device>:avoided`)."""
+    device the session's failed start - or a resume the hub's watchdog ended (`health.avoided`) - was on, left out of
+    the devices the whole judgment found eligible while another one is (module docstring): points 7 and 8 are judged
+    over all candidates first, so avoiding a device never makes a strained or failing one eligible. A chosen device
+    the session's failed start was on is no preference for that attempt: it is avoided like any other device (rule
+    E-78 point 6, the log names `preferred=<device>:avoided`)."""
     items = list(candidates)
     left = ""
     if preferred is not None and preferred == avoid and any(item.device_id == preferred for item in items):

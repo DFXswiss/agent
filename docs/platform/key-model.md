@@ -398,8 +398,9 @@ open what it could open before, never what is written after the rotation.
     the chat texts are session content under ADR-538 §4a / P7, D-538-3; open deviation, ADR-706)
   - Why: the user's choice after the notice that bot chats are not end-to-end encrypted ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md)); no new key, no new key holder
 - Place: Hub
-  - Plaintext of: nothing confidential ([§7](#7-what-the-hub-sees))
-  - Why: [§5 point 2](KONZEPT.md#k-5-b2)
+  - Plaintext of: nothing confidential of a workgroup's scope ([§7](#7-what-the-hub-sees)), and the pull requests of the core repositories ([E-83](KONZEPT.md#e-83));
+    every GitHub webhook delivery it accepted, whole, with the texts and code excerpts it carries, for every repository (`hub.github_delivery_raw`, [E-94](KONZEPT.md#e-94), ADR-1937 section 4.4)
+  - Why: [§5 point 2](KONZEPT.md#k-5-b2), changed for GitHub's deliveries by [E-94](KONZEPT.md#e-94) (the owner's decision of 2026-12-21: "Vollständig im Klartext")
 
 Assigning a device to a workgroup (or, with KOR-41, to the whole organization) therefore gives **that device** the
 keys: the assignment decides where people's tasks run, but where a task runs, its content lies in clear
@@ -418,6 +419,9 @@ it never holds or derives a scope key, a private key, a PRF output, a code or a 
 zero-knowledge canary scan, KM-36); its own operator settings aside, the credentials it holds are its read login
 at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
+Since ADR-1937 W1 it also stores every GitHub webhook delivery it accepted completely and in the clear, headers and body, for every repository ([E-94](KONZEPT.md#e-94)).
+No key is involved: a delivery is verified with the hook's own HMAC secret, which stays in the hub's database, and stored as GitHub sent it.
+The feed of the platform devices keeps its routed fields sealed for the platform key as before (04 §4.15).
 A GitHub App of the hub that writes for coordination is decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which the owner took on 2026-12-18 for the merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7):
 the hub merges with the one existing App of DFX Agent through its shared credential provider (the owner's decision of 2026-12-19): tokens per repository and operation in memory only, a key of that App made for the hub alone (KM-36), no separate merge App.
 Of a workgroup's sealed settings it keeps only the merge constraints in the clear (section 3, `hub.wg_merge_constraints`), by the owner's order on ADR-1316 D-7.
@@ -648,8 +652,10 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-35
   - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
     The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
+    Amended 2026-12-21 (owner, ADR-1892 section 6 "Amended 2026-12-21"): among the devices only the central executors (named by a valid central certificate, ADR-538 section 1) are readers; no runner device - platform device or device of an organization - holds the key from the next rotation on.
     A member that is no admin and a removed or demoted admin are no readers.
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1.
+    Superseded on 2026-12-21 for the organization's `cred` scope by the amendment above: there devices of an organization are no readers either, and the target holds from the code of that amendment on, not only from P6.
   - Enforced by: all
   - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_self`; `log-wraps.json#cred_org_device_for_admin`; `log-wraps.json#cred_org_admin_for_other_admin`;
     `log-wraps.json#cred_org_member_is_no_recipient`; `log-wraps.json#cred_org_removed_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
@@ -790,7 +796,8 @@ bearing on keys).
   - Status: carried
   - Section: KM-22, KM-24
 - Concept: [§5 point 2](KONZEPT.md#k-5-b2)
-  - Bearing on the key model: The hub sees no confidential plaintext (an active hub serving malicious JavaScript remains a residual risk), except the query text and the relayed result of a `loki.query` ([ADR-775](adr/775-production-logs-through-the-hub.md)).
+  - Bearing on the key model: The hub sees no confidential plaintext (an active hub serving malicious JavaScript remains a residual risk), except the query text and the relayed result of a `loki.query` ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the pull requests of the core repositories ([E-83](KONZEPT.md#e-83)).
+    Since ADR-1937 W1 it also keeps every GitHub webhook delivery it accepted, whole and in the clear for every repository ([E-94](KONZEPT.md#e-94)).
   - Status: carried
   - Section: [§7](#7-what-the-hub-sees), KM-36
 - Concept: [§5 point 3](KONZEPT.md#k-5-b3)
@@ -1401,6 +1408,23 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-94](KONZEPT.md#e-94)
+  - Bearing on the key model: The hub accepts every webhook event GitHub offers and stores every delivery completely and in the clear ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), W1 built by #1964): a rule on what the hub stores, not on keys.
+    Since W1 the texts and code excerpts a delivery carries lie in the hub's database in the clear for every repository (`hub.github_delivery_raw`), beside the four routed fields the feed keeps sealed for the platform key.
+    W1 rewrote the hub row of section 6, section 7, the row of [§5 point 2](KONZEPT.md#k-5-b2) in this section, and 04-crypto.md §4.15 (the `platform-github-delivery` seal, which stays for the feed) and §7.
+    A hook's secret stays where it is today, in the hub's database only; no workgroup key, no person's key and no platform key is involved in storing a delivery.
+    Recovering failed deliveries (ADR-1937 section 4.7) lists and redelivers per hook.
+    For the webhook of "DFX Agent" it uses a JWT of the App key the hub holds under KM-36, a new use of that key that the catalogue of [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) does not list yet.
+    For an organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to [E-62](KONZEPT.md#e-62) and KM-36, open for the owner (ADR-1937 section 7).
+    No new key and no new key holder unless the owner grants that exception.
+  - Status: decision needed
+  - Section: [§7](#7-what-the-hub-sees), KM-36
+- Concept: [E-95](KONZEPT.md#e-95)
+  - Bearing on the key model: Only the central executor measures, renews and, among devices, reads the key of an organization's subscriptions: the device readers of an organization's `cred` scope become the central executors alone (KM-35 as amended on 2026-12-21).
+    A device that holds an earlier epoch keeps it until the next rotation; the persons' `CK` sealed for the platform key stay on the runner devices until ADR-538 P5 and P6.
+    The rule is carried into KM-35; its code is open (KONZEPT part D, row "E-95").
+  - Status: carried
+  - Section: KM-35
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

@@ -154,8 +154,10 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
         )
     if not BEFORE:  # the calls of this change (module docstring)
         from agent_hub.agents import acceptance  # noqa: PLC0415 - a module of this change (module docstring)
+        from agent_hub.automerge.rules import policy  # noqa: PLC0415 - as above
 
         monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+        monkeypatch.setattr(policy, "gates_take_decision", lambda: True)  # every device takes it (ADR-1932)
         figures["POST /v1/device/operations subagent.request (review child)"] = _slowest(
             lambda: register(session, "subagent.request", child_model="gpt-6.3-astra", child_profile="review")
         )
@@ -210,7 +212,9 @@ def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production
     each single report timed, and the reschedule sweep of the attempts that wait for a device that runs the program
     (`child_retry.candidates`)."""
     from agent_hub.agents import acceptance  # noqa: PLC0415 - a module of the change of #1882 (module docstring)
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - as above
 
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)  # every device takes it (ADR-1932)
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, "agent.codex-app-server")

@@ -32,7 +32,8 @@
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/dfx_app/binding.py": {
-   "MAX_CHOICES": "answer"
+   "MAX_CHOICES": "answer",
+   "MAX_HEAD_READ_CHOICES": "answer"
   },
   "src/agent_hub/dfx_app/identity.py": {
    "MAX_FILE_BYTES": "size"
@@ -750,6 +751,7 @@
    "MAX_ENROLLMENTS": "open"
   },
   "src/agent_hub/platform/fleet.py": {
+   "CENTRAL_HOSTS_MAX": "page",
    "DEVICES_MAX": "page",
    "ORGS_MAX": "page",
    "ORG_IDS_MAX": "page",
@@ -1928,7 +1930,12 @@
    "OPENED_MAX": "answer"
   },
   "src/agent_hub/webhooks/deliveries.py": {
-   "MAX_NUMBER": "integer"
+   "MAX_NUMBER": "integer",
+   "MAX_HEADERS": "answer",
+   "MAX_HEADER_VALUE": "size"
+  },
+  "src/agent_hub/webhooks/relay.py": {
+   "PASS_LIMIT": "page"
   },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
@@ -2166,9 +2173,6 @@
   },
   "src/agent_runner/github/label_names.py": {
    "MAX_DEPTH": "structure"
-  },
-  "src/agent_runner/github/merge.py": {
-   "limits": "answer"
   },
   "src/agent_hub/central/secretformat.py": {
    "MAX_APP_ID": "integer",
@@ -2829,7 +2833,8 @@
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/comment_id/maximum": "integer",
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/defects/anyOf/0/maximum": "integer",
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer",
-   "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer"
+   "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
+   "/oneOf/0/properties/merge_target/properties/number/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
@@ -3012,6 +3017,15 @@
   "contracts/api/github-enablement-put.request.json": {
    "/properties/wg_ids/maxItems": "answer"
   },
+  "contracts/api/github-head-read-installation-put.request.json": {
+   "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/installation_id/oneOf/0/maximum": "integer"
+  },
+  "contracts/api/github-head-read-installation-put.response.json": {
+   "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/app_id/maximum": "integer",
+   "/properties/installation_id/oneOf/0/maximum": "integer"
+  },
   "contracts/api/github-installation-put.request.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
@@ -3022,6 +3036,11 @@
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/audit/github.installation.json": {
+   "/properties/account_id/anyOf/0/maximum": "integer",
+   "/properties/app_id/maximum": "integer",
+   "/properties/installation_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/audit/github.head_read_installation.json": {
    "/properties/account_id/anyOf/0/maximum": "integer",
    "/properties/app_id/maximum": "integer",
    "/properties/installation_id/anyOf/0/maximum": "integer"
@@ -3769,6 +3788,8 @@
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
+   "/$defs/device_start_failures/properties/threshold/maximum": "integer",
+   "/$defs/device_start_failures/properties/window_seconds/maximum": "integer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",
    "/$defs/epoch/maximum": "integer",
@@ -3805,7 +3826,8 @@
    "/$defs/board_wip/maximum": "integer",
    "/$defs/estimate_seconds/maximum": "integer",
    "/$defs/work_seconds/maximum": "time",
-   "/$defs/story_points/maximum": "integer"
+   "/$defs/story_points/maximum": "integer",
+   "/$defs/device_task_mode/properties/turns/anyOf/0/properties/quiet_operations/maxItems": "answer"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -4965,6 +4987,9 @@
   "contracts/audit/pr.release_approval.json": {
    "/properties/count/maximum": "integer",
    "/properties/pull/maximum": "integer"
+  },
+  "contracts/api/device-core-pull.response.json": {
+   "/$defs/pull/properties/number/maximum": "integer"
   }
  }
 }

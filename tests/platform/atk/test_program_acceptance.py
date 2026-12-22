@@ -9,8 +9,8 @@ double per run behind the dispatcher, a test grant of the relay sealed to the bo
 (``seal``, the runner's ``agent_runner.relay.grants``), the sandbox self-test in the program's unit. ``forms.json``
 holds each form's safe diagnostics as soon as it ended. It then joins the run's keys over both forms
 (``program_run.forms_gate_evidence``) with the hermetic ones (``test_programs.codex_hermetic_evidence``) and
-writes the gate's report, ``report.md`` in ``AGENT_ATK_OUT``, in the format of
-``docs/platform/atk/runs/<program>-<version>.md`` (date, golden, commit, pins, ``programs.markdown``).
+writes the gate's report, ``report.md`` in ``AGENT_ATK_OUT`` (date, golden, commit, pins, ``programs.markdown``), for
+the person who ran it; it is not committed (ADR-1911).
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ def commit() -> str:
 
 
 def report(rows: Any, summary: dict[str, Any]) -> str:
-    """The gate's report (docs/platform/atk/runs/<program>-<version>.md)."""
+    """The gate's report (``report.md`` of the run's output, not committed: ADR-1911)."""
     pinned = summary["pins"]
     lines = [
         f"# Attack-suite acceptance: `{pinned['capability']}`",

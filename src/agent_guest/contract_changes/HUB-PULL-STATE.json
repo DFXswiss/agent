@@ -1,0 +1,6 @@
+{
+  "summary": "The brief result of github.get_pull_request may name hub_read_at, the time of the hub's state of a core pull request it was answered from without a request to GitHub (ADR-1417 addendum of 2026-12-21).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_get_pull_request"
+  ]
+}

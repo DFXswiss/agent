@@ -13,6 +13,7 @@ environments is planned.
 Corrected on 2026-12-14 (decision of the owner, [Correction](#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)):
 the two approvals are exactly two valid approvals from whitelisted keys, with no requirement of two different devices
 or two persons.
+Corrected again on 2026-12-21 (decision of the owner, [Correction](#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)): production is released after one valid approval from an allowlisted key, no longer two; the owner will introduce two approvals again later.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
 the release pull request `staging` -> `main`, every heavy suite (started by hand, ADR-1065 section 11), a release review and the Cloudflare
 security review have passed on its head.
@@ -286,6 +287,7 @@ Which devices belong to DEV and to STG is a decision of the owner, taken outside
 
 Corrected on 2026-12-14 by the [Correction](#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys) below:
 the requirement of two different approver devices in this amendment no longer holds.
+Corrected again on 2026-12-21 by the [Correction 2026-12-21](#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) below: one valid approval from an allowlisted key is enough.
 The text of the amendment stays as it was decided, as its record.
 
 The owner, 2026-12-12 (in translation): production may only be rolled out after two SSH approvals from two different
@@ -317,6 +319,9 @@ environments is planned (owner decision 2026-12-12, designed and built in a task
 
 ## Correction 2026-12-14: two valid approvals from whitelisted keys
 
+Superseded on 2026-12-21 by the [Correction 2026-12-21](#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) below: production needs one valid approval from an allowlisted key, no longer two.
+The text of this correction stays as it was decided, as its record.
+
 The owner, 2026-12-14 (in translation): remove the rule; what is required is exclusively two valid approvals, there is
 no rule that they must come from two devices or two persons, the only requirement is two approvals from whitelisted
 keys.
@@ -335,3 +340,22 @@ Everything else of the amendment holds, as the points below restate it.
   Until it does, a production release is a manual step of an operator after the two approvals.
 - DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all
   environments is planned.
+
+## Correction 2026-12-21: one valid approval from an allowlisted key
+
+The owner, 2026-12-21 (verbatim): „wenn der rollout durch ist, bitte die rollout bedingung von 2 signaturen auf 1 signatur ändern, wir führen später wieder 2 signaturen ein, aber aktuell reicht 1.“
+In translation: once the rollout is through, change the rollout condition from 2 signatures to 1 signature; we will introduce 2 signatures again later, but for now 1 is enough.
+This corrects the [Correction 2026-12-14](#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys) and the status line at the top of this decision.
+It holds from the end of the production rollout that was under way when the owner decided.
+Everything else of the correction of 2026-12-14 holds, as the points below restate it.
+
+- Production is released only after one valid approval, a signature of the commit by an allowlisted key.
+- The allowlisted keys are the whitelisted keys of the correction of 2026-12-14; nothing requires the approval to come from a particular device or person.
+- A merge into `main` by a person is not the release of production, and no production rollout starts by itself.
+- The host of production runs no release timer: it stays switched off, and production does not follow the head of `main` by itself.
+- An operator releases a commit of `main` to production by hand, with the steps of section 5, and starts only after the approval of that commit.
+- Open: no tool for the approval exists yet.
+  Until it does, a production release is a manual step of an operator after the approval.
+- Two approvals are to return later, by a new decision of the owner; until then one is enough.
+- Designs that are proposed and not in operation keep their two approval keys ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md), [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
+- DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all environments is planned.
