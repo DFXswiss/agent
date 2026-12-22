@@ -49,6 +49,11 @@ OTHER_BRACES = {
     "20261221135740_merge_operation": "'^[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}$'",
     "20261221172108_core_review_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
     "20261221213000_github_delivery_raw": "'^[A-Za-z0-9-]{1,64}$'",
+    # the device's report of a watched link named in a comment (#1968), which the old way read as the placeholder
+    # `repo, number`
+    "20261221213001_pr_watch_pull": "`pull {repo, number}`",
+    # a route named in a comment of the follow-up job of a moved parent (#1957)
+    "20261222125420_task_follow": "`PUT /v1/tasks/{task}/fields`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
