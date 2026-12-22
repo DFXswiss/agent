@@ -448,11 +448,12 @@ export function CaptureForm({
       const task = row;
       // every later step names its request: the owner takes it only while its draft is still of this request
       const from = task.task_id;
-      /** A write after the capture failed: said in the form, or - when the form went meanwhile - kept with the owner
-       *  as a captured task whose writes wait (`CaptureDraft` `captured`), so the form opened again says it. */
+      /** A write after the capture failed: the owner keeps it at once as a captured task whose writes wait
+       *  (`CaptureDraft` `captured`), mounted or not - never left to the effect, which a form that goes in the same
+       *  commit never runs -, and a mounted form also says it. */
       const writeFailed = (waits: Omit<CapturedWrites, 'row'>, say: () => void) => {
-        if (alive.current) say();
-        else onKeep?.(capturedDraft({ row: task, ...waits }, values, workSent, custom, labels), undefined, from);
+        onKeep?.(capturedDraft({ row: task, ...waits }, values, workSent, custom, labels), undefined, from);
+        whileMounted(say);
       };
       // type and parent follow in one write of the hub fields (WM-18); the form keeps them until the hub took them, so
       // a refusal loses nothing and "Save" writes them again - also after another choice

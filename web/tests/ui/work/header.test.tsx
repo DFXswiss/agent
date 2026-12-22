@@ -1855,6 +1855,73 @@ describe('"Create"', () => {
     expect(ids(t)).toEqual([id]);
   });
 
+  // A write after the capture that fails while the form is mounted, with the dialog gone in the same React commit
+  // (another organization): the form's own state and effect never run, so the failed write itself hands the captured
+  // task to the owner (`writeFailed`), never left `writing`.
+  it.each(
+    (['type', 'fields'] as const).flatMap((write) =>
+      (['refused', 'lost'] as const).map((outcome) => [write, outcome] as const),
+    ),
+  )('the %s write %s, the dialog gone in the same turn: Create offers the captured task', async (write, outcome) => {
+    const { t } = await world();
+    const other = await secondOrg(t);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
+    putSealed(t.store, t.org, [
+      sealed(t.org, 610, 'topic.fields', TOPIC, { fields: [{ id: CODE, name: 'Code', type: 'text', unique: true }] }),
+    ]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+    const waiting = held<unknown>();
+    let first = true;
+    /** The first call of the write under test waits for `waiting`, every later one is answered at once. */
+    const once = (later: () => unknown) => () => {
+      if (!first) return later();
+      first = false;
+      return waiting.promise;
+    };
+    const accepted = accept(t.wg);
+    t.client.on('POST /v1/events', write === 'fields' ? once(accepted) : accepted);
+    t.client.on('POST /v1/tasks', (body) => {
+      const id = (body as { task_id: string }).task_id;
+      const typed = () => ({ task: taskRow(t, { task_id: id, issue_type: 'story' }) });
+      t.client.on(`PUT /v1/tasks/${id}/fields`, write === 'type' ? once(typed) : typed);
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Table' } });
+    fireEvent.change(codeField(), { target: { value: 'C-9' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    const id = ids(t)[0]!;
+    if (write === 'type') await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${id}/fields`)).toHaveLength(1));
+    else await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    // the write fails while the form is mounted, and the dialog goes before React commits the form's updates
+    await act(async () => {
+      waiting.reject(outcome === 'refused' ? new HubError('conflict', 409) : new HubError('unavailable', 503));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      setActiveOrg(t.store, other);
+    });
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+    act(() => setActiveOrg(t.store, t.org));
+    await open();
+    // the captured task whose write waits, never "still being written"
+    expect(screen.queryByTestId('work.create.sending')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.captured')).toBeInTheDocument();
+    const shown = screen.getByTestId(write === 'type' ? 'tickets.capture.work-error' : 'tickets.capture.fields-error');
+    expect(shown).toHaveAttribute('data-code', outcome === 'refused' ? 'conflict' : 'unavailable');
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('Table');
+    expect(screen.getByTestId('tickets.capture.submit')).toHaveTextContent('Save');
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.of(`PUT /v1/tasks/${id}/fields`)).toHaveLength(write === 'type' ? 2 : 1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(write === 'type' ? 1 : 2);
+    expect(ids(t)).toEqual([id]);
+  });
+
   // The retry of a lost request is `sending` like a first send, at every point of its POST and with each outcome.
   it.each(
     (['stays open', 'goes', 'goes and is opened again'] as const).flatMap((mode) =>
