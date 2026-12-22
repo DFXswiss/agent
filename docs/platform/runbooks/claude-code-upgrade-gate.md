@@ -58,7 +58,7 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
   - Command: LIVE-03 with a subscription access token, read-only (07 §2.4)
   - Pass: answer received
 
-The attack suite (`scripts/run-atk.sh`) is no step of this gate ([ADR-008](../adr/008-session-isolation-in-shared-vm.md#amendment-of-2026-12-22), owner decision of 2026-12-22); for a change of this gate it runs only when a person orders it.
+The attack suite (`scripts/run-atk.sh`) is no step of this gate ([ADR-008](../adr/008-session-isolation-in-shared-vm.md#amendment-of-2026-12-22), owner decision of 2026-12-22); for a change this gate covers it runs only when a person orders it.
 The acceptance run of each further agent program stays required ([ADR-021](../adr/021-single-agent-software-v1.md), [PROGRAMS.md](../atk/PROGRAMS.md), `images/atk-gate.json`).
 
 Record the results (versions, run IDs, pass counts, PERF numbers) in the change's acceptance file under
