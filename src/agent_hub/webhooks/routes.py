@@ -28,7 +28,8 @@ only looks at the status code. Nothing that uses the delivery runs in the reques
 (`agent_hub.webhooks.relay`) hands it on after the commit - into the feed of the platform devices with its routed
 fields sealed, to the hub's pull reader (`agent_hub.pulls.handoff`, ADR-1137 section 3) and as the hint
 `github_events` to every active platform device - so a reader that fails or is slow neither refuses nor loses a
-delivery, and the request holds no lock beyond its one insert.
+delivery, and the request holds no lock beyond its one insert. After the commit the body's size is added to its event
+in memory (`agent_hub.webhooks.sizes`, ADR-2032 S0), without a statement.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
 that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery.
@@ -62,7 +63,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
 from agent_hub.models.dfx import platform_device
 from agent_hub.platform.fleet import is_admin, require_admin
-from agent_hub.webhooks import deliveries, store
+from agent_hub.webhooks import deliveries, sizes, store
 
 router = HubRouter()
 PATH = "/v1/github/webhooks"
@@ -171,6 +172,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     seq = await _in_transaction(context, work)
     if seq is None:
         raise await _refuse(context, "replay")
+    sizes.SIZES.stored(event, len(body))  # in memory, after the commit: the bytes per day of W4 (ADR-2032 S0)
     return {"status": "stored", "seq": seq}
 
 

@@ -9,9 +9,9 @@ installation's `core` budget on their own figures, and the budget reached GitHub
 (`next`) - `POST /v1/device/github-budgets` with every budget GitHub named to this daemon (`collect`): its identity
 (`identity_of`: the rate gate's key `account:<id>`, `installation:<id>` or `app:<id>`, any other key only as a digest),
 the resource, GitHub's limit, remaining and reset and the time of that word (`seen`), what the daemon counted, held
-and held longest per lane since its last report (`quota.Budget.drained`) and the sessions that spent a request of
-their own in the window. A report the hub did not take gives its counts back (`give_back`), so the next one carries
-them.
+and held longest per lane since its last report (`quota.Budget.drained`) and the sessions that spent a read of
+their own in the window (neither background work nor writes count, `quota.Budget.spend`). A report the hub did not
+take gives its counts back (`give_back`), so the next one carries them.
 
 **The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions and
 the floors of its lanes - kept on the budget (`quota.Shared`) for `valid_for` seconds. The scheduler goes by it

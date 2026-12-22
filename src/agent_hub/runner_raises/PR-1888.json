@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the version before ignores report_vm_assignment (FLEET-ASSIGNMENT) and names no assignment in its work VM samples"}
