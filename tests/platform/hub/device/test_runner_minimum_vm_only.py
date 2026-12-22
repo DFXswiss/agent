@@ -81,10 +81,12 @@ removes the entry, since a stale entry fails like one of `ALLOWED`."""
 def test_every_runner_version_names_its_reason_and_kind() -> None:
     """Every runner version above 1 up to the one this release ships has an entry, with a decision record, a kind of
     `KINDS` and a sentence: no version rises without saying why, and whether it is VM operation."""
-    assert set(runner_version.RAISES) == set(range(2, runner_ws.RUNNER_VERSION + 1))
+    # the frozen raises up to `FROZEN_VERSION`, every later one a raise file (ADR-1299, amendment of 2026-12-22)
+    assert set(runner_version.RAISES) == set(range(2, runner_version.FROZEN_VERSION + 1))
+    assert runner_version.version_of(runner_version.raise_files()) == runner_ws.RUNNER_VERSION
     for version, found in runner_version.RAISES.items():
         assert found.kind in KINDS, version
-        assert found.adr.startswith("ADR-"), version
+        assert runner_version.RAISE_NAME.fullmatch(f"{found.adr}.json"), version  # ADR-<n> or a frozen PR-<n>
         assert found.reason.strip(), version
 
 
