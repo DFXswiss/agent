@@ -215,9 +215,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("prune_event_contents",),
             ("refuse_audit_change",),
             ("refuse_change",),
+            ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
             ("session_agent_path",),
             ("session_binding_fixed",),
             ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
+            # V57, migration 20261222182519_session_active_order: the open sessions' delta rows and their fold
+            ("session_open_delta",),
+            ("session_open_fold",),
+            ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
             ("task_level",),

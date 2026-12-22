@@ -71,7 +71,8 @@
     ["retry_wait_at", "timestamp with time zone"],
     ["requested_by_role", "boolean"],
     ["subagent_setting_model", "text"],
-    ["retry_of", "uuid"]
+    ["retry_of", "uuid"],
+    ["active_at", "timestamp with time zone"]
   ],
   "unique": [
     "task_id, agent_path",
@@ -79,6 +80,8 @@
   ],
   "indexes": [
     "(wg_id, created_at DESC, id DESC)",
+    "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)",
+    "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)",
     "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
     "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"
   ],
@@ -121,7 +124,8 @@
       "chose for a subagent of an orchestrator task at any depth, a preference",
       "ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting",
       "migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused",
-      "with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session"
+      "with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session",
+      "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at"
     ],
     "plaintext_allowed": [
       "ordinals joined by dots, a subagent's place below its main agent (ADR-095)"
@@ -132,7 +136,8 @@
     "indexes": [
       "KOR-53, migration 0039 (ADR-097)",
       "0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings",
-      "rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders"
+      "rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders",
+      "V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones"
     ],
     "closed": [
       "ADR-631, migration 0103_task_move_marks",
