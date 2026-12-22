@@ -317,6 +317,48 @@ def test_a_held_audit_lock_leaves_the_link_to_the_next_pass(checkpoints: Checkpo
     assert requests(checkpoints) == 1
 
 
+def test_a_held_link_row_leaves_the_link_to_the_next_pass(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2083 at 89229700: a writer that holds the link's row `FOR UPDATE` (`pr link`, `pr unlink`, an
+    assignee) waits for the audit lock while it holds the row; the hub's key share does not wait for it
+    (`FOR KEY SHARE NOWAIT`), the pass ends at once and remembers nothing, every statement within 100 ms
+    (`tests/platform/hub/statement_budget.py`), and the next pass hands the link over."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR UPDATE", (TAG,))
+        started = time.monotonic()
+        assert hub_pass(checkpoints) == 0
+        assert time.monotonic() - started < 1
+    assert hubdecide.TRIED == {}
+    assert requests(checkpoints) == 0
+    assert hub_pass(checkpoints) == 1
+
+
+def test_a_link_removed_after_the_candidates_were_read_is_passed_over(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2083 at 89229700: a person's `pr unlink` deletes the link between the read of the candidates and
+    its decision; the pass decides nothing for it, remembers nothing and goes on."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    real = hubdecide._candidates
+
+    def then_unlinked(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        assert found
+        desk.execute("DELETE FROM hub.pr_link WHERE tag = %s", TAG)
+        return found
+
+    monkeypatch.setattr(hubdecide, "_candidates", then_unlinked)
+    assert hub_pass(checkpoints) == 0
+    assert hubdecide.TRIED == {}
+    assert requests(checkpoints) == 0
+
+
 def test_a_link_left_alone_is_decided_again_after_its_time(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

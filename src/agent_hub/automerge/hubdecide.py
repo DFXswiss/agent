@@ -112,12 +112,19 @@ leaves alone on the same build (`TRIED`, the `left_*` arrays) is left out before
 another."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
-_KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE"
-"""The key share of the link's row a report takes first (`agent_hub.contexts.watch._KEY_SHARE`)."""
+_KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE NOWAIT"
+"""The key share of the link's row a report takes first (`agent_hub.contexts.watch._KEY_SHARE`), without waiting
+(ADR-1191: a job waits for no lock another transaction holds): a writer that holds the row `FOR UPDATE` (`link_pr`,
+`unlink`, `set_assignee` of `agent_hub.contexts.store`) raises `LockNotAvailable`, and no row means the link was
+removed after the candidates were read (`pr unlink`; Review 1 of #2083 at 89229700)."""
 
 
 class _Undo(Exception):
     """The decision is not kept: its savepoint is rolled back (`_decide_one`)."""
+
+
+REMOVED: list[str] = []
+"""`_decide_one`'s answer for a link removed since the candidates were read: nothing decided, nothing remembered."""
 
 
 def finished_of(built: hubfacts.Built) -> bool:
@@ -184,10 +191,12 @@ def _candidates(
 def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[bool]) -> list[str] | None:
     """Decide one link as a report decides it (module docstring, "The same decision"), inside the caller's
     transaction; the events of a kept order, None when the decision was rolled back. `tried`: the hand-overs this pass
-    tried so far, shared by its links. The audit lock is taken without waiting (`audit.chain.try_audit_lock`, ADR-1191:
-    a job waits for no lock another transaction holds, as `capacity.rebalance` since #2058): `AuditHeld` when another
-    transaction holds it."""
-    connection.execute(_KEY_SHARE, key)
+    tried so far, shared by its links. Neither lock is waited for (ADR-1191: a job waits for no lock another transaction
+    holds, as `capacity.rebalance` since #2058): the link's row raises `LockNotAvailable` while a writer holds it, the
+    audit lock `AuditHeld` (`audit.chain.try_audit_lock`). A link removed since the candidates were read is not decided
+    (`REMOVED`)."""
+    if connection.execute(_KEY_SHARE, key).fetchone() is None:
+        return REMOVED
     try_audit_lock(connection)
     prefetched = replace(store.prefetch(connection, [key], now), hand_overs=HAND_OVERS_PER_PASS, tried=tried)
     try:
@@ -220,10 +229,12 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]
         try:
             with transaction(pool) as connection:
                 events = _decide_one(connection, key, now, tried)
-        except AuditHeld:
-            # another transaction holds the audit lock: this link's transaction is rolled back and nothing is
-            # remembered; the next pass (`SWEEP_SECONDS`) decides it and the rest of this one
+        except (AuditHeld, psycopg.errors.LockNotAvailable):
+            # another transaction holds the audit lock or the link's row: this link's transaction is rolled back and
+            # nothing is remembered; the next pass (`SWEEP_SECONDS`) decides it and the rest of this one
             break
+        if events is REMOVED:
+            continue
         if events is None:
             _remember(key, built, now)
             continue
