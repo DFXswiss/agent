@@ -30,10 +30,11 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
   of another organization or outside the scope is refused `not_found` before any token is asked.
 
-- **The hub's meter** (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every answer's rate headers are one
-  counted request of the lane `write` for the token source's installation (`meter_identity`), and an answer of GitHub's
-  rate limit (a `403` or `429` naming it, a GraphQL `RATE_LIMITED`) is a held one, so the writer's credential appears in
-  the capacity view and each such wait is a recorded defect.
+- **The hub's meter** (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names the token
+  source's installation (`meter_identity`), so ADR-2032 S0's counter counts it under that credential and the exit
+  `merge_writer`, the lane `write` (`hub_meter.LANE_OF_EXIT`); the meter takes every answer's rate headers, GitHub's
+  word, and an answer of GitHub's rate limit (a `403` or `429` naming it, a GraphQL `RATE_LIMITED`) as a held write, so
+  the writer's credential appears in the capacity view and each such wait is a recorded defect.
 
 Every call is bounded by `TIMEOUT_SECONDS`, well inside `policy.ANSWER_SECONDS`; no redirect is followed.
 """
