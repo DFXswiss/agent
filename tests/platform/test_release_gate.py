@@ -741,12 +741,16 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
     required = re.search(r'\n {4}"platform-web": \(([^)]*)\),', script)
     assert required is not None
     names = re.findall(r'"([^"]+)"', required.group(1))
-    jobs = {job["name"] if "name" in job else key: job for key, job in workflow["jobs"].items()}
-    assert sorted(names) == sorted(jobs) == sorted(JOBS["platform-web.yml"]) == sorted(MOVED_STATIC)
+    jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
+    assert sorted(jobs) == sorted(JOBS["platform-web.yml"]) == sorted(MOVED_STATIC)
+    # the gate names the two jobs of the static checks; the job of the Vitest suite counts like every job of a run (a
+    # control script may not name the heavy suite's runner, `HEAVY_COMMAND` of tests/platform/test_ci_start_rule.py)
+    assert names == ["web", "e2e static"]
     assert "platform-web.yml" in HEAVY
     for name, commands in MOVED_STATIC.items():
         job = jobs[name]
-        assert "if" not in job and "continue-on-error" not in job, name
+        assert "if" not in job, name
+        assert "continue-on-error" not in job, name
         runs = [str(step.get("run") or "") for step in job["steps"]]
         for command in commands:
             assert command in runs, (name, command)
@@ -756,7 +760,8 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
     assert package["typecheck"].startswith("tsc ")
     # every project of the Vitest configuration, no --project filter: the node project holds the listed web
     # consistency tests, the ui project the UI tests of scripts/light_consistency.py
-    assert package["test:coverage"].startswith("vitest run --coverage") and "--project" not in package["test:coverage"]
+    assert package["test:coverage"].startswith("vitest run --coverage")
+    assert "--project" not in package["test:coverage"]
     suites = yaml.safe_load((WORKFLOWS / "platform-release-suites.yml").read_text(encoding="utf-8"))["jobs"]
     assert suites["platform-web"] == {
         "name": "platform-web",
@@ -765,9 +770,10 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
     }
 
 
-@pytest.mark.parametrize("dropped", ["e2e static", "vitest"])
+@pytest.mark.parametrize("dropped", ["e2e static", "web"])
 def test_a_run_of_the_web_suite_without_a_job_fails(tmp_path: Path, dropped: str) -> None:
-    """A green run of platform-web that lacks a job (taken out of the workflow, never created) is no passed suite."""
+    """A green run of platform-web that lacks a job of the static checks (taken out of the workflow, never created) is
+    no passed suite."""
     runs, jobs = green_runs()
     run_id = str(runs["platform-web.yml"][0]["id"])
     jobs[run_id] = [job for job in jobs[run_id] if job["name"] != dropped]
@@ -2611,7 +2617,10 @@ def final_job_skipped(tmp_path: Path, script: str) -> bool:
 def run_without_jobs(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     jobs[str(runs["platform-web.yml"][0]["id"])] = []
-    return _gate(tmp_path, script, runs=runs, jobs=jobs).final() == "failure"
+    # the exact text: platform-web names required jobs (ADR-1998), whose absence alone would also fail the run
+    context = SUITE_CONTEXTS["platform-web.yml"]
+    run = _gate(tmp_path, script, runs=runs, jobs=jobs)
+    return run.description(context) == "failed: no job; start a new run by hand"
 
 
 @scenario
@@ -2794,7 +2803,8 @@ def called_suite_without_jobs_fails(tmp_path: Path, script: str) -> bool:
     jobs = [job for job in suites_jobs() if not job["name"].startswith("platform-web / ")]
     runs, all_jobs = with_suites(suites_run("cancelled"), jobs)
     run = _gate(tmp_path, script, runs=runs, jobs=all_jobs)
-    return run.final(SUITE_CONTEXTS["platform-web.yml"]) == "failure"
+    # the exact text: platform-web names required jobs (ADR-1998), whose absence alone would also fail the suite
+    return run.description(SUITE_CONTEXTS["platform-web.yml"]) == "failed: cancelled; start a new run by hand"
 
 
 @scenario

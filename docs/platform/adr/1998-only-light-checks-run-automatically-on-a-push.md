@@ -30,9 +30,25 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform
 
 ## Measurements
 
-Each part of the former push run of `static` alone, on the content of this pull request, in a work VM with one core: the times are single-core times, while GitHub's runner has four cores.
+Each part of the former push run of `static` alone, on the content of this pull request, in a work VM with one core (aarch64, 2 GiB) on 2026-12-22.
+The times are single-core times, while GitHub's runner has four cores; `npm ci` fetched from a near registry mirror, so its time is lower than on GitHub.
 
-MEASUREMENTS
+- `npm ci --prefix web`: 2.4 s with an empty npm cache, 1.5 s with a warm one.
+- `scripts/light_consistency.py web` (32 files, 437 tests): 4.4 s.
+- `scripts/light_consistency.py ui` (2 files, 44 tests): 4.5 s.
+- Web ESLint (`make platform-static-web-lint`): 32.3 s.
+- Web Prettier (`make platform-static-web-format`): 17.9 s.
+- Web tsc (`make platform-static-web-types`): not measured; Node ran out of its heap within 2 GiB after 13 s, twice.
+- E2E JavaScript checks (`make platform-static-e2e-js`): 5.5 s.
+- E2E Python checks (`make platform-static-e2e-py`): 0.9 s.
+- mypy in one process (`make platform-types`): not measured; the kernel ended it at 2 GiB after 39 s.
+- mypy with two workers (`make platform-types MYPY_WORKERS=2`), empty cache: 25.7 s and 27.0 s.
+- `make platform-lint` (Ruff, format, migrations, Markdown): 3.3 s.
+- The new step of `static` (`make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint`), empty cache: 28.1 s.
+
+The web part without tsc took about 69 s on one core, ESLint of `web/` the most of it, which matches the log of run 51039220316, where it ended last.
+On GitHub the step of `static` took 31 to 60 s on a feature dispatch, which runs exactly the new step, and 163 s on a long-lived branch with the web part.
+The step logs show when a target ended, not how long it took (`--output-sync=target`), and under `-j4` the targets competed for the four cores.
 
 ## Decision
 
@@ -43,9 +59,11 @@ MEASUREMENTS
    - tsc of `web/` (`make platform-static-web-types`): the job `web` runs `npm run typecheck`.
    - The web consistency tests (`scripts/light_consistency.py web`) and the UI tests (`scripts/light_consistency.py ui`): the job `vitest` runs `npm run test:coverage`, every Vitest file of both projects `node` and `ui`.
    - ESLint, Prettier, tsc, Ruff and mypy of `e2e/platform` (`make platform-static-e2e-js`, `platform-static-e2e-py`): the new job `e2e static` of `platform-web.yml`; before, no heavy suite ran them.
-3. The release suites call `platform-web.yml` on `staging`, and the release gate requires a green run of it at exactly the release head; its table `REQUIRED_JOBS` names `web`, `vitest` and `e2e static`, so a run without one of them never passes.
+3. The release suites call `platform-web.yml` on `staging`, and the release gate requires a green run of it at exactly the release head; every job of that run must succeed, and its table `REQUIRED_JOBS` names `web` and `e2e static`, so a run without one of them never passes.
+   The job `vitest` counts like every job of the run; the gate's script does not name it, since a control workflow may not name the command of a heavy suite (`HEAVY_COMMAND` of `tests/platform/test_ci_start_rule.py`), and `tests/platform/test_release_gate.py` keeps it in `platform-web.yml`.
 4. A feature pull request keeps every one of these checks in the job `check` of `platform-pr-check.yml`, unchanged, and the merge queue of `develop` keeps them there as well.
 5. `check` keeps what its push run does today: the JSON and Markdown checks, the platform consistency tests and the release build checks of the web client are light, and they catch consequential failures early.
+   In seven push runs of 2026-12-21 and 2026-12-22 the platform consistency tests took 97 to 176 s, the release build checks 17 to 22 s and the setup about 30 s; on `staging` the job reached 229 s of its 240 s, a margin of 11 s, which a later change of the platform consistency tests has to regain.
 6. The limits stay: `static` 3 minutes on `develop`, `staging` and `main`, 2 on a feature dispatch and in the merge queue, 9 for a manual `extended` dispatch; the budget sums stay 600, 600, 600, 480 and 540 seconds for a feature pull request, `develop`, `staging`, `main` and the merge queue.
 
 ## Consequences
