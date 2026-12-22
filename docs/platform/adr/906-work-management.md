@@ -2024,14 +2024,21 @@ What it settled beyond the decision above:
   Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
   two hub processes run rules one at a time and the loop protection reads every earlier run.
 - **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
-  lock or a statement that timed out) or a busy workflow rolls the run back
-  and tries it again, at most three times; after the last try the pass ends at the event and the cursor stays before
+  lock or a statement that timed out), a busy workflow or a running follow of the task's parent (`409 conflict`,
+  `follow_running`: the job `workitems.follow` ends every follow `done` or `failed` within bounded steps; once it
+  ended, the write is judged as any other) rolls the run back and tries it again, at most three times; after the last try the pass ends at the event and the cursor stays before
   it, so a passing fault never consumes an event - the fifth pass that ends at the same event records the run `failed`
   and moves on.
   Any other refusal of the database or the hub in an action, and a stored condition the catalog no longer takes,
   records the run `failed` at once; any other error - of an action, the loop protection, the rights, the condition,
   the task's read or the record - is deterministic and recorded `failed` in a fresh transaction.
   So no event stops the job.
+- **A rule's move of a parent:** a `field` action that moves a parent to another topic leaves its sub-tasks to the
+  job `workitems.follow` (section 2, inventory V39) like a person's move; the follow names the hub as its requester,
+  with the rule and the run (migration `20261222223457_task_follow_requester`), never the person who saved the rule:
+  a rule is no person, and that person did not act then.
+  The job writes the sub-tasks' rows as hub rows with `rule_id`, `run_id` and `cause` `parent_moved`; a row with
+  `cause` is no event, so no rule fires on them and nothing loops.
 - **Short under the locks:** a run reads everything its actions need before its first write; the global audit lock
   and the task's row lock it then takes are held for a fixed number of statements - the fields, the watches, the offer
   and one set-based write that tells every recipient of every `notify` action once - whatever the number of actions

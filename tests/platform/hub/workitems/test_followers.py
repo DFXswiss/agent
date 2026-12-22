@@ -33,7 +33,7 @@ from agent_hub.audit.chain import append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
+from agent_hub.sessions.taskstate import HUB, RULE_RUN, Actor, TaskRow, lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.workitems import follow, task_fields
 from agent_hub.workitems.jobs import JOBS
@@ -848,3 +848,55 @@ def test_the_previous_hub_code_still_moves_the_sub_tasks_in_its_update(desk: Des
         connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (c, story))
     assert _topics(desk, subs) == {c}
     assert _state(desk, story) is None
+
+
+BAD_REQUESTERS = {
+    "a person without an ID": ("user", None, None, None),
+    "the hub with a person": ("hub", "person", None, None),
+    "a rule without a run": ("hub", None, "rule", None),
+    "a run without a rule": ("hub", None, None, "run"),
+    "a person with a rule": ("user", "person", "rule", "run"),
+    "an unknown kind": ("device", None, None, None),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_REQUESTERS))
+def test_the_requester_of_a_follow_is_checked(desk: Desk, name: str) -> None:
+    """Migration `20261222223457_task_follow_requester`: a person names the person, the hub names nobody and may name
+    a rule with its run (CHECK `task_follow_requester`, `task_follow_rule` and the kinds); every other row is
+    refused."""
+    story, _subs = _story(desk, topic(desk), 1)
+    moved = fields(desk, story, {"topic_id": topic(desk)})
+    assert moved.status_code == 200, moved.text
+    ids = {"person": desk.scene.writer.id, "rule": new_id(), "run": new_id(), None: None}
+    kind, person, rule, run = BAD_REQUESTERS[name]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        desk.execute(
+            "UPDATE hub.task_follow SET requested_kind = %s, requested_by = %s, rule_id = %s, run_id = %s"
+            " WHERE task_id = %s",
+            kind,
+            ids[person],
+            ids[rule],
+            ids[run],
+            story,
+        )
+    desk.execute(
+        "UPDATE hub.task_follow SET requested_kind = 'hub', requested_by = NULL, rule_id = %s, run_id = %s"
+        " WHERE task_id = %s",
+        new_id(),
+        new_id(),
+        story,
+    )
+
+
+def test_the_requester_is_the_actor_of_the_move() -> None:
+    """`follow.requester`: a person; the hub with the rule and the run while a rule acts (`RULE_RUN`); the hub alone
+    outside a rule."""
+    person, rule, run = UUID(new_id()), UUID(new_id()), UUID(new_id())
+    assert follow.requester(Actor("user", person)) == ("user", person, None, None)
+    assert follow.requester(HUB) == ("hub", None, None, None)
+    token = RULE_RUN.set((rule, run))
+    try:
+        assert follow.requester(HUB) == ("hub", None, rule, run)
+    finally:
+        RULE_RUN.reset(token)

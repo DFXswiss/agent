@@ -1,8 +1,9 @@
 """U-HUB-automation-runs (ADR-906 section 8; work package WM-14): the edges of one run of the job `automation.rules` -
 which audit row is an event and under which key, the switch off and on again, a failure of one run that never holds up
 the others (a deadlock and a busy workflow tried again, a refusal of the database or of the hub recorded `failed`), two
-runs at once that take turns so the throttle holds, the actor and the people of the actions, and the offer that only
-its person answers."""
+runs at once that take turns so the throttle holds, the actor and the people of the actions, the offer that only
+its person answers, and a rule's move of a parent whose sub-tasks follow in the job `workitems.follow` (the hub as the
+requester; a run refused `follow_running` tried again like a busy workflow)."""
 
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from tests.platform.hub.automation.support import (
 )
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import topic
+from tests.platform.hub.workitems.support import audited, followed, task_of
 
 HIGH = {"kind": "field", "field": "urgency", "value": "high"}
 NOTICE = "automation.notice"
@@ -566,3 +568,130 @@ def test_two_runs_at_once_take_turns_so_the_throttle_holds(desk: Desk, monkeypat
     assert failures == []
     assert outcomes == {first: "done", second: "throttled"}
     assert [task_row(desk, task)["urgency"] for task in tasks] == ["high", "normal"]
+
+
+def _topic_of(desk: Desk, task: str) -> str | None:
+    found = desk.rows("SELECT topic_id::text FROM hub.task WHERE id = %s", task)
+    return str(found[0][0]) if found[0][0] is not None else None
+
+
+def _run_of(desk: Desk, saved: str, task: str) -> str:
+    (found,) = desk.rows("SELECT id::text FROM hub.automation_run WHERE rule_id = %s AND task_id = %s", saved, task)
+    return str(found[0])
+
+
+def _moved_to(target: str) -> dict[str, Any]:
+    return {"kind": "field", "field": "topic_id", "value": target}
+
+
+def test_a_rule_that_moves_a_parent_leaves_its_sub_tasks_to_the_job_under_the_hub(desk: Desk) -> None:
+    """Decision 1 of the merge of #1957 into WM-14: a rule's action moves a parent with sub-tasks to another topic. The
+    run is `done` and the parent moves in the run's transaction; the follow names the hub as its requester with the rule
+    and the run (a rule is no person); the job moves the sub-tasks with audit rows of the hub that name the rule and the
+    run and the `cause` `parent_moved` - no rule fires on them, and nothing loops. Before the requester could be the
+    hub, the follow's row refused the hub (`requested_by` NOT NULL) and the run failed."""
+    target = topic(desk)
+    saved = rule(desk, spec("field_changed", _moved_to(target), field="urgency"))
+    on_topic = rule(desk, spec("field_changed", {"kind": "field", "field": "points", "value": 3}, field="topic_id"))
+    story = task_of(desk, "story")
+    child = task_of(desk, "subtask", story)
+    ok(fields(desk, story, {"urgency": "high"}))
+    run(desk)
+    assert runs(desk, story) == [(saved, "done", 0), (on_topic, "done", 1)]
+    assert (_topic_of(desk, story), _topic_of(desk, child)) == (target, None)
+    made = _run_of(desk, saved, story)
+    follows = desk.rows(
+        "SELECT requested_kind, requested_by, rule_id::text, run_id::text, state FROM hub.task_follow"
+        " WHERE task_id = %s",
+        story,
+    )
+    assert follows == [("hub", None, saved, made, "running")]
+    assert followed(desk) == 1
+    assert _topic_of(desk, child) == target
+    rows = [
+        (kind, actor, detail)
+        for kind, actor, target_id, detail in audited(desk, "task.fields")
+        if target_id == child and detail.get("cause") == "parent_moved"
+    ]
+    assert rows == [("hub", "None", {"topic_id": target, "cause": "parent_moved", "rule_id": saved, "run_id": made})]
+    run(desk)
+    assert (runs(desk, child), len(runs(desk, story))) == ([], 2)
+
+
+def test_a_person_s_move_still_names_the_person(desk: Desk) -> None:
+    story = task_of(desk, "story")
+    task_of(desk, "subtask", story)
+    ok(fields(desk, story, {"topic_id": topic(desk)}))
+    found = desk.rows(
+        "SELECT requested_kind, requested_by::text, rule_id, run_id FROM hub.task_follow WHERE task_id = %s", story
+    )
+    assert found == [("user", desk.scene.writer.id, None, None)]
+
+
+def _held_on_the_sub_task(desk: Desk) -> tuple[str, str, str, str]:
+    """A rule that names the parent's new topic for a sub-task whose parent's follow runs: the run is refused
+    `follow_running` on every try of the pass, which ends at the event, nothing recorded."""
+    target = topic(desk)
+    saved = rule(desk, spec("field_changed", _moved_to(target), field="urgency"))
+    story = task_of(desk, "story")
+    child = task_of(desk, "subtask", story)
+    ok(fields(desk, story, {"topic_id": target}))
+    ok(fields(desk, child, {"urgency": "high"}))
+    run(desk)
+    assert runs(desk, child) == []
+    assert desk.rows("SELECT held_tries FROM hub.automation_cursor WHERE id = 1") == [(1,)]
+    return saved, story, child, target
+
+
+def test_a_run_refused_while_the_follow_runs_is_tried_again_once_the_job_moved_the_sub_task(desk: Desk) -> None:
+    """Decision 2: `follow_running` is transient like a busy workflow - the run is tried again, and after the job
+    gave the sub-task its parent's topic it is `unchanged`."""
+    saved, _story, child, target = _held_on_the_sub_task(desk)
+    assert followed(desk) == 1
+    run(desk)
+    assert (runs(desk, child), _topic_of(desk, child)) == ([(saved, "unchanged", 0)], target)
+
+
+def test_after_a_failed_follow_the_run_gives_the_sub_task_its_parent_s_topic(desk: Desk) -> None:
+    """A failed follow lifts the refusal (only a `running` one refuses): the next try judges the write as any other, and
+    a sub-task left behind takes its parent's topic from the rule's write."""
+    saved, story, child, target = _held_on_the_sub_task(desk)
+    desk.execute(
+        "UPDATE hub.task_follow SET state = 'failed', reason = 'attempts_exhausted', finished_at = now()"
+        " WHERE task_id = %s",
+        story,
+    )
+    run(desk)
+    assert (runs(desk, child), _topic_of(desk, child)) == ([(saved, "done", 0)], target)
+
+
+def test_a_follow_that_never_ends_fails_the_run_after_its_passes(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bounded: refused on every try of every pass, the `PASS_TRIES`-th pass records the run `failed` and moves on."""
+    calls: list[int] = []
+    original = engine._following
+
+    def following(error: HubError) -> bool:
+        calls.append(1)
+        return original(error)
+
+    monkeypatch.setattr(engine, "_following", following)
+    saved, _story, child, _target = _held_on_the_sub_task(desk)
+    for _ in range(1, engine.PASS_TRIES):
+        run(desk)
+    assert runs(desk, child) == [(saved, "failed", 0)]
+    assert len(calls) == engine.RETRIES * engine.PASS_TRIES
+    assert desk.rows("SELECT held_seq, held_tries FROM hub.automation_cursor WHERE id = 1") == [(None, 0)]
+
+
+def test_another_conflict_fails_the_run_at_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = rule(desk, spec("task_created", HIGH))
+    task = capture(desk)
+    calls: list[int] = []
+
+    def write(*_args: Any, **_kwargs: Any) -> None:
+        calls.append(1)
+        raise HubError("conflict", detail={"reason": "hierarchy"})
+
+    monkeypatch.setattr(task_fields, "write_checked", write)
+    run(desk)
+    assert (len(calls), runs(desk, task)) == (1, [(saved, "failed", 0)])

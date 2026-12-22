@@ -31,9 +31,10 @@ fields route writes `task.close` and `task.fields` in one request: its `task.clo
 is (`_closed_by_fields`).
 
 **One run never holds up the others.** A transient error of the database (`psycopg.errors.OperationalError`: a
-deadlock, a serialization failure, a lock or a statement that timed out) or a busy workflow rolls the run back and
-tries it again, at most `RETRIES` times; after the last try the pass ends at the event and the cursor stays before it,
-so a passing fault never consumes an event - only the `PASS_TRIES`-th pass that ends at the same event records the run
+deadlock, a serialization failure, a lock or a statement that timed out), a busy workflow or a running follow of the
+task's parent (`409 conflict`, `follow_running`, `_following`) rolls the run back and tries it again, at most
+`RETRIES` times; after the last try the pass ends at the event and the cursor stays before it, so a passing fault
+never consumes an event - only the `PASS_TRIES`-th pass that ends at the same event records the run
 `failed` and moves on. Every other refusal of the database or the hub in an action, and a stored condition the catalog
 no longer takes, records the run `failed` at once, in the run's transaction. Any other error - of an action (a stored
 `field` action naming a field no longer registered), of the loop protection, the rights, the condition, the task's read
@@ -104,6 +105,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, RULE_RUN, TaskRow, audit, lock_task
 from agent_hub.tasks import fields, query
 from agent_hub.watchers import store as watchers
+from agent_hub.workitems.task_fields import FOLLOW_RUNNING
 
 LOG = logging.getLogger("agent_hub.automation")
 Connection = psycopg.Connection[Any]
@@ -808,8 +810,9 @@ def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
 ) -> str:
     """The outcome of one run, its actions carried out where they may (module docstring). A run whose actions met a
     transient error of the database (`psycopg.errors.OperationalError`: a deadlock, a serialization failure, a lock or
-    a statement that timed out) or a busy workflow is tried again (`_Retry`), at most `RETRIES` times; after the last
-    try the pass ends at the event (`_Held`), and in the last pass that may (`final`) the run is recorded `failed`.
+    a statement that timed out), a busy workflow or a running follow (`_following`) is tried again (`_Retry`), at
+    most `RETRIES` times; after the last try the pass ends at the event (`_Held`), and in the last pass that may
+    (`final`) the run is recorded `failed`.
     Every other refusal of the database or of the hub fails the run alone: one rule
     never holds up the others."""
     stopped = _stopped(connection, rule, task.row, chain, now)
@@ -841,8 +844,8 @@ def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
         # a check of the database refused the change (`task_key_exhausted`, a sprint that closed meanwhile, ...)
         return FAILED
     except HubError as error:
-        if error.code == "unavailable":
-            # a change of the topic's workflow holds it
+        if error.code == "unavailable" or _following(error):
+            # a change of the topic's workflow holds it, or the follow of the task's parent (both end by themselves)
             return _again(last, final)
         return SKIPPED if error.code in _SKIPPING else FAILED
     finally:
@@ -852,7 +855,16 @@ def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
 
 
 RETRIES = 3
-"""The tries of a run that met a transient error of the database or a busy workflow."""
+"""The tries of a run that met a transient error of the database, a busy workflow or a running follow."""
+
+
+def _following(error: HubError) -> bool:
+    """Whether an action was refused because the sub-tasks of the task's parent are still following it (`409
+    conflict`, `follow_running`, `agent_hub.workitems.task_fields`): transient by construction - the job
+    `workitems.follow` ends every follow `done` or `failed` within bounded steps -, so the run is tried again like one
+    that met a busy workflow; once the follow ended, the write is judged as any other (a sub-task takes its parent's
+    topic, or the write is refused `hierarchy` and the run fails). Every other `conflict` fails the run at once."""
+    return error.code == "conflict" and (error.detail or {}).get("reason") == FOLLOW_RUNNING
 
 
 class _Retry(Exception):

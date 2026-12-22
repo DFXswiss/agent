@@ -2337,7 +2337,8 @@ A parent holds at most 500 children (`413 quota_exceeded`, scope
 `task`).
 A task that moves to another topic takes its sub-tasks with it after the request (inventory V39): the request answers
 once the task is moved and its follow recorded, and the hub's job `workitems.follow` gives the sub-tasks the task's
-topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task, the
+topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task - or,
+when an automation rule's action moved it, under the hub with the rule's `rule_id` and `run_id` (ADR-906 section 8) -, the
 topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
 new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`; the moved task's own row names
 `key_number` likewise, and a status the workflow set without the request naming it.

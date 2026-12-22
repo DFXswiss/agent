@@ -557,6 +557,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),
         ("frames", BOOL),
         ("generation", BI),
+        # the requester of a follow a rule's action caused: the hub, with the rule and the run (WM-14, migration
+        # 20261222223457_task_follow_requester)
+        ("requested_kind", T),
+        ("rule_id", U),
+        ("run_id", U),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
