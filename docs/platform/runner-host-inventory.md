@@ -428,7 +428,7 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Release first: yes, a runner release for the size figure; the hub serves null for a device that does not report it yet, and no minimum rises
   - Owner: no
 - Package: ML-22
-  - Covered by: pull request #2139 (open, draft), behind the switch `placement_free_figure` (off on staging and production)
+  - Covered by: pull request #2139 (open, draft), behind the switch `placement_free_figure` (its environments in `src/agent_hub/features.json`)
   - Paths of #2139: the session placement, a child's device (`operations/placement.py`), a work start (`capacity/starts.py`) and the central builds (`centralbuilds/store.py`, `core.free_key`) take the figure from `load.candidates`; while the switch is off the candidates' statement and every order are those of before
   - Conflicts with: pull request #1776 (open, another task) changes the same `scheduler/load.py`, `scheduler/diskroom.py`, `operations/placement.py`, `spec/03-api.md`, `hub-call-inventory.md`, this file, `shard_seconds.json` and `timing_seconds.json`
   - The conflict: a trial merge conflicts in `load.candidates` and `load._rows` (#1776's `run` against #2139's `by_free`, `_reserved(..., run=run)` against `_with_free`)

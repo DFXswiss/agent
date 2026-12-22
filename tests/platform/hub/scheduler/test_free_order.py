@@ -23,7 +23,18 @@ from agent_hub import vm_size
 from agent_hub.capacity import disk
 from agent_hub.operations import placement
 from agent_hub.scheduler import diskroom, load
-from agent_hub.scheduler.core import STOPPED, Candidate, Capacity, Load, Placement, Vm, choose, free_ordered, judge
+from agent_hub.scheduler.core import (
+    RUNNING,
+    STOPPED,
+    Candidate,
+    Capacity,
+    Load,
+    Placement,
+    Vm,
+    choose,
+    free_ordered,
+    judge,
+)
 from agent_hub.scheduler.diskroom import Reserved
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.tasks.support import Desk
@@ -236,6 +247,34 @@ def test_a_new_session_restarts_a_stopped_vm_only_where_its_work_vm_fits_too() -
     assert reserved.fit(expect_work=True).level == 2
 
 
+def test_a_chosen_running_vm_keeps_the_session_only_where_its_expected_work_vm_fits() -> None:
+    """`Candidate.fit` with `expect_work` through `choose` with `preferred`: the chosen device's running VM
+    (`pinned_vm`) holds the session without new disk, so only the expected work VM's disk decides (`_disk_holds` of the
+    extra). One MiB short of it, the session goes elsewhere; with exactly that disk it stays."""
+    big = 1000 * GIB
+    headroom = big - cast(int, diskroom.session_room_mib(_measured(big // GIB)))
+
+    def chosen_device(room_mib: int) -> Candidate:
+        capacity = {**ROOM, disk.CONTAINER_FREE: room_mib + headroom, disk.CONTAINER_GROWTH: 0}
+        return replace(
+            device("a", score=10, free=900),
+            capacity=Capacity.of(capacity),
+            vms=(Vm("vm-1", RUNNING, 1, SESSION_MIB),),
+            pinned_vm="vm-1",
+        )
+
+    other = device("b", score=60, free=100)
+    short = chosen_device(WORK_MIB - 1)
+    assert short.fit().level == 1  # the running VM alone holds the session
+    decision = choose([short, other], now=NOW, preferred="a")
+    assert isinstance(decision, Placement), decision
+    assert decision.device_id == "b"
+    assert "preferred=a:full" in decision.detail
+    decision = choose([chosen_device(WORK_MIB), other], now=NOW, preferred="a")
+    assert isinstance(decision, Placement), decision
+    assert decision.device_id == "a"
+
+
 def test_a_work_start_orders_by_the_figure_without_counting_an_expected_work_vm() -> None:
     """The admission of a work start (`agent_hub.capacity.starts._eligible`: `judge` with `strain`, no `expect_work`)
     orders its eligible devices by the figure while every one has it, else by the score; the work VM it starts is the
@@ -304,6 +343,18 @@ def test_the_switch_off_reads_the_statements_of_before() -> None:
     assert plain.sessions == ()
     assert counted.sessions == (("wg-2", 3),)
     assert replace(counted, sessions=()) == plain
+
+
+def test_a_device_without_a_class_reserves_no_placed_sessions() -> None:
+    """`diskroom.reservations` with `sessions` (the switch on): a device without a class takes no placement, so its
+    `wg:cores:sessions` give no `Reserved.sessions` (`diskroom._sessions`, as `_pending`)."""
+
+    class Connection:
+        def execute(self, statement: str, params: object) -> Any:
+            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], None, 0, [])
+            return SimpleNamespace(fetchall=lambda: [row])
+
+    assert diskroom.reservations(Connection(), ["d-1"], NOW, sessions=True)["d-1"].sessions == ()
 
 
 def test_the_candidates_from_the_database_carry_no_figure_while_the_switch_is_off(
