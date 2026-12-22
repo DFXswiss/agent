@@ -977,6 +977,43 @@ def test_a_device_that_is_no_central_executor_refuses_the_organizations_program_
     run(store_dsn, body)
 
 
+def test_an_admins_organization_request_needs_the_organizations_key_not_its_own(store_dsn: str) -> None:
+    """ADR-1892: an admin whose own `CK` this device does not serve still has its request about the organization's
+    subscription served when the device reads the organization's key (the requester is checked again with the body,
+    `org_owner`); the same kind without `owner` is refused `device_not_assigned`, and so is an organization whose key
+    this device does not read."""
+    world = World()
+    spec = world.add_org(org_log("a", device=None))
+    spec.log.invite_user(spec.founder, "carol", role="admin", wgs={})
+    spec.log.accept("carol")
+    spec.log.add("device_assign", spec.founder, device=pid(DEVICE), wg=pid("a/wg/one"), platform_seq=CERT_SEQ)
+    # org b keeps the device as a member without a workgroup: its log is here, its key is not read here
+    unread_org = world.add_org(org_log("b", founder="bob", extra_wg=False))
+    unread_org.log.add("device_unassign", "bob", device=pid(DEVICE), wg=unread_org.default_wg)
+    org, other = pid("a/org"), pid("b/org")
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    async def handler(flow: Flow) -> None:
+        seen.append((flow.user, flow.body))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        login = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": org}, user="carol"))
+        own = env.hub.add_request(seal_request("claude.login", {"mode": "automatic"}, user="carol"))
+        unread = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": other}, user="bob"))
+        for request_id in (login, own, unread):
+            await service.process(request_id)
+        await settle(service)
+        assert seen == [(org, {"mode": "automatic"})]
+        # both refusals depend on the log copy: the first is judged after a refresh, the second waits for the next one
+        codes = [a["detail"]["code"] for a in await env.audits() if a["target_id"] in (own, unread)]
+        assert codes == ["device_not_assigned"]
+        assert env.hub.responses(own, user="carol") == env.hub.responses(unread, user="bob") == []
+
+    run(store_dsn, body, world=world)
+
+
 def test_an_admins_login_and_screen_of_the_organization_come_from_a_person(store_dsn: str) -> None:
     """ADR-1892: an active admin's own identity is the person of the organization's login (`Incoming.person`), so its
     click into a check for humans, its consents and its screen count although it is not the owner; its `vnc.open` of
