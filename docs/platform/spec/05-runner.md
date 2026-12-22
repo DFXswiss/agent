@@ -257,7 +257,9 @@ CPU and disk.
     Otherwise (for example 12 cores with 8 GiB) the runner still starts: the pool has 4 cores (`config.POOL_CPUS_FALLBACK`), and the daemon warns at every start with `runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4` until the device configuration names `VM_POOL_CPUS` (ADR-1085 D6).
 - Name: `WORKVM_MAX_CPUS`
   - Default: 8
-  - Notes: the cores of the largest work VM of the device, 1-16 (a size above it, or one the device's class does not offer, is no work VM of the device); more is `limit_exceeded`.
+  - Notes: the most cores the device gives one VM it sizes, 1-16; more is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`.
+    A work VM has 1 core and never reaches it (13-work-vm.md §12.0b, KONZEPT E-97), but the limit is checked first, for every declaration and every scope (`WorkVms.size_for` runs `resources.choose` before it reads the hub's cap).
+    Then, while the hub caps a scope (`work_max_cpus` and `work_cap_scopes`, 13-work-vm.md §12.0a), the cap refuses a declaration above 1 core within the limit; a scope the hub does not cap (`run` while `work_vm_one_core_all` is off, every scope while the hub names no cap) is bounded by the limit alone, the old behaviour that the cap ends.
     It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
 - Name: `VM_DISK_GIB`
   - Default: retired
@@ -5236,7 +5238,7 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
 not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
-even part of the window (a session's own operation requests; background work for it is not counted); a held request
+even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again, below a
 floor of the hub's view at most until that view runs out (`quota.Budget.recheck`, ADR-1051 addendum of 2026-12-21),
 when the scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).

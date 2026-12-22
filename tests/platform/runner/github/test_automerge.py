@@ -1543,7 +1543,7 @@ def test_the_hubs_ready_and_dispatch_orders_read_in_the_write_lane(
     ):
         merger = made(monkeypatch)
         if failing:
-            merger.client.routes[("GET", pulls)] = GitHubError("unavailable", status=503)
+            merger.client.routes[("GET", pulls)] = GitHubError("server_error", status=503)
         seen = _lanes(merger)
         env: Any = SimpleNamespace(log=lambda _line: None)
 
