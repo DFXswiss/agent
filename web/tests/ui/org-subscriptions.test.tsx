@@ -98,8 +98,11 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     const url = 'https://claude.ai/oauth/authorize?login_hint=x';
     await d.respond(0, { step: 'authorize', url, automation: 'failed', reason: 'human_check' });
     expect(await screen.findByTestId('claude.authorize.open')).toHaveAttribute('href', url);
+    // nothing is promised before the device announced that it reads the mailbox
+    expect(screen.queryByTestId('claude.mail.waiting')).toBeNull();
+    await d.respond(0, { step: 'mail', watching: true });
     // until the mail is there: what to do in the own browser, and that the device reads the mailbox
-    expect(screen.getByTestId('claude.mail.waiting')).toHaveTextContent('you need no access to that mailbox');
+    expect(await screen.findByTestId('claude.mail.waiting')).toHaveTextContent('you need no access to that mailbox');
     const link = 'https://claude.ai/magic-link#token-of-the-mail';
     await d.respond(0, { step: 'mail', link });
     const open = await screen.findByTestId('claude.mail.open');

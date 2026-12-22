@@ -167,9 +167,9 @@ export type ResponseBody =
     }
   | { readonly step: 'progress'; readonly stage: (typeof PROGRESS_STAGES)[number] }
   | { readonly step: 'verify'; readonly frame: number }
-  /** `claude.login` (the relay's fall-back of 2026-12-22): the sign-in link, else the code, of the mail the device read
-   *  from the subscription's own mailbox for the person. */
-  | { readonly step: 'mail'; readonly link?: string; readonly code?: string }
+  /** `claude.login` (the relay's fall-back of 2026-12-22): first `watching` (the device reads the subscription's own
+   *  mailbox for the person), then the sign-in link, else the code, of the mail it read. */
+  | { readonly step: 'mail'; readonly watching?: true; readonly link?: string; readonly code?: string }
   | {
       readonly step: 'done';
       readonly login?: string;
@@ -432,6 +432,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         if (body.step === 'verify') return isVerify(body);
         if (body.step === 'mail')
           return (
+            (keysAre(body, ['step', 'watching']) && body.watching === true) ||
             (keysAre(body, ['step', 'link']) && matches(body.link, URL_RE, 2048)) ||
             (keysAre(body, ['step', 'code']) && matches(body.code, MAIL_CODE_RE))
           );

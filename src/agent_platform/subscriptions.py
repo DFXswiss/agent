@@ -610,6 +610,21 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
     return {"step": "verify", "frame": found["frame"]} if found["step"] == "verify" else found
 
 
+def _mail_next(request_id: str, found: dict[str, Any]) -> str:
+    """What to do with the relay's sign-in mail the device reads for the person (2026-12-22)."""
+    if found.get("watching") is True:
+        return (
+            "the user opens the authorization link, continues with the shown address and asks for the sign-in mail; "
+            "the device reads it from the subscription's own mailbox: "
+            f"`agent-platform subscriptions check --request {request_id}` shows its link"
+        )
+    return (
+        "the device read the sign-in mail from the subscription's own mailbox: the user opens its link in the "
+        "browser of the authorization link (or types its code there), approves, and sends the shown code with "
+        f"`agent-platform claude login --request {request_id} --code` on stdin"
+    )
+
+
 def _next(request_id: str, found: dict[str, Any]) -> str | None:
     if found["step"] == "authorize":
         return (
@@ -624,11 +639,7 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
             'show this login\'s picture (it is sealed to this tool): there, "Log in now" starts a new login instead'
         )
     if found["step"] == "mail":
-        return (
-            "the device read the sign-in mail from the subscription's own mailbox: the user opens its link in the "
-            "browser of the authorization link (or types its code there), approves, and sends the shown code with "
-            f"`agent-platform claude login --request {request_id} --code` on stdin"
-        )
+        return _mail_next(request_id, found)
     if found["step"] == "needs_human":
         return f"a person takes the screen over with `agent-platform vnc --login {request_id}`"
     if found["step"] in ("progress", "waiting"):

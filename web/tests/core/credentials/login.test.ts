@@ -122,8 +122,15 @@ describe('loginProgress', () => {
       automation: 'failed',
       reason: 'human_check',
     });
-    const link = ok(2, { step: 'mail', link: 'https://claude.ai/magic-link#abc' });
-    expect(loginProgress(view('delivered', [fallback, link]), null)).toEqual({
+    // no watch announced (an older device, or no own mailbox): nothing is promised
+    expect(loginProgress(view('delivered', [fallback]), null)).toMatchObject({ step: 'authorize', mail: null });
+    const watching = ok(2, { step: 'mail', watching: true });
+    expect(loginProgress(view('delivered', [fallback, watching]), null)).toMatchObject({
+      step: 'authorize',
+      mail: { link: null, code: null },
+    });
+    const link = ok(3, { step: 'mail', link: 'https://claude.ai/magic-link#abc' });
+    expect(loginProgress(view('delivered', [fallback, watching, link]), null)).toEqual({
       step: 'authorize',
       url: 'https://claude.ai/x',
       automationFailed: true,

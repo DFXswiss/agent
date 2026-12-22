@@ -4338,8 +4338,10 @@ over.
 The relay's mail (2026-12-22): while the full login of a person's `extended` root waits for the code and the
 subscription has its own mailbox (or the automatic login's plan names one), the runner reads the sign-in mail the
 person asks for in their own browser from that mailbox (INBOX, the provider's sender, received after the link went
-out; the mailbox's turn as in the automation) and answers `{step:"mail", link}`, else `{step:"mail", code}`, once; it
-then stores the login only for that mailbox's address (`token_invalid` for another account).
+out; the mailbox's turn as in the automation): it answers `{step:"mail", watching:true}` right after the link, then
+`{step:"mail", link}`, else `{step:"mail", code}`, once; it then stores the login only for that mailbox's address
+(`token_invalid` for another account).
+`LOGIN_AUTOMATION` does not gate this read, and a failure of the watch ends only the watch (`relay_mail_failed`).
 The person needs neither the mailbox nor its password.
 A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
 sends the address itself; the browsers of the login sandboxes do not announce themselves as remote-controlled

@@ -90,11 +90,15 @@
     },
     {
       "type": "object",
-      "description": "mail (the relay's fall-back of 2026-12-22, only to a person's extended request of a full login whose subscription has its own mailbox): the device read the sign-in mail the person asked for in their own browser from that mailbox; link is its sign-in link (an https address of the authorize URL's origin), else code its six-digit code. Sealed to the person's key like every response; the device stores the login only for that mailbox's address.",
+      "description": "mail (the relay's fall-back of 2026-12-22, only to a person's extended request of a full login whose subscription has its own mailbox): first watching: true right after the authorize link (the device reads that mailbox for the person), then, once it read the sign-in mail the person asked for in their own browser, link (its sign-in link, an https address of the authorize URL's origin) or else code (its six-digit code). Sealed to the person's key like every response; the device stores the login only for that mailbox's address.",
       "properties": {
         "step": {
           "type": "string",
           "const": "mail"
+        },
+        "watching": {
+          "type": "boolean",
+          "const": true
         },
         "link": {
           "type": "string",
@@ -110,6 +114,11 @@
         "step"
       ],
       "oneOf": [
+        {
+          "required": [
+            "watching"
+          ]
+        },
         {
           "required": [
             "link"

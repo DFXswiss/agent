@@ -13,12 +13,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import Scenario
+from agent_runner.login import requests
 
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
-from .conftest import FAST, USER, Browser, Login, Run, full_argv, mailbox_body, run_request
+from .conftest import FAST, USER, Browser, Login, Run, code_for, full_argv, mailbox_body, run_request
 
 RECORD = "01930099-0000-7000-8000-0000000000c7"
 OPTS = dataclasses.replace(FAST, page_timeout=1.5, mail_wait=20.0, mail_poll=0.2)
@@ -53,12 +56,13 @@ def _install(login: Login, hubs: list[SubscriptionHub]) -> Callable[[Any], None]
     return install
 
 
-async def _until(run: Run, step: str) -> dict[str, Any]:
-    """The newest answer of the root with `step`, waited for at most a minute."""
+async def _until(run: Run, step: str, *, watching: bool = True) -> dict[str, Any]:
+    """The newest answer of the root with `step` (without `watching`: not the announcement of the watch), waited for at
+    most a minute."""
     loop = asyncio.get_running_loop()
     end = loop.time() + 60
     while True:
-        found = [body for body in run.bodies() if body["step"] == step]
+        found = [body for body in run.bodies() if body["step"] == step and (watching or "watching" not in body)]
         if found:
             return found[-1]
         assert loop.time() < end, run.bodies()
@@ -66,7 +70,13 @@ async def _until(run: Run, step: str) -> dict[str, Any]:
 
 
 async def _until_mail(run: Run) -> dict[str, Any]:
-    return await _until(run, "mail")
+    """The mail the device read; the device announced the watch right after the link."""
+    found = await _until(run, "mail", watching=False)
+    steps = [body for body in run.bodies() if body["step"] in ("authorize", "mail")]
+    announced = steps.index({"step": "mail", "watching": True})
+    assert steps[announced - 1]["step"] == "authorize"
+    assert steps[announced + 1] == found
+    return found
 
 
 def test_the_device_reads_the_sign_in_mail_for_the_person_who_needs_no_mailbox(
@@ -163,6 +173,70 @@ def test_another_account_in_the_persons_browser_is_not_stored(
         {"mode": "manual", "extended": True, "subscription_id": RECORD},
         check,
         config={"subscription_login_argv": full_argv(login, "--variant", "other-account")},
+        automation=True,
+        opts=OPTS,
+        before=_install(login, hubs),
+    )
+
+
+def test_the_mail_is_read_also_where_the_login_automation_is_off(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+) -> None:
+    """Reading the sign-in mail is no browser automation: a device with `LOGIN_AUTOMATION` off (the default of a
+    device that is no platform device, which may hold an organization's key) reads it too, so the web's promise holds
+    wherever the device announced the watch."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+
+    async def check(run: Run) -> None:
+        first = await _until(run, "authorize")
+        browser = await asyncio.to_thread(_asks_for_the_mail, login, first["url"])
+        mail = await _until_mail(run)
+        follow = await run.follow({"code": await asyncio.to_thread(_opens_the_link, login, browser, mail["link"])})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "done", "email": USER}]
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "manual", "extended": True, "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login)},
+        automation=False,
+        opts=OPTS,
+        before=_install(login, hubs),
+    )
+
+
+def test_a_failing_watch_never_ends_the_relay(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure of the watch other than an unreadable mailbox is logged and ends only the watch: the person's code
+    still finishes the login (Review 1 of 2026-12-22: a refused answer of the watch ended the login unhandled)."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+
+    def broken(*_args: object, **_kw: object) -> str | None:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(requests.mailcode, "newest_link", broken)
+
+    async def check(run: Run) -> None:
+        first = await _until(run, "authorize")
+        await asyncio.sleep(0.5)
+        assert "runner.login relay_mail_failed reason=RuntimeError" in run.env.log()
+        follow = await run.follow({"code": await asyncio.to_thread(code_for, login, first["url"])})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "done", "email": USER}]
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "manual", "extended": True, "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login)},
         automation=True,
         opts=OPTS,
         before=_install(login, hubs),

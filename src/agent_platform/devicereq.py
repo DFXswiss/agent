@@ -208,8 +208,10 @@ def _login(body: dict[str, Any]) -> bool:
     if step == "needs_human":
         return _keys(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
     if step == "mail":  # the relay's sign-in mail the device read for the person (2026-12-22)
-        return (_keys(body, {"step", "link"}) and _match(body.get("link"), URL_RE)) or (
-            _keys(body, {"step", "code"}) and _match(body.get("code"), MAIL_CODE_RE)
+        return (
+            (_keys(body, {"step", "watching"}) and body.get("watching") is True)
+            or (_keys(body, {"step", "link"}) and _match(body.get("link"), URL_RE))
+            or (_keys(body, {"step", "code"}) and _match(body.get("code"), MAIL_CODE_RE))
         )
     if step == "progress":
         return _keys(body, {"step", "stage"}) and body.get("stage") in PROGRESS_STAGES

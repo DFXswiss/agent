@@ -26,8 +26,7 @@ import '../../core/i18n/lazy/subscription-login';
 type Phase =
   | { readonly kind: 'starting' }
   | { readonly kind: 'none'; readonly cause: NoDeviceCause }
-  /** `ownMailbox`: the subscription has its own mailbox, the device reads the relay's sign-in mail from it. */
-  | { readonly kind: 'request'; readonly prepared: PreparedRequest; readonly ownMailbox: boolean }
+  | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
 export function SubscriptionLogin({
@@ -69,7 +68,7 @@ export function SubscriptionLogin({
           found.parallel,
           target,
         );
-        if (!closed) setPhase({ kind: 'request', prepared, ownMailbox: first.current.ownMailbox === true });
+        if (!closed) setPhase({ kind: 'request', prepared });
       })
       .catch((error: unknown) => {
         if (!closed) setPhase({ kind: 'error', code: requestErrorCode(error) });
@@ -105,9 +104,7 @@ export function SubscriptionLogin({
           </button>
         </>
       )}
-      {phase.kind === 'request' && (
-        <LoginRequest prepared={phase.prepared} ownMailbox={phase.ownMailbox} onDone={done} onRetry={retry} />
-      )}
+      {phase.kind === 'request' && <LoginRequest prepared={phase.prepared} onDone={done} onRetry={retry} />}
       <button type="button" className={BUTTON} onClick={onClose} data-testid="sublogin.close">
         {t('subscription-login.close')}
       </button>

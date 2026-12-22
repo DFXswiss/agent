@@ -40,14 +40,16 @@ type Phase =
 
 /** The sign-in mail the device read from the subscription's own mailbox (the relay's fall-back): its link, opened in
  *  the same browser as the authorization link, or its code to type there. Until it is there, what to do for it. */
-function SignInMailStep({ mail, watching }: { readonly mail: SignInMail | null; readonly watching: boolean }) {
+function SignInMailStep({ mail }: { readonly mail: SignInMail | null }) {
   const { t } = useI18n();
-  if (mail === null)
-    return watching ? (
+  // only a device that announced the watch (`mail {watching}`) is promised to read the mail
+  if (mail === null) return null;
+  if (mail.link === null && mail.code === null)
+    return (
       <p aria-live="polite" data-testid="claude.mail.waiting">
         {t('login-check.mail.waiting')}
       </p>
-    ) : null;
+    );
   return (
     <div className="flex flex-col gap-2" data-testid="claude.mail">
       {mail.link !== null && (
@@ -78,7 +80,6 @@ function Authorize({
   automationFailed,
   reason,
   mail,
-  watching,
   sent,
   onCode,
 }: {
@@ -86,8 +87,6 @@ function Authorize({
   readonly automationFailed: boolean;
   readonly reason: AutomationReason | null;
   readonly mail: SignInMail | null;
-  /** The device reads the sign-in mail for the person (an automatic login, whose subscription has its own mailbox). */
-  readonly watching: boolean;
   readonly sent: boolean;
   readonly onCode: (code: string) => void;
 }) {
@@ -120,7 +119,7 @@ function Authorize({
       >
         {t('credentials.claude.authorize.open')}
       </a>
-      <SignInMailStep mail={mail} watching={watching} />
+      <SignInMailStep mail={mail} />
       <label htmlFor="claude-code">{t('credentials.claude.code.label')}</label>
       <input
         id="claude-code"
@@ -143,13 +142,10 @@ function Authorize({
  * the login of a further subscription, KOR-69). */
 export function LoginRequest({
   prepared,
-  ownMailbox = false,
   onDone,
   onRetry,
 }: {
   readonly prepared: PreparedRequest;
-  /** The subscription has its own mailbox: the device reads the sign-in mail of the relay for the person. */
-  readonly ownMailbox?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onRetry: () => void;
 }) {
@@ -211,7 +207,6 @@ export function LoginRequest({
           automationFailed={progress.automationFailed}
           reason={progress.reason}
           mail={progress.mail}
-          watching={ownMailbox}
           sent={followUp !== null}
           onCode={(code) => void send(code)}
         />
