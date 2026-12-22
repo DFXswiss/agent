@@ -1593,14 +1593,17 @@ def owner_requests(
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
+def org_owner_keys(connection: Connection, org: UUID, platform: PlatformState | None, now: datetime) -> list[str]:
+    """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
+    organization's records (`_records` with the organization as owner) - the rule of the tile (`org_requests`) and of
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
+    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), []))
+
+
 def org_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
     """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
-    every admin sees the cases of the organization's subscriptions waiting for a login or check, by the rule of
-    `owner_keys` over the organization's records (`_records` with the organization as owner)."""
-    return sum(
-        len(owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), [])))
-        for org in orgowned.admin_orgs(connection, user)
-    )
+    every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_owner_keys`)."""
+    return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

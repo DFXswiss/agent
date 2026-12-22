@@ -20,7 +20,15 @@ same read on its way, below) or `batched` (a read of a background round answered
 endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) - and the counted requests per session. The monitoring
 textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
-`agent_runner_github_rate_reset_timestamp_seconds`).
+`agent_runner_github_rate_reset_timestamp_seconds`). Every request a `GitHubClient` sends that GitHub answers, but a
+`304` - `request`, the GraphQL reads, `web_form`, a `download` and a Git fetch (`upload_pack`) - is also counted by its
+type of work and whether the owner of its repository has live webhooks (`Meter.owners`, `owner_of`,
+`ResponseCache.hooked`; `agent_runner_github_owner_requests_total`, ADR-2032 S0). That split by the owner's hook is not
+figure F11 of the plan, which counts by the anchor's scope a device does not hold: `yes` also holds reads for
+repositories of hooked owners outside the scope, and `no` also holds reads for listed repositories whose owner has no
+live hook; the split by the scope is measured on the hub with S11. Not there: a request without an answer, and what
+sends without a `GitHubClient` - the anonymous Git fetch of an external build rule's remotes (`central.external.Git`),
+the installer's downloads and a session's `web.request`.
 
 **Response cache** (`ResponseCache`, one per daemon, at most `CACHE_BYTES`, least recently used out first): the answers
 of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,
@@ -46,19 +54,21 @@ word, refuses it. Reads and background work wait below their floor (`Budget.floo
 holds, else `FLOOR_READ` (15 %, the write reserve) and `RESERVE_SHARE` (40 %) of the limit. Below
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
-write reserve, split between the sessions of every daemon that spent a request of their own in it - background work
-done for a session is not counted) waits, so one busy session cannot use up what the others need, and nobody waits
-while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair
-share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that named the floor
-runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with the time left),
-counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the
-step and goes on by itself at that time - the scheduler admits it then or holds it again -, the keeper skips its round.
+write reserve, split between the sessions of every daemon that spent a read of their own in it - neither background
+work done for a session nor a write is counted) waits, so one busy session cannot use up what the others need, and
+nobody waits while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset
+(for the fair share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that
+named the floor runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with
+the time left), counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline
+holds or waits the step and goes on by itself at that time - the scheduler admits it then or holds it again -, the
+keeper skips its round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
 to the hub every few seconds (limit, remaining, reset, the counted requests, holds and sessions); the hub merges the
-reports of all daemons into one view per identity and resource - the lowest remaining and the earliest reset win, the
-sessions of all daemons count for the fair share - and answers it with the floors it decided for each lane. The
+reports of all daemons into one view per identity and resource - the window of the word GitHub gave last (among
+equally new words the earliest reset) and its lowest remaining win, the sessions of all daemons count for the fair
+share - and answers it with the floors it decided for each lane. The
 scheduler goes by the lower of GitHub's last word and that view (`Budget.current`). Without a view that holds - the
 hub out of reach, an organization's own device - the daemon goes by its own word and the floors above: nothing waits
 for the hub.
@@ -122,6 +132,8 @@ the reads' whole demand of the hour above the write reserve - held them for 25 m
 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
+        "github.ci_dispatch",
+        "github.ci_ready",
         "github.comment",
         "github.commit",
         "github.create_branch",
@@ -138,7 +150,11 @@ WRITE_KINDS = frozenset(
     }
 )
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
-first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for."""
+first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for. With them
+the hub's orders a device carries out for a finished pull request (`automerge.READY_TYPE`, `automerge.DISPATCH_TYPE`,
+set as the caller by `automerge.ready` and `automerge.dispatch`): their reads of the head, the draft and the reviews
+are the pre-checks of the Ready mutation and of the start of the light checks (incident of 2026-12-22: in the read
+lane, a held read lost the hub's order of the head)."""
 LANES = ("write", "read", "background")
 UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now - those of
@@ -180,6 +196,7 @@ WORDS = frozenset(
         "heads",
         "installations",
         "issues",
+        "labels",  # the label `ci` of `comments.add_label`, named in a refusal (`ops.refused_text`)
         "merge",
         "merge-upstream",
         "pulls",
@@ -206,6 +223,27 @@ def endpoint_of(method: str, path: str) -> str:
     prefix = "/repos/{r}" if rest != path else ""
     parts = [part if part in WORDS else "*" for part in rest.split("/") if part]
     return f"{method} {prefix}{'/' if parts else ''}{'/'.join(parts)}" if prefix or parts else f"{method} /"
+
+
+UNKNOWN_OWNER = "unknown"
+_OWNER_RE = re.compile(r"^/repos/([^/]+)/")
+
+
+def owner_of(relative: str, content: bytes) -> str | None:
+    """The owner of a request's repository in lower case (`Meter.owners`): of a REST path `/repos/{owner}/...`, or of
+    a GraphQL query (`/graphql`) the variable `owner` of its body, as the background rounds' batches name it
+    (`pullbatch`); None for any other request."""
+    found = _OWNER_RE.match(relative)
+    if found is not None:
+        return found.group(1).lower()
+    if not relative.endswith("/graphql"):
+        return None
+    try:
+        variables = json.loads(content).get("variables")
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    owner = variables.get("owner") if isinstance(variables, dict) else None
+    return owner.lower() if isinstance(owner, str) and owner else None
 
 
 def immutable(method: str, path: str, params: Mapping[str, Any] | None) -> bool:
@@ -314,9 +352,10 @@ def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
 @dataclass
 class Shared:
     """The hub's view of one budget across every daemon of its identity (module docstring, "Shared view"; ADR-1051
-    section 2): GitHub's `limit`, the lowest `remaining` and the earliest `reset` any daemon reported for the current
-    window, the `sessions` of all daemons that spent a request of their own in it, the remaining below which each lane
-    waits (`floors`, `read` and `background`; a write never waits) and the floors of the window that follows the reset
+    section 2): GitHub's `limit`, the lowest `remaining` and the `reset` of the window of the word GitHub gave last
+    (among equally new words the earliest) any daemon reported, the `sessions` of all daemons that spent a read of
+    their own in it (neither background work nor writes count), the remaining below which each lane waits (`floors`,
+    `read` and `background`; a write never waits) and the floors of the window that follows the reset
     (`following`: held operations go on at the reset, all at once, before the next view arrives), whether the hub
     raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's `valid_for`
     after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken from
@@ -409,11 +448,13 @@ class Budget:
     def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
         """One counted request of `lane` and `session` in the current window: counted for the next report and taken
         from the hub's view; background work done for a session (`keeper`, `outcomes`) is not the session's own and
-        is not counted for its fair share."""
+        is not counted for its fair share, and neither is a write: the fair share (`fair`) splits the limit without
+        the write reserve between the sessions' reads, and a write never waits, so a session that commits, pushes or
+        comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
         self.counted[lane] = self.counted.get(lane, 0) + 1
         if self.shared is not None:
             self.shared.spent += 1
-        if session is not None and kind not in BACKGROUND_KINDS:
+        if session is not None and kind not in BACKGROUND_KINDS and lane != "write":
             self.spent[session] = self.spent.get(session, 0) + 1
 
     def waited(self, lane: str, seconds: float) -> None:
@@ -440,7 +481,8 @@ class Budget:
 
     def fair(self, now: float | None = None) -> float:
         """A session's even part of the window: the limit without the write reserve `FLOOR_READ`, split between the
-        sessions that spent a request in it - on every daemon while the hub's view holds (`Shared.sessions`)."""
+        sessions that spent a read of their own in it (`spend`: neither background work nor writes count) - on every
+        daemon while the hub's view holds (`Shared.sessions`)."""
         found = None if now is None else self.view(now)
         sessions = max(len(self.spent), 0 if found is None else found.sessions)
         return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)
@@ -543,6 +585,18 @@ class Meter:
     """What GitHub's webhooks did on this daemon (ADR-798 A1, `github.events`): `events` applied from the hub's feed,
     `woken_event` and `woken_poll` - waits for checks that read again after an event or after their fallback time."""
 
+    owners: dict[tuple[str, str], int] = field(default_factory=dict)
+    """Requests GitHub answered by type of work and whether the owner of their repository has live webhooks
+    (`yes`, `no`, `unknown` for a request that names no repository; ADR-2032 S0): `no` is the share of the reads for
+    repositories of owners without a live hook. Not the plan's figure F11, which counts by the anchor's scope: `yes`
+    also holds reads for repositories of hooked owners outside the scope, and `no` also holds reads for listed
+    repositories whose owner has no live hook."""
+
+    def owned(self, hooked: str) -> None:
+        """One request of the running type of work (`CALLER`) for a repository whose owner is `hooked`."""
+        key = (CALLER.get()[0], hooked)
+        self.owners[key] = self.owners.get(key, 0) + 1
+
     def fallback(self, endpoint: str) -> None:
         self.fallbacks[endpoint] = self.fallbacks.get(endpoint, 0) + 1
 
@@ -570,6 +624,7 @@ class Sample:
     budgets: tuple[tuple[str, str, int, int, float | None], ...]
     fallbacks: tuple[tuple[str, int], ...] = ()
     webhooks: tuple[tuple[str, int], ...] = ()
+    owners: tuple[tuple[str, str, int], ...] = ()
 
 
 def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
@@ -587,6 +642,7 @@ def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
         budgets=tuple((a, r, int(limit), int(left), reset) for a, r, limit, left, reset in found),
         fallbacks=tuple(sorted(meter.fallbacks.items())),
         webhooks=tuple(sorted(meter.webhooks.items())),
+        owners=tuple((kind, hooked, value) for (kind, hooked), value in sorted(meter.owners.items())),
     )
 
 
@@ -661,6 +717,13 @@ class ResponseCache:
             return False
         parts = repo.split("/")
         return len(parts) > 2 and self.live.get(parts[2], 0.0) > now
+
+    def hooked(self, owner: str | None, now: float) -> str:
+        """Whether the webhooks of `owner` are live at `now` (`Meter.owners`): `yes`, `no`, or `unknown` without an
+        owner."""
+        if owner is None:
+            return UNKNOWN_OWNER
+        return "yes" if self.live.get(owner.lower(), 0.0) > now else "no"
 
     def get(self, key: tuple[str, str]) -> Cached | None:
         found = self.entries.get(key)

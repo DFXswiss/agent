@@ -62,18 +62,22 @@ ALL = frozenset(
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
+        "work_vm_one_core_all",
         "merge_requests",
         "merge_executor",
         "hub_pr_orchestration",
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "step_confirmation",
         "run_vm_lifetime",
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
         "pulls_one_page",
+        "e93_agent_db_authority",
+        "pulls_age_filter",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -153,18 +157,22 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
+        "work_vm_one_core_all",
         "merge_requests",
         "merge_executor",
         "hub_pr_orchestration",
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "step_confirmation",
         "run_vm_lifetime",
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
         "pulls_one_page",
+        "e93_agent_db_authority",
+        "pulls_age_filter",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -197,6 +205,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ONE_CORE == "work_vm_one_core"
     assert features.WORK_VM_ONE_CORE not in features.KIND_FEATURES.values()
+    assert features.WORK_VM_ONE_CORE_ALL == "work_vm_one_core_all"
+    assert features.WORK_VM_ONE_CORE_ALL not in features.KIND_FEATURES.values()
     assert features.RUN_VM_LIFETIME == "run_vm_lifetime"
     assert features.RUN_VM_LIFETIME not in features.KIND_FEATURES.values()
     assert (features.MERGE_REQUESTS, features.MERGE_EXECUTOR) == ("merge_requests", "merge_executor")
@@ -209,6 +219,12 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.HUB_PR_LIVE not in features.KIND_FEATURES.values()
     assert features.MERGE_CRITERIA_HUB == "merge_criteria_hub"
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
+    assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
+    assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
+    assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
+        "step_confirmation",
+        False,
+    )
     assert features.WARM_VM_POOL == "warm_vm_pool"
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
@@ -221,6 +237,14 @@ def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:
     assert features.FLEET_DEVICE_HARDWARE == "fleet_device_hardware"
     assert features.FLEET_DEVICE_HARDWARE in features.FEATURES
     assert features.FLEET_DEVICE_HARDWARE not in features.KIND_FEATURES.values()
+
+
+def test_the_age_filter_feature_names_no_sealed_event_kind() -> None:
+    """ADR-1516 section 11: the age filter of the one page "Pull Requests" is a feature of its own; it names no sealed
+    event kind."""
+    assert features.PULLS_AGE_FILTER == "pulls_age_filter"
+    assert features.PULLS_AGE_FILTER in features.FEATURES
+    assert features.PULLS_AGE_FILTER not in features.KIND_FEATURES.values()
 
 
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
@@ -294,14 +318,15 @@ def test_switches_of_an_environment() -> None:
             changed(("features",), {}),
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
-            " device_capacity_charts, device_retirement, direct_messages, fleet_device_hardware,"
-            " head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
+            " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
+            " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
-            " pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
-            " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
-            " vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
+            " pulls_age_filter, pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
+            " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
+            " urgency_quota_pause, vm_classes, warm_vm_pool, work_management, work_vm_one_core, work_vm_one_core_all,"
+            " workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
         (changed(("features", "fleet_device_hardware"), drop=True), "features misses keys: fleet_device_hardware"),
@@ -462,18 +487,22 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pull_supervision",
                 "tests_in_run_vm",
                 "work_vm_one_core",
+                "work_vm_one_core_all",
                 "merge_requests",
                 "merge_executor",
                 "hub_pr_orchestration",
                 "hub_pr_merge_handoff",
                 "hub_pr_live",
                 "merge_criteria_hub",
+                "step_confirmation",
                 "run_vm_lifetime",
                 "warm_vm_pool",
                 "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",
                 "pulls_one_page",
+                "e93_agent_db_authority",
+                "pulls_age_filter",
             }
         ),
     )

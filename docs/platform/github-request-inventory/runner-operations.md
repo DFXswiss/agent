@@ -78,13 +78,14 @@ The pipeline only runs pre-checks and executors, holds them and checks them agai
 
 Callers of E1 (`request`, `items`, `graphql`, `graphql_read`, `graphql_try`) in this part:
 
-- `a38.py` (`GuardApi.request`, `GuardApi.paginate`, `poster_id`), `access.py`, `actions.py`, `app.py`, `branches.py`, `bundle.py`, `checkout.py`, `checks_rule.py`, `comments.py`, `commit.py`.
+- `a38.py` (`GuardApi.request`, `GuardApi.paginate`, `poster_id`), `access.py`, `actions.py`, `app.py`, `branches.py`, `bundle.py`, `checkout.py`, `comments.py`, `commit.py`.
 - `device_flow.py`, `dispatch.py`, `fork.py`, `identity.py`, `issues.py`, `label_ci.py`, `merge.py`, `merge_base.py`, `migration_numbers.py`, `ops.py` (`app_installation_lists`).
+- `checks_rule.py` holds two more call sites of E1 that no code reaches (R-115, R-117).
 - `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `text_gate.py`.
 
 Callers of E1 in the background modules:
 
-- `keeper.py` (4 direct calls), `keeper_migrations.py` (1), `automerge.py` (13), `approval_gate.py` (12), `budgets.py` (`GET /app`).
+- `keeper.py` (4 direct calls), `keeper_migrations.py` (1), `automerge.py` (8, one of them the unreached R-116), `approval_gate.py` (12), `budgets.py` (`GET /app`).
 - `contexts/outcomes.py` (1), `skills/fetch.py` (1), `ci/github.py` (23), `central/buildrun.py` (3).
 
 Callers of the other exits:
@@ -100,8 +101,8 @@ Shared helpers of this part that background modules call:
 | `pulls.read_pull` | `keeper`, `watch`, `moved_target` |
 | `merge_base._tip`, `tree_files`, `fill`, `_merge_base`, `blob` | `keeper`, `watch`, `keeper_migrations`, `ci/github` |
 | `commit.upload_tree`, `push.app_widens` | `keeper` |
-| `pull_text.*` | `watch`, `automerge` |
-| `review_rule.*`, `checks_rule.refusal` | `automerge`, `contexts/obligations` |
+| `pull_text.*` | `watch` |
+| `review_rule.*` | `contexts/obligations` |
 | `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
 | `ops.identity_client` | `keeper`, `watch`, `automerge`, `moved_target`, `contexts/outcomes` |
 
@@ -120,7 +121,7 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
   Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
   A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
-  The types of `UNFRESH_KINDS` (`github.merge`, `auto_merge_attempt`) never use a window.
+  The type of `UNFRESH_KINDS` (`github.merge`) never uses a window.
   The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
 - **Flights**: an identical `GET` already on its way for the same key, write generation and event generation is joined (meter `coalesced`).
 - **Key of the kept answers** (ADR-809, ADR-1052): the token's digest, or for an App `installation_key(app, installation, repository, permission set)`.
@@ -184,7 +185,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-036 | src/agent_runner/github/pull_text.py | compared | REST | `GET /repos/{r}/compare/{base}...{head}` | Text gate of a new pull request with a body | Once when the rule requires sections. | write, `github.create_pull_request`, core | Whether the new pull request is Markdown-only. | Now; the head was just pushed. |
 | R-037 | src/agent_runner/github/text_gate.py | _pull_of | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.update_pull_request` | Up to twice per pre-check (text facts, Ready check). | write, `github.update_pull_request`, core | Base ref, release flag, `changed_files`, draft. | Now. |
 | R-038 | src/agent_runner/github/pull_text.py | markdown_only | REST | `GET /repos/{r}/pulls/{n}/files` (paginated) | Text gate of an update; merge text rule | Per page of 100, up to `FILE_PAGES`. | write, calling type, core | Whether the pull request is Markdown-only. | The current head's file list. |
-| R-039 | src/agent_runner/github/pull_text.py | broken_of | REST | `GET /repos/{r}/pulls/{n}` | `github.merge` pre-check (`merge.text_refusal`); auto-merge | Once per pre-check; always asked. | write, `github.merge`, core | The current title and text against the rule. | Now; a text edited on GitHub counts. |
+| R-039 | src/agent_runner/github/pull_text.py | broken_of | REST | `GET /repos/{r}/pulls/{n}` | `github.merge` pre-check (`merge.text_refusal`) | Once per pre-check; always asked. | write, `github.merge`, core | The current title and text against the rule. | Now; a text edited on GitHub counts. |
 | R-040 | src/agent_runner/github/review_once.py | read_facts | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.comment` with a review record | Once per pre-check run. | write, `github.comment`, core | Head and author for the hub's duplicate rule. | Now; the head a review names. |
 | R-041 | src/agent_runner/github/review_once.py | read_facts | REST | `GET /repos/{r}/issues/{n}/comments` (at most 10 pages) | Same | Per page of 100, at most `COMMENT_PAGES`. | write, `github.comment`, core | Review comments already posted for that head. | Now; a duplicate 30 s earlier must show. |
 | R-042 | src/agent_runner/github/a38.py | poster_id | REST | `GET /user` | `github.comment` executor with a review or report body | Once; none for an App (`bot_id`). | write, `github.comment`, core | The posting account for the guard's author rule. | Low; stable per token. |
@@ -193,7 +194,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-045 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/commits/{sha}` (the head, and the base on a `404`) | Same (`review_rules_bound`, `_head_committed_at`) | Once per SHA and key, then cached. | write, `github.comment`, core | The head's commit time; the base exists. | None; immutable. |
 | R-046 | src/agent_runner/github/a38.py | paginate | REST | `GET /repos/{r}/pulls/{n}/files` (at most 30 pages) | Same (`pull_is_markdown_only`, `list_pull_files`) | Per page of 100. | write, `github.comment`, core | The guard's Markdown-only fact. | The current head's file list. |
 | R-047 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/compare/{sha}...{sha}` | Same, when a review names another head (`_history_relation`) | Once per pair of SHAs and key, then cached. | write, `github.comment`, core | Whether the named head is an ancestor with only `.md` after it. | None; immutable. |
-| R-048 | src/agent_runner/github/a38.py | paginate | REST | `GET /repos/{r}/issues/{n}/comments` (guard `collect_comments`) | Report comment in enforce mode; Ready rule and merge review rule | Per page of 100, up to 30. | write, calling type, core | The first Review 1 time; the review comments of a head. | Now; a review posted a moment ago must count. |
+| R-048 | src/agent_runner/github/a38.py | paginate | REST | `GET /repos/{r}/issues/{n}/comments` (guard `collect_comments`) | Report comment in enforce mode; Ready rule; review facts of a merged pull request | Per page of 100, up to 30. | write, calling type, core | The first Review 1 time; the review comments of a head. | Now; a review posted a moment ago must count. |
 | R-049 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/contents/.github/a38.json?ref={sha}`, `compare/{base}...{head}?per_page=1` | Report comment (`_active_policy`), note 9 | Once per check; contents at a SHA are cached. | write, `github.comment`, core | The job set a report is verified against. | The base SHA of the pull request. |
 | R-050 | src/agent_runner/github/comments.py | label_first | REST | `GET /repos/{r}/pulls/{n}` | `github.comment` with a defect-free Review 1 | Once per such comment. | write, `github.comment`, core | Draft, labels and head before the label `ci` is added. | Now. |
 | R-051 | src/agent_runner/github/comments.py | label_first | REST | **WRITE** `POST /repos/{r}/issues/{n}/labels` | Same, on a draft without `ci` at the named head | At most once per operation. | write, `github.comment`, core | The label `ci` before the comment. | A write. |
@@ -203,10 +204,10 @@ A write is marked **WRITE** in the endpoint column.
 | R-055 | src/agent_runner/github/label_ci.py | _reviews | REST | `GET /repos/{r}/issues/{n}/comments` (at most 10 pages) | Same, pull requests only | Per page of 100. | write, `github.update_pull_request`, core | Whether a defect-free Review 1 names the head. | Now. |
 | R-056 | src/agent_runner/github/automerge.py | may_write | REST | `GET /repos/{r}/collaborators/{login}/permission` | `label_ci._reviews` for a person's Review 1 comment | Once per matching comment. | write, `github.update_pull_request`, core | The poster may write the repository. | Minutes. |
 | R-057 | src/agent_runner/github/ready_rule.py | check | REST | `GET /repos/{r}/issues/{n}/timeline` (paginated) | Ready rule: pre-check and executor of `draft: false` | Per page of 100, twice per operation. | write, `github.update_pull_request`, core | A person's draft hold. | Now. |
-| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | Ready rule and light-check rule, only if the pull names no default branch | Rarely; the fresh window applies. | write, calling type, core | The default branch. | Minutes. |
-| R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (Ready rule, merge pre-check) | Once per check; fresh window except for `github.merge`. | write, calling type, core | The default branch for the policy override. | Minutes. |
+| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | Ready rule and the hub's `ready` (B-030) and `dispatch` (B-028) orders, if the pull request names no default branch | Rarely; the fresh window applies. | write, calling type, core | The default branch. | Minutes. |
+| R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (Ready rule; review facts of a merged pull request) | Once per check; the fresh window applies. | write, calling type, core | The default branch for the policy override. | Minutes. |
 | R-060 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}/contents/{override path}?ref={default}` | Same | Once per check; ETag only. | write, calling type, core | The repository's override of the approval policy. | The default branch's current file. |
-| R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Ready rule and merge pre-check (`review_rule.facts`) | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
+| R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Ready rule and the review facts of a merged pull request (`review_rule.facts`) | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
 | R-062 | src/agent_runner/github/pull_update.py | update_pull_request | REST | `GET /repos/{r}/pulls/{n}` (before and after) | `github.update_pull_request` executor | Twice per operation; the second follows the writes. | write, `github.update_pull_request`, core | Node ID and draft before; the result after. | Now. |
 | R-063 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/pulls/{n}` | Title or body given | At most once. | write, `github.update_pull_request`, core | Changes the title and the text. | A write. |
 | R-064 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/issues/{n}` with `labels` | Labels given | At most once. | write, `github.update_pull_request`, core | Replaces the labels. | A write. |
@@ -235,9 +236,9 @@ A write is marked **WRITE** in the endpoint column.
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
 | R-089 | src/agent_runner/github/push.py | head | REST | `GET /repos/{r}/git/ref/heads/{branch}` | Push, rebase (fork and upstream), settle, retry of create_branch | Once per use; ETag only. | write, calling type, core | The current tip of a branch. | Now; it decides fast-forward and lease. |
-| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs). | write, `github.push`, core | `ahead`, `identical` or not fast-forward. | None once the tip is known. |
+| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs). | write, `github.push`, core | `ahead`, `identical` or not fast-forward; the listed commits for `brought` (note 19). | None once the tip is known. |
 | R-091 | src/agent_runner/github/push.py | push | REST | **WRITE** `POST /repos/{r}/git/refs` or `PATCH /repos/{r}/git/refs/heads/{b}` | `github.push` executor | One of the two, once. | write, `github.push`, core | Creates or moves the branch. | A write. |
-| R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`), rebase (`verified`) | One per brought commit, up to `MAX_BROUGHT`; cached. | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
+| R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`) of a commit its compare R-090 did not list (a new branch), rebase (`verified`) | One per such brought commit, up to `MAX_BROUGHT`; cached (note 19). | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
 | R-093 | src/agent_runner/github/push.py | list_commits | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | `github.list_commits` executor | Per page of 100. | read, `github.list_commits`, core | SHAs and verification of the commits. | Seconds after a push. |
 | R-094 | src/agent_runner/github/rebase.py | rebase | REST | `GET /repos/{r}/compare/{tip}...{head}` | `github.rebase` executor | Once; cached (two SHAs). | write, `github.rebase`, core | Merge base, `behind_by`, the line of commits. | None; the pre-check fixed both ends. |
 | R-095 | src/agent_runner/github/rebase.py | _commit_tree | REST | `GET /repos/{r}/git/commits/{sha}` | Same | Once per SHA, cached. | write, `github.rebase`, core | The tip's tree. | None; immutable. |
@@ -255,14 +256,14 @@ A write is marked **WRITE** in the endpoint column.
 | R-107 | src/agent_runner/github/merge.py | _reviews | REST | `GET /repos/{r}/pulls/{n}/reviews` (paginated) | `github.list_reviews`; merge criterion `github_approvals` | Per page of 100. | caller's lane, core | GitHub's reviews and the approvals of the head. | Now for a merge. |
 | R-108 | src/agent_runner/github/merge.py | _decide | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | Merge pre-check with separate duties or verdicts | Per page of 100. | write, `github.merge`, core | The commit SHAs for the committer rule. | Now. |
 | R-109 | src/agent_runner/github/merge.py | statuses_of | REST | `GET /repos/{r}/commits/{sha}/statuses` (paginated) | Merge pre-check in a gated repository | Per page of 100; no fresh window. | write, `github.merge`, core | Statuses with their creator for agent CI's gate. | Now. |
-| R-110 | src/agent_runner/github/merge.py | app_runs_of | REST | `GET /repos/{r}/commits/{sha}/check-runs?filter=all` (paginated) | Merge gate and light-check rule | Per page of 100, up to 10; always asked for a merge. | write, `github.merge`, core | Every check run with its app and `external_id`. | Now. |
+| R-110 | src/agent_runner/github/merge.py | app_runs_of | REST | `GET /repos/{r}/commits/{sha}/check-runs?filter=all` (paginated) | Merge pre-check in a gated repository | Per page of 100, up to 10; always asked for a merge. | write, `github.merge`, core | Every check run with its app and `external_id`. | Now. |
 | R-111 | src/agent_runner/ci/github.py | read_file | REST | `GET /repos/{r}/contents/.agent/ci.json?ref={base}` | Merge pre-check in a gated repository (`required_checks`) | Once; ETag only. | write, `github.merge`, core | The checks the base defines. | The base's current file. |
 | R-112 | src/agent_runner/github/migration_numbers.py | _file | REST | `GET /repos/{r}/contents/{path}?ref={base}` | Merge pre-check (`migration_refusal`); background | One per declaration file and per `released.txt`. | caller's lane, core | The series the base declares. | The base's current tip. |
 | R-113 | src/agent_runner/github/migration_numbers.py | read_listing | REST | `GET /repos/{r}/contents/{dir}?ref={base}` | Same, when the base declares series | One per series directory. | caller's lane, core | The migration file names on the base. | The base's current tip. |
 | R-114 | src/agent_runner/github/migration_numbers.py | read_changes | REST | `GET /repos/{r}/pulls/{n}/files` (at most 30 pages) | Same | Per page of 100. | caller's lane, core | The pull request's new and changed migrations. | The current head. |
-| R-115 | src/agent_runner/github/checks_rule.py | light_for | REST | `GET /repos/{r}/pulls/{n}` | Merge pre-check (`checks_rule.refusal`); auto-merge | Once. | write, `github.merge`, core | Base ref, default branch, labels. | Now. |
-| R-116 | src/agent_runner/github/automerge.py | trusted_config | REST | `GET /repos/{r}/contents/.github/pr-guard.json?ref={default}` | Same | Once; ETag only. | write, `github.merge`, core | Which checks are light. | The default branch's current file. |
-| R-117 | src/agent_runner/github/checks_rule.py | workflow_runs | REST | `GET /repos/{r}/actions/runs?head_sha={sha}` (at most 10 pages) | Same | Per page of 100, up to `WORKFLOW_PAGES`. | write, `github.merge`, core | The newest run of each light workflow on the head. | Now. |
+| R-115 | src/agent_runner/github/checks_rule.py | light_for | REST | `GET /repos/{r}/pulls/{n}` | No runner code reaches this call site (the light-check rule left the device with WP-29c). | Never. | none | Nothing. | None. |
+| R-116 | src/agent_runner/github/automerge.py | trusted_config | REST | `GET /repos/{r}/contents/.github/pr-guard.json?ref={default}` | No runner code reaches this call site (the light-check rule left the device with WP-29c). | Never. | none | Nothing. | None. |
+| R-117 | src/agent_runner/github/checks_rule.py | workflow_runs | REST | `GET /repos/{r}/actions/runs?head_sha={sha}` (at most 10 pages) | No runner code reaches this call site (the light-check rule left the device with WP-29c). | Never. | none | Nothing. | None. |
 | R-118 | src/agent_runner/github/actions.py | read_run | REST | `GET /repos/{r}/actions/runs/{id}` | get_job_logs, rerun (pre-check and executor), the run guard of a dispatch | Once per use. | caller's lane, core | Run status, attempt, head SHA, head branch. | Now; a run changes its state. |
 | R-119 | src/agent_runner/github/actions.py | _head | REST | `GET /repos/{r}/pulls/{n}` or `GET /repos/{r}/commits/{ref}` | `github.get_job_logs` by number or by ref | Once. | read, `github.get_job_logs`, core | The head commit whose runs are read. | Now. |
 | R-120 | src/agent_runner/github/actions.py | _runs | REST | `GET /repos/{r}/actions/runs?head_sha=&per_page=100` | Same | One page. | read, `github.get_job_logs`, core | The runs of the head. | Now. |
@@ -303,8 +304,13 @@ Notes:
 13. The executor of `github.merge` (`merge_answer.execute`) sends nothing to GitHub; the hub's merge executor merges (ADR-1905).
 14. The executor of `github.request_connection` (`connection.execute`) and the pre-check `listing.check` send nothing.
 15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the keeper's tick with `events.keeper_pause`); it sends no request.
-16. R-056, R-058, R-059, R-060, R-061, R-111 and R-116 live in files of the background part but are reached from session operations; they are listed here so the counts per operation are complete.
+16. R-056, R-058, R-059, R-060, R-061 and R-111 live in files of the background part but are reached from session operations; they are listed here so the counts per operation are complete.
+    R-116 lives in such a file too and is reached by no code.
 17. R-137 to R-139 leave through `install/system.py:fetch_url` and `vaultuse/web.py:send`, not through `GitHubClient`; R-139 is a session's own request with a released credential and lies outside the plan.
+18. The pre-check of `github.merge` (`merge.merge_check`) calls `_decide`, `migration_refusal` and `text_refusal` only; since WP-29c it runs neither the review rule nor the light-check rule, which the hub judges.
+    `review_rule` is called by `ready_rule` and by `contexts/obligations` (the review facts of a merged pull request, background work); `checks_rule` is named by no other module.
+19. 2026-12-22 (ADR-2032): R-090 answers the commits between both ends with their `verification` and `parents`, which `brought` takes instead of R-092, so R-092 is sent only for a brought commit the compare did not list.
+    A listed commit is not read by the push, so the first later read of a pushed head by SHA on the same daemon and cache key (R-045, R-079, R-081) is the counted one instead.
 
 ## 3. Timers and constants
 
@@ -340,7 +346,7 @@ Notes:
 | `UNREACHABLE_LIMIT`, `MAX_EXPIRES` | github/device_flow.py | 5, 3600 s | Failed polls in a row; the longest flow. |
 | `CALL_TIMEOUT_S`, `MAX_PAGES` | github/a38.py | 120 s, 30 | One guard request; the guard's pagination. |
 | `COMMENT_PAGES` | github/review_once.py, github/label_ci.py | 10 | Comment pages read for the review facts. |
-| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule. |
+| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule, which no code reaches. |
 | `FILE_PAGES` | github/pull_text.py | `readme_only.MAX_FILES // 100` | File pages of the Markdown-only read. |
 | `MAX_FILE_PAGES` | github/migration_numbers.py | 30 | File pages of the migration check. |
 | `SCAN_PER_PAGE`, `SCAN_PAGES` | github/issues.py | 100, 10 | The pages one `list_issues` reads. |
@@ -384,12 +390,12 @@ Liveness: `events.route` marks the owners of hooks with `delivered_at` live for 
 What still polls GitHub after this:
 
 - `merge.get_checks` reads R-030 and R-031 again after each event of its commit, and without one after `fallback_s`: every 60 s without a live hook, every 600 s with one.
-- Every read of a pull request asks GitHub each time: R-027, R-037, R-039, R-040, R-043, R-050, R-054, R-062, R-099, R-106, R-115, R-119 and R-123.
+- Every read of a pull request asks GitHub each time: R-027, R-037, R-039, R-040, R-043, R-050, R-054, R-062, R-099, R-106, R-119 and R-123.
   A `pull_request` event ends nothing, because no answer of a pull request is kept fresh; only the `ETag` can make such a read a free `304`.
 - The comments, reviews, timeline, files and commits of a pull request are asked each time (R-029, R-041, R-048, R-055, R-057, R-107, R-108, R-114); no event is routed to them.
 - Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's answers, but no tip is kept fresh.
 - `mergeable` costs up to two timed repeated reads (1 s, 2 s) per read of a pull request.
-- Workflow runs and jobs are asked each time (R-117, R-118, R-120, R-121).
+- Workflow runs and jobs are asked each time (R-118, R-120, R-121).
 - The brief `github.get_pull_request` of a core repository is the one read already answered from the hub's state (`hubpull.brief`, note 10).
 
 ## 5. Requests per operation
@@ -461,9 +467,9 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.
 - `github.update_pull_request`, `draft: false`
-  - Pre-check: as above, and R-037, R-057, R-059, R-060, R-061.
-  - Executor: R-062, the Ready rule again (R-057, R-059, R-060, R-061), R-066, R-062.
-  - Fact reads: R-037, R-057, R-061 (the pull request, its comments and files), R-062.
+  - Pre-check: as above, and R-037, R-057, [R-058], R-059, R-060, R-061.
+  - Executor: R-062, the Ready rule again (R-057, [R-058], R-059, R-060, R-061), R-066, R-062.
+  - Fact reads: R-037, R-057, [R-058], R-059, R-061 (the pull request, its comments and files), R-062.
   - Content reads: R-060 and the guard's reads named by a SHA.
 - `github.create_branch`
   - Pre-check: P, and the fork route when the identity may not push.
@@ -488,7 +494,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Identity and token: P, [R-131].
 - `github.push`
   - Pre-check: R-011 and the fork route; for an App R-089 and R-078; with merge rules of the workgroup R-011 again.
-  - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit.
+  - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit that R-090 did not list (none for a fast-forward of up to 250 commits: the compare lists them with their verification).
   - Fact reads: R-089 (a tip).
   - Content reads: R-090, R-078, and R-092 (the verification, cached).
 - `github.list_commits`
@@ -517,11 +523,10 @@ Counts that depend on data are per page or per item, as the code says.
   - Pre-check, the pull request and the criteria: R-106, [R-108], [R-030, R-031], [R-111, R-109, R-110], [R-107].
   - Pre-check, the migration check: R-112 once or twice, then R-113, R-114 and R-104 when the base declares series.
   - Pre-check, the text rule: R-039, R-035, [R-038].
-  - Pre-check, the review rule: R-059, R-060, R-061.
-  - Pre-check, the light-check rule: R-115, R-116, [R-117], [R-110].
+  - Pre-check, the review rule and the light-check rule: none (note 18).
   - Executor: none (note 13).
-  - Fact reads: R-106, R-107, R-108, R-030, R-031, R-109, R-110, R-114, R-039, R-038, R-061, R-115, R-117.
-  - Content reads: R-111, R-112, R-113, R-035, R-060, R-116.
+  - Fact reads: R-106, R-107, R-108, R-030, R-031, R-109, R-110, R-114, R-039, R-038.
+  - Content reads: R-111, R-112, R-113, R-104, R-035.
 - `github.get_job_logs`
   - Pre-check: P.
   - Executor: R-118, or R-119 and R-120; R-121 per run; R-122 per failed job.
@@ -581,13 +586,13 @@ Every write of this part, with the reads it does before and after itself:
 - R-063, patch the title or the text: before R-037, R-035, [R-038], R-062; after R-062.
 - R-064, patch the labels: before [R-054, R-055, R-056], R-062; after R-062.
 - R-065, convert to draft: before R-062; after R-062.
-- R-066, mark ready: before R-037, R-057, R-059, R-060, R-061, then the whole Ready rule again and R-062; after R-062.
+- R-066, mark ready: before R-037, R-057, [R-058], R-059, R-060, R-061, then the whole Ready rule again and R-062; after R-062.
 - R-067, dispatch the gate: before the second R-062; after none.
 - R-071, create an issue: before P; after none.
 - R-073, patch an issue: before [R-054], R-072; after none.
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-084, R-085; after none that is counted (note 12).
-- R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit.
+- R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
 - R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-095, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
@@ -604,15 +609,15 @@ Any write to a repository ends every fresh answer of that repository on the daem
 The verdict codes are those of ADR-2032 section 3.3, split as the plan splits them.
 
 - `a`: replaced completely; the fact comes from stored deliveries and this call site's request is removed.
-- `b`: replaced except for a reconciliation read of the hub's synchronizer on a stated interval.
+- `b`: replaced except for a read of the hub's synchronizer on a stated interval or at a stated trigger.
 - `c-event`: no delivery carries the fact; the hub reads it once after a delivery says its inputs changed, and this call site reads the mirror.
 - `c-key`: no delivery carries the fact, and it is immutable per key; it is read once per key and kept, and this call site reads the kept answer.
 - `c-content`: a transfer of content; it stays.
 - `c-token`: a token or identity exchange; it stays.
-- `c-guard`: a read whose answer guards a forced write of the same operation against a concurrent change; it stays a direct read.
+- `c-direct`: a read that stays with its operation because no delivery can carry the fact in time or at all; an exception to E-93 point 3 that only the owner decides (O-8).
 - `a (conditional)`: `a` once the named open point of `webhook-facts.md` or of the plan is confirmed by the comparison; until then the read stays.
 - `write`: a write at GitHub; it stays, and its own delivery confirms its effect.
-- `none`: the row sends nothing at this commit.
+- `none`: no code reaches this call site at this commit.
 
 The column Package names the work package of ADR-2032 section 9; `-` marks a row that stays unchanged.
 
@@ -625,19 +630,19 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-005 | `b` | `installation`. | The hub's hourly reconciliation of the App's installations. | S5 |
 | R-006 | `b` | `installation`. | The hub's hourly reconciliation of the App's installations. | S5 |
 | R-007 | `c-token` | A token is issued, not announced. | One exchange per token key and lifetime. | - |
-| R-008 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-008 | `a + c-direct` | `repository` and the repository object of every payload. | The identity's own permission, read by the operation (open decision O-8). | S9 |
 | R-009 | `c-token` | No delivery tells whether a token is still valid. | `GET /user` once per pre-check. | - |
-| R-010 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most hourly. | S9 |
-| R-011 | `a + b` | `repository`, `push`, `create`, `delete` (default branch, visibility, fork, parent). | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-010 | `a + c-direct` | `repository` and the repository object of every payload. | The identity's own permission, read by the operation (open decision O-8). | S9 |
+| R-011 | `a + c-direct` | `repository` and the repository object of every payload. | The identity's own permission, read by the operation (open decision O-8). | S9 |
 | R-012 | `c-token` | No delivery names the login of a token. | `GET /user` once per pre-check of a write through a fork. | - |
-| R-013 | `c-event` | `fork` of the parent names the fork; the fork itself sends no delivery. | One read of the fork after a `fork` event or a write through it. | S6 |
+| R-013 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
 | R-014 | `a` | `fork` of the parent (the forkee and its owner), after the first import. | None. | S9 |
-| R-015 | `c-event` | A fork outside the hooked owner sends no delivery. | One read of the fork after a `fork` event or a write through it. | S6 |
-| R-016 | `c-event` | A fork outside the hooked owner sends no `push`. | One read of the fork's ref per pre-check. | S6 |
+| R-015 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
+| R-016 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
 | R-017 | `c-token` | No delivery tells what a person's token may see. | The installation list of the token, as today. | - |
 | R-018 | `c-token` | No delivery tells what a person's token may see. | The repository list of the token's installations, as today. | - |
 | R-019 | `write` | `fork` confirms it. | The write. | - |
-| R-020 | `c-event` | A fork outside the hooked owner sends no `create`. | The reads of the new fork's default branch after the write. | - |
+| R-020 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
 | R-021 | `write` | A fork outside the hooked owner confirms nothing. | The write. | - |
 | R-022 | `c-token` | No delivery tells what a person's account may see. | The installation list of the token, as today. | - |
 | R-023 | `c-token` | No delivery tells what a person's account may see. | The repository list per installation, as today. | - |
@@ -673,7 +678,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-053 | `write` | `issue_comment` `created` confirms it. | The write. | - |
 | R-054 | `a` | `pull_request`, `issues` (labels, head). | None. | S9 |
 | R-055 | `a` | `issue_comment`, with the review record parsed at projection. | None. | S9 |
-| R-056 | `b` | `member`, `team`, `membership`, `organization`. | One read per person and repository, kept until such an event, at most hourly. | S6 |
+| R-056 | `b` | The poster's Review 1 comment (`issue_comment`); `member`, `team`, `membership`, `organization`. | The hub's read at that delivery, every 300 seconds while the approval counts, and at a membership event. | S6 |
 | R-057 | `a` | `pull_request` `converted_to_draft` and `ready_for_review` with their sender. | None. | S9 |
 | R-058 | `a` | The repository object of the `pull_request` payload. | None. | S9 |
 | R-059 | `a` | `repository` and the repository object of every payload. | None. | S9 |
@@ -692,21 +697,21 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-072 | `a` | `issues`, `pull_request` (whether the number is a pull request). | None. | S9 |
 | R-073 | `write` | `issues` or `pull_request` (`closed`, `reopened`, `edited`, `labeled`) confirms it. | The write. | - |
 | R-074 | `a` | `pull_request`. | None beyond note N3. | S9 |
-| R-075 | `a + c-key` | `push`, `create` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
+| R-075 | `a + c-key` | `push` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
 | R-076 | `write` | `create` confirms it. | The write. | - |
 | R-077 | `a` | The repository object of every payload (default branch). | None. | S9 |
 | R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits. | One comparison per pair of commits, kept. | S6 |
-| R-079 | `a + c-event` | `push`, `create` (a branch or tag to its commit). | A tag without a held delivery is read directly; a short commit ID is resolved once, kept. | S9 |
+| R-079 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-080 | `c-content` | Content. | The tarball once per commit, kept on the device. | - |
-| R-081 | `a + c-event` | `push`, `create` (a branch or tag to its commit). | A tag without a held delivery is read directly; a short commit ID is resolved once, kept. | S9 |
+| R-081 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-082 | `c-content` | Content. | The pack fetch. | - |
-| R-083 | `a` | `push`, `create` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
+| R-083 | `a` | `push` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
 | R-084 | `c-content` | Content: the tree the commit is built on. | One read per commit, kept. | - |
 | R-085 | `c-content` | Content: the file list the commit is built on. | One read per tree, kept. | - |
 | R-086 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-087 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-088 | `write` | `push` confirms it once the branch moves. | The write. | - |
-| R-089 | `a + c-guard` | `push`, `create`, `delete`; a direct read immediately before the forced write of a rebase. | This read before the forced move of `github.rebase`; note N4. | S9 |
+| R-089 | `a + c-direct` | `push` (the branch's tip); no delivery for the read before a forced update. | The tip read immediately before a forced update, open decision O-8. | S9 |
 | R-090 | `a + c-key` | `push` (its chain of `before` and `after` names an ancestor). | One comparison per pair of commits where the chain does not tell, kept. | S9 |
 | R-091 | `write` | `push` or `create` confirms it. | The write. | - |
 | R-092 | `c-key` | `push` omits the parents and the verification of a commit. | One read per commit, kept. | S6 |
@@ -732,18 +737,18 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-112 | `c-event` | `push` to the base branch that names the path. | One read of the hub per such push; the parsed declaration is kept. | S6 |
 | R-113 | `c-event` | `push` to the base branch that names a path in the directory. | One listing of the hub per such push; the names are kept. | S6 |
 | R-114 | `c-key` | No payload lists the files of a pull request. | One read of the file names per head and base, kept. | S6 |
-| R-115 | `a` | `pull_request` (base, default branch, labels). | None. | S9 |
-| R-116 | `c-event` | `push` to the default branch that names the path. | One read of the hub per such push; the parsed configuration is kept. | S6 |
-| R-117 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
+| R-115 | `none` | No runner code reaches this call site. | None. | - |
+| R-116 | `none` | No runner code reaches this call site. | None. | - |
+| R-117 | `none` | No runner code reaches this call site. | None. | - |
 | R-118 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
-| R-119 | `a + c-event` | `pull_request` (the head), `push`, `create` (a ref to its commit). | A tag without a held delivery is read directly; a short commit ID is resolved once, kept. | S9 |
+| R-119 | `a + c-direct` | `pull_request` (the head), `push` (a ref to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-120 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
 | R-121 | `a (conditional)` | `workflow_job` (with its steps). | Stays until `workflow_job` deliveries arrive and the comparison of S4 holds (V4, V5). | S9 |
 | R-122 | `c-content` | Payloads carry a link to a log, not the log. | One log per failed job on request. | - |
 | R-123 | `a` | `pull_request` (head repository, branch, commit). | None. | S9 |
 | R-124 | `write` | `workflow_run` `requested` confirms it. | The write. | - |
 | R-125 | `a` | `pull_request` (the open pull requests of a head branch). | None. | S9 |
-| R-126 | `a` | `push`, `create`, `delete` (the branch's tip). | None. | S9 |
+| R-126 | `a` | `push` (the branch's tip). | None. | S9 |
 | R-127 | `c-key` | No payload carries a file at a commit. | One read per commit and path; the parsed trigger is kept. | S6 |
 | R-128 | `c-key` | `push` gives both tips; no payload carries a comparison. | One comparison per pair of commits, kept. | S6 |
 | R-129 | `write` | `workflow_run` `requested` confirms it and names its head. | The write. | - |
@@ -765,14 +770,21 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
   GitHub's own `blocked` and `behind` (`mergeable_state`, GraphQL `mergeStateStatus`) depend on checks, reviews, the draft state and the rules, and are not reproduced.
 - N2: a text no stored delivery holds (an object from before the hook, or one settled by a read) is read directly until open decision O-7 is taken.
 - N3: a list or an object from before the hook is served from the mirror only once the import marked the table complete for the repository; until then the direct read stays.
+- N5: `create` and `delete` carry no commit ID (cap 28 of `webhook-facts.md`), so the head of a branch and the commit of a tag come from `push` only.
+  A short commit ID is still resolved once per ID and kept (R-079, R-081, R-119).
 - N4: a tip read before a write that is not forced stays `a`, because GitHub itself refuses an update that is no fast-forward.
-  Only the tip read of `github.rebase` right before its `PATCH` with `force: true` (`rebase.rebase`, then `rebase._move`) is `c-guard`: a mirror that is one delivery lag old would let the rebase overwrite a foreign push.
+  Only the tip read of `github.rebase` right before its `PATCH` with `force: true` (`rebase.rebase`, then `rebase._move`) is `c-direct`: a mirror that is one delivery lag old would let the rebase overwrite a foreign push.
 
 ### Rows that needed judgement
 
-- R-007, R-135, R-136: each is a `POST`, which rule 18 calls a write, but each is a token or identity exchange, so `c-token` by rule 16.
-- R-008, R-010, R-011: the repository facts are `a` by rule 8, but `permissions` is the reading identity's own permission, which no payload carries; that part is `b` as rule 14 treats a permission.
-- R-013, R-015, R-016, R-020: a fork of a person lies outside the hooked owner, so its facts stay reads (`c-event`); only the `fork` event of the parent tells that it exists.
+- R-007, R-135, R-136: each is a `POST`, which the rule for writes calls a write, but each is a token or identity exchange, so `c-token` by the rule for token exchanges.
+- R-008, R-010, R-011: the repository facts are `a` by the rule for repository facts, but `permissions` is what the acting identity itself may do, which no payload carries.
+  The read happens inside a session operation, and no delivery starts it, so the rule for an approver's permission does not fit; that part is `c-direct`.
+  For a person's token only the token's own `GET /repos/{r}` answers it (`fork.may_push`, `fork.route`).
+  An App identity does not need that part: its write permission is the grant of its installation (`identity.app_writes`), which R-003 and R-004 cover.
+- R-056: an approver's permission is read by the hub at the delivery of that person's review or comment, again every 300 seconds while that approval counts for an open pull request, and at a membership event.
+  This call site reads the kept answer.
+- R-013, R-015, R-016, R-020: `c-direct`; they are reads of the operation in a person's fork, whose owner has no hook, so no delivery and no read of the hub after a delivery can carry them.
 - R-014: the fork list is `a` from `fork` events only after the import of the repository's existing forks, which the ADR's rule for an empty model covers.
 - R-021: a write whose effect lies in a fork outside the hooked owner; no delivery confirms it.
 - R-032: it sends nothing in a session operation; its verdict is the one of the pull request facts, and its package is the device rounds (S11), not S9.
@@ -786,39 +798,71 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - R-127: the file's text is read, but only the fact whether it declares the trigger is used, so `c-key` and the parsed fact is kept.
 - R-026, R-030, R-110: `a (conditional)` on V1, because their check runs are created by other Apps and an App hook may not get them.
 - R-109: `a (conditional)` on F9, because the `status` payload carries a `sender` and no `creator`, and agent CI's gate counts statuses by their creator.
-- R-117, R-118, R-120: `a (conditional)` on V4, because they must see the newest run and attempt after a re-run.
+- R-118, R-120: `a (conditional)` on V4, because they must see the newest run and attempt after a re-run.
 - R-121: `a (conditional)` on V4 and V5, because the jobs and steps come only from `workflow_job`, of which no delivery has been received yet.
-- R-079, R-081, R-119: `a + c-event`, because GitHub sends no `push` or `create` when more than three tags are pushed at once, so a tag without a held delivery keeps its direct read.
-- R-089: one row for every tip read of `push.head`; it is `a` for `github.push` and the settle reads and `c-guard` for the read that guards the forced move of `github.rebase` (note N4).
+- R-079, R-081, R-119: `a + c-direct`, because GitHub sends no `push` when more than three tags are pushed at once, so a tag without a held delivery keeps its direct read.
+- R-089: one row for every tip read of `push.head`; it is `a` for `github.push` and the settle reads and `c-direct` for the read that guards the forced move of `github.rebase` (note N4).
 - R-083, R-126: they stay `a`; R-083 names the parent of a commit that moves no ref, and R-126 guards a dispatch that is no forced write and whose run is checked against the head afterwards (R-118, R-130).
 - R-093, R-108: `c-key` and not `a`, because the commit list of a pull request cannot be built from `push` payloads: a push that merges the base lists the base's commits, a branch made from existing commits lists none, a fork's head sends no `push`, and `push` names no parents.
 - R-137, R-138: downloads of pinned content outside the client and outside every budget; they were missing before the adversarial check.
 - R-139: `c-content` as the nearest code; it is a session's own request with a released credential and lies outside the plan.
-- No row is `none`: every row sends its request on some path at this commit.
+- R-115, R-116, R-117: `none`; nothing outside `github/checks_rule.py` names that module, and `automerge.trusted_config` is called only from it.
+  The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
+- A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 
 ### Counts
 
 | Verdict | Rows |
 |---|---|
-| `a` | 32 |
-| `a (conditional)` | 7 |
+| `a` | 31 |
+| `a (conditional)` | 6 |
 | `a (conditional) + c-event` | 1 |
-| `a + b` | 3 |
-| `a + c-event` | 5 |
-| `a + c-guard` | 1 |
+| `a + b` | 0 |
+| `a + c-direct` | 7 |
+| `a + c-event` | 2 |
 | `a + c-key` | 4 |
 | `b` | 6 |
-| `c-event` | 10 |
+| `c-direct` | 4 |
+| `c-event` | 5 |
 | `c-key` | 17 |
 | `c-content` | 12 |
 | `c-token` | 17 |
 | `write` | 24 |
-| `none` | 0 |
+| `none` | 3 |
 | all | 139 |
+
+### Rows by kind for the saving
+
+Every row is in exactly one group.
+
+- (i) identity, tokens and repository access (unchanged), 25 rows: R-001 to R-012, R-017 to R-018, R-022 to R-025, R-042, R-131 to R-136.
+- (ii) fact reads of reading operations, 19 rows: R-026 to R-027, R-029 to R-032, R-068 to R-070, R-074, R-079, R-081, R-093, R-106 to R-107, R-118 to R-121.
+- (iii) fact reads inside writing operations, 52 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128.
+- (iv) content reads, 12 rows: R-028, R-080, R-082, R-084 to R-085, R-095, R-103 to R-104, R-122, R-137 to R-139.
+- (v) writes, 24 rows: R-019, R-021, R-034, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-086 to R-088, R-091, R-097 to R-098, R-105, R-124, R-129 to R-130.
+- (vi) reads that stay direct (`c-direct`), 4 rows: R-013, R-015 to R-016, R-020.
+- (vii) no call site (`none`), 3 rows: R-115 to R-117.
+
+- Group (i) is unchanged except for R-003 to R-006 and R-025 (an App's installations, package S5) and R-008, R-010 and R-011 (package S9).
+  Of those three the repository facts come from the mirror, and the read of the identity's own permission stays with the operation until O-8 is decided.
+- A row that serves both kinds of operation is counted with its first trigger: R-030, R-031, R-106, R-107 and R-118 are in group (ii), although the merge pre-check, `github.rerun` and `github.workflow_dispatch` read them too.
+- R-032 is in group (ii) as a read of the background rounds.
+- The rows with the verdict `a + c-direct` stay in their group: R-008, R-010 and R-011 in (i), R-079, R-081 and R-119 in (ii), R-089 in (iii).
+
+Rows by package:
+
+- S5, 5 rows: R-003 to R-006, R-025.
+- S6, 23 rows: R-035 to R-036, R-038, R-044 to R-047, R-049, R-056, R-060, R-078, R-092 to R-094, R-096, R-101, R-108, R-111 to R-114, R-127 to R-128.
+- S9, 48 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126.
+- S10, 2 rows: R-030 to R-031.
+- S11, 1 row: R-032.
+- no package, 60 rows: R-001 to R-002, R-007, R-009, R-012 to R-013, R-015 to R-024, R-028, R-034, R-042, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-080, R-082, R-084 to R-088, R-091, R-095, R-097 to R-098, R-103 to R-105, R-115 to R-117, R-122, R-124, R-129 to R-139.
 
 ### Per operation after the plan
 
-The prelude of every operation changes the same way: the account check (R-001 or R-002) and an App's token exchanges (R-007) remain, and the repository read (R-010, R-011) ends.
+The prelude of every operation changes the same way: the account check (R-001 or R-002) and an App's token exchanges (R-007) remain.
+The repository read (R-010, R-011) ends for an App identity; for a person's token it stays as the read of the identity's own permission until O-8 is decided.
+The lines below count the requests beyond that prelude.
 The reads the hub keeps by key or by event are the hub's, once per key or event for every session together, and are not counted per execution below.
 
 - `github.list_repositories`: an App's lists end (R-006, R-025); a person's token keeps its 1 read and 1 per installation.
@@ -834,7 +878,7 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.comment`, a local CI report: 1 write and for a person's token `GET /user` remain; R-043, R-044, R-045, R-046, R-048 and R-049 end.
 - `github.create_pull_request`: 1 write remains (R-034); R-033, R-035 and R-036 end, and a head in a fork keeps R-012 to R-016.
 - `github.update_pull_request`, text or labels: 1 to 3 writes remain (R-063, R-064, R-067); R-035, R-037, R-038, R-054, R-055, R-056 and both R-062 end.
-- `github.update_pull_request`, `draft: false`: 1 write remains (R-066); both runs of the Ready rule (R-057, R-059, R-060, R-061) and R-037 and R-062 end.
+- `github.update_pull_request`, `draft: false`: 1 write remains (R-066); both runs of the Ready rule (R-057, R-058, R-059, R-060, R-061) and R-037 and R-062 end.
 - `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end.
 - `github.checkout`: the tarball remains, none for a kept commit (R-080); R-079 ends, except for a tag without a held delivery.
 - `github.bundle`: 1 pack fetch remains (R-082); R-081 ends, except for a tag without a held delivery.
@@ -846,7 +890,7 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.list_reviews`: no request remains; R-106 and R-107 end.
 - `github.get_checks`: no request remains once V1 holds; R-030 and R-031 end.
 - `github.get_checks` with `wait_seconds`: no request remains; the mirror's change wakes the wait, and the fallback read of 60 s or 600 s ends.
-- `github.merge`: no request remains once V1, V4 and F9 hold; R-106 to R-117, R-030, R-031, R-035, R-038, R-039 and R-059 to R-061 end, and R-108 becomes the hub's kept read.
+- `github.merge`: only the kept blobs of the migration check remain (R-104) once V1 and F9 hold; R-106 to R-114, R-030, R-031, R-035, R-038 and R-039 end, and R-108 becomes the hub's kept read.
 - `github.get_job_logs`: 1 log per failed job remains (R-122); R-118 to R-121 end once V4 holds and `workflow_job` deliveries arrive.
 - `github.rerun`: 1 write remains (R-124); R-118 and R-123 end.
 - `github.workflow_dispatch`: 1 write remains (R-129), and R-130 for a run of another head; R-125 to R-128 and R-118 end.

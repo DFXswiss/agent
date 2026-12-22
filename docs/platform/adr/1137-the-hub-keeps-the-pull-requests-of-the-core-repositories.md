@@ -7,6 +7,9 @@ The hub keeps every linked pull request of every repository its Apps are install
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the read-only reader App of section 2 is replaced by "DFX Agent" in the single-App work, without reusing the reader's key, and runs as it is until then.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): the reader moves to the role `reader` of the hub's one App once its parity is verified, and keeps its separate read-only App only until then.
 Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `review2` and `merge_ready` count only a Review 2 of the model the approval policy requires for the base (section 5).
+Since ADR-1316 P3 (2026-12-21, pull request #1968) the conflict watch takes the state of a core repository's linked pull request from this reader.
+The watching device names the link's pull request in the clear (as section 6's involvement rows do), and the hub keeps that join on the link's watch row (`hub.pr_link_watch.repo_id`, `number`).
+The hub serves its own state of the link from this reader only while `hub.core_pull_task` ties the pull request to the link's watching task.
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
@@ -125,7 +128,7 @@ A pull request whose state fields differ from the stored ones is read in full; o
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
 Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
 Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
-It also proposes that a lost delivery is found on GitHub's list of deliveries within 90 seconds and that this reconciliation becomes the anchor of its section 7.
+It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
 
 **The merge state.**
 GitHub answers `UNKNOWN` while it computes the merge state.
@@ -162,6 +165,7 @@ The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
   - payload-only writes go on (`pull_request` fields, `check_run`, `check_suite` and `status` into `hub.core_check` and the recomputed rollup), because they need no call to GitHub;
   - every read is queued, once per pull request, and no query is sent until `reset_at`;
   - after the reset the reconciliation runs first, one full pass of every repository, and only then the queued reads that pass did not already settle.
+    Amendment of 2026-12-22 (#2043): every pass, also the first after a reset, first builds the auto-merge facts of up to two pull requests that may be finished or that a live merge request names (`hubfacts.URGENT_PER_PASS`, ADR-695, addendum of 2026-12-15, amendment of 2026-12-22); the reconciliation then runs before the queued reads as before.
 - GitHub's secondary limit: a refusal that names a wait (`Retry-After`, or `x-ratelimit-reset` with no remaining points) holds every query for that wait; one that names none holds every query for 60 seconds.
   The reader is `throttled` with `reset_at` meanwhile, and the same rules apply.
 

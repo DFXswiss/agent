@@ -25,6 +25,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
     REPO,
+    _another,
     _checks,
     _now,
     _on,
@@ -35,6 +36,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _set,
     _state,
     _sweep,
+    _turn,
 )
 from tests.platform.hub.dfx_app.support import OTHER_TENANT, TENANT, GitHub, provider
 from tests.platform.hub.operations.support import Ops
@@ -94,10 +96,23 @@ def _pass(ops: Ops, now: datetime, writer: Any) -> dict[str, int]:
 
 
 def _labelled(ops: Ops, now: datetime) -> tuple[str, str, str]:
-    """A task whose Review 1 of the head is clean and whose draft lacks `ci`: the sweep records the hub's label."""
+    """A task whose Review 1 of the head is clean and whose draft lacks `ci`: the sweep records the hub's label. The
+    first one's pull request is `NUMBER` in the listed repository `REPO` (`_pull`); a further one in the same test gets
+    the next number in that repository, which the organization lists once (`core_repo_listed_name`)."""
     task, session = _on(ops)
-    repo = _pull(ops, task)
-    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    listed = ops.desk.rows(
+        "SELECT r.id::text, max(p.number) FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+        " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL GROUP BY r.id",
+        ops.desk.org,
+        REPO,
+    )
+    if listed:
+        [(repo, newest)] = listed
+        number = int(newest) + 1
+        _another(ops, task, repo, number, HEAD)
+    else:
+        repo, number = _pull(ops, task), NUMBER
+    _review(ops, repo, 1, "no_defect", comment=501 + 10 * (number - NUMBER), at=now, number=number)
     _session(ops, session, "idle")
     assert _sweep(ops, now) == 1
     return task, session, repo
@@ -179,6 +194,7 @@ def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(o
     order = _state(ops, task).order
     assert order is not None
     assert _post(ops, str(order.id), session).status_code == 200
+    _turn(ops, session)  # the session took the job: a delivered job without its `working` holds (#2055)
     writer.up = False
     assert _pass(ops, now, writer) == {writes.UNAVAILABLE: 1}
     assert writer.calls == []
@@ -270,10 +286,12 @@ def test_without_the_executor_nothing_is_recorded_or_written(ops: Ops) -> None:
 
 
 def _child(ops: Ops, task: str, model: str) -> UUID:
+    """A subagent of the task's main session with `model` (`hub.session`: a session of depth 1 names its parent)."""
     child = UUID(str(uuid7()))
     ops.desk.execute(
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, model_id)"
-        " VALUES (%s, %s, %s, %s, %s, 1, 'idle', %s, %s)",
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, parent_session_id, state, created_at,"
+        " model_id) SELECT %s, %s, %s, %s, %s, 1, s.id, 'idle', %s, %s FROM hub.session s WHERE s.task_id = %s"
+        " AND s.depth = 0 ORDER BY s.created_at, s.id LIMIT 1",
         str(child),
         task,
         ops.desk.org,
@@ -281,6 +299,7 @@ def _child(ops: Ops, task: str, model: str) -> UUID:
         ops.desk.scene.writer.id,
         ops.desk.hub.clock(),
         model,
+        task,
     )
     return child
 
@@ -490,12 +509,27 @@ def test_a_request_that_may_have_reached_github_is_unclear(key: rsa.RSAPrivateKe
 
 
 def test_a_rate_limit_or_a_failure_before_the_request_is_a_refusal(key: rsa.RSAPrivateKey) -> None:
-    """Review 2 of #1950: GitHub's rate limit answers that nothing was written, and a failure while the token is minted
-    sends nothing - both are `refused`, so a closing comment goes back to the session instead of being lost."""
+    """Review 2 of #1950: GitHub's rate limit answers that nothing was written - a `429`, or a `403` of an exhausted
+    limit, each refused with its status (#2086) -, a refusal the provider raises for the request (`unauthorized`) and a
+    failure while the token is minted send nothing - all are `refused`, so a closing comment goes back to the session
+    instead of being lost."""
     github = GitHub()
     target = writes.Target("DFXswiss/agent", 7, TENANT)
     github.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (429, {"message": "slow down"}, {})
     assert _executor(github, key).comment(target, "x") == "refused:http_429"
+    # GitHub's exhausted primary limit comes as a 403 with `x-ratelimit-remaining: 0`: refused with its status too
+    exhausted = GitHub()
+    reset = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "4102444800"}
+    exhausted.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (403, {"message": "limit"}, reset)
+    assert _executor(exhausted, key).comment(target, "x") == "refused:http_403"
+    # a refusal the provider raises for the request itself (a 401 on the POST) is refused with its code: nothing written
+    unauthorized = GitHub()
+    unauthorized.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (
+        401,
+        {"message": "Bad credentials"},
+        {},
+    )
+    assert _executor(unauthorized, key).comment(target, "x") == "refused:unauthorized"
     minting = GitHub()
     original = minting.handler
 

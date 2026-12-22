@@ -89,7 +89,7 @@ BY_RECORD = {
     "working/operation": "working",
     "working/subagents": "working",
     "working/github_wait": "working",
-    "working/model_retry": "working",
+    "working/model_retry": "paused",  # P1 of 2026-12-22: it stands still until the platform continues its turn
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",

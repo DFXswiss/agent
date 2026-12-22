@@ -282,12 +282,12 @@ def test_the_session_and_task_targets_name_the_sessions_device(monkeypatch: pyte
     listed = {"browsers": [{"session_id": uuid7(), "state": "closed"}, {"session_id": session, "state": "open"}]}
     monkeypatch.setattr("agent_platform.browser.browsers", lambda account, s, task: listed)
     args = SimpleNamespace(login=None, session=session, task=None)
-    assert vnc.target_of(cast(Any, None), args) == ("session", session, device)
+    assert vnc.target_of(cast(Any, None), args) == ("session", session, device, None)
     args = SimpleNamespace(login=None, session=None, task=uuid7())
-    assert vnc.target_of(cast(Any, None), args) == ("session", session, device)
+    assert vnc.target_of(cast(Any, None), args) == ("session", session, device, None)
     # the dedicated Mac a session works on (ADR-325 section 4)
     mac_args = SimpleNamespace(login=None, session=None, task=None, mac=session)
-    assert vnc.target_of(cast(Any, None), mac_args) == ("mac", session, device)
+    assert vnc.target_of(cast(Any, None), mac_args) == ("mac", session, device, None)
     with pytest.raises(PlatformError):
         vnc.target_of(cast(Any, None), SimpleNamespace(login=None, session=session, task=None, mac=session))
     rows[session] = {"session": {"device_id": None}}
@@ -301,7 +301,7 @@ def test_the_session_and_task_targets_name_the_sessions_device(monkeypatch: pyte
 
 
 def test_a_device_the_user_cannot_address_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(vnc, "target_of", lambda account, args: ("session", uuid7(), uuid7()))
+    monkeypatch.setattr(vnc, "target_of", lambda account, args: ("session", uuid7(), uuid7(), None))
     monkeypatch.setattr(vnc, "device_keys", lambda account, device: None)
     account = SimpleNamespace(identity=object())
     with pytest.raises(PlatformError) as refused:

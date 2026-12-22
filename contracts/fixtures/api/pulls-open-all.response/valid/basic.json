@@ -1,0 +1,46 @@
+{
+  "total": 2,
+  "uncounted": 1,
+  "pulls": [
+    {
+      "id": "01900000-0000-7000-8000-000000000010",
+      "repo": "Example-Org/App",
+      "number": 42,
+      "title": "01900000 - Add the export",
+      "author": "example-user",
+      "draft": false,
+      "base": "develop",
+      "release": false,
+      "created_at": "2026-12-20T08:00:00.000Z",
+      "updated_at": "2026-12-22T09:00:00.000Z",
+      "changed_at": "2026-12-22T09:05:00.000Z",
+      "state": "review",
+      "blockers": ["checks_running", "review2_missing"],
+      "task": { "id": "01900000-0000-7000-8000-000000000020", "number": 17 },
+      "task_hidden": false,
+      "person_id": "01900000-0000-7000-8000-000000000001",
+      "next": "person"
+    },
+    {
+      "id": "01900000-0000-7000-8000-000000000011",
+      "repo": "Example-Org/App",
+      "number": 41,
+      "title": "Fix the typo",
+      "author": "someone-else",
+      "draft": true,
+      "base": "develop",
+      "release": false,
+      "created_at": "2026-12-10T08:00:00.000Z",
+      "updated_at": "2026-12-11T09:00:00.000Z",
+      "changed_at": "2026-12-11T09:00:00.000Z",
+      "state": "draft",
+      "blockers": ["draft", "merge_state", "checks_none", "review1_missing", "review2_missing"],
+      "task": null,
+      "task_hidden": false,
+      "person_id": null,
+      "next": "author"
+    }
+  ],
+  "more": false,
+  "next": null
+}

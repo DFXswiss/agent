@@ -187,7 +187,7 @@ Every other triple is refused (`400 request_invalid`).
 ### 6. Pinned for the task's whole life, and placement
 
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin.
-Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: that reviewer exists only while the preferred model is in effect, that is while every device the hub gives work also takes the decision.
+Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: that reviewer exists only while the preferred model is in effect, that is while every device the hub gives gate work also takes the decision.
 
 - The combination is stored with the task and copied to every session of it: main sessions, resumes, restarts,
   re-placements, failover successors (`failover_of`) and subagents.
@@ -658,7 +658,11 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    Their
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
-   The quota of the subscription login is read like the first program's subscription, by the device that measures the owner (`quota.program_quota`, 05-runner.md §10.6).
+   The quota of the subscription login is read only by a central executor that measures the owner, never by a device that provides VMs (`quota.program_quota`, 05-runner.md §10.6).
+   Without a central executor nothing reads it and the hub keeps no quota limit of it; the program's tasks still run, and their limits come from the provider's `429` answers.
+   Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor ([ADR-538](538-a-runner-is-only-hardware.md) §1: the central executor runs on the hub host).
+   Reason: decision A below covers only the opening of the two kinds on the direct path, login and renewal, and allows no further extension of the deviation (condition 4).
+   The hub refuses a reading of the family from any other device (`agent_hub.usage.binding.family_refused`).
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
    The access takes the first program's
    dual path:

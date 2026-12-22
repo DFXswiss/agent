@@ -12,6 +12,7 @@
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
 | `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
+| `GET /v1/orgs/{org}/pulls/open-all` | `org:member`: read resource `org.pull_open_all` (ADR-1516 section 10) |
 | `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
@@ -45,12 +46,14 @@ import re
 import time
 from collections.abc import Callable
 from datetime import datetime
+from types import MappingProxyType
 from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
+from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -59,7 +62,8 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, history, ignores, overview, read, sync
+from agent_hub.pulls import age as pull_age
+from agent_hub.pulls import every, frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -289,16 +293,33 @@ class OverviewRequest(Closed):
     repos: Annotated[list[StrictStr], Field(max_length=overview.MAX_REPOS)]
 
 
+AGED = MappingProxyType({"age": features.PULLS_AGE_FILTER})
+"""The query `age` of the age filter (ADR-1516 section 11, `agent_hub.pulls.age`): a parameter of the page's reads only
+while the feature `pulls_age_filter` is on; off, the pipeline refuses it like any unknown one."""
+
+
+def _age(value: str | None) -> str | None:
+    """`age` of the query as one of `age.AGES` (`agent_hub.pulls.age.check`), else `400 request_invalid` at `/age`."""
+    try:
+        return pull_age.check(value)
+    except ValueError:
+        raise _invalid("age") from None
+
+
 @router.get(
-    "/v1/orgs/{org}/pulls/open-counts", auth="browser", right="org:member", read_resource="org.pull_open_counts"
+    "/v1/orgs/{org}/pulls/open-counts",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_open_counts",
+    query_features=AGED,
 )
 async def get_open_counts(
-    context: Context, principal: CurrentPrincipal, org: str, *, person: str | None = None
+    context: Context, principal: CurrentPrincipal, org: str, *, person: str | None = None, age: str | None = None
 ) -> dict[str, Any]:
-    now, wanted = context.clock(), _id("person", person)
+    now, wanted, older = context.clock(), _id("person", person), _age(age)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted))
+        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older)
 
     return await _read(context, principal, org, "open_counts", work)
 
@@ -312,7 +333,13 @@ def _person(connection: Any, org_id: UUID, user: UUID, wanted: UUID | None) -> o
     return overview.Person(overview.candidates(connection, org_id, wanted, wgs))
 
 
-@router.get("/v1/orgs/{org}/pulls/open-list", auth="browser", right="org:member", read_resource="org.pull_open_list")
+@router.get(
+    "/v1/orgs/{org}/pulls/open-list",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_open_list",
+    query_features=AGED,
+)
 async def get_open_list(
     context: Context,
     principal: CurrentPrincipal,
@@ -321,40 +348,97 @@ async def get_open_list(
     repo: str | None = None,
     after: str | None = None,
     person: str | None = None,
+    age: str | None = None,
 ) -> dict[str, Any]:
     if repo is None or REPO_RE.fullmatch(repo) is None:
         raise _invalid("repo")
     if after is not None and (NUMBER_RE.fullmatch(after) is None or int(after) > NUMBER_MAX):
         raise _invalid("after")
     now, name, page_after = context.clock(), repo.lower(), None if after is None else int(after)
-    wanted = _id("person", person)
+    wanted, older = _id("person", person), _age(age)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         found = _person(connection, org_id, user, wanted)
-        return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found)
+        return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found, older=older)
 
     return await _read(context, principal, org, "open_list", work)
 
 
 @router.get(
-    "/v1/orgs/{org}/pulls/open-history", auth="browser", right="org:member", read_resource="org.pull_open_history"
+    "/v1/orgs/{org}/pulls/open-all",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_open_all",
+    feature=features.PULLS_ONE_PAGE,
+)
+async def get_open_all(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    kind: str | None = None,
+    repo: str | None = None,
+    state: str | None = None,
+    person: str | None = None,
+    age: str | None = None,
+    sort: str | None = None,
+    after: str | None = None,
+) -> dict[str, Any]:
+    """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
+    10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
+    filter at the top (`every.PAGE_AGES`: `24h`, `3d`, `7d`) while the feature `pulls_age_filter` is on, else the list's
+    own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
+    section 11)."""
+    ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
+    found = every.Filter(
+        kind=_choice("kind", kind, every.KINDS) or "feature",
+        repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
+        state=_choice("state", state, every.STATES),
+        person=None if person in (None, every.NONE) else _id("person", person),
+        no_task=person == every.NONE,
+        age=_choice("age", age, tuple(ages)),
+        sort=_choice("sort", sort, every.SORTS) or "newest",
+        after=_id("after", after),
+    )
+    now = context.clock()
+    return await _read(
+        context,
+        principal,
+        org,
+        "open_all",
+        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now),
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-history",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_open_history",
+    query_features=AGED,
 )
 async def get_open_history(
-    context: Context, principal: CurrentPrincipal, org: str, *, days: str | None = None, person: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    days: str | None = None,
+    person: str | None = None,
+    age: str | None = None,
 ) -> dict[str, Any]:
     window = history.check_days(days)
     if window is None:
         raise _invalid("days")
     # `mine` is the caller, as the responsible-person filter of the page writes it into the address
     mine = person == history.MINE
-    now, who = context.clock(), None if mine else _id("person", person)
+    now, who, older = context.clock(), None if mine else _id("person", person), _age(age)
     return await _read(
         context,
         principal,
         org,
         "open_history",
         lambda connection, org_id, user: history.history(
-            connection, org_id, user, days=window, person=user if mine else who, now=now
+            connection, org_id, user, days=window, person=user if mine else who, now=now, older=older
         ),
     )
 
