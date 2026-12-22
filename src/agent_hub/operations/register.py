@@ -858,7 +858,7 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     if held is None:
         # a task without a pin: a model of the catalog for any access kind, as the device checked before the hub took
         # the decision over (rule E-76); a typo is refused here, never a child that fails at its start
-        if any(model in allowed for allowed in known.catalog.allowed.values()):
+        if known.catalog.offered(model):
             return None
         return "rejected", "params_invalid"
     if combinations.model_allowed(known.catalog, held, model):

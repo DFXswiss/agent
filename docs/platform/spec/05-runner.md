@@ -5755,8 +5755,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
-  A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`); the runner sends it with the registration (`child_model`, only
+  A given `model_id` is judged by the hub at the registration, never by the runner (rule E-76): outside the task's pin,
+  or without a pin outside the catalog of every access kind, it is `params_invalid`; the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.

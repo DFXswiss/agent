@@ -12,8 +12,8 @@
   pre-checks are fakes; the clock is the rig's fake clock.
 - Covered:
   - every rule of every type of 03 §9, positive and negative, with exact codes (`unknown_type`, `params_invalid` with
-    pointers, `path_invalid`, `repo_not_allowed`, `branch_protected`, `github_not_connected`, `not_found`,
-    `model_not_allowed`), the check order, code-point lengths, effective parameters; the rule constants and
+    pointers, `path_invalid`, `repo_not_allowed`, `branch_protected`, `github_not_connected`, `not_found`;
+    no more `model_not_allowed`: the hub judges a subagent's model, #2000), the check order, code-point lengths, effective parameters; the rule constants and
     examples of `contracts/ops/rules.json` (repo, branch, ref, path, protected patterns, title, secret patterns);
   - dedupe tags against `contracts/vectors/dedupe.json` (every type with dedupe fields, idempotency key, invalid
     vectors), epoch dependency;
