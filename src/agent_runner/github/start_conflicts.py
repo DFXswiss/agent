@@ -30,8 +30,11 @@ contents of those files
 fork); the task is named to `fill`, so a base archive it takes is recorded for the task's wipe (ADR-776 section 3).
 
 **What counts** (ADR-2039 section 2, a decision of the task's main session): a conflict of a kind the platform's merge
-judges like git - `content` (lines), `mode`, `type`, `protected` - is a conflict. A conflict of a kind it cannot judge
-like git (`UNJUDGED`) is none: `modify_delete` may be a rename git merges cleanly, as `merge3` detects no renames, and
+judges like git - `content` (lines), `mode`, `type`, and `protected` for a protected name's text line conflict, link,
+submodule or file against a directory - is a conflict. `protected` is no kind of its own: a protected name whose
+conflict is a deletion against a change counts as `modify_delete`, one changed on both sides whose versions are not
+all text `merge3` merges as `binary` (`_reclassified`). A conflict of a kind it cannot judge like git (`UNJUDGED`) is
+none: `modify_delete` may be a rename git merges cleanly, as `merge3` detects no renames, and
 `binary` is also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line. When every
 listed conflict is of such a kind the answer is `mergeability_unknown` (not retryable, `UNJUDGED_TEXT`, the files after
 the way out); when at least one judged conflict is listed, the start is refused and the unjudgeable files are named
@@ -68,7 +71,7 @@ agent outside the platform's operations, and a branch pushed by a local agent: n
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -144,7 +147,8 @@ section 3)."""
 UNJUDGED = frozenset({"modify_delete", "binary"})
 """The conflict kinds the platform's merge cannot judge like git (module docstring, "What counts"): `modify_delete` may
 be a rename git merges cleanly (`merge3` detects no renames), and `binary` is also a text over `merge3.TEXT_LIMIT` or
-one that is not UTF-8, which git may merge line by line."""
+one that is not UTF-8, which git may merge line by line. A `protected` conflict of either shape counts as these kinds
+(`_reclassified`)."""
 UNJUDGED_TEXT = (
     "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
     " conflicts - every conflict its merge lists is of a kind it cannot judge like git (a deletion against a change may"
@@ -337,7 +341,7 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
     a = await merge_base.tree_files(client, start.head_repo, start.head_sha, fmt)
     plan = await bulkio.run(merge3.merge_entries, o, a, b)
     if not plan.content:
-        return plan.conflicts
+        return _reclassified(plan, plan.conflicts, o=o, a=a, b=b, texts=lambda _path: True)
     base_side = {b[path][1] for path in plan.content} | {o[path][1] for path in plan.content if path in o}
     head_side = {a[path][1] for path in plan.content} - base_side
     task_id = getattr(ctx.session, "task_id", None)
@@ -352,10 +356,51 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
         )
         await merge_base.fill(ctx.context, client, start.head_repo, (), wanted=head_side, store=store, task_id=task_id)
         labels = merge3.Labels(start.head_name, start.base_ref)
-        outcome = await bulkio.run(lambda: merge_base.resolve(plan, o, a, b, store=store, labels=labels))
+
+        def judged() -> dict[str, str]:
+            outcome = merge_base.resolve(plan, o, a, b, store=store, labels=labels)
+
+            def texts(path: str) -> bool:  # every version a text `merge3` merges line by line
+                shas = [entry[1] for entry in (a[path], b[path], o.get(path)) if entry is not None]
+                return all(store.size(sha) <= merge3.TEXT_LIMIT and merge3.is_text(store.read(sha)) for sha in shas)
+
+            return _reclassified(plan, outcome.conflicts, o=o, a=a, b=b, texts=texts)
+
+        return await bulkio.run(judged)
     finally:
         await bulkio.run(snapshot.remove, ctx.context, name)
-    return outcome.conflicts
+
+
+def _regular(entry: tuple[str, str] | None) -> bool:
+    return entry is not None and entry[0] in gitobj.REGULAR_MODES
+
+
+def _reclassified(
+    plan: merge3.Plan,
+    conflicts: Mapping[str, str],
+    *,
+    o: Mapping[str, tuple[str, str]],
+    a: Mapping[str, tuple[str, str]],
+    b: Mapping[str, tuple[str, str]],
+    texts: Callable[[str], bool],
+) -> dict[str, str]:
+    """The conflicts with every `protected` one named by what it is (module docstring, "What counts"): `merge3` and
+    `merge_base.resolve` call a conflict of a protected name `protected` whatever its sides are. A regular file on only
+    one of head and base, with a regular or no ancestor, is `modify_delete` (it may be a rename); a file both sides
+    changed whose versions are not all text `merge3` merges is `binary`; a protected text line conflict, a link, a
+    submodule and a file against a directory stay `protected`."""
+    found = dict(conflicts)
+    for path, kind in conflicts.items():
+        if kind != "protected":
+            continue
+        if path in plan.content:
+            found[path] = kind if texts(path) else "binary"
+            continue
+        ours, theirs, base = a.get(path), b.get(path), o.get(path)
+        kept = ours if ours is not None else theirs
+        simple = (ours is None or theirs is None) and _regular(kept) and (base is None or _regular(base))
+        found[path] = "modify_delete" if simple else kind
+    return found
 
 
 def _judged(start: Start, conflicts: Mapping[str, str]) -> list[str]:

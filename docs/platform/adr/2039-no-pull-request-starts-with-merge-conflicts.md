@@ -30,7 +30,9 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
    A task that knows its base names it to `fill`, so a base archive the merge takes is recorded for the task's wipe ([ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) section 3).
    **Which listed conflicts count** (decision of the task's main session, 2026-12-22): the platform's merge detects no renames and merges only UTF-8 text up to `merge3.TEXT_LIMIT` line by line, so two kinds it lists are no verdict git would give.
-   - A conflict of a kind the merge judges like git counts: `content` (lines changed on both sides), `mode`, `type` and `protected`.
+   - A conflict of a kind the merge judges like git counts: `content` (lines changed on both sides), `mode`, `type`, and `protected` for a protected name's text line conflict, link, submodule or file against a directory.
+   - `protected` is no kind of its own: the merge names every conflict of a protected name (`AGENTS.md`, `.claude` and the others of `tarsafe`) so.
+     A protected name deleted on one side and changed on the other (for example a rename of `AGENTS.md`) counts as `modify_delete`, and one changed on both sides whose versions are not all UTF-8 text up to `merge3.TEXT_LIMIT` counts as `binary` (`start_conflicts._reclassified`).
    - A conflict of a kind it cannot judge like git counts neither as a conflict nor as clean: `modify_delete` (a deletion against a change may be a rename git merges cleanly) and `binary` (also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line).
    - When every listed conflict is of the second kind, the operation ends in `mergeability_unknown`, not retryable, naming those files after the way out of section 4 (a); nothing is created.
    - When at least one listed conflict is of the first kind, the operation is refused with `head_conflicts_with_base`, and the files of the second kind are named with their kind.

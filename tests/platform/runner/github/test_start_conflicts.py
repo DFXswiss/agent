@@ -167,16 +167,44 @@ def world() -> dict[str, Any]:
                 "branches": [
                     {
                         "name": "main",
-                        "commits": [{"files": {"a.py": "1\n2\n3\n", "data.bin": "x\u0000y\n", "app.txt": "p\n"}}],
+                        "commits": [
+                            {
+                                "files": {
+                                    "a.py": "1\n2\n3\n",
+                                    "data.bin": "x\u0000y\n",
+                                    "app.txt": "p\n",
+                                    "AGENTS.md": "a\nb\n",
+                                    ".mcp.json": '{"x": 1}\n',
+                                    ".gitconfig": "g\u0000a\n",
+                                }
+                            }
+                        ],
                     },
-                    # develop renamed a.py to b.py and changed the binary file and a line of app.txt
+                    # develop renamed a.py to b.py and AGENTS.md to docs/guide.md, and changed the binary files and
+                    # a line of app.txt and of .mcp.json
                     {
                         "name": "develop",
                         "from": "main",
                         "commits": [
-                            {"files": {"a.py": None, "b.py": "1\n2\n3\n", "data.bin": "x\u0000z\n", "app.txt": "q\n"}}
+                            {
+                                "files": {
+                                    "a.py": None,
+                                    "b.py": "1\n2\n3\n",
+                                    "data.bin": "x\u0000z\n",
+                                    "app.txt": "q\n",
+                                    "AGENTS.md": None,
+                                    "docs/guide.md": "a\nb\n",
+                                    ".mcp.json": '{"x": 2}\n',
+                                    ".gitconfig": "g\u0000b\n",
+                                }
+                            }
                         ],
                     },
+                    # protected names (`tarsafe.protected`): the renamed AGENTS.md changed, the same line of
+                    # .mcp.json, and the binary .gitconfig changed on both sides
+                    {"name": "edit-agents", "from": "main", "commits": [{"files": {"AGENTS.md": "a\nb\nc\n"}}]},
+                    {"name": "protected-line", "from": "main", "commits": [{"files": {".mcp.json": '{"x": 3}\n'}}]},
+                    {"name": "protected-binary", "from": "main", "commits": [{"files": {".gitconfig": "g\u0000c\n"}}]},
                     # changed the file develop renamed: git merges it cleanly through rename detection
                     {"name": "edit-renamed", "from": "main", "commits": [{"files": {"a.py": "1\n2\n3\n4\n"}}]},
                     # the binary file and the same line of app.txt
@@ -807,6 +835,30 @@ def test_a_conflict_the_platform_cannot_judge_like_git_is_unknown(store_dsn: str
         assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
         message = str(unknown.message)
         assert message.index("ask a person with human.question") < message.index("Files it cannot judge (1): a.py.")
+        assert "refs/heads/w" not in refs(double, RENAMES)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_protected_name_is_judged_by_its_sides(store_dsn: str, double: GitHub) -> None:
+    """ADR-2039 section 2: `protected` is no kind of its own. develop renamed AGENTS.md and the head changed it - git
+    merges that, the platform's merge sees a deletion against a change: `mergeability_unknown`, not retryable, for both
+    executors. A binary protected file changed on both sides is `binary` as well. A protected text line conflict is
+    still refused."""
+
+    async def body(env: Env) -> None:
+        unknown = await fails(env, "github.create_pull_request", {**pull("edit-agents"), "repo": RENAMES})
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        assert str(unknown.message).endswith("Files it cannot judge (1): AGENTS.md.")
+        unknown = await fails(env, "github.create_branch", {"repo": RENAMES, "branch": "w", "from": "edit-agents"})
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        unknown = await fails(env, "github.create_pull_request", {**pull("protected-binary"), "repo": RENAMES})
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        assert str(unknown.message).endswith("Files it cannot judge (1): .gitconfig.")
+        refused = await fails(env, "github.create_pull_request", {**pull("protected-line"), "repo": RENAMES})
+        assert refused.code == "head_conflicts_with_base"
+        assert str(refused.message).endswith("Conflicting files (1): .mcp.json.")
         assert "refs/heads/w" not in refs(double, RENAMES)
         assert posted(double) == []
 
