@@ -8,8 +8,8 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
   The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
   The runner's own version rises by one (ADR-1932 section 1: it carries out something an older runner does not) with
-  the raise file `runner_raises/ADR-1939.json` of the ADR-1299 amendment of 2026-12-22: 12 on develop at ff2d6cb, after
-  the frozen raises 2 to 11 (section 5).
+  the raise file `runner_raises/ADR-1939.json` of the ADR-1299 amendment of 2026-12-22: one raise file after the frozen
+  raises 2 to 11, with no number of its own (section 5).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -274,9 +274,8 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS`
 `GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce
-`ready.hub` - versions 6 to 11 (before this change; this change is version 12) - is decided exactly as before, never
-refused and never `runner_outdated`; such a
-runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of
+`ready.hub` - every release without the raise file `ADR-1939.json` of this change - is decided exactly as before,
+never refused and never `runner_outdated`; such a runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of
 this change removes.
 Only a runner that announced `ready.hub` gets H3e: its update without `ready_target` is refused fail closed with the check's own `params_invalid`.
 A runner of this change towards a hub before it (`limits.api` below 9) names no target and writes no Ready: `draft` false is refused on the device with `ready_rule=hub_outdated` until the hub is updated, and an older hub's auto-merge `ready` order is left alone; every other update goes through as before.
@@ -296,8 +295,9 @@ a hub of the old bound still keeps whole.
 There is no feature switch for the removal.
 Its runner raises the version by one raise file, `runner_raises/ADR-1939.json` (kind `rule`, the same bytes in
 `agent_hub` and `agent_runner`), as the amendment of 2026-12-22 to ADR-1299 asks: the frozen raises 2 to 11 stay in
-`RAISES`, and the version is 11 plus the number of raise files - 12 on develop at ff2d6cb with this change, whatever
-order it merges in with other raises such as #1970's, since each adds a file of its own and none takes a number.
+`RAISES`, and the version is 11 plus the number of raise files - one more with this change than without it, whatever
+order it merges in with other raises, since each adds a file of its own and none takes a number; the text names no
+number of its own (the two lines under `Depends on` of #2096, `CONTRIBUTING.md`).
 The merge order is free as well (the orchestrator's decision of 2026-12-22): `MINIMUM` never rises for a raise of the
 kind `rule`, and the hub decides nothing by the runner version (H3e is gated on the feature `ready.hub`).
 

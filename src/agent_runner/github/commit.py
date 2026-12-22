@@ -541,7 +541,7 @@ def _turn_person(request: PrecheckRequest) -> str | None:
     as well - named, never asked for access. The writer of a typed turn is only the person attached when the journal
     arrived (ADR-636 point 5, a guess for the audit), so a trailer that GitHub shows for good never names that person on
     its own; a typed turn and a turn without one known person name the task owner instead, whose agent the session is
-    (`acting.identity_user`, as the keeper's App merge commit does), so a commit typed into the window still carries a
+    (`acting.identity_user`), so a commit typed into the window still carries a
     human trailer (ADR-113 section 5). Whether the turn was typed is stamped with the operation at its receipt
     (`actor_typed`), so a held operation checked again in a later turn keeps it."""
     person = request.operation.actor_id
@@ -849,7 +849,7 @@ async def upload_tree(
     tree_sha: str,
 ) -> bool:
     """`POST /git/trees` on `base` with `entries`, whose blobs named in `new` GitHub does not hold yet (ADR-798 section
-    2; the keeper's merge commit and `github.rebase` since ADR-809 section 2): every such text (`inline_text`) goes
+    2; `github.rebase` since ADR-809 section 2): every such text (`inline_text`) goes
     inline into the tree, up to `INLINE_BYTES` together and decided per path; every other one is posted as a blob
     first, each content once (`read` gives the bytes of a blob SHA). When GitHub refuses the tree with inline texts (a
     retryable failure aside) or builds another one than `tree_sha`, the texts are posted as blobs and the tree is built

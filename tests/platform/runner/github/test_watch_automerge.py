@@ -26,9 +26,9 @@ from ..operations.kit import TASK, WG
 from . import light_answers
 from .conftest import REPO
 from .run10_kit import R10, run10
-from .test_keeper import SIGNED, guest
 from .test_merge_base import world
 from .test_watch import Hub, assign, checked_out, with_hub
+from .watch_kit import SIGNED, guest
 
 HEAD = "a" * 40
 OTHER = "b" * 40
