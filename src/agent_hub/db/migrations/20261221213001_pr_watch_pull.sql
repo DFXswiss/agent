@@ -1,4 +1,4 @@
--- 20261221211158_pr_watch_pull: the hub keeps the core pull request of a watched link, so the watch reads its state from the hub's reader (ADR-1316 P3)
+-- 20261221213001_pr_watch_pull: the hub keeps the core pull request of a watched link, so the watch reads its state from the hub's reader (ADR-1316 P3)
 -- requires: 20261214164540_pr_watch_text_lines
 -- requires: 20261214110324_core_pulls
 --
