@@ -1,6 +1,8 @@
 # ADR-1467: The coordinator leaves out the failures of an older head and has a red run re-run once before its fix job
 
 Status: Proposed (2026-12-17); amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) §3 (step `checks`) and §5 (the jobs).
+Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) to the process writes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the hub also writes the review comments, the label `ci` and the closing comment, and Ready with #1939.
+A re-run is not among them: the statements below that the session re-runs a red run hold as they are.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -75,8 +77,10 @@ The hub's own records count the model wake-ups per red check, for the measuremen
 
 - Every state of the machine is kept: the current one in `hub.task_mode.driver_state` (mode `coordinator`) and every earlier one in `hub.row_history` (table `task_mode`, E-66).
 - A job is `driver_state.order` with its `id`, `kind` and `head`; a delivered job has `delivered_at`, and the device audits its delivery `task.mode_driver {mode, step}`.
+  Amended by ADR-1417's addendum "Every open pull request" (2026-12-21): a job of a pull request of the task besides its newest is `driver_state.others.<owner/name#number>.order`, and its delivery's audit row also names its `number`.
 - Model wake-ups for red checks of a head: the distinct `order.id` of kind `fix_checks` (a fix turn) and of kind `rerun` (a short turn) with that `order.head` and a `delivered_at`.
 - Failures of an older head the hub left out on a head: the highest `driver_state.stale` of the states with that `head`.
+  Amended by ADR-1417's addendum "Every open pull request" (2026-12-21): the states include those under `driver_state.others`, each with its own `head` and `stale`.
 - Re-runs that turned the head green: heads with a delivered `rerun` and no `fix_checks` after it.
 - The comparison is per head with a red check, with the switch on against off, or against the states before this change.
 

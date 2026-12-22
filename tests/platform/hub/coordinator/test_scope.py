@@ -5,6 +5,7 @@ it through the sweep, against a real PostgreSQL, GitHub as the double of `tests.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -232,12 +233,22 @@ def test_a_pass_waits_holds_back_and_takes_every_task_in_turn(
 def test_a_scope_is_kept_only_at_its_head_and_once(ops: Ops) -> None:
     task, _session_id, _repo, now = _observed(ops)
     found = machine.Scope("full", OLD, 301, store.in_ms(now), reason="wide")
+    # the state of another open pull request of the task (ADR-1417 addendum "Every open pull request")
+    older = {"invented-org/invented-older#7": {"step": "checks", "rounds": 3}}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('others', %s::jsonb)"
+        " WHERE task_id = %s",
+        json.dumps(older),
+        task,
+    )
     with ops.hub.pool.connection() as connection, connection.transaction():
         assert not scope.keep(connection, UUID(task), "f" * 40, found, now)  # the state is at another head
         assert not scope.keep(connection, UUID(str(uuid7())), HEAD, found, now)  # no such task
         assert scope.keep(connection, UUID(task), HEAD, found, now)
         assert not scope.keep(connection, UUID(task), HEAD, found, now)  # scoped before
     assert _state(ops, task).scope == found
+    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert value[store.OTHERS] == older  # Review 1 of #1958: the other pull requests' states stay
 
 
 def test_the_facts_name_whether_review_1_can_be_scoped(ops: Ops) -> None:

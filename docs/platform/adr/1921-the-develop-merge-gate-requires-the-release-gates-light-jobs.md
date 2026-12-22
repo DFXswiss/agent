@@ -5,6 +5,8 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decisio
 It amends [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md) (`platform-static` is a required workflow) and [ADR-1471](1471-a-merge-queue-on-develop.md) (its alternative "`static` as a second required check").
 It amends [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-static` also runs on the merge queue of develop).
 It amends [ADR-1145](1145-one-review-comment-per-head.md) (the CI controller counts a head as started only when each light workflow has a run on it).
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no light checks any more; the hub's merge executor judges them (`agent_hub.automerge.rules.light`) and refuses with its own reason (`checks`).
+The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
@@ -103,6 +105,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
 - **Keep the path prefixes and require `static` only for its paths**: a required check that a path filter skips can never pass, so every other pull request would wait forever.
 - **A strict rule (head up to date with `develop`)**: every move of `develop` would void the checks and the reviews of every open head and need a merge of `develop`, a new Review 1 and new light runs; the merge queue checks the merge result instead, once per merge.
   Since the correction of 2026-12-21 the merge queue of `develop` is not applied, so nothing checks the merge result before a merge; the push run of `develop` shows it afterwards.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): the push run of `develop` shows a broken merge result only in the checks a push still runs; the web and E2E static checks, the web consistency and UI tests and the release build checks of the merge result run in `platform-web` of the release suites on `staging`.
 - **An up-to-date rule in the hub**: it would duplicate what the queue checks at GitHub for every merge, the hub's included, and could only diverge from it.
   Since the correction of 2026-12-21 the queue is not applied; this alternative stays rejected, and the push run of `develop` remains the check of the merge result.
   Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): the push run of `develop` checks the merge result only with the checks a push still runs; the web and E2E static checks, the web consistency and UI tests and the release build checks of the merge result run in `platform-web` of the release suites on `staging`.
