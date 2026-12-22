@@ -963,6 +963,23 @@ def test_a_request_waiting_for_facts_whose_head_moves_ends_at_the_next_look(chec
     assert writer.calls == []
 
 
+def test_a_request_waiting_for_facts_whose_authority_ends_ends_at_the_next_look(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2043: a hub request that waits for facts while the workgroup's auto-merge switch goes off is claimed
+    at the next look and ends `switch_off`, assessed only once and with nothing written."""
+    engine, writer = Engine(), Writer()
+    switch_on(checkpoints)
+    ident = automatic(checkpoints, 95, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", policy.FACTS_PENDING)
+    switch_on(checkpoints, enabled=False)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "switch_off")
+    assert engine.assessed == [ident]
+    assert writer.calls == []
+
+
 def test_a_request_whose_facts_never_come_ends_after_its_wait(checkpoints: Checkpoints) -> None:
     """A reader that never builds the facts leaves no request queued for ever: after `FACTS_WAIT_SECONDS` it ends
     `assessment_failed` with the blocker `facts_pending`, and nothing is written."""
