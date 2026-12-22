@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["slot", "timestamp with time zone"],
+    ["at", "timestamp with time zone"],
+    ["repos", "ARRAY"],
+    ["total", "integer"],
+    ["uncounted", "integer"],
+    ["complete", "boolean"],
+    ["unattributed", "integer"],
+    ["older_24h", "integer"],
+    ["older_3d", "integer"],
+    ["older_7d", "integer"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "the open pull requests of an organization over time (#1831, migration 20261219191842_core_pull_open_history):",
+      "one snapshot per organization and slot, and its counts per person and workgroup",
+      "the open pull requests older than each bound of the age filter (ADR-1516 section 11, migration",
+      "20261222132551_core_pull_open_history_age), null in a snapshot written before it"
+    ],
+    "append_only": [
+      "a snapshot of the open pull requests and its counts per person, written once and kept (E-66, #1831, migration",
+      "20261219191842_core_pull_open_history)"
+    ]
+  }
+}

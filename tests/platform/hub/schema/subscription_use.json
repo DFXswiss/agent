@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["pool", "boolean"],
+    ["orgs", "jsonb"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the use of a further subscription as its owner's client tells it (KOR-69, migration 0034, ADR-090 section 3)"
+    ]
+  }
+}

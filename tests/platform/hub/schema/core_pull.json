@@ -1,0 +1,82 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["title", "text"],
+    ["author", "text"],
+    ["draft", "boolean"],
+    ["labels", "ARRAY"],
+    ["state", "text"],
+    ["base", "text"],
+    ["head", "text"],
+    ["head_sha", "text"],
+    ["merged_by", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["merged_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["review_decision", "text"],
+    ["mergeable", "text"],
+    ["mergeable_head_sha", "text"],
+    ["mergeable_base_sha", "text"],
+    ["mergeable_current", "boolean"],
+    ["mergeable_pending_since", "timestamp with time zone"],
+    ["ci", "text"],
+    ["ci_counts", "jsonb"],
+    ["review1_count", "integer"],
+    ["review1_result", "text"],
+    ["review1_head_sha", "text"],
+    ["review1_on_head", "boolean"],
+    ["review2_count", "integer"],
+    ["review2_result", "text"],
+    ["review2_head_sha", "text"],
+    ["review2_on_head", "boolean"],
+    ["comments", "integer"],
+    ["comment_id", "bigint"],
+    ["comment_author", "text"],
+    ["comment_at", "timestamp with time zone"],
+    ["class", "text"],
+    ["counted", "boolean"],
+    ["merge_ready", "boolean"],
+    ["release", "boolean"],
+    ["read_at", "timestamp with time zone"],
+    ["written_by", "text"],
+    ["delivery_seq", "bigint"],
+    ["claimed", "boolean"],
+    ["changed_at", "timestamp with time zone"],
+    ["review2_model", "text"],
+    ["node_id", "text"]
+  ],
+  "indexes": [
+    "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
+    "(repo_id, number) WHERE (state = 'open'::text)"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "title",
+    "comment_id",
+    "comment_author",
+    "comment_at",
+    "review1_result",
+    "review2_result",
+    "labels",
+    "review_decision",
+    "node_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)",
+      "the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)",
+      "GitHub's node ID, which the hub's Ready write needs (WP-29b, migration 20261221230824_core_pull_node_id)"
+    ],
+    "plaintext_allowed": [
+      "closed list no_defect/defects/invalid",
+      "the names of a pull request's labels (ADR-1137 sections 4 and 8)",
+      "GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only",
+      "GitHub's node ID of a pull request, an opaque public identifier (WP-29b, 20261221230824_core_pull_node_id)"
+    ]
+  }
+}

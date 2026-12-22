@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["orchestrator_model", "text"],
+    ["executor_model", "text"],
+    ["session_model", "text"],
+    ["default_handling", "text"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the organization's role models and preselected handling (ADR-1012 section 4, migration",
+      "20261212092241_task_handling): model IDs and a code, no row = DFX's defaults"
+    ]
+  }
+}

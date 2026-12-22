@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["user_id", "uuid"],
+    ["device_id", "uuid"],
+    ["kind", "text"],
+    ["state", "text"],
+    ["envelope", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["org_id", "uuid"],
+    ["slot", "uuid"]
+  ],
+  "closed": [
+    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login"]],
+    ["state", ["pending", "delivered", "answered", "failed", "expired"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "KOR-47, migration 0022",
+      "KOR-73, migration 0041 (ADR-100)"
+    ],
+    "closed": [
+      "migration 0099_telegram_bot (ADR-706)",
+      "20261212104023_central_credential (ADR-1027): central executors only",
+      "20261214065326_second_program_credentials: the second program's login"
+    ]
+  }
+}

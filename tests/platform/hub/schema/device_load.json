@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["measured_at", "timestamp with time zone"],
+    ["cpu_use_pct", "smallint"],
+    ["memory_use_pct", "smallint"],
+    ["score", "smallint"],
+    ["free_milli", "smallint"],
+    ["free_binding", "text"],
+    ["free_cpu_milli", "smallint"],
+    ["free_memory_milli", "smallint"],
+    ["free_disk_milli", "smallint"]
+  ],
+  "primary_key": ["device_id", "measured_at"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md",
+      "section 2.8), with the free figure of each (migration 20261222145000_device_free_figure)"
+    ],
+    "append_only": [
+      "the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept"
+    ],
+    "primary_key": [
+      "ADR-819, migration 20261210092700_device_load"
+    ]
+  }
+}

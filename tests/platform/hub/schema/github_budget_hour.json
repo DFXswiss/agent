@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["hour", "timestamp with time zone"],
+    ["rate_limit", "integer"],
+    ["remaining_min", "integer"],
+    ["counted_write", "bigint"],
+    ["counted_read", "bigint"],
+    ["counted_background", "bigint"],
+    ["held_write", "bigint"],
+    ["held_read", "bigint"],
+    ["held_background", "bigint"],
+    ["longest_write", "integer"],
+    ["longest_read", "integer"],
+    ["longest_background", "integer"],
+    ["limit_live", "boolean"]
+  ],
+  "primary_key": ["identity", "resource", "hour"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221151506_github_capacity)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ],
+    "writer": [
+      "only added to (E-66, ADR-1914, 20261221151506_github_capacity)"
+    ]
+  }
+}

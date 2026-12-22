@@ -1,0 +1,8 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["seq", "bigint"],
+    ["relayed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

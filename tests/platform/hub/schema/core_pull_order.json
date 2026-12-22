@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["task_id", "uuid"],
+    ["kind", "text"],
+    ["session_id", "uuid"],
+    ["ordered_at", "timestamp with time zone"],
+    ["delivered_at", "timestamp with time zone"],
+    ["delivered_by", "uuid"],
+    ["review2_model", "text"]
+  ],
+  "indexes": [
+    "(repo_id, number, head_sha, kind) WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
+    "(repo_id, number, head_sha, kind, ordered_at DESC)",
+    "(session_id, ordered_at) WHERE (delivered_at IS NULL)"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the hub's orders",
+      "the model a notice names for a new Review 2 (ADR-1882 decision 8, migration",
+      "20261221221500_core_pull_order_review2): a model number, no personal data"
+    ],
+    "plaintext_allowed": [
+      "the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the",
+      "repository's row ID, never a name"
+    ],
+    "indexes": [
+      "ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261217203000_core_pull_orders)"
+    ]
+  }
+}
