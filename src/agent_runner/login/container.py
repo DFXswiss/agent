@@ -782,8 +782,7 @@ def _private_dir(path: Path) -> bool:
 
 
 def _fits(box: Path) -> bool:
-    longest = max(CONTROL_SOCKET, PROXY_SOCKET, key=len)
-    return len(os.fsencode(box / "mount" / longest)) <= SOCKET_PATH_MAX
+    return all(len(os.fsencode(box / "mount" / name)) <= SOCKET_PATH_MAX for name in (CONTROL_SOCKET, PROXY_SOCKET))
 
 
 def box_path(workdir: Path, request_id: str, runtime: Path | None = None) -> Path:
