@@ -723,6 +723,9 @@
   "src/agent_hub/directmessages/store.py": {
    "MAX_CT_CHARS": "size"
   },
+  "src/agent_hub/evaluation/decide.py": {
+   "MAX_BLOCKERS": "answer"
+  },
   "src/agent_hub/events/paging.py": {
    "LIST_MAX": "page",
    "limit": "page"
@@ -1075,6 +1078,9 @@
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
+  },
+  "src/agent_hub/pulls/every.py": {
+   "OPEN_ALL_MAX": "page"
   },
   "src/agent_hub/pulls/github_app.py": {
    "ETAGS_MAX": "resource",
@@ -1779,7 +1785,8 @@
   },
   "src/agent_runner/github/ops.py": {
    "MAX_GITHUB_ID": "integer",
-   "MAX_NUMBER": "integer"
+   "MAX_NUMBER": "integer",
+   "REFUSED_MAX": "size"
   },
   "src/agent_runner/github/pages.py": {
    "MAX_COMMENT_DEPTH": "page",
@@ -2284,6 +2291,10 @@
    "MAX_PATH": "size",
    "MAX_SET_BYTES": "size",
    "MAX_SKILLS": "answer"
+  },
+  "src/agent_runner/spawner.py": {
+   "RUNNING_LIMIT": "rate",
+   "STREAM_LIMIT_BYTES": "size"
   },
   "src/agent_runner/startguard/reconcile.py": {
    "AGENT_START_MAX_S": "time"
@@ -3865,6 +3876,10 @@
   "contracts/api/pulls-ignores.response.json": {
    "/properties/ignores/items/properties/number/maximum": "integer",
    "/properties/ignores/maxItems": "open"
+  },
+  "contracts/api/pulls-open-all.response.json": {
+   "/properties/pulls/items/properties/blockers/maxItems": "structure",
+   "/properties/pulls/maxItems": "page"
   },
   "contracts/api/pulls-open-counts.response.json": {
    "/properties/repos/maxItems": "setting"

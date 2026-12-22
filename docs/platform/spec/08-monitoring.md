@@ -593,6 +593,9 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
 
 ## 4. Sink B – hub (web display and user-owned devices)
 
+- The runner cuts the samples it moves into the outbox into `metrics` items of at most 1,000 samples and at most 256
+  distinct work VMs (WORKVM-CAP, `agent_runner.metrics.outbox.items_of`), the most the hub takes in one item and one
+  push (`03-api.md` §6.1).
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
   (raw, 7 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
   These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),

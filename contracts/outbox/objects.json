@@ -1084,6 +1084,7 @@
     },
     "body_metrics": {
       "type": "object",
+      "description": "WORKVM-CAP: the samples name at most 256 distinct work VMs (entity_kind workvm); the hub refuses an item of more (request_invalid) and ends a push before an item that would take the push over 256 distinct work VMs or that names a work VM another push holds now (acked_through names the item before it)",
       "properties": {
         "samples": {
           "type": "array",

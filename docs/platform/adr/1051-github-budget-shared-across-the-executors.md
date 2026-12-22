@@ -117,8 +117,9 @@ view, as before this decision.
 
 - **Write** - every write method, every further request of a step that wrote (ADR-798), and now every request of an
   operation type that writes (`quota.WRITE_KINDS`: comment, commit, push, create branch or pull request, update a pull
-  request or an issue, create an issue, merge, merge base, rebase, re-run): a comment's guard reads and a push's
-  pre-check reads no longer hold the write a person waits for.
+  request or an issue, create an issue, merge, merge base, rebase, re-run; and the hub's Ready and dispatch orders since
+  the addendum of 2026-12-22): a comment's guard reads and a push's pre-check reads no longer hold the write a person
+  waits for.
   A write never waits for the scheduler, and it is sent
   once even while the executor's rate gate is closed (`client.GitHubClient._gate_wait`): the gate is a daemon's last
   word, GitHub's own refusal decides.
@@ -302,6 +303,17 @@ Section 4's table and the Consequences keep the figures before this addendum; wi
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
 The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
+
+### Addendum of 2026-12-22: the hub's orders for a finished pull request are writes
+
+Measured on 2026-12-22 for the DFX App installation's `core` budget (limit 7 850): about 1 000 writes and 400 reads counted per 10 minutes; from 13:20 to 13:30 UTC 2 704 left with about half the window to the reset, 828 reads held in those 10 minutes and one for 34 minutes; finished pull requests (agent#2034, #2035) waited for reads held in that time.
+The read floor of section 3 was the margin plus the writes' whole demand until the reset: 785 + 3 000 = 3 785, above the 2 704 left.
+The floor stays: a rule that let the reads use part of the writes' projected demand (their share of the window by the lanes' rates) was tried, and the replay of section 4 run with it made writes meet GitHub's 0 in cases where the writes alone fit the budget (for example 1 643 s of write waits and 836 refusals at three times #1052's cut, none before), against the guarantee of section 3.
+Reads wait while an hour needs more than the limit; that needs fewer requests (follow-up 2), not a lower floor.
+What this addendum changes is the lane of what a finished pull request needs from a device, so that a held read no longer stops it.
+The lanes of section 3 gain two types of work that write (`quota.WRITE_KINDS`): `github.ci_ready` and `github.ci_dispatch`, the hub's orders a device carries out for a finished pull request (`agent_runner.github.automerge.ready`, `dispatch`).
+Their reads of the head, the draft and the reviews are the pre-checks of the Ready mutation and of the start of the light checks; before, they ran as `other` in the read lane, and a held read lost the hub's order of the head.
+The fair share of section 3 and the background floor are unchanged.
 
 ## Rejected alternatives
 
