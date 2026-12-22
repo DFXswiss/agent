@@ -29,11 +29,14 @@ that is not the caller's. No route takes or waits for the global audit lock; the
 in the audit chain while another transaction holds it (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`, migration
 `20261222210500_audit_wait_ci_placement`).
 
-## `ci_placements` of `GET /v1/device/state`
+## `ci_placements` and `ci_place` of `GET /v1/device/state`
 
 - `api/device-state.response.json`, active device: the optional array `ci_placements` (at most 1000) of
   `{id, wg_id, epoch, ticket, cpus, state, cancel, order_sealed}`, only for a device that announced `ci.placed_check`
   while the feature is on or, with it off, while checks placed on the device have not ended; absent otherwise, so an older runner's parser never sees it.
+- The optional boolean `ci_place`, sent with `ci_placements` and only with it: true only while the feature is on.
+  The controller's device asks `room` and hands a check to the hub only while it is true, never on the presence of
+  `ci_placements` alone.
 
 ## Device feature and runner version
 

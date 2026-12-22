@@ -120,7 +120,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 **A device short of room** (ML-20, spec 16 section 18.1a, `agent_runner.ci.placed`): `capacity` answers `fits` when
 the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no free slot, the
-admission's reason or the disk room). While the hub names `ci_placements` (the switch `ci_check_anywhere`) and the
+admission's reason or the disk room). While the hub names `ci_place` true in the device state (only while the switch
+`ci_check_anywhere` is on; `ci_placements` alone also comes while it is off and placements here are open) and the
 controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room
 and answers `elsewhere`; the controller then names the head's download link (`fetch`), and `check` hands the check to
 the hub (`_remote`), which places it on a device with room. That device claims the check at the hub before it obtains
@@ -586,12 +587,11 @@ class Area:
     every check runs on this device."""
 
     def _anywhere(self) -> bool:
-        """A check may go to another device: a placer, and the hub names `ci_placements` in the newest device state
-        (the switch `ci_check_anywhere` is on and the hub knows this runner's feature)."""
+        """A check may go to another device: a placer, and the newest device state names `ci_place` true (the switch
+        `ci_check_anywhere` is on and the hub knows this runner's feature). `ci_placements` alone is no such signal:
+        the hub also sends it while the switch is off and placements on this device are open (Review 1 pass 10)."""
         desired = getattr(self.env, "desired", None)
-        return (
-            self.placer is not None and isinstance(desired, Mapping) and isinstance(desired.get("ci_placements"), list)
-        )
+        return self.placer is not None and isinstance(desired, Mapping) and desired.get("ci_place") is True
 
     @property
     def db(self) -> Any:

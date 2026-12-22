@@ -166,9 +166,18 @@ async def _no_audit(item: Mapping[str, Any]) -> None:
 Body = Callable[[Area], Awaitable[Any]]
 
 
-def _source(world: World, spool: Path, placer: Placer, body: Body, *, anywhere: bool = True, **settings: Any) -> Any:
+def _source(
+    world: World,
+    spool: Path,
+    placer: Placer,
+    body: Body,
+    *,
+    anywhere: bool = True,
+    desired: dict[str, Any] | None = None,
+    **settings: Any,
+) -> Any:
     """`body` with the source's area: no room on this device (`start_refusal` says `slot`), the hub's placements on
-    while `anywhere` (the device state names `ci_placements`)."""
+    while `anywhere` (the device state names `ci_place` true); `desired` replaces the device state."""
 
     async def main(workvms: WorkVms) -> Any:
         area = Area(
@@ -177,7 +186,9 @@ def _source(world: World, spool: Path, placer: Placer, body: Body, *, anywhere: 
             world.logs.append,
             spool=spool,
             placer=placer,
-            env=SimpleNamespace(desired={"ci_placements": []} if anywhere else {}),
+            env=SimpleNamespace(
+                desired=desired if desired is not None else {"ci_placements": [], "ci_place": True} if anywhere else {}
+            ),
             **{"poll_s": 0.0, **settings},
         )
 
@@ -235,6 +246,32 @@ def test_capacity_answers_elsewhere_only_with_the_owner_the_switch_and_room_at_a
     switched_off = Placer(room=True)
     assert _source(world, spool, switched_off, nowhere, anywhere=False) == {"fits": False, "reason": "slot"}
     assert switched_off.rooms == []  # the switch is off: the hub is not asked
+
+
+@pytest.mark.parametrize(
+    "desired",
+    [
+        {"ci_placements": [{"id": "p9", "state": "running"}], "ci_place": False},
+        {"ci_placements": []},
+        {"ci_place": "true"},
+    ],
+)
+def test_the_hub_is_asked_for_room_only_while_it_names_ci_place_true(
+    world: World, spool: Path, desired: dict[str, Any]
+) -> None:
+    """Review 1 pass 10, defect 2: with the switch off the hub still sends `ci_placements` while checks placed on this
+    device are open, but `ci_place` false. The source reads only `ci_place`: no `room` call (which the hub would answer
+    404), no hand-over, the check waits here as before; neither the list alone nor a value other than `true` counts."""
+    placer = Placer(room=True, places=(PLACED,))
+
+    async def body(area: Area) -> tuple[Mapping[str, Any], tuple[str, dict[str, Any]]]:
+        return await area.handle("capacity", {"cpus": 4, "owner": OWNER}), await _checked(area)
+
+    capacity, (_check_id, answer) = _source(world, spool, placer, body, desired=desired)
+    assert capacity == {"fits": False, "reason": "slot"}
+    assert placer.rooms == []
+    assert placer.placed == []
+    assert answer["state"] == "passed"  # here, as before
 
 
 # -- the source: the hand-over and its answers -----------------------------------------------------------------------

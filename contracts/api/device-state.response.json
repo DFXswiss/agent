@@ -1812,6 +1812,10 @@
             "additionalProperties": false
           }
         },
+        "ci_place": {
+          "type": "boolean",
+          "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"
+        },
         "ci_retry": {
           "type": "object",
           "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",

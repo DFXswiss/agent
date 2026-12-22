@@ -120,6 +120,8 @@ def test_a_check_without_room_on_its_controller_runs_on_a_device_with_room(scene
         "order_sealed": ORDER,
     }
     assert orders(scene, scene.short) == []
+    # the switch is on: every device of the feature reads `ci_place` true, also one without open placements
+    assert (scene.state(scene.short)["ci_place"], scene.state(scene.room)["ci_place"]) == (True, True)
     claimed = {"state": "running", "cancel": None, "claimed": True}
     assert report(scene, scene.room, answer["id"], "running").json() == claimed
     assert poll(scene, answer["id"])["state"] == "running"
@@ -652,6 +654,10 @@ def test_switching_off_ends_the_requests_unplaced_and_lets_the_open_placements_f
     }
     assert orders(scene, scene.short) == []  # a device without open placements reads no field while the switch is off
     assert "ci_placements" not in scene.state(scene.short)
+    assert "ci_place" not in scene.state(scene.short)
+    # Review 1 pass 10, defect 2: the target still reads its open orders, but `ci_place` false - its own controller
+    # hands no check to the hub (`agent_runner.ci.area.Area._anywhere`)
+    assert scene.state(scene.room)["ci_place"] is False
     claimed = report(scene, scene.room, waiting_placed["id"], "running").json()
     assert claimed == {"state": "running", "cancel": None, "claimed": True}
     for ident in (waiting_placed["id"], running["id"]):
@@ -688,6 +694,7 @@ def test_with_the_switch_off_only_the_routes_of_a_new_placement_are_gone(scene: 
         scene.now(),
     )
     assert [item["id"] for item in orders(scene, scene.room)] == [ident]
+    assert scene.state(scene.room)["ci_place"] is False  # open rows exist, but no new placement (Review 1 pass 10)
     assert report(scene, scene.room, ident, "running").json()["claimed"] is True
     assert report(scene, scene.room, ident, "ended", RESULT).json()["state"] == "ended"
     assert poll(scene, ident)["result_sealed"] == RESULT

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-post.request.json",
   "title": "POST /v1/device/ci-placements request",
-  "description": "ML-20: the controller's device hands a CI check to the hub. ticket: the first 32 hex digits of the SHA-256 of the check's key; order_sealed: the order sealed under the workgroup key of epoch (04-crypto.md section 4.11e), at most 16 KiB, never code.",
+  "description": "ML-20: the controller's device hands a CI check to the hub. ticket: the first 32 hex digits of the SHA-256 of the check's key, a zero byte and the run nonce of that run of the check (a re-run gets a new nonce, so a new ticket); order_sealed: the order sealed under the workgroup key of epoch (04-crypto.md section 4.11e), at most 16 KiB, never code.",
   "type": "object",
   "properties": {
     "session_id": {

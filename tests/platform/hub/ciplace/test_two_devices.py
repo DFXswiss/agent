@@ -172,7 +172,7 @@ def test_the_same_check_on_one_device_and_on_two_gives_the_same_result(  # noqa:
             both.logs.append,
             spool=spool_s,
             poll_s=0.0,
-            env=SimpleNamespace(desired={"ci_placements": []}),
+            env=SimpleNamespace(desired={"ci_placements": [], "ci_place": True}),
             placer=placed.Placer(source_hub, _keys, both.logs.append),
         )
         kept = placed.TargetState(area=Area(workvms, _no_audit, both.logs.append, poll_s=0.0), keys=_keys)

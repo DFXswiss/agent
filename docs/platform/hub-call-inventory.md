@@ -2696,6 +2696,14 @@ A call measured per request only on an older version of its code, only on a smal
 - With another writer holding the audit lock 500 ms at a time (36 holds per run), the job in a thread beside the requests, slowest request in ms: `room` 80.3, 74.4; `place` 9.9, 8.9; `poll` 15.9, 15.9; `report` 10.5, 7.2; `cancel` 9.2, 10.4.
 - The same runs: slowest statement of the job 17.0, 20.6 ms (the read of the candidates' capacity, then the offline read); 69 and 66 steps skipped while held, the skipped requests of the zero-bound phase ended `unplaced` without the lock, every request of the switched-off phase `unplaced`; 5 write log rows of the routes waited per run.
 - 0 requests and 0 statements over 100 ms in the four runs.
+- `room` under the held lock rose from 34.6 and 23.0 ms (pass 4) to 80.3 and 74.4 ms although its code did not change; Review 1 pass 10 asked why.
+- Re-measured on 2026-12-23 on a fresh, otherwise idle work VM (1 core, no CPU steal in `vmstat`), the same script and estate, `under_the_lock` alone, the slowest request of each run (always `room`), in ms.
+- The code of this fix 72.3, 79.7, 83.7; the head before the Review 2 fixes (c890ee05) 68.0, 84.7; the code of pass 4 itself (9b2887bc, whose test helpers build its own estate) 88.1, 84.5.
+- So the rise is no change of `room`, of the Review 2 fixes or of develop: the code that gave 34.6 and 23.0 gives 84 to 88 ms today.
+- Every statement under `room` stays at most 2.6 ms; the rest is the Python work of ranking the 303 candidates (about 25 ms alone, the figures without a holder above).
+- Under the lock that work shares the one core with the job, which the measurement runs in a thread beside the requests in a loop without a pause (137 to 940 rounds per run).
+- How much of the core that thread takes during a request differs from one work VM and run to the next, and the work VM of pass 4 gave it less.
+- No single call went over 100 ms, so nothing is changed; the margin of `room` under a held lock on one core is about 12 ms.
 - Before Review 1 pass 2, the route `place` placed the check in full and `report` `refused` and `poll` placed it anew in the request, under the placement lock (figures below, without a holder of the lock).
 - And the statements ML-20 adds or changes: `ciplace.store.device_orders` (`ci_placements` of the device state) and `occupancy.counts` (which counts the open placements since ML-20).
 - Volume: the estate of `tests/platform/hub/ciplace/test_routes_timing.py`: 303 devices, 100,020 tasks, 520,020 sessions, 300,604 placements (300,000 ended, two open on every device), 1,000,186 audit rows; the caller and the copies of the estate without a free slot, two devices with room.

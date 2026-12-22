@@ -6,7 +6,9 @@ controller's device has no room for its VM is not bound to that device: the hub 
 pull request's workgroup with room, and that device runs it.
 
 **The source** (the controller's device, `Placer`, used by `agent_runner.ci.area.Area`): while the hub names
-`ci_placements` in the device state (the switch `ci_check_anywhere`), the area's `capacity` asks the hub whether another
+`ci_place` true in the device state (only while the switch `ci_check_anywhere` is on; `ci_placements` alone is no such
+signal, the hub also sends it while the switch is off and placements on the device are open, and that list is the
+target's, below), the area's `capacity` asks the hub whether another
 device has room (`room`) when its own device has none, and answers `elsewhere`; the controller then names the head's
 short-lived download link (`agent_runner.ci.github.AppGitHub.archive_url`) with its `check`, and the area hands the
 check to the hub (`place`) instead of waiting. The order - the head, the check, the owner and the link - is sealed under
@@ -503,7 +505,8 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
 
 
 async def device_step(run: Any) -> None:
-    """The reconcile step (module docstring, **The target**): only while the hub names `ci_placements`."""
+    """The reconcile step (module docstring, **The target**): only while the hub names `ci_placements`, whatever
+    `ci_place` says (a placement made before the switch went off still finishes)."""
     context, desired = run.context, run.desired
     orders = None if desired is None else desired.get("ci_placements")
     if not isinstance(orders, list):
