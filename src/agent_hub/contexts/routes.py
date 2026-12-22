@@ -522,10 +522,12 @@ def _pr_links(
     cursor: str | None,
     limit: int,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
+        person_id = None if person is None else UUID(person)
         return store.list_links(
             connection,
             wg,
@@ -537,7 +539,13 @@ def _pr_links(
             open_only=state == "open",
             obligation_only=state == "obligation",
             by_person=_by_person(context),
+            person=person_id,
+            open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),
         )
+
+
+PERSON_STATES = ("open", "obligation")
+"""The lists of a workgroup that take the query `person` (`get_pr_links`): `state=open` and `state=obligation`."""
 
 
 def _by_person(context: HubContext) -> bool:
@@ -546,7 +554,13 @@ def _by_person(context: HubContext) -> bool:
     return context.config.features.enabled(features.PULLS_STALE_BY_PERSON)
 
 
-@router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
+@router.get(
+    "/v1/workgroups/{wg}/pr-links",
+    auth="browser",
+    right="wg:read",
+    read_resource="workgroup.pr_links",
+    query_features={"person": features.PULLS_ONE_PAGE},
+)
 async def get_pr_links(
     context: Context,
     principal: CurrentPrincipal,
@@ -556,13 +570,28 @@ async def get_pr_links(
     cursor: str | None = None,
     limit: str | None = None,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
+    """The links of a workgroup (03-api.md); `person` (the feature `pulls_one_page`, a parameter of the route only while
+    it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
-    found_state = _query("state", state, STATE_RE)
+    found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
+    if found_person is not None and (found_task is not None or found_state not in PERSON_STATES):
+        # `person` is a parameter of the workgroup's open list and its list of open obligations only (the two lists
+        # the one page reads, each measured, PULLS-ONE-PAGE): with any other list it is refused like an unknown query
+        raise HubError("request_invalid")
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     work = functools.partial(
-        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, state=found_state
+        _pr_links,
+        context,
+        user,
+        wg_id,
+        task=found_task,
+        cursor=found_cursor,
+        limit=count,
+        state=found_state,
+        person=found_person,
     )
     return await asyncio.to_thread(work)
 
