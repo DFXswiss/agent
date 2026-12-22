@@ -68,6 +68,9 @@ ends it: `upstream_error` for `archive_invalid`, the refusal's own code for `pat
 
 **Not covered** (ADR-2039 section 6): a pull request opened with `gh pr create`, on GitHub's web page or by a local
 agent outside the platform's operations, and a branch pushed by a local agent: none of them passes these executors.
+A branch `github.push` creates (a commit to a new branch name, pushed; `push.py`, `commit._parent`) passes no start
+check either - a declared gap, a decision of the task's main session, as a check there would widen the owner's E-93
+exception; `github.create_pull_request` still refuses its pull request before one exists, which is the net.
 """
 
 from __future__ import annotations

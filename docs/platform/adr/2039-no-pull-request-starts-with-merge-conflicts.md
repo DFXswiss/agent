@@ -85,6 +85,8 @@ At the time of the incident the platform told conflicts of pull requests that ex
 6. **Not covered.**
    A pull request opened with `gh pr create`, on GitHub's web page or by a local agent outside the platform's operations, and a branch a local agent pushes with git, pass none of these executors.
    The conflict watch still tells a conflict of such a pull request once it is linked to a task.
+   A branch that `github.push` creates - a commit to a new branch name, pushed (`push.py`, with the parent `commit._parent` takes from the session's checkout) - passes no start check either: a declared gap (decision of the task's main session, 2026-12-22), as a check in `github.push` would widen the owner's E-93 exception (section 7).
+   `github.create_pull_request` still refuses its pull request before one exists, which is the net.
    Conflicts that only rename detection shows - a rename against a rename of the same file, a rename against an added file - are not seen, as the platform's merge detects no renames (`merge3`), as in `github.merge_base`; a declared gap (decision of the task's main session, 2026-12-22).
    A line conflict the platform's merge lists as `content` although `git merge-file` would merge it is still possible where an alignment over untrusted regions conflicts as well; GitHub's own `mergeable` of the opened pull request is the later net for it too.
    The other direction is declared as well (decision of the task's main session, 2026-12-22): the line merge can call a file clean that `git merge-file` conflicts on, from an ambiguous alignment of repeated lines (ancestor `a, return, a`, head `a, return`, base `a, a, return`); rare, and the platform computes nothing more for it.
