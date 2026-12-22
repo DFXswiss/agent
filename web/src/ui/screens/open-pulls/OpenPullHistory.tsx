@@ -40,6 +40,7 @@ import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useUnits } from '../monitoring/units';
+import { useAgeChoice } from './age';
 
 /** The key of the window in the address. */
 export const HISTORY_KEY = 'history';
@@ -80,9 +81,14 @@ interface HistoryRead {
 }
 
 /** The history of `org` for the window and the person, one read at a time; an older answer is dropped. */
-export function useOpenHistory(org: string, days: HistoryDays, person: string | null): HistoryRead {
+export function useOpenHistory(
+  org: string,
+  days: HistoryDays,
+  person: string | null,
+  age: string | null = null,
+): HistoryRead {
   const { app } = useAppEnv();
-  const key = `${org} ${days} ${person ?? ''}`;
+  const key = `${org} ${days} ${person ?? ''} ${age ?? ''}`;
   const [state, setState] = useState<{
     readonly key: string;
     readonly answer: OpenHistory | null;
@@ -94,7 +100,7 @@ export function useOpenHistory(org: string, days: HistoryDays, person: string | 
   const read = useCallback(() => {
     seq.current += 1;
     const mine = seq.current;
-    loadOpenHistory(app.tasks, org, days, person).then(
+    loadOpenHistory(app.tasks, org, days, person, age).then(
       (answer) => {
         if (alive.current && seq.current === mine) setState({ key, answer, readAt: Date.now(), error: null });
       },
@@ -103,7 +109,7 @@ export function useOpenHistory(org: string, days: HistoryDays, person: string | 
           setState({ key, answer: null, readAt: null, error: sendErrorCode(failure) });
       },
     );
-  }, [app, org, days, person, key]);
+  }, [app, org, days, person, age, key]);
   useEffect(() => {
     alive.current = true;
     read();
@@ -129,13 +135,17 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
   const [personValue] = useQueryParam(PERSON_KEY);
   const days = daysOf(range);
   const person = personOf(personValue);
-  const read = useOpenHistory(org, days, person);
+  const { age } = useAgeChoice();
+  const read = useOpenHistory(org, days, person, age);
   const answer = read.answer;
   const data = useMemo(() => (answer === null ? null : historyChartData(answer)), [answer]);
   const readAt = read.readAt ?? 0;
   const time = (at: number) => logTime(at, { locale, timeZone: localTimeZone(), now: readAt });
   const count = (value: number) => formatNumber(value, locale);
   const title = t(person === null ? 'repos.open.history.title' : 'repos.open.history.title.person');
+  // with an age, the slots from before the hub counted per age are a gap of their own, said once with since when the
+  // figures exist (ADR-1516 section 11): never a zero, never an estimate
+  const absent = answer === null ? 0 : answer.points.filter((item) => item.state === 'absent').length;
   const complete = answer === null ? [] : completePoints(answer);
   const gaps = answer === null ? 0 : answer.points.length - complete.length;
   const stale = answer?.latestAt != null && readAt - answer.latestAt > 2 * answer.slotSeconds * 1000;
@@ -145,6 +155,7 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
       data-testid="open-pulls.history"
       data-days={days}
       data-person={person ?? ''}
+      data-age={age ?? ''}
     >
       {/* the range and, behind the (i), what the chart counts (calm page: the explanation on request, C6) */}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -186,6 +197,13 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
               </span>
             </>
           )}
+        </p>
+      )}
+      {age !== null && answer !== null && answer.ageSince !== undefined && absent > 0 && (
+        <p className="text-sm text-gray-700" data-testid="open-pulls.history.age-gap">
+          {answer.ageSince === null
+            ? t('repos.open.history.age.none')
+            : t('repos.open.history.age.since', { at: time(answer.ageSince) })}
         </p>
       )}
       {stale && (

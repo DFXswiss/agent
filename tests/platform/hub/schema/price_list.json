@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["version", "integer"],
+    ["valid_from", "timestamp with time zone"],
+    ["document", "jsonb"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "usage charges and prepaid credit (KOR-31, migration 0014, 12-billing.md section 3)"
+    ]
+  }
+}

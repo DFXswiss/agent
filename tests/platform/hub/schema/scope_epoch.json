@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["epoch", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["created_seq", "integer"]
+  ],
+  "primary_key": ["scope", "scope_id", "epoch"],
+  "closed": [
+    ["scope", ["org", "wg", "cred"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

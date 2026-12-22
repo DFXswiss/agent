@@ -219,6 +219,7 @@ runner_usage_day: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code c
 runner_usage_2h: metrics | wg_id:uuid ts:time owner_id:uuid entity_kind:code core_seconds:number cpu_seconds:number
 runner_usage_hour: metrics | wg_id:uuid ts:time owner_id:uuid kind:code core_seconds:number
 runner_usage_hour_kind: metrics | wg_id:uuid ts:time kind:code core_seconds:number
+runner_usage_person_hour: metrics | wg_id:uuid ts:time owner_id:uuid core_seconds:number
 runner_usage_person_day: metrics | wg_id:uuid day:time owner_id:uuid core_seconds:number
 ci_vm: metrics | vm_id:code session_id:uuid recorded_at:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
@@ -341,6 +342,8 @@ sprint: sprints | id:uuid org_id:uuid board_id:uuid number:number state:code sta
   started_at:time started_by:uuid completed_at:time completed_by:uuid created_by:uuid created_at:time
   archived_at:time archived_by:uuid
 task_due_day: dates | task_id:uuid day:time org_id:uuid wg_id:uuid at:time
+task_follow: tasks | task_id:uuid org_id:uuid wg_id:uuid topic_id:uuid requested_by:uuid requested_at:time state:code
+  attempts:number next_at:time finished_at:time reason:code frames:flag generation:number
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code

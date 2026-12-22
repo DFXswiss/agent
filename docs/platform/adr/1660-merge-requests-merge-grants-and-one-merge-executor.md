@@ -118,6 +118,7 @@ What existed before this decision:
   - `rights_lost` when a person actor is no longer an active member of the organization or no longer has `wg:write`;
   - `grant_revoked` when the covering grant was revoked or ended, or no longer covers the request;
   - `switch_off` when the workgroup's auto-merge switch of ADR-695 is off for a request of the hub's own paths (a workgroup that never set it has it on, ADR-695 "merge by default"), and `order_ended` when the merge order of such a request ended;
+  - `opt_out` when any link of the pull request is set `off` for auto-merge, for a request of auto-merge's paths (`auto_merge`, `merge_order`, `coordinator`): an opt-out holds for the pull request across every link of every session and task (amendment of 2026-12-22, ADR-695 section 1);
   - `pull_unknown` when the hub's reader no longer holds the pull request linked to the workgroup;
   - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
   - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;
@@ -125,6 +126,7 @@ What existed before this decision:
   - `policy_changed` when the trusted policy version is no longer the pinned one;
   - `assessment_failed` when the decision engine does not pass exactly this head under the pinned version; its own reasons stay the decision engine's record.
     A refusal of the workgroup's own criteria of exactly the head is recorded with its own reason instead (`branch_protected`, `checks_not_green`, `approvals_missing`; amendment of 2026-12-19 on ADR-1316 D-7).
+    An assessment that has no fresh facts of the head yet refuses nothing (amendment of 2026-12-22 below).
 - Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
 - A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued`, the time `enqueued_at` and no attempt.
   - It is looked at again at most once a minute (at once after a cancel), never ahead of a request of its base that does not wait there; a look reads first whether GitHub merged it (`merged`), then runs every check but the assessment.
@@ -249,7 +251,19 @@ It amends section 5; every other section stays as it is.
   Every other link waits `constraints_unjudged`, so the executor never receives a link it would refuse whatever the head is; nor a link of an organization its writer cannot write for now (section 3, `_writable`), which it would never claim and which waits `executor_unavailable`.
 - A refusal of a judged workgroup's criteria of exactly the head (`branch_protected`, `checks_not_green`, `approvals_missing`; `merging.policy.HEAD_CRITERIA`) is the request's reason itself, not `assessment_failed` (section 4).
   Auto-merge takes it as a refusal of the head (`refused`, the facts kept) and orders again on new facts, an approval or a green check, as it did for a device's refusal before WP-29a (`agent_hub.automerge.store._executed`).
-  `facts_unread`, `merge_criteria` and every other failed assessment stay `assessment_failed`, counted as unclear.
+  `facts_unread`, `merge_criteria` and every other failed assessment stay `assessment_failed`, counted as unclear; `facts_unread` of facts that are not fresh is no refusal since the amendment of 2026-12-22.
 - What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
 - The owner's decision (2026-12-19, fail closed): a workgroup with `separate_duties` on stays refused on the hub (`separate_duties_unread`) until the hub keeps who made and pushed each head's commits and merges as an identity that made none of them, or the workgroup drops the rule; since WP-29a its finished links wait `constraints_unjudged`, and a person merges them.
 - Every route and statement holds 100 ms (ADR-1191, hub-call inventory M60, `tests/platform/hub/merging/test_merge_constraints_timing.py`).
+
+## Amendment (2026-12-22): a request without fresh facts waits for them (section 4)
+
+On 2026-12-22 agent#2035 was refused three times and agent#1980 and #1811 once with `assessment_failed`, blocker `facts`, although each was finished: the hub had no fresh facts of the head, and a person merged #2035 by hand.
+No fact of a head fails while the hub has no fresh facts of it, so such an assessment refuses nothing.
+The assessor answers `facts_pending` (`merging.policy.FACTS_PENDING`), also where the workgroup's kept criteria found no facts to judge (`facts_unread` with an assessment of verdict `unknown` on the rule `facts`).
+The executor puts the request back to `queued` without an attempt, with the reason `facts_pending`, audited `requeued` once.
+It then only moves its `looked_at` in the executor's passes (every 10 seconds, `merging.jobs.INTERVAL_SECONDS`; at least `FACTS_RECHECK_SECONDS`, 5 seconds, apart) until the kept facts of its head are fresh as the assessor judges them (`hubfacts.fresh`), and claims and assesses it again then.
+A waiting request holds back no younger request of its base: the same pass takes the next one (up to `PENDING_PER_BASE` waiting requests per base and pass).
+It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
+After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
+The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).

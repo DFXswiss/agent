@@ -7,10 +7,12 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.metrics import device, probes, vm
@@ -31,6 +33,15 @@ def test_run_probe_runs_the_argv_and_maps_failures() -> None:
     assert (done.returncode, done.stdout) == (0, "ok\n")
     assert probes.run_probe(["/nonexistent/run15-tool"], 5.0).returncode == 127
     assert probes.run_probe([sys.executable, "-c", "import time; time.sleep(5)"], 0.2).returncode == 124
+
+
+def test_a_probe_the_process_bound_refuses_is_a_failed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The spawner's device-wide process bound (VM-58) refused the start: the probe failed (126), the round goes on."""
+    monkeypatch.setattr(spawner, "RUNNING", spawner.Running(0))
+    monkeypatch.setattr(spawner, "RUNNING_WAIT_S", 0.0)
+    monkeypatch.setattr(spawner, "log", lambda _line: None)
+    done = probes.run_probe([sys.executable, "-c", "print('ok')"], 5.0)
+    assert (done.returncode, done.stdout, done.stderr) == (126, "", f"{sys.executable}: spawn_refused process_limit")
 
 
 def test_read_text(tmp_path: Path) -> None:
@@ -70,29 +81,88 @@ def test_default_tools_run_in_a_thread() -> None:
 # -- device -------------------------------------------------------------------------------------------------------
 
 
+VOLUME = SimpleNamespace(
+    f_frsize=1024, f_bsize=4096, f_blocks=971298980, f_bfree=971298980 - 838309272, f_bavail=120000000
+)
+"""The `statvfs` of the volume of the VM storage of a recorded device (1 KiB fragments)."""
+
+
+def recorded_volume(path: str) -> SimpleNamespace:
+    assert path == "/"  # no /lima on this machine: the volume it would lie on (`device.volume_path`)
+    return VOLUME
+
+
 def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
-    values = asyncio.run(device.sample(tools(fake_run), {"LIMA_HOME": "/lima"}, WALL))
+    values = asyncio.run(
+        device.sample(tools(fake_run, statvfs=recorded_volume, is_mount=lambda _p: False), {"LIMA_HOME": "/lima"}, WALL)
+    )
     assert values == device.DeviceValues(
         cpu_ratio=round((100 - 78.83) / 100 * 10, 4),
         mem_used_bytes=(983563 - 838 + 163533 + 343534) * 16384,  # app memory + wired + compressor (ADR-953)
         mem_total_bytes=34359738368,
-        disk_used_bytes=(971298980 - 107305944) * 1024,  # total less available, not the column `Used` (`parse_df`)
+        disk_used_bytes=(971298980 - 120000000) * 1024,  # total less available (#1909), not df's `Used`
         disk_total_bytes=971298980 * 1024,
         net_rx_bytes=6733903200 + 1028934,
         net_tx_bytes=111747567845 + 844937,
         uptime_seconds=3600,
         ok=True,
+        disk_avail_bytes=120000000 * 1024,
     )
+    # the volume is read with `statvfs`, on macOS and Linux alike (#1865): no `df` any more
     assert sorted(fake_run.calls) == sorted(
-        [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), ["/bin/df", "-k", "/lima"],
-         list(device.NETSTAT_ARGV)]
-    )  # fmt: skip
+        [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), list(device.NETSTAT_ARGV)]
+    )
+
+
+def test_used_is_total_less_available_never_total_less_free() -> None:
+    """#1909 kept through the merge into #1865: on APFS the free blocks count one volume and the available space the
+    whole container, so used is the total less the available space (never df's `Used`, total less free), used and
+    available add up to the total, and a volume that reports more available than its total is never below zero."""
+    apfs = device.volume(tools(FakeRun(), statvfs=lambda _p: VOLUME), "/")
+    assert apfs == device.Volume(971298980 * 1024, (971298980 - 120000000) * 1024, 120000000 * 1024)
+    assert apfs.used_bytes != (VOLUME.f_blocks - VOLUME.f_bfree) * 1024
+    assert apfs.used_bytes + apfs.avail_bytes == apfs.total_bytes
+    over = SimpleNamespace(f_frsize=4096, f_bsize=4096, f_blocks=10, f_bfree=12, f_bavail=12)
+    assert device.volume(tools(FakeRun(), statvfs=lambda _p: over), "/") == device.Volume(40960, 0, 49152)
+
+
+def test_a_work_volume_with_a_limit_of_its_own_is_reported_apart(fake_run: FakeRun) -> None:
+    """#1865: a legacy work volume (an APFS quota of 100 GiB) reports its own figures beside the container's; once it
+    has the container's size (migrated), it is no figure of its own; an unreadable volume is no figure, never zero."""
+    gib = 2**30
+    work = SimpleNamespace(
+        f_frsize=4096, f_bsize=4096, f_blocks=100 * gib // 4096, f_bfree=85 * gib // 4096, f_bavail=85 * gib // 4096
+    )
+
+    def volumes(path: str) -> SimpleNamespace:
+        return work if path == device.WORK_VOLUME else VOLUME
+
+    capped = asyncio.run(
+        device.sample(tools(fake_run, statvfs=volumes, is_mount=lambda _p: True), {"LIMA_HOME": "/"}, WALL)
+    )
+    assert capped.work == device.Volume(100 * gib, 15 * gib, 85 * gib)
+    work.f_blocks = VOLUME.f_blocks * 4  # the container's size: no limit of its own
+    migrated = asyncio.run(
+        device.sample(tools(fake_run, statvfs=volumes, is_mount=lambda _p: True), {"LIMA_HOME": "/"}, WALL)
+    )
+    assert migrated.work is None
+
+    def unreadable(_path: str) -> SimpleNamespace:
+        raise PermissionError("denied")
+
+    gap = asyncio.run(device.sample(tools(fake_run, statvfs=unreadable, is_mount=lambda _p: True), {}, WALL))
+    assert (gap.disk_used_bytes, gap.disk_total_bytes, gap.disk_avail_bytes, gap.work, gap.ok) == (
+        None,
+        None,
+        None,
+        None,
+        False,
+    )
 
 
 def test_device_sample_with_failing_probes(fake_run: FakeRun) -> None:
     fake_run.answers["sysctl"] = (1, "sysctl: unknown oid 'kern.boottime'\n")
-    fake_run.answers["df"] = (1, "")
-    values = asyncio.run(device.sample(tools(fake_run), {}, WALL))
+    values = asyncio.run(device.sample(tools(fake_run, statvfs=lambda _p: (_ for _ in ()).throw(OSError())), {}, WALL))
     assert values.ok is False
     assert (values.cpu_ratio, values.mem_total_bytes, values.uptime_seconds, values.disk_used_bytes) == (
         None,
@@ -111,7 +181,9 @@ def test_device_boot_time_in_the_future_is_zero_uptime(fake_run: FakeRun) -> Non
 def test_lima_home() -> None:
     assert device.lima_home({"LIMA_HOME": "/x"}) == "/x"
     assert device.lima_home({"HOME": "/home/runner"}) == "/home/runner/.lima"
-    assert device.lima_home({}) == os.path.join(os.path.expanduser("~"), ".lima")
+    # without HOME no lookup of the account database in the runner's process (2026-12-22; red before: `~` was looked up)
+    assert device.lima_home({}) == device.NO_HOME == "/var/empty/.lima"
+    assert device.lima_home({"HOME": ""}) == device.NO_HOME
 
 
 # -- VM host side -------------------------------------------------------------------------------------------------
@@ -160,7 +232,11 @@ def test_host_values_of_running_instances(tmp_path: Path) -> None:
             disk_used_bytes=blocks,
             net_rx_bytes=2940810,
             net_tx_bytes=390411,
-        )
+        ),
+        # a stopped VM keeps its disk: its file is read, no process value is made up (#1865)
+        "wp-test-arp-2": vm.HostVm(
+            None, None, None, None, None, os.stat(Path(stopped.dir) / "disk").st_blocks * 512, None, None
+        ),
     }
     assert run.calls[0] == ["/usr/sbin/lsof", "-F", "pn", f"{one.dir}/disk"]
     assert run.calls[1] == ["/bin/ps", "-o", "pid=,%cpu=,rss=,etime=", "-p", "92989,92995"]
@@ -187,10 +263,17 @@ def test_top_argv_names_each_pid_once() -> None:
     assert vm.top_argv([3, 1, 3]) == ("/usr/bin/top", "-l", "1", "-stats", "pid,mem", "-pid", "1", "-pid", "3")
 
 
-def test_host_values_without_running_instances_run_nothing(tmp_path: Path) -> None:
+def test_host_values_without_running_instances_run_no_probe_but_read_the_disks(tmp_path: Path) -> None:
+    """A stopped VM starts no process probe; its disk file is still read (#1865), and a missing one says so."""
     run = FakeRun({})
-    assert asyncio.run(vm.host_values(tools(run), [instance(tmp_path, "a", status="Stopped")])) == {}
+    one = instance(tmp_path, "a", status="Stopped")
+    found = asyncio.run(vm.host_values(tools(run), [one]))
+    assert found == {
+        "a": vm.HostVm(None, None, None, None, None, os.stat(Path(one.dir) / "disk").st_blocks * 512, None, None)
+    }
     assert run.calls == []
+    os.remove(Path(one.dir) / "disk")
+    assert asyncio.run(vm.host_values(tools(run), [one]))["a"].disk_host_probe == "failed"
 
 
 def test_host_values_when_the_probes_fail(tmp_path: Path) -> None:
@@ -201,9 +284,22 @@ def test_host_values_when_the_probes_fail(tmp_path: Path) -> None:
 
     run = FakeRun({"lsof": (2, ""), "ps": (1, "garbage"), "top-mem": (0, "garbage"), "nettop": (1, "")})
     found = asyncio.run(vm.host_values(tools(run, stat=failing_stat), [one]))
-    assert found["wp-test-arp-1"] == vm.HostVm(None, 92989, None, None, None, None, None, None)
+    assert found["wp-test-arp-1"] == vm.HostVm(None, 92989, None, None, None, None, None, None, "failed")
     # ps and top still run for the hostagent; nettop for its bytes
     assert [call[0] for call in run.calls] == ["/usr/sbin/lsof", "/bin/ps", "/usr/bin/top", "/usr/bin/nettop"]
+
+
+def test_a_disk_file_the_runner_may_not_read_is_named_so(tmp_path: Path) -> None:
+    """#1865: a disk file in a slot account's home (0700) is never read by the runner: the read says
+    `no_permission`, not a silent null (the slot's wrapper reads it instead, `SlotCommand.disk_blocks`)."""
+    one = instance(tmp_path, "wp-test-arp-1")
+
+    def denied(path: str) -> os.stat_result:
+        raise PermissionError(path)
+
+    run = FakeRun({"lsof": (2, ""), "ps": (1, ""), "top-mem": (0, ""), "nettop": (1, "")})
+    found = asyncio.run(vm.host_values(tools(run, stat=denied), [one]))
+    assert (found["wp-test-arp-1"].disk_used_bytes, found["wp-test-arp-1"].disk_host_probe) == (None, "no_permission")
 
 
 def test_host_values_without_hostagent_pid(tmp_path: Path) -> None:

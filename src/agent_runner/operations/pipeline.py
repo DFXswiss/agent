@@ -53,18 +53,17 @@
    **GitHub's quota** (HOT-52): a check that fails while the GitHub account's request quota is used up (the client
    noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
    failure: until `QUOTA_HOLD_S` after the request, checked again once the wait the client noted has passed - the
-   quota's reset, or below a floor of the hub the end of the hub's view that named it (`quota.Budget.recheck`) - with
-   no request to GitHub before, then it goes on by itself or is held again. Nobody is asked to do anything, so there is
-   no `waiting` event and no `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with
-   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`; after a reset every
-   waiting step asks at once) is held the same way with the reason `github_unavailable` and checked again after
-   `UNAVAILABLE_RECHECK_S`.
+   quota's reset, or below a floor of the hub the end of the hub's view that named it, or below the daemon's own floor
+   at most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`) - with no request to GitHub before, then it goes on by
+   itself or is held again. Nobody is asked to do anything, so there is no `waiting` event and no `HOLD_MAX`; at
+   `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with `upstream_error` after a request found GitHub
+   unreachable or failing (`quota.Note.transient`; after a reset every waiting step asks at once) is held the same way
+   with the reason `github_unavailable` and checked again after `UNAVAILABLE_RECHECK_S`.
    **Telling it** (HOT-52, `GITHUB_WAITS`): while an operation waits for GitHub (held, or an executor waiting for the
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
    the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
-   `_report_wait`), whose overview shows `working/github_wait` with that time. `github_waiting()` tells the branch
-   keeper to leave GitHub to these steps.
+   `_report_wait`), whose overview shows `working/github_wait` with that time.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -568,9 +567,7 @@ class Pipeline:
         request = checks.CheckRequest(
             op_type=op.type,
             params=op.params,
-            session=session,
             settings=current,
-            catalog=env.catalog,
             connected=connected,
             task_commits=frozenset(commits),
         )
@@ -604,7 +601,7 @@ class Pipeline:
         session = await self._session(op)
         if error is None and session is None:
             error = CheckFailed("not_found", message="The session is not known on this device.").error()
-            # its session is gone: it waits for GitHub no more (`github_waiting`), and the hub learns the session's wait
+            # its session is gone: it waits for GitHub no more (`_quota_until`), and the hub learns the session's wait
             if self._quota_until.pop(op.id, None) is not None or op.session_id in self._reported:
                 await self._report_wait(op.session_id)
         if error is None:
@@ -867,11 +864,6 @@ class Pipeline:
         self.line(f"waiting operation_id={op.id} reason={reason}")
 
     # -- waiting for GitHub (HOT-52) -----------------------------------------------------------------------------
-
-    def github_waiting(self) -> bool:
-        """Some operation waits for GitHub (its quota or an answer): background work (the branch keeper) waits too,
-        so the steps a person waits for get GitHub first after the wait."""
-        return bool(self._quota_until)
 
     def waiting_of(self, op: Operation) -> dict[str, Any] | None:
         """`waiting` of a `pending` answer: why the operation waits for GitHub and when the platform checks it again,

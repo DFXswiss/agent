@@ -32,6 +32,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   program's login
   (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
   (`agent_hub.usage.binding.family_ignored`).
+  Such a reading from a device that is no central executor taking the measurement is `403 forbidden`, as the usage
+  area's handler refuses it (`agent_hub.usage.binding.family_refused`, decision of 2026-12-22, variant B): no limit
+  ended and no decision left.
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -41,7 +44,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   nothing. A change derives the task again (its attention record shows `quota_wait` / `quota_choice` while its main
   session waits). With `cause: github_quota` (HOT-52) the item is instead the GitHub quota wait of the session's
   operations: `session.github_wait_until` / `github_wait_at` the same way (the model-quota wait stays as it is); the
-  task shows `working/github_wait` with that time while a live session of it waits. With `cause: model_retry` (FIX-02
+  task shows `working/github_wait` with that time while a live session of it waits. Every report that names a new end
+  of that wait is a defect (ADR-1914): the audit row `github.quota_wait` and the counter of the lane `operation`
+  (`agent_hub.github_budgets.defects`). With `cause: model_retry` (FIX-02
   amendment 2026-12-11) it is the time the platform continues by itself the turn a model error ended
   (`agent_runner.model.retry`; null: none is due any more): `session.retry_wait_until` / `retry_wait_at` the same way;
   the task shows `working/model_retry` with that time while a live session of it waits. A session that ended
@@ -106,6 +111,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.central import channel, relay
 from agent_hub.central import store as central_store
 from agent_hub.errors import HubError
+from agent_hub.github_budgets import defects
 from agent_hub.models import access, dfx, limits, pending, quotas
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
@@ -222,6 +228,9 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     if binding.family_ignored(body.family):
         return
     if body.family is not None:
+        # the list the usage area's handler of this item read already (kept on the item context, read once)
+        if binding.family_refused(body.family, item.device, binding.measuring(item)):
+            raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
         key = limits.own_key(body.owner_id, body.family)
     else:
         key = body.subscription_id or limits.own_key(body.owner_id)
@@ -321,7 +330,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
-    # a deferral holds for new placements only: the sessions on the access stay
+    # a deferral holds for new placements only: the sessions on the access stay; the refused session itself leaves it
+    # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
     if key is not None and set(made) - {limits.DEFERRED}:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
 
@@ -398,8 +408,9 @@ def switch_notice(item: ItemContext, body: AuditBody) -> None:
 
 
 def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
-    """Store the wait of a session (module docstring)."""
-    _org, _wg, task_id, session = session_on_device(item, body.session_id)
+    """Store the wait of a session (module docstring); a new end of a GitHub quota wait is a defect (ADR-1914,
+    `agent_hub.github_budgets.defects.session_wait`)."""
+    org, wg, task_id, session = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
     until = None if body.wait_until is None else moment(body.wait_until)
     if body.cause in KEPT_APART:
@@ -412,6 +423,10 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
             (until, moment(body.at), session, moment(body.at), until),
         ).fetchone()
         if changed is not None:
+            if body.cause == GITHUB_QUOTA and until is not None:
+                at = min(moment(body.at), item.now)
+                found = defects.SessionWait(org, wg, task_id, session, item.device, at, until)
+                defects.session_wait(item.connection, found, item.now)
             refresh_task(item.connection, task, item.now, Actor("device", item.device), item.effects)
         return
     choice = body.dfx_choice and until is not None

@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["name", "text"],
+    ["on", "boolean"],
+    ["seq", "integer"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "0023 (ADR-079)"
+    ]
+  }
+}

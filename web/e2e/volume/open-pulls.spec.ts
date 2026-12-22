@@ -10,7 +10,8 @@
 // devices at volume.
 // The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one complete page of ADR-1516
 // section 9 (the feature `pulls_one_page`): the page that shows everything, its table holding every repository of the
-// setting (`list:open-pulls.all`); `/o/:org/pulls/repos` and `/o/:org/open-pulls/all` lead to that table (`#repos`).
+// setting (`list:open-pulls.all`) and every open pull request of them (`list:open-pulls.every`,
+// `list:open-pulls.every.release`); `/o/:org/pulls/repos` and `/o/:org/open-pulls/all` lead to that table (`#repos`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -22,6 +23,8 @@ export const COVERS = [
   'list:open-pulls.all',
   'route:/o/:org/pulls/repos/:owner/:name',
   'list:open-pulls.repo',
+  'list:open-pulls.every',
+  'list:open-pulls.every.release',
   'route:/o/:org/open-pulls',
   'route:/o/:org/open-pulls/all',
   'route:/o/:org/settings/pull-overview',
@@ -38,7 +41,17 @@ const all: Pick<ViewSpec, 'primary' | 'ready'> = {
 };
 
 test('route:/o/:org/pulls', async ({ volume }, info) => {
-  await openView(volume, info, { id: 'route:/o/:org/pulls', path: orgPath(volume.data, '/pulls'), ...landing });
+  // the one page holds every open pull request of the setting's repositories, the feature and the release pull
+  // requests in two lists (ADR-1516 section 10): the core repository's open pull requests, whose read the seed keeps
+  // current
+  await openView(volume, info, {
+    id: 'route:/o/:org/pulls',
+    path: orgPath(volume.data, '/pulls'),
+    ...landing,
+    also: ['list:open-pulls.every', 'list:open-pulls.every.release'],
+  });
+  await expect(volume.page.getByTestId('pulls.every.feature.rows').first()).toBeVisible();
+  await expect(volume.page.getByTestId('pulls.every.release')).toBeVisible();
 });
 
 test('route:/o/:org/pulls/repos', async ({ volume }, info) => {

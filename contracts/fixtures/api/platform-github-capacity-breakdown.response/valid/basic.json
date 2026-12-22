@@ -1,0 +1,60 @@
+{
+  "identity": "installation:31",
+  "resource": "core",
+  "hours": 24,
+  "top": 2,
+  "total": {
+    "outcomes": {
+      "counted": 35,
+      "not_modified": 30,
+      "cached": 0,
+      "fresh": 60,
+      "coalesced": 0,
+      "batched": 0
+    },
+    "saved": 90,
+    "saved_share": 0.72,
+    "background_share": 0.2273,
+    "endpoints": [
+      {
+        "endpoint": "GET /repos/{r}/commits/*/check-runs",
+        "counted": 20,
+        "total": 80
+      }
+    ],
+    "callers": [
+      {
+        "kind": "github.get_checks",
+        "counted": 20,
+        "total": 80
+      }
+    ],
+    "tasks": [
+      {
+        "task_id": "01930099-0000-7000-8000-0000000000c1",
+        "counted": 20
+      }
+    ],
+    "untasked": 10
+  },
+  "by_hour": [
+    {
+      "hour": "2026-12-21T10:00:00.000Z",
+      "outcomes": {
+        "counted": 35,
+        "not_modified": 30,
+        "cached": 0,
+        "fresh": 60,
+        "coalesced": 0,
+        "batched": 0
+      },
+      "saved": 90,
+      "saved_share": 0.72,
+      "background_share": 0.2273,
+      "endpoints": [],
+      "callers": [],
+      "tasks": [],
+      "untasked": 35
+    }
+  ]
+}

@@ -30,6 +30,7 @@ from agent_runner.github import (
     migration_numbers,
     ops,
     pull_update,
+    quota,
     ready_rule,
     ready_shapes,
     review2_decision,
@@ -502,9 +503,10 @@ def fake(routes: dict[tuple[str, str], Any] | None = None) -> Any:
 
 
 def test_the_trusted_file_reads_or_fails_in_its_form() -> None:
-    """`trusted_config`, which the light-check and Ready rules use (`checks_rule`, `ready_rule`): the file of the
-    default branch, `{}` without one, `Unread` for an answer without content or a file out of form, and any other
-    failure of GitHub raised. Since WP-29a no attempt of the device reads it; these rules still do."""
+    """`trusted_config`: the file of the default branch, `{}` without one, `Unread` for an answer without content or a
+    file out of form, and any other failure of GitHub raised. Since WP-29a no attempt of the device reads it, and since
+    #2106 no module of `src` calls it; only the frozen light-check rule `checks_rule_original` of the hub's parity tests
+    does (its removal is a follow-up)."""
 
     async def body() -> None:
         assert await automerge.trusted_config(fake({CONFIG_ROUTE: contents(CONFIG)}), REPO, "main") == CONFIG
@@ -1511,6 +1513,51 @@ def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pyte
     assert ready_shapes.PERMIT.get() == frozenset()
     assert app.WANTED[automerge.READY_TYPE] == {**app.META, "pull_requests": "write", "contents": "write"}
     assert any("readied" in line for line in lines)
+
+
+def _lanes(merger: Merger) -> list[tuple[tuple[str, str | None], str]]:
+    """Record the caller and the lane of every REST request of the merger's client (`quota.CALLER`, `quota.lane_of`)."""
+    seen: list[tuple[tuple[str, str | None], str]] = []
+    original = merger.client.request
+
+    async def recording(method: str, path: str, **kwargs: Any) -> Any:
+        caller = quota.CALLER.get()
+        seen.append((caller, quota.lane_of(method, caller[0])))
+        return await original(method, path, **kwargs)
+
+    merger.client.request = recording  # type: ignore[method-assign]
+    return seen
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_the_hubs_ready_and_dispatch_orders_read_in_the_write_lane(
+    monkeypatch: pytest.MonkeyPatch, failing: bool
+) -> None:
+    """Incident of 2026-12-22: the device carried out the hub's orders under the caller `other`, so their reads of the
+    head and the draft were in the read lane, were held for the quota, and the order of the head was lost. Red on the
+    old state: the caller is `("other", None)` and the lane `read`. The caller is the one of the step again after the
+    order, also after a failed read."""
+    pulls = f"/repos/{REPO}/pulls/5"
+    for carry, wanted, kind, made in (
+        (automerge.ready, READY, automerge.READY_TYPE, readier),
+        (automerge.dispatch, START, automerge.DISPATCH_TYPE, dispatcher),
+    ):
+        merger = made(monkeypatch)
+        if failing:
+            # a 503 as the client classifies it (`client.KINDS` is closed; `unavailable` is none of its kinds)
+            merger.client.routes[("GET", pulls)] = GitHubError("server_error", status=503, retryable=True)
+        seen = _lanes(merger)
+        env: Any = SimpleNamespace(log=lambda _line: None)
+
+        async def body(carry: Any = carry, wanted: Any = wanted, env: Any = env) -> tuple[bool, tuple[str, str | None]]:
+            done = await carry(env, TARGET, ORDER, wanted)
+            return done, quota.CALLER.get()
+
+        done, after = asyncio.run(body())
+        assert done is not failing, kind
+        assert seen, kind
+        assert seen[0] == ((kind, TARGET.session_id), "write"), kind
+        assert after == ("other", None), kind
 
 
 @pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "review2_missing"])

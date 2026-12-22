@@ -1,0 +1,227 @@
+"""The expected hub schema, one file per table (U-HUB-schema, `tests/platform/hub/test_schema.py`).
+
+Every table of 02-data-model.md section 2 has its own file `schema/<table>.json` beside this module: its columns with
+their types in order, and every expectation keyed by the table - its composite primary key, unique constraints, named
+indexes and checks, closed value lists, defaults, the columns whose names may look like plaintext, the foreign keys of
+handed rows that never go with a device or session, the writer role's rights, and its flags (append-only, kept by its
+triggers, written by the owner only, unlogged, archived on removal, archive not copied). `notes` keeps, per aspect,
+the words that explained an entry. A pull request that adds a table adds one file, and one that changes a table
+changes that table's file, so two pull requests never write the same line unless they change the same table.
+
+The file name is the table's name, so no table can be listed twice. A file is read strictly (`read_table`): an unknown
+key, a value of another form or a flag written as `false` fails at import, before any test runs. The archives
+`<table>_removed` of the archived tables are derived, not listed: their columns are the order and time of removal and
+the archived table's columns, and only their triggers write them. Whether the files name exactly the tables of the
+migrated schema - no file for a table that does not exist, no table without a file - is
+`test_tables_and_columns_equal_the_specification`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+DIRECTORY = Path(__file__).resolve().parent / "schema"
+NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+"""The form of a table's name, which is its file's name."""
+PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+"""The table privileges the writer role may hold, in the order `has_table_privilege` is asked."""
+FLAGS = ("append_only", "keep", "owner_written", "unlogged", "archived", "not_copied")
+"""The flags a table file may set (`true`; absent is false)."""
+LISTS = ("primary_key", "unique", "indexes", "plaintext_allowed", "handed", "archive_indexes")
+"""The keys holding a list of texts."""
+PAIRS = ("checks", "defaults")
+"""The keys holding a list of `[text, text]`."""
+KEYS = frozenset({"columns", "writer", "closed", "notes", *FLAGS, *LISTS, *PAIRS})
+REMOVED_COLUMNS = [("removed_seq", "bigint"), ("removed_at", "timestamp with time zone")]
+"""The first columns of an archive `<table>_removed` (rule E-66, migration 20261210092541_removed_archives)."""
+
+
+class TableFileError(ValueError):
+    """A table file that does not have the form of this module."""
+
+
+@dataclass(frozen=True)
+class Table:
+    """The expectations of one table (module docstring)."""
+
+    name: str
+    columns: list[tuple[str, str]]
+    writer: frozenset[str]
+    primary_key: tuple[str, ...] = ()
+    unique: tuple[str, ...] = ()
+    indexes: tuple[str, ...] = ()
+    checks: tuple[tuple[str, str], ...] = ()
+    closed: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    defaults: tuple[tuple[str, str], ...] = ()
+    plaintext_allowed: tuple[str, ...] = ()
+    handed: tuple[str, ...] = ()
+    archive_indexes: tuple[str, ...] = ()
+    """The named indexes of its derived archive `<table>_removed` (an archived table only)."""
+    flags: frozenset[str] = frozenset()
+    notes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+def _texts(value: Any, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise TableFileError(f"{where}: a list of texts")
+    return tuple(value)
+
+
+def _pairs(value: Any, where: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, list) or not all(
+        isinstance(item, list) and len(item) == 2 and all(isinstance(part, str) and part for part in item)
+        for item in value
+    ):
+        raise TableFileError(f"{where}: a list of [text, text]")
+    return tuple((item[0], item[1]) for item in value)
+
+
+def _check_form(file: str, data: Mapping[str, Any]) -> None:
+    """One form per fact: no empty list (a key is left out instead), a flag only as `true`, an archive's indexes only
+    on an archived table, and the writer's rights the flags fix (section 1.4): a table kept by its triggers or written
+    by the owner only is read by the writer and nothing else; an [AO] table the writer writes is read and appended to,
+    nothing else."""
+    empty = sorted(key for key in (*LISTS, *PAIRS, "closed", "notes") if key in data and not data[key])
+    if empty:
+        raise TableFileError(f"{file}: {empty} empty (leave such a key out)")
+    for flag in FLAGS:
+        if flag in data and data[flag] is not True:
+            raise TableFileError(f"{file} {flag}: only true (absent is false)")
+    if "archive_indexes" in data and "archived" not in data:
+        raise TableFileError(f"{file} archive_indexes: only for an archived table")
+    writer = set(data["writer"])
+    if ("keep" in data or "owner_written" in data) and writer != {"SELECT"}:
+        raise TableFileError(f'{file} writer: a kept or owner-written table is only read by the writer, ["SELECT"]')
+    if "append_only" in data and "owner_written" not in data and writer != {"SELECT", "INSERT"}:
+        raise TableFileError(f'{file} writer: the writer only reads and appends to an [AO] table, ["SELECT", "INSERT"]')
+
+
+def read_table(path: Path) -> Table:
+    """The table of one file; `TableFileError` naming the file and the key for anything out of form."""
+    name = path.name.removesuffix(".json")
+    if not path.name.endswith(".json") or NAME.fullmatch(name) is None:
+        raise TableFileError(f"{path.name}: not <table>.json")
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # a key twice - two lists of a clean merge of two pull requests - is refused, never one of them kept
+        found: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in found:
+                raise TableFileError(f"{path.name}: key {key!r} twice")
+            found[key] = value
+        return found
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    except json.JSONDecodeError as error:
+        raise TableFileError(f"{path.name}: {error}") from None
+    if not isinstance(data, dict):
+        raise TableFileError(f"{path.name}: not an object")
+    unknown = sorted(set(data) - KEYS)
+    if unknown:
+        raise TableFileError(f"{path.name}: unknown keys {unknown}")
+    for required in ("columns", "writer"):
+        if required not in data:
+            raise TableFileError(f"{path.name}: no {required}")
+    columns = list(_pairs(data["columns"], f"{path.name} columns"))
+    if not columns:
+        raise TableFileError(f"{path.name} columns: none")
+    writer = _texts(data["writer"], f"{path.name} writer")
+    if not set(writer) <= set(PRIVILEGES) or "SELECT" not in writer:
+        raise TableFileError(f"{path.name} writer: privileges of {PRIVILEGES}, SELECT among them")
+    closed = data.get("closed", [])
+    if not isinstance(closed, list) or not all(
+        isinstance(item, list)
+        and len(item) == 2
+        and isinstance(item[0], str)
+        and item[0]
+        and _texts(item[1], f"{path.name} closed {item[0]}")
+        for item in closed
+    ):
+        raise TableFileError(f"{path.name} closed: a list of [column, [values]]")
+    _check_form(path.name, data)
+    notes = data.get("notes", {})
+    if not isinstance(notes, dict) or not all(
+        key in KEYS - {"notes"} and _texts(value, f"{path.name} notes {key}") for key, value in notes.items()
+    ):
+        raise TableFileError(f"{path.name} notes: per key of this file, a list of texts")
+    lists = {key: _texts(data[key], f"{path.name} {key}") if key in data else () for key in LISTS}
+    pairs = {key: _pairs(data[key], f"{path.name} {key}") if key in data else () for key in PAIRS}
+    return Table(
+        name,
+        columns,
+        frozenset(writer),
+        primary_key=lists["primary_key"],
+        unique=lists["unique"],
+        indexes=lists["indexes"],
+        checks=pairs["checks"],
+        closed=tuple((item[0], tuple(item[1])) for item in closed),
+        defaults=pairs["defaults"],
+        plaintext_allowed=lists["plaintext_allowed"],
+        handed=lists["handed"],
+        archive_indexes=lists["archive_indexes"],
+        flags=frozenset(flag for flag in FLAGS if flag in data),
+        notes={key: tuple(value) for key, value in notes.items()},
+    )
+
+
+def read_tables(directory: Path = DIRECTORY) -> dict[str, Table]:
+    """Every table file of `directory` by name; an archive `<table>_removed` of an archived table has no file of its
+    own (it is derived)."""
+    found = {table.name: table for table in map(read_table, sorted(directory.glob("*.json")))}
+    derived = sorted(f"{name}_removed" for name, table in found.items() if "archived" in table.flags)
+    listed = sorted(set(derived) & set(found))
+    if listed:
+        raise TableFileError(f"derived archives have no file of their own: {listed}")
+    stray = sorted(path.name for path in directory.iterdir() if path.suffix != ".json")
+    if stray:
+        raise TableFileError(f"{directory.name}: only <table>.json files, not {stray}")
+    return found
+
+
+TABLES = read_tables()
+"""The table files, read once."""
+ARCHIVED = tuple(sorted(name for name, table in TABLES.items() if "archived" in table.flags))
+"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
+the live columns with their names and types after the order of removal and its time."""
+NOT_COPIED = tuple(sorted(name for name, table in TABLES.items() if "not_copied" in table.flags))
+"""The tables of `ARCHIVED` whose copy trigger and function decision B dropped (migration
+20261214164822_narrow_archives); their archives stay with the rows copied before."""
+REMOVED = {f"{name}_removed": [*REMOVED_COLUMNS, *TABLES[name].columns] for name in ARCHIVED}
+"""The derived archives with their columns."""
+EXPECTED: dict[str, list[tuple[str, str]]] = {
+    **{name: table.columns for name, table in TABLES.items()},
+    **REMOVED,
+}
+"""Every table of schema `hub` with its columns and their types in order."""
+KEEP_TABLES = tuple(sorted([*(name for name, table in TABLES.items() if "keep" in table.flags), *REMOVED]))
+"""Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
+OWNER_WRITTEN = tuple(sorted(name for name, table in TABLES.items() if "owner_written" in table.flags))
+"""[AO] tables only the owner role writes: the writer may read them, nothing else."""
+UNLOGGED = tuple(sorted(name for name, table in TABLES.items() if "unlogged" in table.flags))
+"""Live state only, in no write-ahead log and no backup."""
+APPEND_ONLY = tuple(sorted(name for name, table in TABLES.items() if "append_only" in table.flags))
+"""The [AO] tables: a guard refuses every change of a row and every TRUNCATE."""
+PRIMARY_KEYS = {name: table.primary_key for name, table in TABLES.items() if table.primary_key}
+"""The composite primary keys; every other table has a single-column one."""
+PLAINTEXT_ALLOWED = {(name, column) for name, table in TABLES.items() for column in table.plaintext_allowed}
+"""The columns whose names look like confidential plaintext but hold none."""
+UNIQUE = [(name, columns) for name, table in TABLES.items() for columns in table.unique]
+INDEXES = [
+    *((name, definition) for name, table in TABLES.items() for definition in table.indexes),
+    *((f"{name}_removed", definition) for name, table in TABLES.items() for definition in table.archive_indexes),
+]
+CHECKS = [(name, check, definition) for name, table in TABLES.items() for check, definition in table.checks]
+CLOSED = [(name, column, list(values)) for name, table in TABLES.items() for column, values in table.closed]
+DEFAULTS = [(name, column, default) for name, table in TABLES.items() for column, default in table.defaults]
+HANDED = [(name, column) for name, table in TABLES.items() for column in table.handed]
+WRITER: dict[str, frozenset[str]] = {
+    **{name: table.writer for name, table in TABLES.items()},
+    **{name: frozenset({"SELECT"}) for name in REMOVED},
+}
+"""The rights of the writer role per table (section 1.4); an archive is written by its trigger only."""

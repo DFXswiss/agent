@@ -31,6 +31,15 @@ A moved target branch never changes that and is never a reason to wait, to pause
 A task that will change a repository opens its draft pull request **before any code is written**.
 Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**.
 Only then does the task write files in that checkout.
+The feature branch starts from the freshly fetched head of the base branch the pull request will target, as a rule the repository's working branch (for example `develop`, or the default branch where there is none), never from an older commit and as a rule never from another pull request's branch.
+The same page or the same files are no reason to stack.
+Stacking is allowed only when the work is impossible without another open pull request's unmerged code and that pull request is free of conflicts at that moment (`mergeable` freshly read true); the stacked pull request still targets the base branch, never the other pull request's branch.
+When that pull request has a conflict, or its `mergeable` stays unknown after reading it again, the work does not stack: whatever part needs none of its code is done from the base branch, and for the rest the work names which pull request must be free of conflicts or merged first, or a person is asked.
+The stacked pull request's text names the lower pull request under `Depends on`, which commits belong to it, and the merge order `after <repo>#<n>`.
+It stays a draft, without a review comment, Ready or merge, until the lower pull request is merged and the upper branch is brought over; then the lower one is dropped from `Depends on`.
+Its own change is written and pushed as usual; once only its closing process is left, the work on it stops with a note that the pull request waits for `<repo>#<n>`, and resumes once the lower one is merged.
+After the lower pull request's (squash) merge the upper branch is brought over by merging the base branch into it with a signed merge commit (on agent.dfx.swiss `github.merge_base`), never by a rebase; in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
+`mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
 A task that only reads or researches opens no pull request.
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
 
@@ -81,7 +90,8 @@ The heavy suites run only on an explicit manual start (`workflow_dispatch` or th
 The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
 The newest head of `staging` is no exception: the release gate requires every heavy suite there and starts none ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19 for the default CI budget).
-There a person starts the heavy suites by hand, as the called workflows of `release suites`, whose jobs show live in the Checks of the release pull request `staging` -> `main` ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+There a person starts the heavy suites by hand, as the called workflows of `release suites` ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+The suites show on the release pull request `staging` -> `main` as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run, since GitHub lists no check run of a dispatched run there ([ADR-2111](platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).

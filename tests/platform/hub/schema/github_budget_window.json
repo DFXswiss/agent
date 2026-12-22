@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["reset_at", "timestamp with time zone"],
+    ["sessions", "ARRAY"]
+  ],
+  "primary_key": ["identity", "resource", "reset_at"],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

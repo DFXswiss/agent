@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["received_through", "timestamp with time zone"],
+    ["folded_through", "timestamp with time zone"],
+    ["coarse_before", "timestamp with time zone"],
+    ["steps_before", "timestamp with time zone"],
+    ["usage_before", "timestamp with time zone"],
+    ["hours_before", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "what the rollup job has seen (HUB-16, migration 0005)",
+      "`folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)",
+      "`coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)",
+      "`steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)",
+      "`usage_before`: how far the back-fill of the runner usage reached (20261215032233_runner_usage)",
+      "`hours_before`: how far the back-fill of the hours of the runner usage reached (20261215132200_runner_usage_hour)"
+    ]
+  }
+}

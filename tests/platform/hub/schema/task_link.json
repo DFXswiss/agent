@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["from_task_id", "uuid"],
+    ["to_task_id", "uuid"],
+    ["kind", "text"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)",
+    "(from_task_id)",
+    "(to_task_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "links between two tasks (ADR-455 section 4, migration 0082_task_links): IDs, a kind code and a time"
+    ],
+    "indexes": [
+      "ADR-455 section 4, migration 0082_task_links: one link of a kind per unordered pair"
+    ]
+  }
+}

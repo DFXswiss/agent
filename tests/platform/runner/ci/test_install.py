@@ -358,6 +358,9 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
         str(BASE / "metrics"),
     ]
     assert (service["UserName"], service["GroupName"], service["KeepAlive"]) == ("agentci", "agentci", True)
+    # ADR-2020 ML-02: no resource limit key, which would also set the machine's `kern.max*` (launchd.plist(5)); the
+    # controller bounds itself at its start (`rlimits.bound_ci`)
+    assert not {"SoftResourceLimits", "HardResourceLimits"} & set(service)
     assert host.files[PLIST][1:] == (0o644, 0, 0)
     assert not host.loaded  # loaded with --start, after the setup
     record = host.json(RECORD)

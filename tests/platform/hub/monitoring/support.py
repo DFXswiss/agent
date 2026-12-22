@@ -15,10 +15,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from agent_hub.outbox.handlers_metrics import LATEST
+from agent_hub.monitoring import read
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.tasks.support import Desk
+
+LATEST_ROW = (
+    "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
+    " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
+)
+"""The newest sample of one entity as the outbox handler keeps it (`handlers_metrics.LATEST`): an older sample changes
+nothing."""
 
 SAMPLE_COLUMNS = (
     "cpu_ratio",
@@ -43,6 +51,8 @@ CPU_COLUMNS = (
     "cpu_probe",
 )
 """The CPU health of a VM sample (CPU-HEALTH); stored only when a test names it (else NULL)."""
+DISK_COLUMNS = read.DISK_COLUMNS
+"""The disk reads and the guest's file systems of a sample (DISK-SERIES); stored only when a test names them."""
 
 
 def values(**overrides: Any) -> dict[str, Any]:
@@ -81,7 +91,7 @@ def insert_sample(
     """One raw sample (with `received_at` when given, else the column default; `session_id` for a work VM; `cpus`
     and the memory inside, columns of `read.MEMORY_COLUMNS`, for a VM or work VM)."""
     row = values(**overrides)
-    cpu = [name for name in CPU_COLUMNS if name in row]
+    cpu = [name for name in (*CPU_COLUMNS, *DISK_COLUMNS) if name in row]
     columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS, *cpu]
     params: list[Any] = [kind, entity_id, ts, device_id, *(row[name] for name in (*SAMPLE_COLUMNS, *cpu))]
     if received_at is not None:
@@ -101,8 +111,9 @@ def insert_sample(
             f"INSERT INTO hub.metric_sample ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
             params,
         )
-        # the newest sample of the entity, as the outbox handler keeps it (`handlers_metrics.LATEST`)
-        connection.execute(LATEST, (kind, entity_id, ts, device_id, session_id, row["state"]))
+        # the newest sample of the entity, as the outbox handler keeps it (`handlers_metrics.LATEST`, which takes a
+        # whole item's arrays and claims fresh work VMs since #1912; one row here)
+        connection.execute(LATEST_ROW, (kind, entity_id, ts, device_id, session_id, row["state"]))
 
 
 @dataclass

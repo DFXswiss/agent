@@ -7,7 +7,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `cpus` | `fits`: a CI VM would start now (`can_start`) |
+| `capacity` | `cpus` | `fits`: a CI VM would start now; else `reason` (`ROOM_REASONS`, `start_refusal`) |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout_seconds), `head` | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
@@ -120,8 +120,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 **A device short of room**: a check runs on the device whose controller holds its head archive; it is never handed to
 another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, and the head archive is one).
-`capacity` answers `fits` only when the admission would start a CI VM now; the controller keeps the other checks
-queued until it does.
+`capacity` answers `fits` only when the admission would start a CI VM now, and otherwise what keeps it (`reason`: no
+ready image, no free slot, the admission's reason or the disk room); the controller keeps the other checks queued until
+it does and names that reason in their statuses. A controller before the reason reads only `fits`.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -144,7 +145,7 @@ from typing import Any, BinaryIO
 from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
-from agent_runner.admission import CI
+from agent_runner.admission import CI, REASONS
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
@@ -155,6 +156,7 @@ from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, rep
 from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
+from agent_runner.github import budgets as budget_reports
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
@@ -217,6 +219,9 @@ REPORT_KIND = "ci.check"
 NOT_READY = "not_ready"
 """The answer to a final report of a check the area has not ended yet (summary and log reference not taken): ask
 again."""
+ROOM_REASONS = frozenset({*REASONS, "image", "slot"})
+"""What `capacity` names against a CI VM (`reason`): the admission's reasons and `workvm.manager.NO_IMAGE`,
+`NO_SLOT` (`WorkVms.start_refusal`)."""
 REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
 """The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
 REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
@@ -574,13 +579,17 @@ class Area:
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub
-        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub did not
-        take it, `request_invalid` for a body without the three lists."""
+        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub surely
+        did not take it, `hub_unconfirmed` when it went out without an answer (`github.budgets.Unconfirmed`),
+        `request_invalid` for a body without the three lists."""
         if self.budgets is None:
             raise LinkRefused("unknown_op")
         if not all(isinstance(body.get(name), list) for name in ("budgets", "apps", "owners")):
             raise LinkRefused("request_invalid")
-        answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        try:
+            answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        except budget_reports.Unconfirmed:  # it went out without an answer: the controller must not send it again
+            raise LinkRefused("hub_unconfirmed") from None
         if answer is None:
             raise LinkRefused("hub_unavailable")
         return dict(answer)
@@ -622,8 +631,11 @@ class Area:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Whether a CI VM of the cores would start now (`fits`) and, when not, what keeps it (`reason`, one of
+        `ROOM_REASONS`: `WorkVms.start_refusal`). A controller before the reason reads `fits` alone."""
         cpus = cpus_in(body, class_of(self.workvms))
-        return {"fits": await self.workvms.can_start(cpus, kind=CI)}
+        reason = await self.workvms.start_refusal(cpus, kind=CI)
+        return {"fits": reason is None, "reason": reason}
 
     async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         slug = body.get("slug")

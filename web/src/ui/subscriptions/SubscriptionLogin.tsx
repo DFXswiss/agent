@@ -5,12 +5,14 @@
 // KOR-73 (ADR-100): with a device that runs logins side by side the record may be written first (own mailbox, use), the
 // login carries the subscription as its slot and may register a new account; a login that needs this is refused for
 // an older device (`no_device_available`). Without a device that can run the login the flow says so and names a
-// missing login program (`loginDevices`, `login_cli_missing`; 2026-12-07).
+// missing login program (`loginDevices`, `login_cli_missing`; 2026-12-07). ADR-1892: with `org` the login of that
+// organization's subscription by an active admin, on a device that holds the organization's key (`orgLoginDevices`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LoginInput,
   loginDevices,
   type NoDeviceCause,
+  orgLoginDevices,
   startSubscriptionLogin,
 } from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
@@ -29,10 +31,14 @@ type Phase =
 
 export function SubscriptionLogin({
   input,
+  org,
   onDone,
   onClose,
 }: {
   readonly input: LoginInput;
+  /** The organization that owns the subscription (ADR-1892): the login of an active admin goes to a device of the
+   *  organization's key and names the organization; its check for humans is answered here like an own one. */
+  readonly org?: string;
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {
@@ -42,14 +48,26 @@ export function SubscriptionLogin({
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   // the input of the first render: a re-render of the caller (a new object) never starts a second login
   const first = useRef(input);
+  const owner = useRef(org);
   useEffect(() => {
     if (phase.kind !== 'starting') return;
     let closed = false;
-    loginDevices(app.tasks)
+    const target = owner.current;
+    const devices =
+      target === undefined
+        ? loginDevices(app.tasks)
+        : orgLoginDevices(app.tasks, target, first.current.ownMailbox === true);
+    devices
       .then(async (found) => {
         if (closed) return;
         if (found.preselected === null) return setPhase({ kind: 'none', cause: found.cause });
-        const prepared = await startSubscriptionLogin(app.tasks, found.preselected, first.current, found.parallel);
+        const prepared = await startSubscriptionLogin(
+          app.tasks,
+          found.preselected,
+          first.current,
+          found.parallel,
+          target,
+        );
         if (!closed) setPhase({ kind: 'request', prepared });
       })
       .catch((error: unknown) => {

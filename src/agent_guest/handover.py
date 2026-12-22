@@ -71,8 +71,8 @@ MAX_DEPTH = 64
 ``agent_hub.crypto.encoding`` and of the web's ``parseJson`` (04-crypto.md section 1)."""
 
 DOWN_KINDS = {"github.checkout": "checkout", "github.bundle": "bundle", "github.merge_base": "merge_base"}
-"""The archive each operation type sends down; the keeper's kinds wait for ADR-1316 D-4 (ADR-538 section 4b
-point 7)."""
+"""The archive each operation type sends down; the branch keeper's kinds are gone with the keeper (ADR-1316 P9a and
+D-4, ADR-538 section 4b point 7)."""
 UP_KINDS = {"commit_snapshot": "github.commit", "workspace_listing": "github.merge_base"}
 """The archive each upward kind is the export of, and the operation it belongs to (ADR-538 section 4b point 5)."""
 B64U_RE = re.compile(r"[A-Za-z0-9_-]*")

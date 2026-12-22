@@ -245,6 +245,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/subscriptions, the page "Refusals and limits" of one own subscription (`/subscriptions/limits/:subscription`, from its third level on the full list): every limit the hub made of it, newest first, with kind, time, status, model, record version, reason, until, what ended it and when, session, task and device (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS)
   - Command: `subscriptions limits --id --cursor`
   - State: done
+- Action: subscriptions-org
+  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -1168,6 +1172,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3)
   - Command: `task create --mode --auto-merge`
   - State: done
+- Action: task-modes-coordinator-default
+  - Screen: screens/home, screens/tasks (while the hub has `coordinator_default` on, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The chosen default")
+  - Command: `task create --no-coordinator`
+  - State: done
 - Action: task-mode-on
   - Screen: screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3)
   - Command: `task mode on --task --mode`
@@ -1316,7 +1324,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
@@ -1329,6 +1337,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: task-watchers
   - Screen: screens/task (the detail column of the tab "Details": "Watch" / "Stop watching", the hub's count and the first five watchers, "Add a watcher" for a writer; the full list `/o/:org/t/:task/watchers`; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
+  - State: done
+- Action: task-subtasks-follow
+  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39)
+  - Command: `task subtasks-follow --task --wait`
   - State: done
 - Action: task-mentions
   - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
@@ -1485,6 +1497,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-summary, subscriptions-history, subscriptions-preview, subscriptions-list
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
+- Route: `GET /v1/orgs/{org}/subscriptions`
+  - Actions: subscriptions-org
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
@@ -1671,6 +1685,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `POST /v1/tasks/{task}/watchers`
   - Actions: task-watchers
+- Route: `GET /v1/tasks/{task}/follow`
+  - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`
@@ -1728,6 +1744,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/pulls/open-list`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pulls/open-history`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-all`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting

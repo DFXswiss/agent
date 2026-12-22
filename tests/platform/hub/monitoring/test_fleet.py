@@ -10,13 +10,16 @@ import asyncio
 import json
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.errors import HubError
+from agent_hub.health import restarts
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, routes
 from agent_hub.scheduler.core import LOAD_KEYS
@@ -80,6 +83,31 @@ def test_only_platform_admins_read_the_fleet(watch: Watch) -> None:
             "SELECT actor_id, result FROM hub.audit WHERE action = 'read.platform.fleet' ORDER BY seq"
         ).fetchall()
     assert {str(row[0]) for row in rows} >= {operator.id, inviter.id}
+
+
+def test_the_fleet_names_the_hubs_own_starts(watch: Watch) -> None:
+    """contracts/changes/FLEET-HUB-STARTS.md: `hub_starts` is what `agent_hub.health.restarts.STATE` serves at the hub
+    clock, counted from memory; null until the process recorded its start."""
+    reader = admin(watch)
+    now = watch.hub.clock()
+    try:
+        restarts.STATE.reset()
+        restarts.STATE.starts = ((now - timedelta(minutes=5), False), (now - timedelta(hours=3), True))
+        restarts.STATE.events = {"max": 4, "oom": 2, "oom_kill": 1}
+        restarts.STATE.started = True
+        expected = restarts.STATE.served(now)
+        assert expected == {
+            "last_start": format_time(now - timedelta(minutes=5)),
+            "starts_1h": 1,
+            "starts_24h": 2,
+            "unclean_24h": 1,
+            "oom_kill": 1,
+        }
+        assert read(reader)["hub_starts"] == expected
+        restarts.STATE.reset()
+        assert read(reader)["hub_starts"] is None
+    finally:
+        restarts.STATE.reset()
 
 
 def scene(watch: Watch) -> dict[str, str]:

@@ -223,7 +223,8 @@ def test_the_history_is_append_only_and_a_measurement_is_never_replaced(scene: S
             "SELECT count(*) FROM pg_constraint WHERE conrelid = 'hub.device_load'::regclass AND contype = 'c'"
         ).fetchall()
     assert rule[0] in ("a", b"a")  # NO ACTION: removing a device never removes its measurements
-    assert checks == [(3,)]
+    # the three of the figures and the four of the free figure (migration 20261222145000_device_free_figure)
+    assert checks == [(7,)]
     for values in ((101, 0, 50), (0, -1, 50), (0, 0, 101)):
         with (
             pytest.raises(psycopg.Error),

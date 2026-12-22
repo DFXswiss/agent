@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["obligation_id", "uuid"],
+    ["seq", "integer"],
+    ["at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["source", "text"],
+    ["review1", "text"],
+    ["review2", "text"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["number", "integer"]
+  ],
+  "primary_key": ["obligation_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "primary_key": [
+      "ADR-1153, migration 20261214132141_merge_obligation"
+    ]
+  }
+}

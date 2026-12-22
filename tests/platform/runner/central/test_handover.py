@@ -318,8 +318,14 @@ def test_a_header_names_a_kind_of_its_direction_within_its_bound() -> None:
     handover.transfer_header(direction="down", kind="bundle", size=handover.ARCHIVE_BYTES, **archive)
     with refused("header_invalid"):
         handover.transfer_header(direction="down", kind="bundle", size=handover.ARCHIVE_BYTES + 1, **archive)
-    found = handover.transfer_header(direction="up", kind="keeper_export", size=64, **base)
+    # the branch keeper's kinds left with the keeper (ADR-1316 P9a); nothing ever produced them
+    for direction, kind in (("up", "keeper_export"), ("down", "keeper_import")):
+        with refused("header_invalid"):
+            handover.transfer_header(direction=direction, kind=kind, size=64, **base)
+    found = handover.transfer_header(direction="up", kind="commit_snapshot", size=64, **base)
     assert handover.check_header(found) == found
+    with refused("header_invalid"):
+        handover.check_header({**found, "kind": "keeper_export"})
     for bad in ({**found, "v": 2}, {**found, "v": True}, {**found, "extra": 1}, {**found, "operation_id": "x"}):
         with refused("header_invalid"):
             handover.check_header(bad)
@@ -401,7 +407,7 @@ def test_an_item_names_an_upward_transfer_of_its_kind_only() -> None:
     gitstate = handover.item_fields(kind="gitstate", operation_id=OPERATION, session_id=SESSION)
     taken: list[tuple[Json, Json]] = [
         (params, {"params": {}, "transfer": wrapped("commit_snapshot")}),
-        (params, {"params": {}, "transfer": wrapped("keeper_export")}),
+        (params, {"params": {}, "transfer": wrapped("workspace_listing")}),
         (gitstate, {"transfer": wrapped("gitstate")}),
     ]
     for item_fields, body in taken:
@@ -413,6 +419,7 @@ def test_an_item_names_an_upward_transfer_of_its_kind_only() -> None:
         (gitstate, {"transfer": wrapped("commit_snapshot")}),
         (gitstate, {"base_sha": None, "transfer": wrapped("gitstate")}),
         (gitstate, {"transfer": {"kind": "gitstate"}}),
+        (params, {"params": {}, "transfer": {**wrapped("commit_snapshot"), "kind": "keeper_export"}}),
     ]
     for item_fields, body in refused_bodies:
         with refused("header_invalid"):

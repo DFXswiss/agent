@@ -20,6 +20,12 @@
   exchange (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
   `reset_at`. Readings of concurrent answers are monotonic (`RateGuard.observe`): within one window the lowest
   `remaining` counts, a later window replaces it and an earlier one is ignored.
+- The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names its credential, so
+  ADR-2032 S0's counter counts it under it (`github_calls.identified`, the one count of the hub's requests); every
+  answer's rate headers and every held request - refused `throttled` by the guard or `rate_limited` by GitHub - are
+  measured in the meter, so the installation appears in the capacity view and each hold is a
+  recorded defect; the token exchange, a request with the App's JWT, counts in the App's own bucket (`app:<id>`),
+  never in the installation's - its answer, its rate limit and the guard's refusal before it alike.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
@@ -38,9 +44,11 @@ import asyncio
 import base64
 import json
 import re
+import threading
 import time
+import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -51,8 +59,10 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from agent_hub import github_calls
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
 from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
+from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
@@ -77,6 +87,19 @@ HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
 ETAGS_MAX = 4096
 """The REST addresses whose ETag and answer `GitHubApp.rest` keeps (ADR-1316 P5), the least recently used dropped."""
+ETAGS_MAX_BYTES = 32 * 1024 * 1024
+"""The bytes of GitHub's answers (the JSON as it arrived) the ETag cache of one client keeps at most, the least
+recently used dropped first (`KeptAnswers`). The count `ETAGS_MAX` alone bounds no memory: every new head and every
+move of a base names new addresses (the checks and statuses of a new merge commit, and until task 01a29f27 also the
+comparisons and commits with their files, which `carries_code` keeps out since), and such an answer runs to hundreds of
+KiB, kept as parsed JSON at two to four times its bytes. The production hub's reader filled its cache with them until
+the container's memory limit ended the process, every 30 minutes at the end (2026-12-19 to 2026-12-22). Measured with
+200 open pull requests at the production rate: without code-bearing answers the cache held 42.5 MiB at 4096 addresses
+with no byte bound, and 32 MiB gave exactly as many 304 answers (6,764 of 17,945 reads) at 31 MiB less resident memory;
+the addresses of old heads and bases, which no build reads again, are the ones dropped."""
+ETAGS_MAX_ANSWER_BYTES = 1024 * 1024
+"""An answer longer than this is not kept at all, so one large answer (a merge commit with hundreds of files) never
+pushes the working set out; its next read is a full one."""
 MAX_WAIT_SECONDS = 24 * 3600
 """The latest a hold or a reset GitHub names may lie ahead: a later (or absurd) time is taken as this one, so every
 time the guard keeps can be written as a date (`iso`). GitHub's hourly window never names more than an hour."""
@@ -391,6 +414,85 @@ async def _body(response: httpx.Response) -> bytes:
     return bytes(found)
 
 
+_CODE_PATH_RE = re.compile(r"/repos/[^/]+/[^/]+/(?:compare/.+|git/blobs/[^/]+|pulls/[0-9]+/files|commits/[^/]+)")
+"""The REST answers that carry code: a comparison (its files with patches), a git blob, a pull request's files with
+patches and one commit with its files and patches. Not a commit's check runs or statuses (`commits/{sha}/check-runs`,
+`/status`), which carry none, and not the configuration and text files the rules read at a ref (`contents`): those are
+kept on purpose, so a file costs one counted request per tip of its branch (`automerge.rules.text_read`)."""
+
+
+def carries_code(path: str) -> bool:
+    """Whether the answer of `path` carries code or file content (`_CODE_PATH_RE`): such an answer is never kept in a
+    client's ETag cache, whatever the caller asks (E-67, ADR-1468: no copy of code stays in the process beyond its
+    caller; task 01a29f27, where such answers filled the cache of the production reader)."""
+    return _CODE_PATH_RE.fullmatch(path) is not None
+
+
+EtagKey = tuple[str, tuple[tuple[str, str], ...]]
+"""A REST address of the ETag cache: the path and its sorted query."""
+_KEPT: weakref.WeakValueDictionary[int, KeptAnswers] = weakref.WeakValueDictionary()
+"""Every ETag cache of the process by its `id`, gone with its client (`kept_totals`)."""
+_KEPT_LOCK = threading.Lock()
+
+
+class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
+    """The ETag cache of one client (`GitHubApp.rest`, `agent_hub.dfx_app.reader_app.ReaderApp.rest`): the ETag, JSON
+    and `Link` header of each REST address kept, the least recently used first, bounded by the number of addresses and
+    by the bytes of their answers (`keep`, its only way in); `bytes` is the sum the bound counts. Every cache of the
+    process is listed for the line `hub.memory` (`kept_totals`)."""
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[EtagKey, tuple[str, Any, str]] = OrderedDict()
+        self._sizes: dict[EtagKey, int] = {}
+        self.bytes = 0
+        with _KEPT_LOCK:
+            _KEPT[id(self)] = self
+
+    def __getitem__(self, key: EtagKey) -> tuple[str, Any, str]:
+        return self._entries[key]
+
+    def __iter__(self) -> Iterator[EtagKey]:
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def move_to_end(self, key: EtagKey) -> None:
+        """Mark `key` as the most recently used (an answer of GitHub's `304`)."""
+        self._entries.move_to_end(key)
+
+    def keep(self, key: EtagKey, value: tuple[str, Any, str], size: int, max_count: int, max_bytes: int) -> None:
+        """Keep `value` (ETag, JSON, `Link`) of an answer of `size` bytes under `key` as the newest entry, then drop the
+        oldest until at most `max_count` addresses and `max_bytes` bytes are kept; an answer longer than
+        `ETAGS_MAX_ANSWER_BYTES` is not kept, and replaces nothing but the older answer of its own address."""
+        self._forget(key)
+        if size > ETAGS_MAX_ANSWER_BYTES:
+            return
+        self._entries[key] = value
+        self._sizes[key] = size
+        self.bytes += size
+        while self._entries and (len(self._entries) > max_count or self.bytes > max_bytes):
+            self._forget(next(iter(self._entries)))
+
+    def _forget(self, key: EtagKey) -> None:
+        if self._entries.pop(key, None) is not None:
+            self.bytes -= self._sizes.pop(key)
+
+    def clear(self) -> None:
+        """Forget every kept answer."""
+        self._entries.clear()
+        self._sizes.clear()
+        self.bytes = 0
+
+
+def kept_totals() -> tuple[int, int]:
+    """The addresses and bytes every ETag cache of the process keeps now (`KeptAnswers`), for the line `hub.memory`;
+    read without the caches' owners, so a figure may be one answer behind."""
+    with _KEPT_LOCK:
+        caches = list(_KEPT.values())
+    return sum(len(cache) for cache in caches), sum(cache.bytes for cache in caches)
+
+
 class GitHubApp:
     """The client of one App installation (module docstring). One per hub process: it holds the token and the rate
     guard of the installation in memory."""
@@ -421,8 +523,11 @@ class GitHubApp:
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
-        self.etags: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, Any, str]] = OrderedDict()
-        """The ETag, JSON and `Link` header of every REST address read (`rest`), the least recently used first."""
+        self.meter_identity = hub_meter.identity_of(app.installation_id)
+        """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a):
+        every answer and every hold of this client is measured there, in the lane `read`."""
+        self.etags = KeptAnswers()
+        """The ETag, JSON and `Link` header of the REST addresses read (`rest`), the least recently used first."""
 
     def __repr__(self) -> str:
         return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
@@ -451,7 +556,10 @@ class GitHubApp:
         method: str = "POST",
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        identity: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
+        """One request; `identity` is the credential it spends, named on the request so ADR-2032 S0's counter counts
+        it there (`github_calls.identified`, the one count of the hub's requests, `hub_meter`)."""
         headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": authorization,
@@ -466,10 +574,18 @@ class GitHubApp:
             with timing.outbound_call():  # its time counts as an outbound call of the request or job
                 async with (
                     asyncio.timeout(TIMEOUT_SECONDS),
-                    httpx.AsyncClient(
-                        timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False
+                    github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+                        httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False),
+                        github_calls.READER,
                     ) as client,
-                    client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
+                    client.stream(
+                        method,
+                        url,
+                        headers=headers,
+                        json=body,
+                        params=dict(params or {}),
+                        extensions=github_calls.identified(identity),
+                    ) as response,
                 ):
                     return response.status_code, response.headers, await _body(response)
         except (TimeoutError, httpx.TimeoutException):
@@ -479,12 +595,26 @@ class GitHubApp:
         except httpx.DecodingError:
             raise GitHubAppError("invalid_answer") from None
 
-    def _refusal(self, status: int, headers: httpx.Headers, body: bytes) -> GitHubAppError:
+    def _app_identity(self) -> str | None:
+        """The App's own bucket in the hub's meter (`app:<id>`): every request with the App's JWT, the exchange."""
+        return hub_meter.app_identity_of(self._app.app_id)
+
+    def _held(self, resource: str, until: float | None, now: float, *, app: bool = False) -> None:
+        """A request held for the quota, measured (`hub_meter`, ADR-1914 section 2a): the installation's, or with `app`
+        a request with the App's JWT (the exchange), the App's own bucket."""
+        wait = 0.0 if until is None else until - now
+        identity = self._app_identity() if app else getattr(self, "meter_identity", None)
+        hub_meter.METER.held(identity, resource, lane=hub_meter.READ, seconds=wait)
+
+    def _refusal(
+        self, status: int, headers: httpx.Headers, body: bytes, resource: str = hub_meter.CORE, *, app: bool = False
+    ) -> GitHubAppError:
         now = self._clock()
         until = _hold_until(status, headers, body, now)
         message = _rest_message(body)
         if until is not None:
             self.guard.hold(until)
+            self._held(resource, until, now, app=app)
             return GitHubAppError("rate_limited", status, reset_at=until, message=message)
         return GitHubAppError(_code(status), status, message=message)
 
@@ -493,9 +623,12 @@ class GitHubApp:
         path = f"/app/installations/{self._app.installation_id}/access_tokens"
         permissions = self._permissions
         payload = None if permissions is None else {"permissions": dict(permissions)}
-        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload)
+        # the App's JWT: the request spends and the answer names the App's own bucket, never the installation's
+        identity = self._app_identity()
+        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload, identity=identity)
+        hub_meter.METER.headers(identity, headers, default=hub_meter.CORE, status=status)
         if not 200 <= status < 300:
-            raise self._refusal(status, headers, body)
+            raise self._refusal(status, headers, body, app=True)  # a rate limit here is a wait on the App's bucket
         found = _json(body)
         if permissions is not None and _minted(found, permissions, None, now) is None:
             # not exactly the asked token (`github_access._minted`): no installation token, other or missing
@@ -516,15 +649,18 @@ class GitHubApp:
         while another one's exchange was refused with a rate limit sends nothing: it is refused `throttled`."""
         async with self._lock:
             if self._token is None or self._clock() >= self._token.renew_at:
-                self._admitted()
+                self._admitted(app=True)  # the refused request would be the exchange, with the App's JWT
                 self._token = await self._exchange()
             return self._token.value
 
-    def _admitted(self) -> None:
-        """Refuse `throttled` while the guard holds every query (the last check before a request is sent)."""
+    def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False) -> None:
+        """Refuse `throttled` while the guard holds every query (the last check before a request is sent); the refused
+        request is measured as held (`hub_meter`) - with `app` (the exchange) in the App's own bucket."""
         now = self._clock()
         if not self.guard.admits(now):
-            raise GitHubAppError("throttled", reset_at=self.guard.paused_until(now))
+            until = self.guard.paused_until(now)
+            self._held(resource, until, now, app=app)
+            raise GitHubAppError("throttled", reset_at=until)
 
     async def _drop(self, failed: str) -> None:
         """Forget the token GitHub refused, under the lock and only if no other call has renewed it meanwhile."""
@@ -532,7 +668,10 @@ class GitHubApp:
             if self._token is not None and self._token.value == failed:
                 self._token = None
 
-    def _observe(self, headers: httpx.Headers) -> None:
+    def _observe(self, headers: httpx.Headers, *, resource: str = hub_meter.CORE, status: int | None = None) -> None:
+        """Take the rate headers of an answer into the guard and GitHub's word into the hub's meter (`hub_meter`, none
+        of a `401`; the request itself ADR-2032 S0 counts, `_send`)."""
+        hub_meter.METER.headers(getattr(self, "meter_identity", None), headers, default=resource, status=status)
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
         self.guard.limit = _int(headers.get("x-ratelimit-limit")) or self.guard.limit
         if remaining is not None and reset is not None:
@@ -553,6 +692,7 @@ class GitHubApp:
             reset_at = self.guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
             self.guard.hold(until)
+            self._held(hub_meter.GRAPHQL, until, now)
             raise GitHubAppError("rate_limited", status, reset_at=until, types=types, message=_first_message(issues))
         if isinstance(data, dict):
             return GraphQLAnswer(data, issues)
@@ -568,29 +708,33 @@ class GitHubApp:
         if READY in re.sub(r"\s+", "", query).casefold():
             raise ValueError("the reader never takes a pull request out of draft (ADR-1298)")
         self._scoped(repo_of_variables(variables))
-        self._admitted()
+        self._admitted(hub_meter.GRAPHQL)
         token = await self.token()
-        self._admitted()  # another call may have been refused with a rate limit while this one waited
+        self._admitted(hub_meter.GRAPHQL)  # another call may have met a rate limit while this one waited
         payload = {"query": query, "variables": dict(variables or {})}
-        status, headers, body = await self._send("/graphql", f"Bearer {token}", payload)
-        self._observe(headers)
+        identity = getattr(self, "meter_identity", None)
+        status, headers, body = await self._send("/graphql", f"Bearer {token}", payload, identity=identity)
+        self._observe(headers, resource=hub_meter.GRAPHQL, status=status)
         if not 200 <= status < 300:
             if status == 401:
                 await self._drop(token)
-            raise self._refusal(status, headers, body)
+            raise self._refusal(status, headers, body, hub_meter.GRAPHQL)
         return self._answer(status, body)
 
     async def rest(self, path: str, params: Mapping[str, str | int] | None = None, *, keep: bool = True) -> RestAnswer:
         """One `GET` of GitHub's REST API with the installation token (ADR-1316 P5: the facts of auto-merge), as a
         conditional request: the answer of the same address and query read before is sent back with its ETag
         (`If-None-Match`), and GitHub's `304` - which counts against no budget - answers from the kept body (`etags`,
-        at most `ETAGS_MAX` addresses, the oldest dropped first). The guard refuses it `throttled` before any request
-        while the budget is paused or held, like `graphql`; every other status than `200` and `304` is the
-        `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that is no JSON `invalid_answer`.
+        at most `ETAGS_MAX` addresses and `ETAGS_MAX_BYTES` bytes, the oldest dropped first, `KeptAnswers`). The
+        guard refuses it `throttled` before any request while the budget is paused or held, like `graphql`; every other
+        status than `200` and `304` is the `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that
+        is no JSON `invalid_answer`.
         `keep` false reads without the ETag and keeps nothing of the answer: an answer that carries code (a comparison's
-        patches, ADR-1468) never stays in the process beyond its caller (E-67)."""
+        patches, ADR-1468) never stays in the process beyond its caller (E-67), so every address of `carries_code`
+        reads as with `keep` false whatever the caller asks."""
         if not path.startswith("/") or "?" in path:
             raise ValueError("a REST path of the reader starts with / and carries no query")
+        keep = keep and not carries_code(path)
         self._scoped(repo_of_path(path))
         self._admitted()
         token = await self.token()
@@ -598,9 +742,15 @@ class GitHubApp:
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
         kept = self.etags.get(key) if keep else None
         status, headers, body = await self._send(
-            path, f"Bearer {token}", None, method="GET", params=params, etag=None if kept is None else kept[0]
+            path,
+            f"Bearer {token}",
+            None,
+            method="GET",
+            params=params,
+            etag=None if kept is None else kept[0],
+            identity=getattr(self, "meter_identity", None),
         )
-        self._observe(headers)
+        self._observe(headers, status=status)
         if status == 304 and kept is not None:
             self.etags.move_to_end(key)
             return RestAnswer(kept[1], kept[2], cached=True)
@@ -614,10 +764,7 @@ class GitHubApp:
         link = headers.get("link") or ""
         etag = headers.get("etag")
         if etag is not None and keep:
-            self.etags[key] = (etag, data, link)
-            self.etags.move_to_end(key)
-            while len(self.etags) > ETAGS_MAX:
-                self.etags.popitem(last=False)
+            self.etags.keep(key, (etag, data, link), len(body), ETAGS_MAX, ETAGS_MAX_BYTES)
         return RestAnswer(data, link)
 
 
