@@ -65,7 +65,7 @@ Completeness is shown by the exit functions: every request leaves through one of
 - (b) Replaced except for a reconciliation read: the fact comes from deliveries, and one read with a stated interval or a stated trigger remains.
 - (c) Not replaceable: no delivery carries the fact, and the read stays, asked once per immutable key or once per event that can change it.
 - The plan's section 2 gives the verdict for every row of the inventory, with the events and payload fields for (a) and (b) and the reason for (c).
-- A row outside the platform's budgets (a person's command, the legacy hub, a workflow with its own token) gets its verdict too, and beside it its scope and the words "not planned": the plan removes requests the platform's identities send.
+- A row outside the platform's budgets (a person's command, the legacy hub, a workflow with its own token) gets its verdict too, and beside it its scope and what the plan does with it, "not planned" or, for a request of this repository's own automation, "stays": the plan removes requests the platform's identities send.
 
 ### 3.4 Completeness is proven on the list of deliveries, not fact by fact
 
@@ -83,6 +83,7 @@ Completeness is shown by the exit functions: every request leaves through one of
 - Every row of the mirror carries the delivery that wrote it, GitHub's own time of the fact and the time of the write.
 - Every owner and hook carries its state of health: the time through which the list of deliveries was compared, the projector's lag, the lag of the newest deliveries by their true event time, and the missing echoes of the platform's own writes per family of events.
 - A fact is current when its hooks are healthy, the projector has no lag, the row carries no reason, its table is marked complete for its repository and its repository is in the anchor's scope (section 7).
+- A fact that is not current only because its repository is outside the anchor's scope carries that as a standing reason and starts no read of the synchronizer; its consumers, the sessions and the device's rounds, keep the reads of today.
 - A fact that is not current carries its reason in the database, as E-93 point 4 asks, and the synchronizer reads it.
 - While an owner is not healthy, every consumer falls back to what it does today: the synchronizer reads that owner's listed repositories every 60 seconds, and a session's read is a direct read.
 - So the quality is today's in every state the hub can detect, and the plan's section 5 says for each consumer what its degraded mode is.
@@ -97,7 +98,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - Whether they stay reads of their operation is open decision O-8, because E-93 point 3 excludes a read an operation triggers and only the owner decides an exception.
 - A file the rules read at a branch's head is read again only when a `push` to that branch names its path, and the hub keeps the parsed result, never the file ([E-67](../KONZEPT.md#e-67)).
 - A fact that events report only in part is kept until an event that can change it arrives: the rules of a branch, the repositories of an installation.
-- The permission of a person is read at the delivery that needs it: an approver's at the delivery of that person's review, kept at most 300 seconds and ended earlier by a membership event; a command author's at the command's delivery, never from a kept answer.
+- The permission of a person is read at the delivery that needs it: an approver's at the delivery of that person's review, and a command author's at the command's delivery, never from a kept answer.
+- While an approval counts for an open pull request the synchronizer reads the approver's permission again every 300 seconds and at a membership event, and a permission whose read is older carries a reason.
 
 ### 3.7 Compare first, remove afterwards
 

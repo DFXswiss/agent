@@ -480,11 +480,11 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-37 | `c-key` | No delivery | Once per commit, kept | S6 |
 | H-38 | `c-key` | No delivery lists a comparison's files | Once per pair of commits, kept | S6 |
 | H-39 | `c-key` | No delivery carries a tree | Once per tree, kept | S6 |
-| H-40 | `b` | `member`, `team`, `membership`, `organization` | Kept until a `member`, `team`, `membership` or `organization` event, at most 300 seconds | S8 |
+| H-40 | `b` | `member`, `team`, `membership`, `organization` | Read at the approver's delivery, then every 300 seconds and at a membership event | S8 |
 | H-41 | `c-key` | No delivery carries a commit's parents and files | Once per commit, kept | S6 |
 | H-42 | `c-key` | No delivery carries a blob | Once per blob, only the verdict kept | S6 |
 | H-43 | `a` | `pull_request_review` | None | S8 |
-| H-44 | `b` | `member`, `team`, `membership`, `organization` | Kept until a `member`, `team`, `membership` or `organization` event, at most 300 seconds | S8 |
+| H-44 | `b` | `member`, `team`, `membership`, `organization` | Read at the approver's delivery, then every 300 seconds and at a membership event | S8 |
 | H-45 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
 | H-46 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
 | H-47 | `a` | `push` (the ref, `after` and its time) | None | S8 |

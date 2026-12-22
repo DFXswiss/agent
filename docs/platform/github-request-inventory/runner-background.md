@@ -629,7 +629,8 @@ Notes on the verdicts:
 
 - V-1 (B-005, B-077, B-086): membership of the base tip in the head's known commits proves not behind; every other case, a count and each new branch's first decision use the kept compare.
 - V-2 (B-001 to B-021): a pull request whose repository belongs to an owner without a hook, such as a person's fork, sends no delivery, so the keeper's and the watch's reads of it stay as they are.
-  The share of such reads is production figure F11, the background lane's requests by hooked and unhooked owner.
+  The same holds for a repository of a hooked owner that is outside the anchor's scope (the plan's section 5.4).
+  The share of such reads is production figure F11, the background lane's requests by repository in the anchor's scope or not.
 - V-3 (B-030, B-064): the import reads the timeline of every open pull request once.
 - V-4 (B-035, B-056, B-060, B-062, B-064): the import parses the comments of every open pull request once.
 - V-5 (B-036 to B-038, B-040, B-042 to B-048): the approval gate sends nothing while it is switched off (`src/agent_runner/github/approval-policy.json`, key `environments`, and the device setting `APPROVAL_GATE`).
