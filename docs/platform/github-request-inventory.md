@@ -611,7 +611,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Built on 2026-12-22 by #2065, on develop's own instruments, because #1914 is not merged: the hub's counter is a Prometheus counter of the hub process beside `agent_runner_github_requests_total` (no table, no statement), and the bytes of the stored deliveries per event are counted in memory after the webhook route's commit, with the alarm `agent-hub-github-deliveries-fill-disk`.
   #1914 measures per credential and lane, S0 per call site; neither counts the other's dimension, and the two change no common line.
   The label "hooked owner or not" of F11 is a counter of its own, `agent_runner_github_owner_requests_total{type,hooked}`, so the label set of `agent_runner_github_requests_total` stays as #1914's breakdown reads it.
-  Amended on 2026-12-22: S0 splits by the owner's live hook, which is what a device knows (`agent_runner_github_owner_requests_total{type,hooked}`), not by the anchor's scope that F11 now names (section 11): `hooked="no"` is a lower bound of F11, and `hooked="yes"` still holds the requests for repositories of hooked owners outside the anchor's scope, which F11 counts;
+  Amended on 2026-12-22: S0 splits by the owner's live hook, which is what a device knows (`agent_runner_github_owner_requests_total{type,hooked}`), not by the anchor's scope that F11 now names (section 11), so the two splits differ both ways: `hooked="yes"` also holds the requests for repositories of hooked owners outside the scope, which F11 counts,
+  and `hooked="no"` also holds those for listed repositories whose owner has no live hook, which F11 does not count;
   the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the keeper, the watch and the moved-target check take their state from the hub (P3, P8 and P9); the owner's rule of 2026-12-22 keeps the scope off the device.
 
 ### S1: the list of deliveries, redelivery and hook health
@@ -862,7 +863,8 @@ Each is a read-only query; none was guessed.
 - **F11, the background lanes by the anchor's scope.**
   `sum by (endpoint) (increase(agent_runner_github_requests_total{type="keeper", outcome="counted"}[1h]))` split by the repository, which the metric does not carry today; S0 adds the label "in the anchor's scope or not".
   It is the share of the keeper's and the watch's reads that stays for repositories outside the anchor's scope.
-  Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, whose `hooked="no"` is a lower bound of F11;
+  Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, which is not F11:
+  `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook;
   the split by the anchor's scope comes with S11 on the hub (section 8, S0).
 
 The operation `loki.query` answered without rows for every label tried on 2026-12-22, so no figure of this page comes from the hub's logs.
@@ -879,7 +881,7 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 - F6: the query above.
 - F7: `sum by (event) (increase(agent_hub_github_delivery_bytes_total[1d]))` (the bodies' bytes as GitHub sent them, in the hub process since its start; the query above reads the same from the table); the bytes per delivery are that over `increase(agent_hub_github_deliveries_total[1d])`, the existing count of the stored deliveries per event.
 - F11: `sum by (hooked) (increase(agent_runner_github_owner_requests_total{type="keeper"}[1h]))`, `hooked` `yes` or `no` by whether the hub's feed names the owner's webhooks live; it needs the runner's update on the central executors.
-  Amended on 2026-12-22: this is the split by the owner's hook, not F11 itself: its `hooked="no"` is a lower bound of F11, and `hooked="yes"` still holds the reads for repositories of hooked owners outside the anchor's scope (section 8, S0).
+  Amended on 2026-12-22: this is the split by the owner's hook, not F11, which counts by the anchor's scope: `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook; the split by the scope is measured on the hub with S11 (section 8, S0).
 - The central builds: `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="central_build"}[1h]))`, after the runner's update.
 - F8, F9 and F10: unchanged; S0 adds nothing to them, their queries above stand.
   Amended on 2026-12-22: F12 and F13, which the plan added since, are unchanged by S0 as well.

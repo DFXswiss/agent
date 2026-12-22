@@ -700,7 +700,7 @@ class GitHubClient:
         except httpx.HTTPError as error:
             quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
-        if response.status_code != 304:  # GitHub counts it: by the owner's hook (ADR-2032 S0; a lower bound of F11)
+        if response.status_code != 304:  # GitHub counts it: by the owner's hook (ADR-2032 S0; not F11)
             self._owned(quota.owner_of(self._relative(str(request.url)), request.content))
         return response.status_code, response.headers, b"".join(chunks)
 

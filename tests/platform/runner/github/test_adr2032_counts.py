@@ -1,8 +1,8 @@
 """U-RUN-github-counts (ADR-2032 package S0): the device side of the measurement.
 
 - Every request GitHub answered is counted by its type of work and whether the owner of its repository has live
-  webhooks (`quota.Meter.owners`; a lower bound of the plan's figure F11, which counts by the anchor's scope), in the
-  runner's textfile.
+  webhooks (`quota.Meter.owners`; not the plan's figure F11, which counts by the anchor's scope and differs both
+  ways), in the runner's textfile.
 - Every `GitHubClient` of `src/agent_runner` counts into a meter that a textfile shows: the daemon's (the session
   operations and the background rounds, `GitHubSettings.client`; the central builds, `buildrun.AppReads`) or the CI
   controller's own (`ci.github.AppGitHub.meter`, `agent_ci_github_requests_total`).

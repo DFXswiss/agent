@@ -21,13 +21,14 @@ endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) - and the counted requ
 textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
 `agent_runner_github_rate_reset_timestamp_seconds`). Every request a `GitHubClient` sends that GitHub answers, but a
-`304` - `request`, the GraphQL reads, `web_form`, a `download` and a Git fetch (`upload_pack`) - is also counted by
-its type of work and whether the owner of its repository has live webhooks (`Meter.owners`, `owner_of`,
-`ResponseCache.hooked`; `agent_runner_github_owner_requests_total`, ADR-2032 S0). That split by the owner's hook is
-not figure F11 of the plan, which counts by the anchor's scope a device does not hold: `no` is a lower bound of F11,
-and `yes` still holds the reads for repositories of hooked owners outside that scope. Not there: a request without an
-answer, and what sends without a `GitHubClient` - the anonymous Git fetch of an external build rule's remotes
-(`central.external.Git`), the installer's downloads and a session's `web.request`.
+`304` - `request`, the GraphQL reads, `web_form`, a `download` and a Git fetch (`upload_pack`) - is also counted by its
+type of work and whether the owner of its repository has live webhooks (`Meter.owners`, `owner_of`,
+`ResponseCache.hooked`; `agent_runner_github_owner_requests_total`, ADR-2032 S0). That split by the owner's hook is not
+figure F11 of the plan, which counts by the anchor's scope a device does not hold: `yes` also holds reads for
+repositories of hooked owners outside the scope, and `no` also holds reads for listed repositories whose owner has no
+live hook; the split by the scope is measured on the hub with S11. Not there: a request without an answer, and what
+sends without a `GitHubClient` - the anonymous Git fetch of an external build rule's remotes (`central.external.Git`),
+the installer's downloads and a session's `web.request`.
 
 **Response cache** (`ResponseCache`, one per daemon, at most `CACHE_BYTES`, least recently used out first): the answers
 of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,
@@ -580,9 +581,10 @@ class Meter:
 
     owners: dict[tuple[str, str], int] = field(default_factory=dict)
     """Requests GitHub answered by type of work and whether the owner of their repository has live webhooks
-    (`yes`, `no`, `unknown` for a request that names no repository; ADR-2032 S0): `no` is the share of the reads that
-    stays for repositories of owners without a hook, a lower bound of the plan's figure F11, which counts by the
-    anchor's scope (a hooked owner's repository outside it is `yes` here and in F11 there)."""
+    (`yes`, `no`, `unknown` for a request that names no repository; ADR-2032 S0): `no` is the share of the reads for
+    repositories of owners without a live hook. Not the plan's figure F11, which counts by the anchor's scope: `yes`
+    also holds reads for repositories of hooked owners outside the scope, and `no` also holds reads for listed
+    repositories whose owner has no live hook."""
 
     def owned(self, hooked: str) -> None:
         """One request of the running type of work (`CALLER`) for a repository whose owner is `hooked`."""

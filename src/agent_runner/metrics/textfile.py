@@ -92,8 +92,9 @@ for checks that read again after an event or after their fallback time); since A
 `agent_runner_github_owner_requests_total{type,hooked}` (the requests of a `GitHubClient` GitHub answered but a `304`,
 downloads and Git fetches included, `hooked` `yes` or `no` by whether the hub's feed names the repository owner's
 webhooks live, `unknown` for a request that names no repository; the central builds count as `type` `central_build`;
-not the anonymous Git fetch of an external build rule, the installer or `web.request`, `github.quota`; `no` is a lower
-bound of the plan's figure F11, which counts by the anchor's scope a device does not hold).
+not the anonymous Git fetch of an external build rule, the installer or `web.request`, `github.quota`; not the plan's
+figure F11, which counts by the anchor's scope: `yes` also holds reads for repositories of hooked owners outside the
+scope, and `no` also holds reads for listed repositories whose owner has no live hook).
 """
 
 from __future__ import annotations

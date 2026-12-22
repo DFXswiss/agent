@@ -342,7 +342,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `endpoint` / `what`
 - Metric: `agent_runner_github_owner_requests_total` (the requests of a `GitHubClient` GitHub answered but a `304`, downloads and Git fetches included, by type of work and whether the hub's feed names the webhooks of the repository's owner live; not the anonymous Git fetch of an external build rule, the installer or `web.request`; ADR-2032 S0;
-  `no` is a lower bound of figure F11 of `github-request-inventory.md`, which counts by the anchor's scope a device does not hold, and `yes` still holds the reads for repositories of hooked owners outside that scope)
+  not figure F11 of `github-request-inventory.md`, which counts by the anchor's scope a device does not hold: `yes` also holds reads for repositories of hooked owners outside the scope, and `no` also holds reads for listed repositories whose owner has no live hook; the split by the scope is measured on the hub with S11)
   - Type: counter
   - Labels: `type`, `hooked` (`yes`, `no`, `unknown`: the request names no repository)
 - Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the limit it is counted against, the endpoint with every name replaced, the outcome and the status of the answer;
