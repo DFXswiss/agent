@@ -7,11 +7,11 @@
 /** Whether the document is hidden now (`document.visibilityState`); false without a document. */
 export const pageHidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
-/** Calls `run` once, as soon as the page is shown (at once when it is shown now); returns a cancel. */
-export function onceShown(run: () => void): () => void {
+/** Calls `run` once, as soon as the page is shown (at once when it is shown now). */
+export function onceShown(run: () => void): void {
   if (!pageHidden()) {
     run();
-    return () => undefined;
+    return;
   }
   const changed = () => {
     if (pageHidden()) return;
@@ -19,7 +19,6 @@ export function onceShown(run: () => void): () => void {
     run();
   };
   document.addEventListener('visibilitychange', changed);
-  return () => document.removeEventListener('visibilitychange', changed);
 }
 
 /** Subscribes `listener` to the changes of the page's visibility (for `useSyncExternalStore`); returns the end. */

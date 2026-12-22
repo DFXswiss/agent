@@ -163,8 +163,17 @@ export class SignedClient {
     return flight.next.then((body) => structuredClone(body));
   }
 
-  /** The follow-up of `flight`: it becomes the flight in progress, and callers from now on wait for the one after. */
+  /**
+   * The follow-up of `flight`: it becomes the flight in progress, and callers from now on wait for the one after. Its
+   * callers asked as the session of `key`: after a sign-out or another sign-in meanwhile it sends nothing and answers
+   * `unauthorized`, so no caller gets an answer read for another session.
+   */
   #follow(key: string, target: string, flight: Flight): Promise<unknown> {
+    if (this.#options.session()?.keyId !== key.slice(0, key.indexOf(' '))) {
+      flight.next = null;
+      this.#flights.delete(key); // a waiting follow-up keeps its flight in the map (`#once`)
+      return Promise.reject(new HubError('unauthorized', 401));
+    }
     const current = this.#once(key, target);
     flight.current = current;
     flight.next = null;

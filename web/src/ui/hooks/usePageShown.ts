@@ -6,5 +6,5 @@ import { pageHidden, subscribeVisibility } from '../../core/net/visibility';
 const shown = (): boolean => !pageHidden();
 
 export function usePageShown(): boolean {
-  return useSyncExternalStore(subscribeVisibility, shown, () => true);
+  return useSyncExternalStore(subscribeVisibility, shown);
 }

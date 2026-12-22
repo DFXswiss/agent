@@ -361,7 +361,40 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
     current = second;
     const after = client.request('GET', '/v1/me').catch(() => null);
     await Promise.all([before, after]);
-    expect(keys).toEqual([first.keyId, second.keyId]);
+    // each request is signed before it is sent, so the two may reach `fetch` in either order
+    expect([...keys].sort()).toEqual([first.keyId, second.keyId].sort());
+  });
+
+  it('never answers a caller of one session with a follow-up read for another', async () => {
+    const first = await makeSession();
+    const second = { ...(await makeSession()), keyId: 'session.fedcba9876543210fedcba9876543210' };
+    let current: typeof first | null = first;
+    let release: () => void = () => undefined;
+    const keys: string[] = [];
+    const client = new SignedClient({
+      fetch: async (_target, init) => {
+        keys.push((init?.headers as Record<string, string>)['agent-key']!);
+        await new Promise<void>((resolve) => (release = resolve));
+        return new Response('{}', { status: 503 });
+      },
+      host: HOST,
+      hubKey: HUB_KEY,
+      session: () => current,
+      now: () => T0,
+    });
+    const flight = client.request('GET', '/v1/me').catch((error: unknown) => error);
+    const shared = client.request('GET', '/v1/me').catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    current = second; // a sign-out and another sign-in while the first read is in flight
+    release();
+    await flight;
+    const answer = await shared;
+    expect(answer).toBeInstanceOf(HubError);
+    expect((answer as HubError).code).toBe('unauthorized');
+    expect(keys).toEqual([first.keyId]);
+    current = null;
+    const signedOut = await client.request('GET', '/v1/me').catch((error: unknown) => error);
+    expect((signedOut as HubError).code).toBe('unauthorized');
   });
 });
 
