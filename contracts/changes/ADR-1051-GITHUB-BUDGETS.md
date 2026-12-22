@@ -17,6 +17,10 @@ The device report also names the events of each App the executor acts through (`
 per GitHub owner (`owners`, the CI controller's); the answers name the missing events (`apps[].missing`) and the
 silence of each hooked owner (`owners[].silent_s`, `silent`).
 
+Addendum of 2026-12-22 (description only, the schema is unchanged): the window's sessions of the device report are
+those that spent a read of their own in it; a session's writes count for its fair share no more than background work
+done for it (ADR-1051 addendum "a session's writes are no part of its fair share").
+
 ## Audit
 Action `read.platform.github_budgets`.
 The report is stored in its own tables (`hub.github_budget_word`,
