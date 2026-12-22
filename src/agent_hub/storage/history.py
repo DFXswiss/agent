@@ -972,6 +972,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_delivery_relay": (
+            "cursor",
+            "the relay's position in the stored GitHub deliveries, moved forward only; the deliveries it passed stay in"
+            " github_delivery_raw (ADR-1937 section 4.5, 20261221213000_github_delivery_raw)",
+        ),
         "github_budget_word": (
             "cursor",
             "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"

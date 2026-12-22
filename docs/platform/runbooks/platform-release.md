@@ -16,14 +16,13 @@ Today nothing waits for a person or an approval after the merge.
 Planned: a two-key gate for all
 environments (owner decision 2026-12-12).
 
-**Production is released only after two approvals:** exactly two valid approvals from whitelisted keys, with no
-requirement of two different devices or two persons (owner decision of 2026-12-14,
-[ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)).
+**Production is released only after one approval:** one valid approval of the release commit from an allowlisted key, from any device and any person (owner decision of 2026-12-21, [ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)).
+From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will introduce two approvals again later.
 A merge into `main` is not the release of production.
 The release timer of the production host is off; an operator
-releases a commit of `main` by hand with the steps of §0, and only after the two approvals of that commit.
+releases a commit of `main` by hand with the steps of §0, and only after the approval of that commit.
 Open: no
-tool for the two approvals exists yet.
+tool for the approval exists yet.
 
 A commit reaches `staging` and `main` only through
 the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens
@@ -42,7 +41,7 @@ runs, to the devices of that environment.
 In DEV and STG the host's timer runs these steps in this order for the head commit of the environment's branch.
 In
 production the timer is off: an operator runs the same steps by hand for the release commit, and starts only after
-two valid approvals of that commit from whitelisted keys (open: no tool for these approvals yet).
+one valid approval of that commit from an allowlisted key (open: no tool for this approval yet).
 The
 running hub serves until step 4.
 A step that turns red ends the release (step 5 first decides its way back, below).
@@ -50,7 +49,7 @@ In DEV and STG a commit that is at fault is marked on the host and not
 tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
 and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
 In
-production the operator decides the next attempt, and every attempt needs the two approvals of its commit.
+production the operator decides the next attempt, and every attempt needs the approval of its commit.
 2026-12-14: release production only from a commit that carries #1224, whose `agent-hub migrate` records the drop of #1133 without running it; no step by hand, and never insert its row before the release ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-no-operator-step)).
 
 - #: 1
@@ -116,7 +115,7 @@ In DEV and STG, `commit` equals the
 head of the environment's branch (`git rev-parse origin/develop` for DEV, `origin/staging` for STG) once the timer has
 released it; another commit means the release is still running or turned red and the hub runs the commit before
 (§0).
-In production, `commit` equals the commit of `main` an operator released after its two approvals; it may
+In production, `commit` equals the commit of `main` an operator released after its approval; it may
 be behind `origin/main`.
 `"unknown"` means the image was built without the commit: a fault of the image
 build, not of the hub - the hub serves normally, and the image build of the stack must pass the commit.
