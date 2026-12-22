@@ -1385,8 +1385,13 @@ decision (`eligibility.eligible_owners`) and its runner has not refused it since
 since the record's current version - in an order (`runner_refused`: for a released record with that version as
 `identity`, for an own record stored after the record's `updated_at`; no time ends it) or when the runner fetched the
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
-its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device that reports token files counts as one that opens one; when no candidate opens one, all
-stay as they are; (3) **paid** - not a platform device of an organization whose
+its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
+that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
+the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
+the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
+another one, and it then counts in the turn among equal devices; the moves and the failover (`load.elsewhere`) judge
+every candidate (`load.with_reach`); (3) **paid** - not a platform device of an organization whose
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
@@ -1441,8 +1446,10 @@ Every placement writes the hub's log line `scheduler.placed session= device= sco
 candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the logger `agent_hub.scheduler`, which the
 hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
-with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a), `unpaid`, `none` (it never reported a score),
-`stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start failures>)` - or `-`.
+with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a; for a new main session and a
+rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
+reported a score), `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start
+failures>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
