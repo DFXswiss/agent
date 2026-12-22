@@ -39,8 +39,9 @@
 //   hub keeps a device's link, `409 id_conflict`).
 // - The workgroup's list (contracts/changes/PR-AGE-RESPONSIBLE.md): each row may carry `assignee_id` (the person a
 //   member set for the link by hand) and `stale` (the hub's decision that it is older than 24 hours), and the first
-//   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
-//   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
+//   page `counts`, the hub's figures over every open pull request of the workgroup - its counted link only, one per
+//   pull request linked under several key epochs (contracts/changes/PR-LINK-SAME.md) -, kept with the list. A
+//   malformed one refuses the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
 //   answer's person enters the link.
 // - While the hub has the feature `pulls_stale_by_person` on (contracts/changes/PR-STALE-BY-PERSON.md) every row of a
 //   list carries the link's responsible person by the hub's rule (`person_id`, also in the answer of `setAssignee`),

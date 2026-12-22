@@ -94,3 +94,29 @@ def test_a_dry_run_sends_nothing_and_a_single_link_is_left_alone(
     assert found["pulls"] == [{"repo": "octo/repo", "number": 5, "open_links": 2, "changed": None}]
     assert found["dry_run"] is True
     assert requests == []
+
+
+def test_a_row_the_account_cannot_open_is_counted_and_left_alone(
+    tool: Tool, hub: HubFake, account: User, few_per_page: None
+) -> None:
+    """A link registered without its sealed body (an older runner) names no pull request for the tool: it is counted in
+    `unopened` and never named; the hub's answer without a figure (`changed` null) is passed on as null."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Hidden", 7, sealed=False)
+    rotated(tool, hub, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    requests: list[Any] = []
+
+    def same(request: Request, body: Any, wg: str) -> tuple[int, Any]:
+        requests.append(body)
+        return 200, {"changed": None}
+
+    hub.add_route("POST", SAME, same)
+    code, found = tool.run("pr", "same", "--wg", wg)
+    assert code == 0, found
+    assert found["unopened"] == 1
+    assert found["pulls"] == [{"repo": "octo/repo", "number": 5, "open_links": 2, "changed": None}]
+    assert len(requests) == 1
