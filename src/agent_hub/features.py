@@ -275,6 +275,12 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+PLACEMENT_FREE_FIGURE = "placement_free_figure"
+"""The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
+2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
+stored free figure comes first instead of the one with the lower score, while every eligible device has a figure; and
+the room of a new session on a device with a figure also holds the work VM of 1 core each session placed there lets
+expect, its disk and its RAM. Off, every placement orders and judges the room as before. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -321,6 +327,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    PLACEMENT_FREE_FIGURE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

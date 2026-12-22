@@ -90,6 +90,15 @@ class Reserved:
     """The stopped session VMs an occupying session names, each `(vm_id, disk MiB)`: the measured figures leave a
     stopped VM out, and the session restarts it (review 2 of #1855). Every placement counts them, its own workgroup's
     too (`without` keeps them): a restart of such a VM needs nothing more (`Candidate.restart_fits`)."""
+    sessions: tuple[tuple[str, int], ...] = ()
+    """Per workgroup the sessions placed on the device whose session VM is not known yet (the `n` behind `pending`):
+    each lets expect one work VM (ADR-2020 D-2020-15, ML-22, `Candidate.expected_work_vms`). Not in `container_mib`:
+    only a new session's room counts their work VMs, never the free figure or a work start."""
+
+    @property
+    def expected_sessions(self) -> int:
+        """The placed sessions of `sessions` (other workgroups' after `without`)."""
+        return sum(count for _, count in self.sessions)
 
     @property
     def container_mib(self) -> int:
@@ -112,6 +121,7 @@ class Reserved:
             self,
             pending=tuple(item for item in self.pending if item[0] != wg),
             claims=tuple(item for item in self.claims if item[0] != wg),
+            sessions=tuple(item for item in self.sessions if item[0] != wg),
         )
 
     def pool_claims(self, cpus: int) -> tuple[int, int]:
@@ -203,9 +213,18 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
             _pending(row[3], row[4], row[5] or 0),
             _claims(row[3], row[4], row[5] or 0),
             _restarts(row[6]),
+            _sessions(row[3], row[4]),
         )
         for row in rows
     }
+
+
+def _sessions(found: Iterable[str], vm_class: object) -> tuple[tuple[str, int], ...]:
+    """`Reserved.sessions` from the same `wg:cores:sessions` as `_pending`: per workgroup its placed sessions without a
+    session VM; none on a device without a class, which takes no placement (as `_pending`)."""
+    if vm_class not in vm_size.CLASSES:
+        return ()
+    return tuple((wg, int(sessions)) for wg, _cpus, sessions in (item.split(":", 2) for item in found))
 
 
 def _restarts(found: Iterable[str]) -> tuple[tuple[str, int], ...]:

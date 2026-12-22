@@ -334,6 +334,10 @@
         "pulls_age_filter": {
           "type": "boolean",
           "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; GET /v1/orgs/{org}/pulls/open-all takes 24h, 3d or 7d as its age instead of day, week and month, the other set refused at /age; off, the query is no parameter of the first four routes and open-all keeps day, week and month; absent from a hub older than the feature, which a client reads as off"
+        },
+        "placement_free_figure": {
+          "type": "boolean",
+          "description": "ADR-2020 D-2020-15, package ML-22: on, every placement orders devices of equal occupancy by their stored free figure (the freer first) while every eligible device has one, and a new session's room on a device with a figure also holds the expected 1-core work VM of every session placed there; off, the placement is as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
