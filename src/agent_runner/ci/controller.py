@@ -1351,7 +1351,8 @@ class Controller:
         request's number). A row the runner does not take because it is away or does not answer in time (`LinkDown`)
         is kept in `unsent` and sent again on every tick until it takes it (`_send_audits`), so no `accepted` or
         `ended` row is lost while the runner is away; each call that timed out may have been taken, so the hub may
-        get such a row once per call that timed out. A row the runner refuses (`LinkRefused`) is refused for good and only logged, as before."""
+        get such a row once per call that timed out. A row the runner refuses (`LinkRefused`) is refused for good
+        and only logged, as before."""
         stage = detail["stage"]
         try:
             await self._call("audit", task_id=task_id, target_id=target, result=result, detail=dict(detail))
