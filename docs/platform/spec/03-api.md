@@ -1835,7 +1835,7 @@ stays.
 - **Delivered.**
   The steps of a main session are its transitions into `working` and its refusals; a transition into
   `working` with the reason `platform_prompt` (the device reports it for a turn a prompt of the platform started: a
-  branch keeper notice, a continuation) is no step, so a notice never takes the place of an instruction of a person;
+  conflict notice of the watch, a continuation) is no step, so a notice never takes the place of an instruction of a person;
   neither is one with the reason `typed_prompt` (a turn of text typed into the pane, KONZEPT E-52, the window of
   E-56, ADR-544).
   Each step, in the order the hub received them, delivers the session's next prompt only when the
@@ -1853,7 +1853,7 @@ stays.
   device holds no row for it yet, it is recorded as delivered and never handed over, as under the counting rule.
   The
   device never adopts a delivery it still holds `pending` from
-  `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
+  `delivered_prompt_event_ids`, and the conflict watch never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.**
   The session holding the prompt has no device → `withdrawn` at once (a main session that never
@@ -4184,8 +4184,8 @@ A restart of the hub loses what it held, and the outcome depends on whether the 
 
 Every route of the protocol answers at once (ADR-1191); a party learns of a new value through the hint `reconcile` and its desired state and then reads it.
 The section `central` of `GET /v1/device/state` (§6.1, `api` 3) carries the fields of the protocol; each list is at most `PAGE` entries.
-Outcome reads and the branch keeper (ADR-538 §4b points 6 and 7): by rule E-88 the outcomes and obligations of merged pull requests come from the hub's state and the keeper runs on the hub ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9); this protocol adds no route or list for them.
-Who writes the keeper's merge commit is ADR-1316 D-4; only if it is the central executor do the keeper's archives (`keeper_export`, `keeper_import`, 04-crypto.md §4.15f) travel over the archive channel.
+Outcome reads and the branch keeper (ADR-538 §4b points 6 and 7): by rule E-88 the outcomes and obligations of merged pull requests come from the hub's state ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8), and the branch keeper left the runner with ADR-1316 P9a (D-4); this protocol adds no route or list for them.
+The keeper's archives (`keeper_export`, `keeper_import`) were never produced and are no kind of 04-crypto.md §4.15f any more: a header that names one is `header_invalid`.
 
 ### 4.17 GitHub webhooks **(new, ADR-798 addendum 1)**
 
@@ -4362,6 +4362,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup; `next` is `person`, `author`, `ci`, `merge` or `release`.
   - `next` is `ci` only for a `waiting` pull request whose checks still run, or whose checks passed while GitHub computes its merge state; a `waiting` one without any check names `person` or `author`.
   - `person` keeps the pull requests of that responsible person (the filter of `open-counts`), `none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
+  - While the feature `pulls_age_filter` is on, `age` takes `24h`, `3d` or `7d` instead (the age filter of the one page below, ADR-1516 section 11).
   - A repository the setting does not name is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` **(ADR-1516 section 8)**
   - Auth, right: browser, `org:member`
@@ -4369,6 +4370,14 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{slot_seconds, days, person, first_at, latest_at, points}` (read resource `org.pull_open_history`; histogram label `open_history`); `points` holds one `{at, open, state}` per slot of 1800 seconds from the later of the window's start and `first_at` up to the newest slot, at most 1,440.
   - `state` is `complete` with the count, `partial` (a count of the setting was missing) or `missing` (no snapshot), both with `open` null; the count is the snapshot's total, or with `person` the sum of that person's rows in the workgroups the caller reads (0 on a complete slot without one).
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
+  - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot.
+  - With `age` the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.
+- The age filter of the one page **(ADR-1516 section 11)**: while the feature `pulls_age_filter` is on, `open-counts`, `open-list`, `open-history` and the workgroup's `GET /v1/workgroups/{wg}/pr-links` (`state=open` or `state=obligation`, without `task`) take the query `age` (`24h`, `3d`, `7d`, else `400 request_invalid` at `/age`).
+  - It keeps only the pull requests GitHub opened before the hub's time minus the bound, alone or with `person`; one opened exactly at the bound is not older.
+  - The age of a sealed link is the one of the pull request its involvement rows name in the clear (`hub.core_pull_task`), else the link's own time.
+  - Off, `age` is no parameter of these routes (`400 request_invalid` before the route runs).
+  - `open-all` takes the same `age` (`24h`, `3d`, `7d`) while the switch is on, for its rows, its total and every page, and then refuses its own `day`, `week` and `month` at `/age`, so the list knows one age filter.
+  - Off, `open-all` keeps its own `day`, `week` and `month` exactly as before and refuses `24h`, `3d` and `7d` at `/age`.
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
@@ -4630,8 +4639,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     only the newest request of an operation that neither a result nor `result_gone` answered, within the 30 minutes after which the hub answers the device `gone` itself;
     `transfers` for the device of a session the values that came for it - answered pre-checks, git metadata answers and posted results, also re-delivered ones and `result_gone` (`[{operation_id,kind,executor_id,channel,at}]`, `channel` the executor's archive channel as routing metadata, null while it reported none);
     only values the device has not taken, that no newer value of the kind, no newer pre-check request (for `check`) and no request for re-delivery (for the other kinds) replaced, within the 30 minutes the relay holds them, and a pre-check answer only while the session runs on the device.
-    `checks` and `redeliveries` are sent only to a central executor, `transfers` only to a platform device that announced `central.handover`; the executor takes nothing of the branch keeper (ADR-538 §4b point 7, ADR-1316 D-4 open).
-    The outcomes, obligations and the branch keeper of merged and open pull requests are no fields of this section: they are the hub's own by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9).
+    `checks` and `redeliveries` are sent only to a central executor, `transfers` only to a platform device that announced `central.handover`; the executor takes nothing of the branch keeper, which left the runner (ADR-538 §4b point 7, ADR-1316 P9a and D-4).
+    The outcomes and obligations of merged pull requests and the conflicts of open ones are no fields of this section: they are the hub's own by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9).
     Each absent: nothing of it
 - Endpoint: `POST /v1/device/platform-join` **(ADR-471)**
   - Right: device
@@ -4889,8 +4898,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
-    The answer `impossible` is `{state, reason, need_mib, max_mib, message}`.
+    The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
+    The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
+    It is answered after the session check and before the size check, the poll without the placement lock and every lock (`starts.dispatch`, `work_cap.start_refused`); the caller's ticket is closed with it, and the kind `ci` never gets it.
     A work grant belongs to the session's device.
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
@@ -4975,7 +4986,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-608 amendment of 2026-12-12:** the links also include every link with a sealed body and no outcome of a closed task (no pending auto-merge outcome) that an open task works on - the task with the newest `pr_involvement` row of the link's epoch and tag in a working role (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`);
     such an item names that task, its newest main session, its row's `sealed` body and `origin` (which the device opens like a link's), and `told_key` counts only a conflict a session of the watching task was told of.
     Every item carries `tell` (boolean): the stored state is a conflict of an open task whose current key no session of the watching task was told of, for which a notice waits or that is untold for `watch.TELL_AFTER_S` (300 s since the time the conflict became untold - its first report,
-    or the first key after one a session of the task was told of) - the device then tells the session itself in every live state, also an idle or suspended one the branch keeper's round would tell (`05-runner.md` §11.5).
+    or the first key after one a session of the task was told of) - an older device then tells the session itself in every live state, also an idle or suspended one the branch keeper's round would tell (`05-runner.md` §11.5).
+    **ADR-1316 P9a (pull request #1965, contracts/changes/ADR-1316-P9a.md):** a runner without the branch keeper tells every live session itself and ignores `tell`; it no longer sends the reason `keeper`, which the hub still takes from an older runner.
     **ADR-1316 P3 (2026-12-21, contracts/changes/ADR-608.md):** every item carries `core` (boolean: the link's workgroup belongs to the core organization of `AGENT_HUB_CORE_REPOS_ORG`), and the answer `core_repos` (the coordinated core repositories, `owner/name` in lower case, as `GET /v1/device/core-repos` lists them; empty for a device outside the core organization).
     An item whose link a report named in the clear (`POST`, below) carries `pull` `{repo, number, state, head, head_sha, base, base_sha, text_due, text_mark}`, the hub's state of the link derived from its reader's row of ADR-1137
     (`hub.core_pull`: `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`; `base_sha` the tip of a conflict, else null),
@@ -5063,7 +5075,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**

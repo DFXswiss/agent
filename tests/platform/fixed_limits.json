@@ -1181,20 +1181,15 @@
    "MAX_COUNT": "integer",
    "MAX_LABELS": "answer"
   },
-  "src/agent_runner/github/keeper.py": {
-   "NAMED_MAX": "size"
-  },
   "src/agent_runner/github/listing.py": {
    "MAX_ENTRIES": "page"
   },
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
   },
-  "src/agent_runner/github/keeper_migrations.py": {
+  "src/agent_runner/github/migration_note.py": {
    "MESSAGE_MAX": "size",
-   "NAMED_MAX": "size",
-   "OTHERS_MAX_PAGES": "page",
-   "TEXT_MAX": "size"
+   "NAMED_MAX": "size"
   },
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",
@@ -3031,6 +3026,9 @@
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
+  },
+  "contracts/api/device-work-start.response.json": {
+   "/oneOf/2/properties/cpus/maximum": "integer"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

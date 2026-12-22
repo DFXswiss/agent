@@ -88,11 +88,13 @@ SIGNED_KINDS = frozenset({"check", "gitstate", "result", "key"})
 """The kinds of `central-answer-sig`: the relay's kinds and `key`, a key item of a data key."""
 RESULT_KEYS = frozenset({"result", "type"})
 DESCRIPTOR_KEYS = frozenset({"bytes", "parts", "sha256"})
-DOWN_KINDS = frozenset({"checkout", "bundle", "merge_base", "keeper_import", "result", "gitstate", "ci_head"})
-UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "keeper_export", "gitstate", "ci_image"})
+DOWN_KINDS = frozenset({"checkout", "bundle", "merge_base", "result", "gitstate", "ci_head"})
+UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "gitstate", "ci_image"})
 """`ci_head` and `ci_image` are the head archive and the image archive of a central image build (ADR-538 section 4c
 point 4): the build ID takes the place of the operation and the device of the build's placement that of the session
-(`agent_runner.central.builds.build_header`)."""
+(`agent_runner.central.builds.build_header`). The branch keeper's kinds `keeper_export` and `keeper_import` are gone
+with the keeper (ADR-1316 P9a): nothing ever produced them (ADR-1316 D-4 gave the keeper's merge commit to no
+executor), so a header that names one is `header_invalid`."""
 HEADER_KEYS = frozenset({"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v"})
 ITEM_KINDS = {"params": "guest", "gitstate": "runner"}
 """The kinds of an item sealed to the central executor and the sender each names."""
@@ -107,7 +109,7 @@ LARGE_KEYS = frozenset({"large"})
 ENVELOPE_KEYS = frozenset({"bytes", "key", "kind", "parts", "sha256"})
 """The envelope of an upward transfer inside an item: its descriptor with its kind, and the key item of `K`."""
 ITEM_TRANSFER_KINDS = {
-    "params": frozenset({"commit_snapshot", "workspace_listing", "keeper_export"}),
+    "params": frozenset({"commit_snapshot", "workspace_listing"}),
     "gitstate": frozenset({"gitstate"}),
 }
 """The upward transfers each item kind names in its envelope (`transfer`)."""
@@ -606,7 +608,7 @@ def check_item_fields(value: object) -> dict[str, object]:
 
 def _item_body(item_fields_: dict[str, object], body: object) -> dict[str, object]:
     """The body of an item of its kind (`header_invalid` otherwise): `params` `{"params"}`, with `transfer` the envelope
-    of its archive (`commit_snapshot`, `workspace_listing`, `keeper_export`); `gitstate` the four values, or only
+    of its archive (`commit_snapshot`, `workspace_listing`); `gitstate` the four values, or only
     `transfer`, the envelope of a git metadata item above the relay's bound."""
     kind = one_of(item_fields_["kind"], ITEM_KINDS)
     if not isinstance(body, dict) or frozenset(body) not in ITEM_BODY_FORMS[kind]:

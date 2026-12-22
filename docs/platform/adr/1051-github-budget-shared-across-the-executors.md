@@ -132,8 +132,8 @@ view, as before this decision.
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
-  types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch and the moved-target check
-  (`keeper`) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
+  types of work (`quota.BACKGROUND_KINDS`): the conflict watch and the moved-target check
+  (`keeper`, the name of the branch keeper, which left the runner with ADR-1316 P9a) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
   2026-12-15 made them reads of a session of their own.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
   Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
@@ -260,7 +260,7 @@ orders, 16 release compares) while GitHub answered the same installation with 5 
 reset; no check of any repository started, and the controller was rolled back.
 The background floor of section 3 is the read floor plus the reads' whole demand until the reset: on a busy day that is
 more than is left in the window, and a background lane waits for the whole hour.
-That is right for the keeper, the outcome reads and the overview, which nobody waits for; it is wrong for the CI
+That is right for the conflict watch (the keeper until ADR-1316 P9a), the outcome reads and the overview, which nobody waits for; it is wrong for the CI
 controller, whose every poll a person waits for (the checks of a pull request, the release pull requests).
 So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait below the read
 floor (the write reserve) or while the fair share of their session holds them, like a session's reads; its status and
@@ -334,6 +334,19 @@ A write type counts every request in the write lane (section 3), so a write type
 The background floor changes here (paced), which the addendum before leaves unchanged.
 Tests: `tests/platform/hub/test_github_budgets_view.py` (the background, the minute of the turn and the window with the day's figures, red on the state before; a quiet quarter hour keeps the writes' reserve of the hour).
 Tests: `tests/platform/hub/monitoring/test_github_budgets.py` (two devices with two windows through the store: the newest reading's window and its sessions, red on the state before and without `seen_at`).
+
+### Addendum of 2026-12-22: a session's writes are no part of its fair share
+
+The fair share of section 3 is the limit without the write reserve, split between the sessions (`quota.Budget.fair`): a share of the reads.
+`quota.Budget.spend` counted every request of a session for it, its writes included, and `quota.Budget.hold` held the session's reads once that count passed its share.
+So a session that commits, pushes and comments a lot had its reads held behind its own writes, although the writes are reserved apart (the write reserve) and never wait.
+How large that is: on the day of the addendum before, the DFX App installation's `core` budget counted 250 to 680 writes per five minutes, at least 3 000 an hour (250 × 12; 1 000 per 10 minutes, about 6 000 an hour, measured at 13:20 UTC), while the even part of the reads of four sessions is 7 850 × 85 % / 4 = 1 668.
+These are totals of the installation across every session: they bound what one session's writes can reach, and the figures read name no session, so they do not show which session passed its share by its writes; the defect is the rule itself, shown by the test below.
+Decision: `quota.Budget.spend` counts a session's request for its fair share only outside the write lane; a write is still counted for the report and taken from the hub's view as before.
+The sessions a daemon reports to the hub (`budgets.collect`) are those that read in the window, so a session that only wrote does not divide the reads' share either.
+No floor, lane, rate or reserve changes.
+The replay of section 4 gives the same figures before and after (for example #1052's cut at twice today's load: 444 of 1 710 reads waited, longest 948 s, 337 holds by the fair share): it spreads the operations of each type evenly over 55 sessions, so none of its sessions passes its share by its writes; a task whose session writes much more than it reads is not in it.
+Tests: `tests/platform/runner/github/test_adr1051_budget.py` (a session with more writes than its even part keeps its reads, red on the state before with a read held for 539 s); `test_adr1051_report.py` and `test_adr798_budget.py` now count the reads alone.
 
 ## Rejected alternatives
 

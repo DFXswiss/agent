@@ -77,7 +77,7 @@ Builds on ADR-070 (the acting user of a turn) and ADR-072 (a session continues).
     reads `agent.dfx.swiss instruction from: your parent session (session <id>), which works on an instruction of
     "<name>" (member <id>). This text was written by that session, not by a person.` (without a known person: `...
     which works on instructions of several people or none.`).
-  - A **prompt the platform writes itself** (a continuation, the branch keeper's notice) has a line that starts
+  - A **prompt the platform writes itself** (a continuation, the conflict watch's notice - the branch keeper's until ADR-1316 P9a) has a line that starts
     `agent.dfx.swiss instruction from: the platform (not a person): `.
     It gets the imitation sentence above on the
     same terms as a person's line, because its text may quote repository data (a path, a branch name, a commit
