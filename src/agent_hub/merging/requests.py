@@ -433,10 +433,12 @@ OFF_PULLS = (
     "SELECT ("
     + NEWEST_PULL.format(alias="o", wg="os.wg_id", epoch="os.epoch", tag="os.tag")
     + ") FROM hub.pr_link_auto_merge os JOIN hub.pr_link ol ON ol.wg_id = os.wg_id AND ol.epoch = os.epoch"
-    " AND ol.tag = os.tag AND ol.outcome IS NULL WHERE os.setting = 'off'"
+    " AND ol.tag = os.tag AND ol.outcome IS DISTINCT FROM 'merged' WHERE os.setting = 'off'"
 )
-"""The core pull requests of every link set `off` that has no outcome yet, each as `<repo_id>:<number>`
-(`NEWEST_PULL`): a link with an outcome holds nothing any more, so the set is bounded by the links still open.
+"""The core pull requests of every link set `off` that is not `merged`, each as `<repo_id>:<number>` (`NEWEST_PULL`): a
+merged pull request is final and holds nothing any more, while a link's `closed` may be stale - a pull request closed
+and reopened keeps it until the device reads it again, or for ever without a device (Review 1 of #2085 at e06df2f9) -
+so it still holds.
 Uncorrelated, so a statement builds it once as a hashed set, whatever the number of links it decides (Review 2 of #2085:
 joined per link, the first form cost the square of a pull request's involvement rows)."""
 PULL_OFF = (

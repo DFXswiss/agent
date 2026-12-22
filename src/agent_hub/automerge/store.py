@@ -463,7 +463,7 @@ PULL_OFF = (
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
 `WAITING_SQL`): the link's pull request (its newest involvement row, `merging.requests.NEWEST_PULL`) is one of
-`OFF_PULLS` - every link without an outcome of every session, task and workgroup the hub keeps for the same core pull
+`OFF_PULLS` - every link not `merged` of every session, task and workgroup the hub keeps for the same core pull
 request, under every key epoch (the pull
 request's side of `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
 holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a

@@ -43,8 +43,9 @@ UNMAPPED_EVERY = 3
 """Every third link has no task link of a core pull request (a repository the hub does not keep as core): its rows are
 the worst case of the link's probe (Review 2 of #2085 at 2791950c)."""
 ENDED_OFF = 20_000
-"""Ended links set `off` beside the workgroup's own, each with its task link: `OFF_PULLS` reads only links without an
-outcome, so they cost the statements nothing."""
+"""Ended links set `off` beside the workgroup's own, each with its task link: `OFF_PULLS` leaves out the `merged` ones
+at the link's primary key and holds the `closed` ones (every `CLOSED_EVERY`-th, a `closed` may be stale)."""
+CLOSED_EVERY = 10
 CALLS, WARM = 200, 20
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
@@ -108,13 +109,13 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
     owner.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
         f" outcome_seen_at) SELECT {V7}, 1, {TAG.format(i='(i + 1000000)')}, (%s::uuid[])[1 + i %% %s], {V7}, now(),"
-        " 'merged', now(), now() FROM generate_series(1, %s) i",
-        (tasks, TASKS, ENDED_OFF),
+        " CASE WHEN i %% %s = 0 THEN 'closed' ELSE 'merged' END, now(), now() FROM generate_series(1, %s) i",
+        (tasks, TASKS, CLOSED_EVERY, ENDED_OFF),
     )
     owner.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         f" SELECT {V7}, wg_id, epoch, tag, task_id, session_id, 'pushed', repeat('A', 379), now(), now()"
-        " FROM hub.pr_link WHERE outcome = 'merged' AND wg_id <> %s",
+        " FROM hub.pr_link WHERE outcome IS NOT NULL AND wg_id <> %s",
         (wg,),
     )
     owner.execute(
@@ -125,7 +126,7 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
     )
     owner.execute(
         "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
-        " SELECT wg_id, epoch, tag, 'off', '{}', %s, now() FROM hub.pr_link WHERE outcome = 'merged' AND wg_id <> %s",
+        " SELECT wg_id, epoch, tag, 'off', '{}', %s, now() FROM hub.pr_link WHERE outcome IS NOT NULL AND wg_id <> %s",
         (scene.writer.id, wg),
     )
     owner.execute(

@@ -103,21 +103,23 @@ def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_reques
     assert found["state"] == "merging", found
 
 
-@pytest.mark.parametrize("bound", ["ended", "unmapped"])
-def test_an_off_holds_only_from_a_link_without_an_outcome_of_the_same_core_pull_request(
-    checkpoints: Checkpoints, bound: str
+@pytest.mark.parametrize(("bound", "holds"), [("merged", False), ("closed", True), ("unmapped", False)])
+def test_an_off_holds_from_every_link_but_a_merged_one_of_the_same_core_pull_request(
+    checkpoints: Checkpoints, bound: str, holds: bool
 ) -> None:
-    """Review 2 of #2085 at 2791950c: the pull requests held `off` are those of links set `off` that have no outcome
-    yet, each taken from the link's newest involvement row alone. An `off` link with an outcome (`merged`) holds
-    nothing any more; and a link whose newest involvement has no task link of the core pull request (a repository the
-    hub does not keep as core) neither holds nor is held - the order merges through the scene's link."""
+    """Review 2 of #2085 at 2791950c and Review 1 at e06df2f9: the pull requests held `off` are those of links set
+    `off` that are not `merged`, each taken from the link's newest involvement row alone. An `off` link booked `merged`
+    holds nothing any more; one booked `closed` still holds - its pull request may have been reopened since, and the
+    link keeps `closed` until its device reads it again; and a link whose newest involvement has no task link of the
+    core pull request (a repository the hub does not keep as core) neither holds nor is held."""
     task = covered(checkpoints)
     key = other_link(checkpoints, task, epoch=2, value="off")
     desk = checkpoints.outbox.desk
-    if bound == "ended":
+    if bound in ("merged", "closed"):
         desk.execute(
-            "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()"
+            "UPDATE hub.pr_link SET outcome = %s, outcome_at = now(), outcome_seen_at = now()"
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            bound,
             *key,
         )
     else:
@@ -131,7 +133,11 @@ def test_an_off_holds_only_from_a_link_without_an_outcome_of_the_same_core_pull_
             SEALED,
         )
     [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
-    assert found["state"] == "merging", found
+    if holds:
+        assert found == {"state": "waiting", "reason": None, "attempt": None}
+        assert requests(checkpoints) == []
+    else:
+        assert found["state"] == "merging", found
 
 
 def test_an_off_of_another_workgroups_link_stays(checkpoints: Checkpoints) -> None:
