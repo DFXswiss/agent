@@ -126,8 +126,11 @@ def test_the_sentences_are_printable_and_actionable() -> None:
         assert text.isascii()
         assert text.isprintable()
         assert len(text) <= 1024
-    assert "params_invalid" in harness_line(1)
-    assert "vm_size_invalid" in harness_line(1)
+    for with_run in (False, True):
+        line = harness_line(1, run=with_run)
+        assert "A cpus other than 1 is refused with vm_size_invalid" in line  # the guest's code for an explicit cpus
+        assert "declaration (agent-resources) above 1 is refused as well (params_invalid of workvm_exec" in line
+        assert "cpus above 1 for workvm_exec" not in line
 
 
 # -- the session context -----------------------------------------------------------------------------------------------

@@ -1331,8 +1331,12 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   and this rule does not touch it or a login VM.
 - The test VM of one `test.run` (scope `run`) is capped at run time while `work_vm_one_core_all` is on (§12.0b); no
   text, schema or example offers it a larger size in either case.
-- A larger `cpus` or resource declaration of a capped request is refused naming each source and its cores, before any
-  VM is used: `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`; `obtain`
+- A `cpus` other than 1 is refused with `vm_size_invalid` before any VM is used, by the guest (`agent_guest.vmsize`,
+  the input schema `work_vm_cpus`).
+- The call of an older guest that names more is refused by the runner's cap (`params_invalid` of `workvm_exec` and
+  `workvm_browse`, whose closed error list has no `vm_size_invalid`; `vm_size_invalid` of `workvm.request`).
+- A resource declaration above the cap of a capped request is refused naming its file, line and cores, before any VM
+  is used: `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`; `obtain`
   and every try of the capacity queue check the cap again.
 - An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
   `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.

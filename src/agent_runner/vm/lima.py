@@ -235,7 +235,8 @@ def run_limactl(
 
     `env` is the process environment (default: this process's); `limactl` is looked up on its `PATH`. A missing
     binary answers 127, a timeout 124 (the child is killed), like `agent_runner.host.run_command`. The start goes
-    through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner).
+    through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner); a start it refuses (its process
+    bound) answers 1 with the refusal on stderr: nothing ran.
     """
     environment = dict(os.environ if env is None else env)
     binary = shutil.which("limactl", path=environment.get("PATH", os.defpath))
@@ -253,6 +254,8 @@ def run_limactl(
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess([binary, *argv], EXIT_TIMEOUT, "", _TIMED_OUT)
+    except spawner.SpawnRefused as refused:  # nothing started (the device's process bound): a failed call
+        return subprocess.CompletedProcess([binary, *argv], 1, "", f"limactl: {refused}")
 
 
 NO_VMS = _NOT_INSTALLED + " (no VM on this host)"

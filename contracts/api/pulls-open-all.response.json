@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-all.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/open-all response",
+  "description": "ADR-1516 section 10 (contracts/changes/PULLS-EVERY-OPEN.md): one page of every open pull request of the repositories of the organization's setting whose read is current, the feature or the release pull requests, filtered and ordered as asked, at most 50. total counts every pull request of the list with the same filters (the figure of the page, from the same statement); uncounted names the repositories of the setting without a current read, whose pull requests no row holds. state is the first state that holds in the order draft, conflict, red, ready, review, waiting; blockers names every stored fact that keeps the pull request from its merge; task and person_id are the responsible task and person, only for a task in a workgroup the caller reads (task_hidden: a responsible task of another workgroup); next names who acts next. more says a further page exists, next is the ID to pass as after for it.",
+  "type": "object",
+  "properties": {
+    "total": { "type": "integer", "minimum": 0 },
+    "uncounted": { "type": "integer", "minimum": 0 },
+    "pulls": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "../common.json#/$defs/uuid" },
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+          },
+          "number": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "author": { "type": "string" },
+          "draft": { "type": "boolean" },
+          "base": { "type": "string" },
+          "release": { "type": "boolean" },
+          "created_at": { "$ref": "../common.json#/$defs/time" },
+          "updated_at": { "$ref": "../common.json#/$defs/time" },
+          "changed_at": { "$ref": "../common.json#/$defs/time" },
+          "state": {
+            "enum": ["draft", "conflict", "red", "review", "waiting", "ready"]
+          },
+          "blockers": {
+            "type": "array",
+            "maxItems": 12,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "draft",
+                "conflict",
+                "merge_state",
+                "checks_red",
+                "checks_running",
+                "checks_none",
+                "review1_missing",
+                "review1_defects",
+                "review2_missing",
+                "review2_defects",
+                "superseded",
+                "release"
+              ]
+            }
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "$ref": "../common.json#/$defs/uuid" },
+                  "number": {
+                    "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+                  }
+                },
+                "required": ["id", "number"],
+                "additionalProperties": false
+              },
+              { "type": "null" }
+            ]
+          },
+          "task_hidden": { "type": "boolean" },
+          "person_id": {
+            "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+          },
+          "next": {
+            "enum": ["person", "author", "merge", "ci", "release"]
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "title",
+          "author",
+          "draft",
+          "base",
+          "release",
+          "created_at",
+          "updated_at",
+          "changed_at",
+          "state",
+          "blockers",
+          "task",
+          "task_hidden",
+          "person_id",
+          "next"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "more": { "type": "boolean" },
+    "next": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+    }
+  },
+  "required": ["total", "uncounted", "pulls", "more", "next"],
+  "additionalProperties": false
+}

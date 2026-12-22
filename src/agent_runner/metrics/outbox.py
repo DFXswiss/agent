@@ -28,11 +28,11 @@
 Sampling never waits for the hub. `OutboxSink.offer` stores the samples of every round in `runner.metric_pending`
 (migration 0005, one row per round) and moves rows into the outbox only while the device WebSocket is open and the
 outbox backlog is below `BACKLOG_LIMIT`: oldest rows first, at most `MOVE_SAMPLES` samples per round, at most
-`MAX_SAMPLES` per item, rows deleted in the same transaction, then the pusher is woken. Before that, rows older than
-`MAX_AGE_S` (48 h) are deleted and their samples counted (`agent_runner_device_metrics_dropped_total`). The outbox
-itself cannot drop anything (its `origin_seq` is gapless and an item may already be on the way), so the age rule acts
-before it. The buffer survives a daemon restart and is bounded by the age rule; a device that is not enrolled has no
-hub and stores nothing.
+`MAX_SAMPLES` per item and at most `WORKVM_CAP` work VMs per item (`items_of`), rows deleted in the same
+transaction, then the pusher is woken. Before that, rows older than `MAX_AGE_S` (48 h) are deleted and their
+samples counted (`agent_runner_device_metrics_dropped_total`). The outbox itself cannot drop anything (its
+`origin_seq` is gapless and an item may already be on the way), so the age rule acts before it. The buffer survives a
+daemon restart and is bounded by the age rule; a device that is not enrolled has no hub and stores nothing.
 """
 
 from __future__ import annotations
@@ -55,9 +55,30 @@ MAX_SAMPLES = 1000
 BACKLOG_LIMIT = 1000
 MOVE_SAMPLES = 20000
 MOVE_ROWS = 1000
+WORKVM_CAP = 256
+"""The most distinct work VMs one `metrics` item names: the hub takes at most that many work VM IDs in one push
+(`agent_hub.outbox.process.WORKVM_CAP`) and ends a push before an item that would exceed it, but always takes a push's
+first item, so an item of more would make the hub lock and read more than its bound."""
 MIB = 1024 * 1024
 
 Sample = dict[str, Any]
+
+
+def items_of(held: list[Sample]) -> list[list[Sample]]:
+    """`held` in order, cut into items of at most `MAX_SAMPLES` samples that name at most `WORKVM_CAP` work VMs."""
+    found: list[list[Sample]] = []
+    current: list[Sample] = []
+    workvms: set[str] = set()
+    for sample in held:
+        named = {sample["entity_id"]} if sample.get("entity_kind") == "workvm" else set()
+        if current and (len(current) >= MAX_SAMPLES or len(workvms | named) > WORKVM_CAP):
+            found.append(current)
+            current, workvms = [], set()
+        current.append(sample)
+        workvms |= named
+    if current:
+        found.append(current)
+    return found
 
 
 def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
@@ -243,8 +264,8 @@ class OutboxSink:
                     break
                 held.extend(batch)
                 moved.append(row_id)
-            for start in range(0, len(held), MAX_SAMPLES):
-                await sync.enqueue(conn, "metrics", {"samples": held[start : start + MAX_SAMPLES]})
+            for chunk in items_of(held):
+                await sync.enqueue(conn, "metrics", {"samples": chunk})
             await conn.execute("DELETE FROM runner.metric_pending WHERE id = ANY(%s)", (moved,))
         sync.pusher.notify()
         return len(held)

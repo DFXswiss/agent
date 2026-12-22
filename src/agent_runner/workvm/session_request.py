@@ -27,9 +27,9 @@ def harness_line(cap: int, *, run: bool = False) -> str:
     if not run:
         return (
             f"Work VM size: every work VM of this session (workvm_exec, workvm_browse, workvm.request and the platform"
-            f" browser) has exactly {cap} CPU core; a cpus or resource declaration (agent-resources) above {cap} is"
-            f" refused (params_invalid of workvm_exec and workvm_browse, vm_size_invalid of workvm.request), so name no"
-            f" size."
+            f" browser) has exactly {cap} CPU core. A cpus other than {cap} is refused with vm_size_invalid, and a"
+            f" resource declaration (agent-resources) above {cap} is refused as well (params_invalid of workvm_exec and"
+            f" workvm_browse, vm_size_invalid of workvm.request), so name no size."
         )
     return (
         f"Work VM size: every work VM of this session (workvm_exec, workvm_browse, workvm.request, test.run and the"

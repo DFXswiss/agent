@@ -512,7 +512,12 @@ def test_a_vm_whose_helper_never_answers_is_removed(world: World) -> None:
         world.run(request)
     assert [row["state"] for row in rows(world)] == ["deleting"]  # the sweep deletes it again (KOR-43)
     assert any("delete_failed" in line for line in world.logs)
-    assert world.sleeps[-1] == 0.5
+    # the readiness probes back off to every 2 s (a `limactl shell` each, 2026-12-22): red before, every 0.5 s
+    first = world.sleeps.index(0.5)
+    polls = world.sleeps[first:]
+    assert polls[:3] == [0.5, 1.0, 2.0]
+    assert set(polls[3:]) == {2.0}
+    assert sum(polls) >= manager_module.READY_TIMEOUT
 
 
 def test_the_clone_resolves_through_cloudflare(world: World) -> None:
