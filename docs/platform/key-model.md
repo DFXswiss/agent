@@ -1425,6 +1425,10 @@ bearing on keys).
     The rule is carried into KM-35; its code is open (KONZEPT part D, row "E-95").
   - Status: carried
   - Section: KM-35
+- Concept: [E-96](KONZEPT.md#e-96)
+  - Bearing on the key model: Every work VM has one core while the hub says so: a size rule of the hub, no key bearing.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

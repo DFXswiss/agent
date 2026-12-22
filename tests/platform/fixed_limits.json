@@ -2987,6 +2987,9 @@
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
   },
+  "contracts/api/device-work-start.response.json": {
+   "/oneOf/2/properties/cpus/maximum": "integer"
+  },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
   },

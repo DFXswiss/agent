@@ -370,6 +370,7 @@
   "hub/capacity/test_moves.py": 165.9,
   "hub/capacity/test_stuck.py": 36.7,
   "hub/capacity/test_work_start.py": 4.6,
+  "hub/capacity/test_work_start_cap.py": 10.4,
   "hub/capacity/test_work_start_disk.py": 11.7,
   "hub/capacity/test_work_start_locks.py": 1.3,
   "hub/capacity/test_work_start_timing.py": 0.0,
