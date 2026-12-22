@@ -90,7 +90,7 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
     assert gate.index("if already_dispatched(") < gate.index(
-        "    dispatch(repo, workflow, branch, number, head, inputs)"
+        "    dispatch(repo, workflow, branch, number, head, inputs, reporting)"
     )
     assert sorted((CHECK, STATIC, REVIEW)) == sorted(FANOUT["feature"])
     # Increasing just the PR opener by one minute must exceed the combined staging budget.

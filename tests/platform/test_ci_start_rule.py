@@ -33,7 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -3993,7 +3993,7 @@ def run_gate(
     files: list[str] | None = None,
     comment_id: str = "0",
     refuse: dict[str, Any] | None = None,
-    workflow_files: dict[str, str | None] | None = None,
+    workflow_files: Mapping[str, str | None] | None = None,
     dispatches: dict[str, Any] | None = None,
     permissions: dict[str, Any] | None = None,
     ok: bool = True,
@@ -4023,7 +4023,7 @@ def run_gate(
         "refuse": refuse,
         "dispatches": dispatches or {},
         "workflow_files": {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in LIGHT_FILES}
-        | (workflow_files or {}),
+        | dict(workflow_files or {}),
         "permissions": PERMISSIONS if permissions is None else permissions,
         "refuse_status": refuse_status,
     }
