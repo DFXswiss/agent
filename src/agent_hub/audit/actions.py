@@ -94,6 +94,7 @@ AUDIT_ACTIONS = frozenset(
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
+        "read.platform.github_mirror",  # ADR-2032 S1
         "github_hook.create",
         "github_hook.retire",
         "read.github_identity",

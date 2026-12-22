@@ -26,8 +26,9 @@ from typing import Any
 
 from agent_hub.deliveryledger.listing import Attempt
 
-BATCH = 500
-"""Gaps one closing statement changes at most; the job repeats it while it changed `BATCH`."""
+BATCH = 100
+"""Gaps one closing statement changes at most; the job repeats it while it changed `BATCH`. 500 took 102 ms on one
+core in the test of 2 001 missing deliveries; 100 is one list page."""
 LEASE_SECONDS = 120
 """How long a pass holds its hook against a second hub process: longer than a pass's requests can last."""
 SETTLED = {400: "request", 403: "owner", 413: "size"}

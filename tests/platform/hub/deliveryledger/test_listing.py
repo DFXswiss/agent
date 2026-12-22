@@ -1,0 +1,284 @@
+"""U-HUB-delivery-ledger-listing (ADR-2032 S1): GitHub's list of a webhook's deliveries as the hub reads it, the gap
+reason of each answer, the sources of the hooks it may list (until O-3 only the webhooks of the Apps it holds the key
+of), and the reader App's list and redelivery on the networked GitHub double, counted by S0's counter as every request
+of its client."""
+
+from __future__ import annotations
+
+import itertools
+import json
+from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives import serialization
+
+from agent_doubles.github import hubseed
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.server import GitHubDouble
+from agent_hub import github_access, github_calls
+from agent_hub.deliveryledger import listing, sources, store
+from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.provider import DfxAppError
+from tests.platform.hub import installation
+from tests.platform.hub.dfx_app.support import GitHub, provider
+from tests.platform.runner.credentials.kit import github_port
+
+_PORTS = itertools.count(40)
+
+
+def item(**fields: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "id": 7,
+        "guid": "0b989ba4-242f-11e5-81e1-c7b6966d2516",
+        "delivered_at": "2026-12-22T10:00:00Z",
+        "redelivery": False,
+        "status_code": 502,
+        "event": "pull_request",
+        "action": "opened",
+        "installation_id": 11,
+        "repository_id": 22,
+    }
+    found.update(fields)
+    return found
+
+
+def test_an_attempt_keeps_github_s_fields() -> None:
+    found = listing.attempt_of(item())
+    assert found == listing.Attempt(
+        7,
+        "0b989ba4-242f-11e5-81e1-c7b6966d2516",
+        datetime(2026, 12, 22, 10, tzinfo=UTC),
+        False,
+        502,
+        "pull_request",
+        "opened",
+        11,
+        22,
+    )
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"id": 0},
+        {"id": True},
+        {"id": "7"},
+        {"guid": "a b"},
+        {"guid": 5},
+        {"delivered_at": "2026-12-22T10:00:00"},
+        {"delivered_at": "yesterday"},
+        {"delivered_at": None},
+        {"status_code": 1000},
+        {"status_code": -1},
+        {"status_code": True},
+        {"status_code": "200"},
+    ],
+)
+def test_an_attempt_not_in_github_s_form_is_left_out(fields: dict[str, Any]) -> None:
+    assert listing.attempt_of(item(**fields)) is None
+    assert listing.attempt_of("not an object") is None
+
+
+def test_a_field_that_is_no_name_or_id_is_none() -> None:
+    found = listing.attempt_of(item(event="Pull Request", action=None, installation_id=-1, repository_id="22"))
+    assert found is not None
+    assert (found.event, found.action, found.installation_id, found.repository_id) == (None, None, None, None)
+    assert listing.attempt_of(item(redelivery="yes")).redelivery is False  # type: ignore[union-attr]
+
+
+def test_a_page_and_its_next_cursor() -> None:
+    link = (
+        '<https://api.github.com/app/hook/deliveries?per_page=100&cursor=v1_12>; rel="next", '
+        '<https://api.github.com/app/hook/deliveries?per_page=100>; rel="first"'
+    )
+    page = listing.parse_page(200, json.dumps([item(), item(id=6), "x"]).encode(), link)
+    assert [a.id for a in page.attempts] == [7, 6]
+    assert page.next_cursor == "v1_12"
+    assert listing.parse_page(200, b"[]", None) == listing.Page((), None)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        None,
+        '<https://api.github.com/app/hook/deliveries?per_page=100>; rel="next"',
+        '<https://api.github.com/app/hook/deliveries?cursor=a&cursor=b>; rel="next"',
+        '<https://api.github.com/app/hook/deliveries?cursor=a%20b>; rel="next"',
+        '<https://api.github.com/app/hook/deliveries?cursor=v1_1>; rel="last"',
+    ],
+)
+def test_no_next_cursor(link: str | None) -> None:
+    assert listing.next_cursor(link) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code"),
+    [
+        (404, b"{}", "hook_missing"),
+        (401, b"{}", "unauthorized"),
+        (403, b"{}", "rate_limited"),
+        (429, b"{}", "rate_limited"),
+        (500, b"[]", "invalid_answer"),
+        (200, b"{}", "invalid_answer"),
+        (200, b"not json", "invalid_answer"),
+    ],
+)
+def test_an_answer_that_is_no_list_fails_with_its_code(status: int, body: bytes, code: str) -> None:
+    with pytest.raises(listing.Failed) as failed:
+        listing.parse_page(status, body, None)
+    assert failed.value.code == code
+
+
+@pytest.mark.parametrize(("status", "outcome"), [(202, "asked"), (404, "gone"), (422, "gone"), (500, "failed")])
+def test_the_outcome_of_a_redelivery(status: int, outcome: str) -> None:
+    assert listing.asked(status) == outcome
+    assert listing.attempts_path(5) == "/app/hook/deliveries/5/attempts"
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (200, None),
+        (204, None),
+        (409, None),
+        (400, "request"),
+        (403, "owner"),
+        (413, "size"),
+        (401, "signature"),
+        (0, "failed"),
+        (404, "failed"),
+        (429, "failed"),
+        (502, "failed"),
+    ],
+)
+def test_the_reason_a_listed_attempt_keeps(status: int, reason: str | None) -> None:
+    assert store.reason_of(status) == reason
+
+
+@pytest.fixture
+def no_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shared, "current", lambda: None)
+
+
+def test_without_an_app_key_no_hook_is_listed(no_provider: None) -> None:
+    assert sources.of(installation.config(org=None)) == []
+    assert sources.organization_hooks(installation.config()) == []
+
+
+def test_the_reader_app_s_webhook_is_one_kept_source(no_provider: None) -> None:
+    config = installation.config()
+    [found] = sources.of(config)
+    assert isinstance(found, github_access.AppHookDeliveries)
+    assert (found.hook, found.kind) == ("app:4242", "app")
+    assert sources.of(config)[0] is found
+
+
+def test_the_one_app_of_dfx_agent_is_listed_while_its_provider_is_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    double = GitHub()
+    made = provider(double, installation.key())
+    monkeypatch.setattr(shared, "current", lambda: made)
+    assert sources.of(installation.config(org=None)) == []  # not verified yet
+    made.verify()
+    [found] = sources.of(installation.config(org=None))
+    assert isinstance(found, sources.ProviderHook)
+    assert found.hook == "app:6080269"
+    both = sources.of(installation.config())
+    assert [hook.hook for hook in both] == ["app:4242", "app:6080269"]
+
+
+def test_the_provider_lists_and_redelivers_with_the_app_jwt() -> None:
+    double = GitHub()
+    double.answers[("GET", listing.DELIVERIES_PATH)] = (200, [item()], {"link": '<x?cursor=v1_1>; rel="next"'})
+    double.answers[("POST", listing.attempts_path(7))] = (202, {}, {})
+    made = provider(double, installation.key())
+    hook = sources.ProviderHook(made)
+    status, body, link = hook.page(None)
+    assert (status, json.loads(body), link) == (200, [item()], '<x?cursor=v1_1>; rel="next"')
+    hook.page("v1_1")
+    assert hook.redeliver(7) == 202
+    listed = [call for call in double.calls if call.path.startswith("/app/hook")]
+    assert [(call.method, call.path) for call in listed] == [
+        ("GET", "/app/hook/deliveries"),
+        ("GET", "/app/hook/deliveries"),
+        ("POST", "/app/hook/deliveries/7/attempts"),
+    ]
+    assert all(call.authorization.startswith("Bearer ey") for call in listed)
+
+
+def test_a_failure_of_the_provider_is_a_listing_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    hook = sources.ProviderHook(provider(GitHub(), installation.key()))
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise DfxAppError("throttled")
+
+    monkeypatch.setattr(hook._provider, "hook_page", refuse)
+    monkeypatch.setattr(hook._provider, "hook_redeliver", refuse)
+    for call in (lambda: hook.page(None), lambda: hook.redeliver(1)):
+        with pytest.raises(listing.Failed) as failed:
+            call()
+        assert failed.value.code == "throttled"
+
+
+@pytest.fixture
+def double() -> Iterator[GitHubDouble]:
+    public = (
+        installation.key()
+        .public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    )
+    started = GitHubDouble(port=github_port(next(_PORTS))).start()
+    started.seed(hubseed.world(public.decode("ascii"), account="synthetic-org", repos=["synthetic-org/alpha"]))
+    try:
+        yield started
+    finally:
+        started.stop()
+
+
+def test_the_reader_app_lists_and_redelivers_on_the_double_and_each_request_is_counted(double: GitHubDouble) -> None:
+    sent: list[bytes] = []
+
+    def failing(url: str, headers: Mapping[str, str], body: bytes) -> int:
+        sent.append(body)
+        return 502  # the hub never answers 2XX here: every attempt stays a failure
+
+    double.hook_sink = failing
+    double.hooks.configure(hubseed.APP_ID, "https://hub.invalid/v1/github/webhooks", b"s" * 32)
+    for number in range(3):
+        double.hooks.send(
+            hubseed.APP_ID, "ping", gh.ping("synthetic-org", 9, number), sink=double.hook_sink, now=int(double.clock())
+        )
+    reader = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(app_id=hubseed.APP_ID), double.url)
+    )
+    before = github_calls.CALLS.snapshot()
+    try:
+        status, body, link = reader.page(None)
+        page = listing.parse_page(status, body, link)
+        assert [a.status_code for a in page.attempts] == [502, 502, 502]
+        assert page.next_cursor is None
+        assert reader.redeliver(page.attempts[0].id) == 202
+        assert len(sent) == 4
+        assert reader.redeliver(999) == 404
+    finally:
+        reader.close()
+    after = github_calls.CALLS.snapshot()
+    added = {key: count - before.get(key, 0) for key, count in after.items() if count != before.get(key, 0)}
+    assert added == {
+        ("installation", "none", "app", "GET /app/hook/deliveries", "counted", "ok"): 1,
+        ("installation", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "ok"): 1,
+        ("installation", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "not_found"): 1,
+    }
+
+
+def test_a_reader_app_request_that_gets_no_answer_is_a_listing_failure() -> None:
+    reader = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(), "http://127.0.0.1:9"),
+        transport=httpx.MockTransport(lambda request: (_ for _ in ()).throw(httpx.ConnectError("down"))),
+    )
+    for call in (lambda: reader.page("v1_1"), lambda: reader.redeliver(1)):
+        with pytest.raises(listing.Failed) as failed:
+            call()
+        assert failed.value.code == "unreachable"

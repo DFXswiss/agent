@@ -28,7 +28,7 @@ CREATE TABLE hub.gh_hook_health (
   lease_until      timestamptz,
   through_at       timestamptz,
   compared_at      timestamptz,
-  walk_cursor      text        CHECK (walk_cursor ~ '^[A-Za-z0-9_=+/.-]{1,256}$'),
+  walk_cursor      text        CHECK (walk_cursor ~ '^[A-Za-z0-9_=+/.-]+$' AND length(walk_cursor) <= 256),
   walk_top_at      timestamptz,
   walk_started_at  timestamptz,
   walk_missing     integer     NOT NULL DEFAULT 0 CHECK (walk_missing >= 0),

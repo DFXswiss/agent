@@ -63,7 +63,7 @@ class _Kept:
 
 def _reader(installation: github_access.Installation) -> github_access.AppHookDeliveries:
     with _Kept.lock:
-        if _Kept.installation is not installation or _Kept.source is None:
+        if _Kept.installation != installation or _Kept.source is None:
             _Kept.installation, _Kept.source = installation, github_access.AppHookDeliveries(installation)
         return _Kept.source
 

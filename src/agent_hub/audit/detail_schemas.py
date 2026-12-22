@@ -3211,6 +3211,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.github_budgets": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
+    "read.platform.github_mirror": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
