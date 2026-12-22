@@ -1,10 +1,11 @@
 """GraphQL batch reads of the background rounds over many pull requests (ADR-809 section 3).
 
-The branch keeper (`keeper.run_once`) and the central conflict watch (`watch.run_once`) read every pull request they
-hold once per tick: the pull request itself (`GET /pulls/{n}`, read again after 1 s and 2 s while GitHub computes
-`mergeable`) and the tips of its base and head branch (`GET /git/ref/heads/{b}`). ADR-370 made a read of something
-that did not change free (`304`), but in an active repository the base moves with every merge, and then every pull
-request costs its reads on the `core` quota again - ten pull requests on one base, ten times the same moves.
+The central conflict watch (`watch.run_once`; until ADR-1316 P9a also the branch keeper) reads every pull request it
+holds and does not get from the hub once per tick: the pull request itself (`GET /pulls/{n}`, read again after 1 s and 2
+s while GitHub computes `mergeable`) and the tips of its base and head branch (`GET /git/ref/heads/{b}`). ADR-370 made a
+read of something that did not change free (`304`), but in an active repository the base moves with every merge, and
+then every pull request costs its reads on the `core` quota again - ten pull requests on one base, ten times the same
+moves.
 
 **One query per round, repository and key.** A round names the pull requests it holds first (`Batch.want`, set as
 `ROUND` around the round's work). The first read of a pull request or branch of a repository in the round
@@ -60,7 +61,7 @@ FIELDS = (
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
     " title body changedFiles author { __typename }"
 )
-"""What each pull request of the query reads: exactly what the keeper's and the watch's rounds read of it (the title,
+"""What each pull request of the query reads: exactly what the conflict watch's rounds read of it (the title,
 text, changed file count and author's kind for the watch's judgement of the text, `watch._text_round`)."""
 STATES = {"OPEN": ("open", False), "CLOSED": ("closed", False), "MERGED": ("closed", True)}
 MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False, "UNKNOWN": None}
@@ -279,7 +280,7 @@ async def pull(
         if client.cache.generation(f"/repos/{repo.lower()}") != found.generation:
             return None  # a write of this daemon to the repository meanwhile: REST again
     answer = found.pulls[number]
-    client.meter.count("POST /graphql", "batched")
+    client.count("graphql", "POST /graphql", "batched")
     return copy.deepcopy(answer)
 
 
@@ -290,5 +291,5 @@ async def ref(client: GitHubClient, repo: str, branch: str) -> str | None:
     found = None if batch is None else await batch.facts(client, repo)
     if found is None or branch not in found.refs:
         return None
-    client.meter.count("POST /graphql", "batched")
+    client.count("graphql", "POST /graphql", "batched")
     return found.refs[branch]

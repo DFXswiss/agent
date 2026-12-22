@@ -95,8 +95,8 @@ A failure of such a query leaves those pull requests to REST.
 only query) and the compare of two commits named by their SHAs (`compare/<sha>...<sha>`, no query).
 The A38 guard's
 reads in `github.comment` (`REVIEW.md` and `CONTRIBUTING.md` at the base, the compare of base and head) and the merge
-base reads of the keeper, the watch and `github.merge_base` of the same two commits are answered from the cache without
-a request.
+base reads of `github.merge_base` (and of the keeper and the watch until ADR-1316 P9a) of the same two commits are
+answered from the cache without a request.
 
 ### 5. The CI controller's list of open pull requests with GraphQL
 

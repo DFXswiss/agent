@@ -1,5 +1,6 @@
-"""U-RUN-prompts: an instruction of a person sent to a paused session always arrives, exactly once and before the
-branch keeper's notice - also when the keeper reports a conflict at the same moment.
+"""U-RUN-prompts: an instruction of a person sent to a paused session always arrives, exactly once and before a notice
+of the platform (`contexts.obligations.notify`, the branch keeper's way of handing a notice before ADR-1316 P9a) -
+also when the platform hands its notice at the same moment.
 
 Red on the state before (measured 2026-12-02, release 45): the keeper resumed the paused session for its conflict
 notice, the notice's turn was reported as a plain `working`, the hub counted it as the delivery of the waiting
@@ -12,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from agent_runner.github import keeper
+from agent_runner.contexts import obligations
 from agent_runner.modes import drivers
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue
@@ -27,7 +28,7 @@ NOTICE = session_id(70)
 CONFLICT = "develop moved and no longer merges into the branch feature of pull request #1. Conflicting files (4): a, b."
 
 
-def test_an_instruction_wakes_a_paused_session_while_the_keeper_reports_a_conflict(rig: Rig) -> None:
+def test_an_instruction_wakes_a_paused_session_while_the_platform_hands_a_notice(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
@@ -38,23 +39,23 @@ def test_an_instruction_wakes_a_paused_session_while_the_keeper_reports_a_confli
         # this device never handed over stays pending
         await pk.deliverer.apply_desired({"pending_prompts": [], "delivered_prompt_event_ids": {sid: [event_id]}})
         assert await pk.rows(sid) == {event_id: "pending"}
-        # the delivery wakes the session for the instruction while the keeper wants to hand over its conflict notice
+        # the delivery wakes the session for the instruction while the platform wants to hand over its notice
         delivered, noticed = await asyncio.gather(
-            pk.deliverer.advance(sid), keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+            pk.deliverer.advance(sid), obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         )
-        assert (delivered, noticed) == (None, False)  # the keeper gives way, also for the resume
+        assert (delivered, noticed) == (None, False)  # the notice gives way, also for the resume
         assert [name for name in pk.guest.names() if name == "create_session"] == ["create_session"]  # resumed once
         assert pk.guest.sent() == [event_id]  # the instruction arrives, the notice does not overtake it
         for state in ("sandbox_ready", "agent_starting", "prompt_delivering"):
             await pk.journal(sid, state=state, at=AT)
         await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
         assert (await pk.row(event_id)).state == "accepted"
-        # while the instruction's turn runs the keeper waits; afterwards its notice follows
-        assert not await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        # while the instruction's turn runs the notice waits; afterwards it follows
+        assert not await obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         await pk.journal(sid, state="idle", at=AT)
-        assert await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        assert await obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         assert pk.guest.sent() == [event_id, NOTICE]
-        assert pk.guest.speakers()[1] == keeper.LINE
+        assert pk.guest.speakers()[1] == obligations.LINE
         # the notice's turn is reported as the platform's: the hub never counts it as a delivered instruction
         await pk.journal(sid, state="prompt_accepted", prompt_id=NOTICE, at=AT)
         transitions = await pk.kit.transitions(sid)
@@ -71,7 +72,7 @@ def test_an_instruction_wakes_a_paused_session_while_the_keeper_reports_a_confli
     run(rig, body)
 
 
-def test_the_keeper_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig: Rig) -> None:
+def test_a_notice_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig: Rig) -> None:
     """A prompt of the task is stored on the device, its routing (the hint) has not come yet: the notice waits."""
 
     async def body(env: Any) -> None:
@@ -79,7 +80,7 @@ def test_the_keeper_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig:
         sid = await pk.add_session(state="suspended")
         event_id = add_prompt(env, 1, "follow")
         await pull(env)
-        assert not await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        assert not await obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         assert "create_session" not in pk.guest.names()  # never resumed for the notice
         async with env.pool.connection() as conn:
             assert await queue.unrouted_recent(conn, TASK, 60)
@@ -88,7 +89,7 @@ def test_the_keeper_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig:
         await pk.route(sid, 1, event_id)
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == [event_id]
-        # a stored prompt older than the period, or a withdrawn one, no longer holds the keeper back
+        # a stored prompt older than the period, or a withdrawn one, no longer holds the notice back
         older, withdrawn = add_prompt(env, 2, "old"), add_prompt(env, 3, "taken back")
         await pull(env)
         async with env.pool.connection() as conn:
@@ -104,8 +105,8 @@ def test_the_keeper_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig:
 
 
 def test_a_notice_gives_way_to_a_delivery_that_holds_the_session(rig: Rig) -> None:
-    """Nothing waits when the keeper looks, but a delivery holds the session's lock when the notice would be handed
-    over: the switch gives way (`Skip`), nothing is sent, and the next round hands the notice over."""
+    """Nothing waits when the platform looks, but a delivery holds the session's lock when the notice would be handed
+    over: the notice gives way, nothing is sent, and the next round hands the notice over."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
@@ -113,11 +114,11 @@ def test_a_notice_gives_way_to_a_delivery_that_holds_the_session(rig: Rig) -> No
         lock = pk.deliverer.lock(sid)
         await lock.acquire()
         try:
-            assert not await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+            assert not await obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         finally:
             lock.release()
         assert pk.guest.sent() == []
-        assert await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        assert await obligations.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         assert pk.guest.sent() == [NOTICE]
 
     run(rig, body)

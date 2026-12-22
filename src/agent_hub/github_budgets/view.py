@@ -24,7 +24,7 @@ below the floor of its lane; a write never waits.
   limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
   never use it, so writes never meet GitHub's 0.
 - `background`: the read floor plus what the reads need until the reset at their measured rate, at least
-  `BACKGROUND_SHARE` (40 %) of the limit. Background work (the branch keeper, the outcome reads) only uses what the
+  `BACKGROUND_SHARE` (40 %) of the limit. Background work (the conflict watch, the outcome reads) only uses what the
   steps a person waits for leave over in the window, and it is paced: once what it counted in the window reached
   `BACKGROUND_PACE_SHARE` (25 %) of the limit times the part of the window that has passed, its floor is the limit
   until the window has passed further.
