@@ -1,7 +1,8 @@
 """ADR-1153 decision 10: the light-check rule of every merge (`agent_runner.github.checks_rule`). Which checks are light
 comes from the repository's trusted `.github/pr-guard.json`; the newest run of each on exactly the head decides. Since
 WP-29c the pre-check of `github.merge` no longer calls it (the hub judges the light checks, `test_merge_reviews.py`);
-its last caller is the device's auto-merge attempt (`test_automerge.py`), which WP-29a removes.
+its last caller was the device's auto-merge attempt, which WP-29a (#1938) removed; the module is kept as the frozen
+copy `checks_rule_original`, the reference of `test_light_parity.py`, and tested here.
 
 Red on the old state: the module did not exist, and `github.merge` with the default criteria read no check at all."""
 
@@ -15,15 +16,16 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import checks_rule, merge
+from agent_runner.github import merge
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.settings import WorkgroupSettings
+from tests.platform.hub.automerge.rules import checks_rule_original as checks_rule
 
 REPO = "DFXswiss/agent"
 HEAD = "a" * 40
 PR_CHECK = ".github/workflows/platform-pr-check.yml"
 STATIC = ".github/workflows/platform-static.yml"
-TRUSTED: dict[str, Any] = json.loads((Path(__file__).parents[4] / ".github" / "pr-guard.json").read_text("utf-8"))
+TRUSTED: dict[str, Any] = json.loads((Path(__file__).parents[5] / ".github" / "pr-guard.json").read_text("utf-8"))
 """This repository's own trusted file: the source of its light checks."""
 
 

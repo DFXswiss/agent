@@ -342,6 +342,9 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
+    # key); a restored running follow is finished by the job of the restored hub
+    TableRule("task_follow", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -703,8 +706,8 @@ EXCLUDED: Mapping[str, str] = {
     "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
     "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
     "github_budget_window": (
-        "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
-        " export, and a past window counts for nothing"
+        "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
+        " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
@@ -727,6 +730,14 @@ EXCLUDED: Mapping[str, str] = {
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
+    ),
+    "session_open_count": (
+        "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
+        " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+    ),
+    "session_open_delta": (
+        "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
+        " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
