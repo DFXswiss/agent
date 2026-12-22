@@ -32,6 +32,7 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.centralbuilds import loop, store
+from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubDatabase
@@ -175,18 +176,29 @@ def _figures(name: str, seconds: list[float]) -> None:
     )
 
 
-@pytest.mark.timing
-def test_the_reports_of_the_builds_hold_the_bound(
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+Seeded = tuple[Actor, Actor, tuple[list[str], list[str], list[str], list[str]]]
+
+
+@pytest.fixture
+def seeded(desk: Desk, migrated_db: HubDatabase) -> Seeded:
+    """The executor, the device and the builds of `_seed`, seeded before the test's call; the seed runs as marked
+    fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the
+    test, not hub work."""
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, store.FEATURE)
     online(desk, executor)
     device: Actor = desk.fleet.platform_device()[0]
     features(desk, device, store.DEVICE_FEATURE)
-    judged, built, publishing, refusing = _seed(desk, executor, device)
+    with statement_budget.fixture_setup("seeded"):
+        builds = _seed(desk, executor, device)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
+    return executor, device, builds
+
+
+@pytest.mark.timing
+def test_the_reports_of_the_builds_hold_the_bound(desk: Desk, seeded: Seeded, monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, device, (judged, built, publishing, refusing) = seeded
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

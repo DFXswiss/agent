@@ -48,6 +48,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import history, store, summary
 from agent_hub.subscriptions import verdict as verdict_rule
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
@@ -170,14 +171,22 @@ def _get(actor: Any, path: str, **params: str) -> Any:
     return response.json()
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
-    _estate(keys, owner)
+@pytest.fixture
+def estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """`_estate` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL, reported with the test, not hub work."""
+    with statement_budget.fixture_setup("estate"):
+        _estate(keys, owner)
     # the seed's checkpoints and autovacuum before the first timed call
     quiet(migrated_db, *SEEDED, "hub.subscription_quota", "hub.subscription_sample")
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@pytest.mark.usefixtures("estate")
+def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
+    keys: Keys,
+) -> None:
     writer = keys.bill.meter.scene.writer
     start = bucket_start(keys.hub.clock())
     course = {

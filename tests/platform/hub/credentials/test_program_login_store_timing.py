@@ -14,6 +14,7 @@ import psycopg
 import pytest
 
 from agent_hub.models import limits
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
@@ -35,11 +36,22 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 
 
+@pytest.fixture
+def first(desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase) -> Json:
+    """The stored record of the second program of `placed` over its volume, before the test's call; the load runs as
+    marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported
+    with the test, not hub work."""
+    with statement_budget.fixture_setup("first"):
+        record, _pinned = placed(desk, owner)
+    quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return record
+
+
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_that_store_the_second_programs_subscription_answer_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase
+    desk: Desk, first: Json
 ) -> None:
     """The owner's `PUT /v1/me/credentials/openai_subscription` and the device's
     `PUT /v1/device/credentials/{owner}/openai_subscription` while it answers the owner's `program.login`, each through
@@ -49,8 +61,6 @@ def test_the_routes_that_store_the_second_programs_subscription_answer_within_10
     before the call, outside the measure, and decides again for the owner's two live sessions (`placed`) - over the
     session volume and the requests, records and notices of the other cases."""
     writer, device = desk.scene.writer, desk.scene.device
-    first, _pinned = placed(desk, owner)
-    quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     program_device(desk, device)
     request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
     key, client = limits.own_key(writer.id, FAMILY), desk.client(device)
