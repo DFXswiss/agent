@@ -375,7 +375,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
         # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged
         # again loses its grant time with its grant (`granted_at`, #1855), which the history keeps as well
-        # (20261222143700_work_start_history_granted_at); it changes only together with `target`, so no more updates fire
+        # (20261222143700_work_start_history_granted_at); it changes only together with `target`, so no more
+        # updates fire
         "work_start": (
             Kept(
                 (("session", "session_id"),),
