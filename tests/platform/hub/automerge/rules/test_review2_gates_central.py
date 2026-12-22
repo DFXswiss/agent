@@ -243,6 +243,7 @@ def test_the_pin_holds_while_a_runner_below_seven_gets_gate_work(monkeypatch: py
     """With `GATE_WORK_MINIMUM` below 7 (and `MINIMUM` below 7) the hub decides the base's own model, also when the
     release accepts the preferred program: what a runner of version 6 takes itself."""
     monkeypatch.setattr(policy, "GATE_WORK_MINIMUM", policy.REVIEW2_MODELS_RUNNER - 1)
+    monkeypatch.setattr(runner_version, "MINIMUM", policy.REVIEW2_MODELS_RUNNER - 1)
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
     assert pin_problems() == []
 

@@ -79,7 +79,8 @@ auto-merge, which its own Ready rule judges with the base's `review2_model`: so 
 `gates_take_decision` is false. It rises to 7 (`REVIEW2_MODELS_RUNNER`) in the same change that makes check H3e
 (`agent_hub.operations.readying`) and auto-merge (`agent_hub.automerge.store`) refuse that gate work to a runner below
 it, after the runner's Ready rule is gone (WP-29b, #1939);
-`tests/platform/hub/automerge/rules/test_review2_gates_central.py` fails until then."""
+`tests/platform/hub/automerge/rules/test_review2_gates_central.py` pins the base's own `review2_model` while it is below
+7 and holds the strict half in the change that raises it."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
