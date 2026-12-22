@@ -913,19 +913,20 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
     """`deploy pending`: the open requests of the targets the user reads (the newest proposal the reader accepted that
     is neither expired, superseded nor deployed), each with its signatures on the platform (distinct fingerprints that
     verify over the text, the page's count); a target whose entries were cut is named in `cut` and lists no request,
-    because a newer proposal or a deployed status may lie past the cut. The release target is left out: its approvals
-    are counted by the hub (ADR-1821, `release request`), never here."""
+    because a newer proposal or a deployed status may lie past the cut. A release request (`dfx-agent-release-v1`) is
+    left out: its approvals are counted by the hub (ADR-1821, `release request`), never here; an ordinary request of the
+    release target is listed like any other."""
     moment = now or _now()
     requests: list[dict[str, Any]] = []
     cut: list[str] = []
     for place in _places(account, wg):
-        if place.target.release:
-            continue
         box, was_cut = _mailbox(account, place)
         if was_cut:
             cut.append(str(place.target.shown["id"]))
             continue
-        requests.extend(_request_view(place, state) for state in approval.open_requests(box, moment))
+        requests.extend(
+            _request_view(place, state) for state in approval.open_requests(box, moment) if not state.request.release
+        )
     requests.sort(key=lambda item: (item["not_after"], item["request_id"]))
     return {"requests": requests, "cut": cut}
 
@@ -953,7 +954,7 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
             if error.code != "request_unknown":
                 refusal = error
             continue
-        if place.target.release:
+        if state.request.release:
             # a release is approved with an approval passkey on the pull request page and counted by the hub
             # (ADR-1821 sections 4 and 5); a signature stored here would never count
             raise PlatformError("deploy_refused", reason="release_request")
@@ -1063,11 +1064,11 @@ def deploy_sign(
     with `POST /v1/deploy-targets/{id}/signatures`. Only the signature leaves this computer."""
     if REQUEST_ID_RE.fullmatch(request_id) is None:
         raise PlatformError("invalid_argument", reason="request")
+    # the request first: a release request is refused before `ssh-keygen` reads the key
+    place, state = _find(account, request_id, wg, now or _now())
     fingerprint, key_type = key_fingerprint(key)
     if key_type not in SUPPORTED_KEY_TYPES:
         raise PlatformError("deploy_refused", reason="key_type_unsupported")
-    moment = now or _now()
-    place, state = _find(account, request_id, wg, moment)
     try:
         approval.check_signable(state, fingerprint)
     except approval.Refused as error:

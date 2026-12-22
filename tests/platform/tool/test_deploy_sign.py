@@ -372,18 +372,44 @@ def test_a_signature_of_another_key_is_not_stored(
 
 @pytest.mark.usefixtures("terminal")
 def test_a_release_request_is_neither_listed_nor_signed(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The release target's approvals are counted by the hub (ADR-1821): `deploy pending` leaves them out and
-    `deploy sign` refuses them before `ssh-keygen` runs."""
+    """A release request's approvals are counted by the hub (ADR-1821): `deploy pending` leaves it out and
+    `deploy sign` refuses it before `ssh-keygen` reads the key."""
     gate = Gate(tool, hub, account)
     text = release_text()
     gate.propose(text)
     rid = mailbox.request_id(text)
     assert pending(tool) == []
-    code, refused = sign(tool, rid, make_key(tmp_path))
+
+    def no_keygen(key: str) -> tuple[str, str]:
+        raise AssertionError("ssh-keygen ran for a release request")
+
+    monkeypatch.setattr(deploy, "key_fingerprint", no_keygen)
+    code, refused = sign(tool, rid, tmp_path / "no-key")
     assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "release_request")
     assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_an_ordinary_request_of_the_release_target_is_listed_and_signed(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """The release target's gate takes ordinary `dfx-deploy-approval-v1` requests as well: they are listed and signed
+    like those of any other target."""
+    gate = Gate(tool, hub, account)
+    text = (
+        request_text()
+        .replace("example-org/service", "DFXswiss/agent")
+        .replace("host-a/api/service", "agent-core/agent-hub")
+    )
+    gate.propose(text)
+    rid = mailbox.request_id(text)
+    assert [item["request_id"] for item in pending(tool)] == [rid]
+    code, signed = sign(tool, rid, make_key(tmp_path))
+    assert code == 0, signed
+    assert (signed["stored"], signed["target"], signed["signatures"]) == (True, gate.id, 1)
+    assert stored_signatures(hub) == ["signature"]
 
 
 def stored_signatures(hub: HubFake) -> list[str]:
