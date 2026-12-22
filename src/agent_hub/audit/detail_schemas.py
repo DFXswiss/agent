@@ -244,6 +244,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -268,6 +269,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "auth.session_renew": {
         "properties": {"key_id": [{"type": "string", "pattern": "^session\\.[0-9a-f]{32}$"}]},
         "required": ["key_id"],
+    },
+    "auth.step_confirmation": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["requested", "used", "confirmed", "declined"]}],
+            "method": [{"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]}],
+            "route": [{"type": "string", "pattern": "^/v1/[ -~]{1,252}$"}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["step", "method", "route", "agent"],
     },
     "billing.export": {
         "properties": {
@@ -2612,6 +2624,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -3106,6 +3119,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
+    "read.me.step_confirmations": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},

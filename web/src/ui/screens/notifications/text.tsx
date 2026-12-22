@@ -75,5 +75,10 @@ export function NotificationMessage({ row, names }: { readonly row: Notification
   if (message.until !== undefined) {
     params = { ...params, time: formatClock(message.until, { locale, timeZone: localTimeZone(), now }) };
   }
+  if (message.fields !== undefined) {
+    // the changed fields of a `task.changed`, each in the reader's words, joined as a list of the language
+    const words = message.fields.map((key) => t(key));
+    params = { ...params, fields: new Intl.ListFormat(locale, { type: 'conjunction' }).format(words) };
+  }
   return <span data-testid="notifications.text">{t(message.key, params)}</span>;
 }

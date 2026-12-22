@@ -12,7 +12,7 @@ Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DF
 Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
 No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
 
-- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX Agent" (App 6080269, slug `dfx-agent`; "DFX agent CI", `dfx-agent-ci`, until 2026-12-10) is green on its current head; the rulesets require that check from that App alone.
   No ruleset of a `develop` branch requires it (withdrawn on 2026-12-21 by the owner's order, ADR-1921 correction): a person can always merge into `develop` by hand.
@@ -916,6 +916,40 @@ The week of both judging that section 8 step 6 asks was not held; the owner's or
   A failed assessment also leaves the report gate unmet (`report_ok`), so no held run is released either.
 - Light checks: four of the six also lost the gate `ci-after-review-1.yml`; the CI controller dispatches their light workflows once their `.github/pr-guard.json` names `lifecycle.light_workflows` (ADR-902, addendum of 2026-12-18).
 - Rollback (section 9): take a repository out of both lists and set `workflow_approval.enabled` true in its `.github/pr-guard.json` once its guard workflows are back.
+
+## Addendum (2026-12-19): the gate's attribution patterns come from the trusted vendor list
+
+The owner decided on 2026-12-19 (task 01a28a0d, hub-only merge 6) that the live App 6 080 269 ("DFX Agent") keeps its permissions: no permission, App, installation, secret or key changes.
+The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBUTION_PATTERNS`, and every inline assessment failed closed (addendum of 2026-12-18).
+
+- Section 8 step 2 no longer needs Variables read (repository or organization) for the gate, and follow-up 7 keeps only the webhook; in its place stands the acknowledgement below.
+  The rows Repository: Variables and Organization: Variables of section 10 are optional: with them the gate also reads the variable, without them an unreadable one needs the acknowledgement.
+  `app.WANTED` still names both; the App's token is narrowed to what the installation grants (`app.narrowed`), so asking for them costs nothing.
+- Source: the gate's patterns are derived from the reviewed list of AI vendor and model names the platform already keeps for its own texts (`vendor_names`, ADR-657), in the pure module `agent_runner.github.attribution`, once at import: `tool_tokens` are its names, `session_headers` are `<Name>-Session` for each, and `noreply_emails` are `noreply@` and `no-reply@` at each of its mail domains.
+  The guard compares an address as a whole, so an entry is a whole address, never a domain.
+  A change of the list is a reviewed pull request of this repository.
+- Variable: where the repository's (else the organization's) variable is readable, its entries are added key by key without duplicates (`attribution.merged`).
+  A variable the guard refuses, or a union over the guard's limits (50 entries per key), is handed to the guard as it is and fails every assessment with the guard's reason: nothing of it is dropped silently.
+- Absent and unverifiable are kept apart (`approval_gate.patterns_of`).
+  Read-only facts of an organization admin on 2026-12-19, no content accessed: the repository variable answers 404 on all seven repositories, the organization's answers the App 403, so an organization variable may exist with rules the gate cannot see.
+  A 404 is a variable verified absent; when both are absent, the trusted patterns judge alone.
+  A 403 or 401, or an answer without a value, is unverifiable: the gate's assessment keeps the reason `the prior attribution policy is unverifiable: the <repository|organization> variable A38_ATTRIBUTION_PATTERNS answered <status>` and never passes; any other failure of the read fails the judgment as before.
+- Acknowledgement: the optional policy entry `a38.attribution` (`{"org_variable": "covered", "verified_digest": "<64 lower-case hex>"}`, `Policy.a38_org_covered`) is parsed alike in the runner's `approval_policy` and the hub's copy `agent_hub.automerge.rules.policy`.
+  It lifts that reason for a 403 of the organization's variable only, and only while `verified_digest` equals the digest of the trusted set now (`attribution.TRUSTED_PATTERNS.version`, the SHA-256 of its canonical JSON).
+  Any change of the trusted set re-opens the question and fails closed until a person verifies again; a 401 and a repository's variable are never covered; a readable variable is always added.
+  Without the entry (the shipped policy) a 403 fails closed.
+  This pull request does not set it: it is the decision of a person with access.
+- Evidence (decision of 2026-12-22): the evidence for the entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet, and the App lacks the permission Variables read.
+  [KONZEPT E-93](../KONZEPT.md#e-93) allows no GitHub read outside the hub's central synchronizer and knows no exception, so this pull request adds no command or sweep that reads the variable on its own.
+  Until that synchronization exists no entry can be recorded, and a 403 of the organization's variable fails closed.
+- Verdicts and patterns: every judgment reads the patterns anew; the gate keeps no version of them with a verdict (`Gate.judged` keeps the head and the time, as before), and the sweep reads no variable and covers only repositories an event named, as before.
+  It judges a head again when the head changed or after `REJUDGE_S`, the rule it had before this addendum; no new trigger of a GitHub read and no new decision of the device ([KONZEPT E-93](../KONZEPT.md#e-93), [E-76](../KONZEPT.md#e-76)).
+  A change of the patterns is noticed at the next judgment an event starts or after `REJUDGE_S` (plus at most one `SWEEP_S`).
+  A 401 of the organization's variable ends its reason with `; a38.attribution covers a 403 only` when an entry exists, a 403 with `; a38.attribution names another trusted set` when the entry names another digest, and either with `; no a38.attribution covers it` without an entry.
+  A verdict that changes publishes a new check run as before; one that stays the same is not posted again.
+- The guard action, its example workflow and `agent_cli.a38_guard` are unchanged; an adopter's guard still takes `attribution_patterns` from its own variable.
+- A pull request of the seven repositories whose title, body or commits carry a co-author, session header, banner, author or committer name or login that names one of the listed vendors or models, or uses one of the derived addresses, is red with the guard's reason, as the guard workflows judged it before.
+- 100 ms rule (ADR-1191): the derivation is pure and runs at import; no endpoint of the Agent API and no database statement changes.
 
 ## Addendum (2026-12-19): no real DFX repository outside production
 
