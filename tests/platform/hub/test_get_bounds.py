@@ -280,6 +280,16 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/sprints": "paged",
     "/v1/orgs/{org}/sprints/{sprint}": ONE,
     "/v1/orgs/{org}/sprints/{sprint}/health": "structural: the figures of one sprint per category (closed list)",
+    # ADR-906 section 7 (WM-12), agent_hub.reports.view: a page of a sprint's or a topic's report holds at most
+    # DAYS_PAGE (92) days, fewer for a reader of many workgroups of the scope (page_days: PROBES_MAX 4,000 probes,
+    # a reader of more than WORKGROUPS_MAX 2,000 is refused 413), `from` and `next_from` page; a day of the
+    # cumulative flow holds a band per status of the topic's workflows; the velocity pages its closed sprints by
+    # `before` and `limit` (1 to 20, at most PROBES_MAX divided by the reader's workgroups, over 4,000 refused 413)
+    "/v1/orgs/{org}/sprints/{sprint}/reports/burndown": "capped:92",
+    "/v1/orgs/{org}/sprints/{sprint}/reports/burnup": "capped:92",
+    "/v1/orgs/{org}/boards/{board}/reports/velocity": "paged",
+    "/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": "capped:92",
+    "/v1/orgs/{org}/topics/{topic}/reports/created-resolved": "capped:92",
     "/v1/orgs/{org}/boards/{board}/backlog": "capped:110",
     "/v1/orgs/{org}/boards/{board}/backlog/tasks": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
