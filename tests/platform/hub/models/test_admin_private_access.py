@@ -49,6 +49,7 @@ from tests.platform.hub.models.test_access import (
     _limit,
     _private_org,
     _session,
+    _settings,
     _task,
 )
 from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
@@ -605,6 +606,44 @@ def test_a_release_of_the_admins_organization_wakes_a_waiting_session_of_the_pri
     _admits(keys, keys.device)
     _role(keys, keys.org, writer, "member")
     assert woken() == (False, False)
+
+
+def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organization(keys: Keys, bound: None) -> None:
+    """`occasions.unserved`, its token-file branch: a reading of `operator:<label>` looks at a session of the private
+    organization that has no access while the verified platform log grants the operator's subscriptions to an
+    organization its owner is an active admin of (`_asked`), though not to the private organization itself; not for a
+    member who is no admin, and not with the switch off."""
+    writer = keys.bill.scene.writer.id
+    _role(keys, keys.org, writer, "admin")
+    device = keys.bill.platform(keys.device)
+    private = _private_org(keys, device)
+    _admits(keys, device)
+    # the writer takes subscriptions only, no fall back on the platform's access: without a grant the session waits
+    _settings(keys, "subscription", operator_to_platform=False)
+    session = _session(keys, device, org_id=private)
+    _task(keys, session, org_id=private)
+    waiting = _decide(keys, session, T0)
+    assert waiting is not None
+    assert waiting.kind is None  # nothing granted yet: no access
+    _grant_operator_subscriptions(keys)
+    _files(keys, device, _file("max-01", 10))
+    config = keys.hub.config
+
+    def woken(found_config: Any = config) -> bool:
+        with keys.hub.pool.connection() as connection:
+            return UUID(session) in occasions.unserved(connection, ["operator:max-01"], found_config)
+
+    from agent_hub.orgs.logs import platform_state  # noqa: PLC0415
+
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, config.platform_root_key)
+    assert platform is not None
+    assert platform.operator_subscribed(keys.org)
+    assert not platform.operator_subscribed(private)
+    assert woken()
+    assert not woken(replace(config, features=WITHOUT))
+    _role(keys, keys.org, writer, "member")
+    assert not woken()
 
 
 def test_the_default_access_kind_and_the_explanation_follow_the_rule(keys: Keys, bound: None) -> None:
