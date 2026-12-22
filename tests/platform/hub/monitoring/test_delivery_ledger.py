@@ -281,7 +281,7 @@ def _passes_with_traffic(scene: Scene, seconds: float, start: int) -> None:
 
 @pytest.mark.parametrize(
     ("listed_after", "compared"),
-    [(ledger.LATE_SECONDS - 30, True), (ledger.SWEEP_REACH_SECONDS + 60, False)],
+    [(570, True), (990, False)],  # inside the 600 s margin; beyond the sweep's reach of 930 s
 )
 def test_a_delivery_listed_late_is_compared_inside_the_margin_and_only_there(
     scene: Scene, listed_after: int, compared: bool
@@ -335,7 +335,10 @@ def test_a_cursor_github_refuses_starts_the_walk_again_from_the_top(
     scene.later()
     assert scene.health()["walk_cursor"] is not None
     scene.source.refuse_cursor = True
+    pages = scene.source.pages
     scene.later()
+    assert scene.source.pages - pages == 2  # the refused cursor, then the top of the list
+    assert scene.health()["error"] is None  # the walk from the top was answered
     assert ledger.STATS.listed[(HOOK, "cursor_refused")] == 1
     assert scene.health()["walk_cursor"] is not None  # the walk from the top keeps its own next cursor
     scene.source.refuse_cursor = False
@@ -475,6 +478,18 @@ def test_a_slow_pass_stops_at_its_deadline_and_keeps_its_walk(scene: Scene, monk
     for _ in range(4):
         scene.later()
     assert scene.health()["walk_cursor"] is None
+
+
+def test_a_pass_past_its_deadline_before_its_first_request_sends_and_keeps_nothing(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.push(drop=True)
+    monkeypatch.setattr(ledger, "DEADLINE_SECONDS", 0)
+    assert scene.run()
+    assert scene.source.pages == 0
+    health = scene.health()
+    assert (health["compared_at"], health["walk_cursor"], health["error"]) == (None, None, None)
+    assert scene.gaps() == []
 
 
 def test_a_pass_whose_lease_another_process_took_writes_nothing_more(scene: Scene) -> None:
