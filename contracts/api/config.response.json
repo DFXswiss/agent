@@ -326,6 +326,10 @@
         "e93_agent_db_authority": {
           "type": "boolean",
           "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "coordinator_default": {
+          "type": "boolean",
+          "description": "ADR-1417 addendum The chosen default (contracts/changes/COORDINATOR-DEFAULT.md): the web client's field Working modes of a new task starts with coordinator ticked and the agent tool's task create names it unless --no-coordinator; the person may untick it and the mode is that person's choice; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

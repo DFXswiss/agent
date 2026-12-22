@@ -344,6 +344,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "coordinator_default": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

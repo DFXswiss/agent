@@ -26,6 +26,7 @@ from agent_platform import (
     attention,
     automerge,
     claude,
+    coordinatordefault,
     diagnose,
     grouping,
     handling,
@@ -509,6 +510,22 @@ def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuer
     return mainagents.by_person(account, listed) if args.by_person else listed
 
 
+def _mode_arguments(sub: argparse.ArgumentParser) -> None:
+    """`--mode` and `--no-coordinator` of `task create` (ADR-098 section 3, ADR-1417 addendum "The chosen default")."""
+    sub.add_argument(
+        "--mode",
+        action="append",
+        help="a working mode to switch on with the task (`modes list`), repeatable; none by default, except"
+        " coordinator while the hub has coordinator_default on (--no-coordinator leaves it out)",
+    )
+    sub.add_argument(
+        "--no-coordinator",
+        action="store_true",
+        help="leave out the mode coordinator that task create names while the hub has coordinator_default on"
+        " (ADR-1417)",
+    )
+
+
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
     hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
@@ -531,7 +548,9 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=automerge.with_auto_merge(modes, args.auto_merge),
+            modes=automerge.with_auto_merge(
+                coordinatordefault.with_coordinator(account, modes, args.no_coordinator), args.auto_merge
+            ),
             task=args.id,
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
@@ -903,11 +922,7 @@ def _task_commands(tree: Tree) -> None:
     choice.add_argument("--auto", action="store_true", help="let the platform choose (the default)")
     sub.add_argument("--vm", help="platform operators only: and this VM of the workgroup there (needs --device)")
     sub.add_argument("--github-identity", help="the task's GitHub identity (from `github accounts`; default automatic)")
-    sub.add_argument(
-        "--mode",
-        action="append",
-        help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
-    )
+    _mode_arguments(sub)
     sub.add_argument(
         "--auto-merge",
         action="store_true",

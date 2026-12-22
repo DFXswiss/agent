@@ -1,14 +1,18 @@
 // Working modes in the web client (ADR-098 sections 2 and 3, KOR-75): the field "Working modes" of a new task (empty,
 // needed modes in one step, `modes` only when chosen), the chips of a task with "Switch off", switching on with the
 // needed modes, the refusals, the notice line, and the chips of the task lists and the situation view.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import BASIC from '../../../contracts/fixtures/api/config.response/valid/basic.json';
 import SHARED from '../../../contracts/fixtures/api/modes-list.response/valid/needs-all.json';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setConfig } from '../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { Store } from '../../src/core/store/store';
 import { EMPTY_DIRECTORY, type Directory } from '../../src/core/tasks/directory';
-import { Composer } from '../../src/ui/composer/Composer';
+import { COORDINATOR_DEFAULT } from '../../src/core/work/features';
+import { Composer, defaultModes } from '../../src/ui/composer/Composer';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { ModeChips } from '../../src/ui/modes/ModeChips';
 import { TaskModes } from '../../src/ui/screens/task/TaskModes';
@@ -155,6 +159,71 @@ describe('the working modes of a new task', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('modes');
+  });
+});
+
+describe('the coordinator as the chosen default of a new task (ADR-1417, coordinator_default)', () => {
+  const WITH_COORDINATOR = { modes: [entry('coordinator', 'Coordinator', 'Koordinator'), ...CATALOGUE.modes] };
+
+  async function composer(on: boolean, catalogue: unknown) {
+    const t = await taskWorld();
+    setConfig(t.store, { ...BASIC, features: { [COORDINATOR_DEFAULT]: on } } as PlatformConfig);
+    t.client.on('GET /v1/modes', () => catalogue);
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    t.client.on('POST /v1/tasks', (body) => ({
+      task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+      session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
+      events: [],
+    }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/', 'de');
+    return t;
+  }
+
+  const ticked = () =>
+    screen
+      .getAllByTestId('composer.mode')
+      .filter((row) => (within(row).getByTestId('composer.mode.check') as HTMLInputElement).checked);
+
+  async function send(t: TaskWorld) {
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue das Feature' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    return t.client.of('POST /v1/tasks')[0]!.body as Record<string, unknown>;
+  }
+
+  it('starts with coordinator ticked, which the person sees, and sends it as the chosen mode', async () => {
+    const t = await composer(true, WITH_COORDINATOR);
+    await screen.findByTestId('composer.modes');
+    await waitFor(() => expect(ticked().map((row) => row.dataset.mode)).toEqual(['coordinator']));
+    expect((await send(t)).modes).toEqual(['coordinator']);
+  });
+
+  it('sends no mode once the person unticked it, and keeps the person own pick', async () => {
+    const t = await composer(true, WITH_COORDINATOR);
+    await screen.findByTestId('composer.modes');
+    await waitFor(() => expect(ticked()).toHaveLength(1));
+    fireEvent.click(within(ticked()[0]!).getByTestId('composer.mode.check'));
+    expect(ticked()).toHaveLength(0);
+    expect(await send(t)).not.toHaveProperty('modes');
+  });
+
+  it('ticks nothing while the hub offers no coordinator or has the switch off', async () => {
+    for (const [on, catalogue] of [
+      [true, CATALOGUE],
+      [false, WITH_COORDINATOR],
+    ] as const) {
+      const t = await composer(on, catalogue);
+      await screen.findByTestId('composer.modes');
+      expect(ticked()).toHaveLength(0);
+      expect(await send(t)).not.toHaveProperty('modes');
+      cleanup();
+    }
+  });
+
+  it('is the default only for coordinator and only while on', () => {
+    expect(defaultModes(true, [{ name: 'a38' }, { name: 'coordinator' }])).toEqual(['coordinator']);
+    expect(defaultModes(true, [{ name: 'a38' }])).toEqual([]);
+    expect(defaultModes(false, [{ name: 'coordinator' }])).toEqual([]);
   });
 });
 

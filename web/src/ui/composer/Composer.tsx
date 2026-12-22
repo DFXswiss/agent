@@ -13,8 +13,10 @@
 // platform chooses. When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
-// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
-// the task as `modes` (left out when none is chosen).
+// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer - or, while the hub has
+// `coordinator_default` on and offers the mode, with `coordinator` ticked (ADR-1417 addendum "The chosen default"): the
+// person sees it and may untick it, and the first change makes the field the person's own; the ticked modes go with
+// the task as `modes` (left out when none is ticked), as the person's choice.
 // The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
 // /v1/orgs/{org}/models`), its default entry first (`useDefaultModel`: what applies without a chosen model); a chosen
 // model goes with the task as `model_id`. While the list
@@ -77,6 +79,8 @@ import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
+import { useModeCatalogue } from '../modes/catalogue';
+import { coordinatorDefaultOn } from '../../core/work/features';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
 import '../../core/i18n/lazy/combination';
@@ -88,6 +92,15 @@ export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentR
 
 const sameModes = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, index) => name === b[index]);
+
+/** The working mode a new task starts with ticked while `coordinator_default` is on (ADR-1417). */
+export const COORDINATOR = 'coordinator';
+
+/** The ticked modes of an untouched field "Working modes": `coordinator` while the switch is on and the hub's catalogue
+ *  offers it, else none (ADR-098 section 2: nothing else is ever ticked for the person). */
+export function defaultModes(on: boolean, catalogue: readonly { readonly name: string }[]): readonly string[] {
+  return on && catalogue.some((entry) => entry.name === COORDINATOR) ? [COORDINATOR] : [];
+}
 
 /** The prepared request names the same agent as the composer (both none, or the same triple). */
 export function sameAgent(known: PreparedTask, agent: AgentTriple | null): boolean {
@@ -123,7 +136,11 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
-  const [modes, setModes] = useState<readonly string[]>([]);
+  // the person's own pick of the working modes: undefined while the field is untouched, which then shows the default
+  const [pickedModes, setModes] = useState<readonly string[] | undefined>(undefined);
+  const coordinatorDefault = useStore(coordinatorDefaultOn, app.store);
+  const { catalogue: modeCatalogue } = useModeCatalogue(true, true);
+  const modes = pickedModes ?? defaultModes(coordinatorDefault, modeCatalogue);
   // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on. The pick: undefined while the person
   // left the field untouched (it stands on the workgroup's default as the hub lists it), null for "your current
   // access" (the migrated default: no combination is sent), else a row the hub lets be chosen

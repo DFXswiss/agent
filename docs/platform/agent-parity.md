@@ -1172,6 +1172,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3)
   - Command: `task create --mode --auto-merge`
   - State: done
+- Action: task-modes-coordinator-default
+  - Screen: screens/home, screens/tasks (while the hub has `coordinator_default` on, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The chosen default")
+  - Command: `task create --no-coordinator`
+  - State: done
 - Action: task-mode-on
   - Screen: screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3)
   - Command: `task mode on --task --mode`

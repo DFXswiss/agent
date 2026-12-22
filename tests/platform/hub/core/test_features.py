@@ -76,6 +76,7 @@ ALL = frozenset(
         "head_read_installation",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "coordinator_default",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -169,6 +170,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "head_read_installation",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "coordinator_default",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -223,6 +225,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
+    assert features.COORDINATOR_DEFAULT == "coordinator_default"
+    assert features.COORDINATOR_DEFAULT not in features.KIND_FEATURES.values()
 
 
 def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:
@@ -303,7 +307,8 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
-            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
+            " coordinator_default, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
+            " cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
@@ -486,6 +491,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "head_read_installation",
                 "pulls_one_page",
                 "e93_agent_db_authority",
+                "coordinator_default",
             }
         ),
     )

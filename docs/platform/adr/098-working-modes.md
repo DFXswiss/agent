@@ -175,6 +175,8 @@ The rule of §2 (a mode whose direct needs are off is refused with
 - **Web**: the task form has a field "Arbeitsweisen" (empty); the task page shows the active modes as chips with
   settings and "Ausschalten".
   This is a person's choice in a browser session.
+  One exception, the owner's order of 2026-12-21 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): while the feature switch `coordinator_default` is on, the field starts with `coordinator` ticked, which the person sees and may untick.
+  Then the agent tool's `task create` names it too unless `--no-coordinator` is given; each is the person's choice, never one of the hub.
 - **Agent tool and MCP of a person's agent outside the platform** ([E-04](../KONZEPT.md#e-04)):
   `agent-platform task create --mode NAME [--mode-setting NAME.KEY=VALUE]`, `agent-platform task mode on|off --task
   ID --mode NAME`, MCP tool `set_task_mode`; rows in `agent-parity.md`.
