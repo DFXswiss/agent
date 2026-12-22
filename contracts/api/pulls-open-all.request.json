@@ -6,6 +6,7 @@
   "type": "object",
   "properties": {
     "kind": {
+      "type": "string",
       "enum": ["feature", "release"]
     },
     "repo": {
@@ -13,21 +14,19 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
     },
     "state": {
+      "type": "string",
       "enum": ["draft", "conflict", "red", "review", "waiting", "ready"]
     },
     "person": {
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-        },
-        { "const": "none" }
-      ]
+      "type": "string",
+      "pattern": "^(none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
     },
     "age": {
+      "type": "string",
       "enum": ["day", "week", "month"]
     },
     "sort": {
+      "type": "string",
       "enum": ["newest", "oldest", "changed", "state"]
     },
     "after": {

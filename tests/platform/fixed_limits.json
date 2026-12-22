@@ -2434,6 +2434,9 @@
    "MAX_REPOS": "setting",
    "OPEN_LIST_MAX": "answer"
   },
+  "src/agent_hub/pulls/every.py": {
+   "OPEN_ALL_MAX": "page"
+  },
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
   },
