@@ -85,7 +85,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Every invalid size of a work VM is `vm_size_invalid` at once, whose message starts with the sentence `work_vm.message` (`vm_size.work_message`, never the sizes of a class) and ends with one reason.
   An invalid size of a CI VM starts with the fixed sentence of `vm_size.SENTENCE` instead.
   The reasons: `cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`.
-  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
+  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`, checked before the hub's cap (§2.1).
   The cores a job needs may come from the script itself (§2.1, ADR-390): a declaration of `command` may name 1 core (`agent-resources: cpus=1`), and one above 1 core is refused naming its file, line and the rule while the hub caps the request's scope (§12.0a, §12.0b); neither `cpus` nor a declaration gets the default of 1 core (below).
   Default = 1 core when no size is given ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a `workvm.request`, a `test.run` or an implicit start that names neither `cpus` nor a declaration gets 1 core, for every guest.
   The hub names it in the device state (`default_cpus`) and the runner applies it; it never replaces a VM the scope already has, and without the hub's value the start fails visibly.
@@ -254,8 +254,9 @@ Cores of no table, a declaration without `cpus`, and a RAM or disk that does not
 **Choice** – a work VM has 1 core: recorded `declared` when a declaration named it (also when `cpus` names it too) and `requested` when only the request's or the call's `cpus` did; `not_declared` is history only.
 A larger `cpus` is refused by the guest, never rounded (§12.0a); a larger declaration is refused, never rounded, while the hub caps the request's scope (`work_max_cpus` and `work_cap_scopes` of the device state, §12.0a, §12.0b).
 With neither, a VM that must start gets the default of 1 core the hub names (`default_cpus`, KONZEPT E-84 point 2, §2).
-The limit of the device (`WORKVM_MAX_CPUS`) is reached by no work VM of 1 core; it still bounds a declaration of a scope the hub does not cap: `run` while `work_vm_one_core_all` is off, and every scope while the hub names no cap, the old behaviour that the cap ends.
-Such a declaration above the limit fails with `limit_exceeded` and the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
+The limit of the device (`WORKVM_MAX_CPUS`) is reached by no work VM of 1 core, but it is checked first, for every declaration and every scope (`WorkVms.size_for` runs `resources.choose` before it reads the hub's cap).
+Then, while the hub caps the request's scope, the cap refuses a declaration above 1 core that is within the limit; a scope the hub does not cap (`run` while `work_vm_one_core_all` is off, every scope while the hub names no cap) is bounded by the limit alone, the old behaviour that the cap ends.
+A declaration above the limit fails, also on a capped scope, with `params_invalid` of `workvm_exec` and `workvm_browse` and `limit_exceeded` of `workvm.request` and `test.run`, and the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
 The resource declaration <path:line> (<values>) needs <cores> CPU / <RAM>, more than this device gives one work VM." followed by the sentence `work_vm.message`.
 
 - **Implicit start** (`workvm_exec` or `workvm_browse` without a VM): the VM starts with 1 core, whether the call names `cpus: 1`, a declaration of 1 core or neither (the hub's default; without the hub's default the call is the tool error `vm_size_invalid`).

@@ -159,6 +159,8 @@ starting services and containers are allowed there without asking.
    `agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line
    (`params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`, and of `test.run`
    when your context names it): lower it to `cpus=1` or remove it.
+   One above the limit of the device is refused first, by that limit, also where the platform caps work VMs
+   (`params_invalid` of `workvm_exec` and `workvm_browse`, `limit_exceeded` of `workvm.request` and `test.run`).
    The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.
    A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner: report it instead of looking
    for a larger VM.

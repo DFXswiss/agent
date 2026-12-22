@@ -185,6 +185,7 @@ MANDATORY = [
     "Name no size: `cpus`, when you name it, is 1, and any other value or an old size name",
     "is refused at once with `vm_size_invalid`.",
     "`agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line",
+    "One above the limit of the device is refused first, by that limit, also where the platform caps work VMs",
     "The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.",
     "A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner",
     "type `workvm.request` only with `scope` `session` when you are",
