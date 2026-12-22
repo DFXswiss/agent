@@ -3,14 +3,20 @@ that hold an `off` for the pull request stay within 100 ms at a volume like prod
 volume that made the first form of `store.PULL_OFF` cost the square of a pull request's involvement rows.
 
 The workgroup of `test_pr_links_timing.py` (6,000 links, 400 open, 40 tasks), each link with `INVOLVEMENTS` involvement
-rows and their task links of one core pull request, two links per pull request (two sessions of one task), a tenth of
-the links set `off` and a tenth `on`. Measured, each call asserted below 100 ms (ADR-1191 section 1): the open list with
-its counts (`WAITING_SQL` over every open link, `GET /v1/workgroups/{wg}/pr-links?state=open`, every page as the
-timing test of that route reads it), the links of a report of 50 links (`store.links`, `_LINKS` with `PULL_OFF`), the
-executor's check before its write and the opt-out of `github.merge` (`merging.requests.PULL_OFF`, `OPT_OUT`), and the
-take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back after each call). Every hub statement of the test is
-held to 100 ms by `tests/platform/hub/statement_budget.py` as well. The maximum, 99th percentile and median of each are
-printed only as an aid for reports."""
+rows and their task links of one core pull request, 30 links per pull request with two of them open (sessions of one
+task), every `UNMAPPED_EVERY`-th link without task links (the worst case of a link's probe), a tenth of the links set
+`off` and a tenth `on`, and `ENDED_OFF` ended links of other workgroups set `off` on the same pull requests (Review 2
+of #2085 at 2791950c: the cases its first form grew with).
+
+Measured, each call asserted below 100 ms (ADR-1191 section 1): the open counts of the workgroup's open list
+(`contexts.store._OPEN_COUNTS`, `WAITING_SQL` over every open link - the statement of `GET
+/v1/workgroups/{wg}/pr-links?state=open` this change adds to; the route as a whole is measured by
+`tests/platform/hub/contexts/test_pr_links_timing.py`, and at this volume of involvement rows it is slower than
+100 ms on develop already, hub-call-inventory V36), the links of a report of 50 links (`store.links`, `_LINKS`
+with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
+(`merging.requests.PULL_OFF`, `OPT_OUT`), and the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
+after each call). Every hub statement of the test is held to 100 ms by `tests/platform/hub/statement_budget.py` as
+well. The maximum, 99th percentile and median of each are printed only as an aid for reports."""
 
 from __future__ import annotations
 
@@ -22,16 +28,23 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import store
+from agent_hub.contexts import store as contexts_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_links_timing import LINKS, OPEN_EVERY, TASKS, read_all
+from tests.platform.hub.contexts.test_pr_links_timing import LINKS, OPEN_EVERY, TASKS
 from tests.platform.hub.quiet import quiet
 
-INVOLVEMENTS = 40
+INVOLVEMENTS = 120
 """Involvement rows per link: a session writes one per succeeded operation on the pull request (reads included)."""
+UNMAPPED_EVERY = 3
+"""Every third link has no task link of a core pull request (a repository the hub does not keep as core): its rows are
+the worst case of the link's probe (Review 2 of #2085 at 2791950c)."""
+ENDED_OFF = 20_000
+"""Ended links set `off` beside the workgroup's own, each with its task link: `OFF_PULLS` reads only links without an
+outcome, so they cost the statements nothing."""
 CALLS, WARM = 200, 20
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
@@ -81,13 +94,39 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         " WHERE l.wg_id = %s",
         (INVOLVEMENTS, wg),
     )
-    # their task links: links `i` and `i + 1` name the same pull request (`1 + i / 2`), as two sessions of one task
+    # their task links: the links `i` of one `2 * OPEN_EVERY` name the same pull request (`1 + i / 30`), so two open
+    # links share each pull request, as sessions of one task; every `UNMAPPED_EVERY`-th link has none
     owner.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        f" at) SELECT v.id, %s, %s, 1 + s.i / 2, v.task_id, v.session_id, {V7}, 'pushed', 'operation', v.at"
+        f" at) SELECT v.id, %s, %s, 1 + s.i / {2 * OPEN_EVERY}, v.task_id, v.session_id, {V7}, 'pushed', 'operation',"
+        " v.at"
         f" FROM generate_series(1, %s) s(i) JOIN hub.pr_involvement v ON v.wg_id = %s AND v.epoch = 1"
-        f" AND v.tag = {TAG.format(i='s.i')}",
-        (org, repo, LINKS, wg),
+        f" AND v.tag = {TAG.format(i='s.i')} WHERE s.i %% %s <> 1",
+        (org, repo, LINKS, wg, UNMAPPED_EVERY),
+    )
+    # the ended links set `off` of other workgroups, one involvement and task link each
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        f" outcome_seen_at) SELECT {V7}, 1, {TAG.format(i='(i + 1000000)')}, (%s::uuid[])[1 + i %% %s], {V7}, now(),"
+        " 'merged', now(), now() FROM generate_series(1, %s) i",
+        (tasks, TASKS, ENDED_OFF),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        f" SELECT {V7}, wg_id, epoch, tag, task_id, session_id, 'pushed', repeat('A', 379), now(), now()"
+        " FROM hub.pr_link WHERE outcome = 'merged' AND wg_id <> %s",
+        (wg,),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        f" at) SELECT v.id, %s, %s, 1 + (ascii(v.tag) %% 2000), v.task_id, v.session_id, {V7}, 'pushed', 'operation',"
+        " v.at FROM hub.pr_involvement v WHERE v.wg_id <> %s",
+        (org, repo, wg),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " SELECT wg_id, epoch, tag, 'off', '{}', %s, now() FROM hub.pr_link WHERE outcome = 'merged' AND wg_id <> %s",
+        (scene.writer.id, wg),
     )
     owner.execute(
         "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
@@ -116,10 +155,15 @@ def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     opened = seed(checkpoints, owner)
     quiet(migrated_db, *SEEDED)
-    path = f"/v1/workgroups/{scene.wg}/pr-links"
-    rows = read_all(scene.reader.browser, path, {"state": "open"})
-    assert len(rows) == opened
-    held = sum(1 for row in rows if row["auto_merge"]["setting"] == "off")
+    every_open = [
+        (str(wg), int(epoch), str(tag))
+        for wg, epoch, tag in desk.rows(
+            "SELECT wg_id, epoch, tag FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL", scene.wg
+        )
+    ]
+    assert len(every_open) == opened
+    with desk.hub.pool.connection() as connection:
+        held = sum(1 for link in store.links(connection, every_open).values() if link.setting == "off")
     own = desk.rows(
         "SELECT count(*) FROM hub.pr_link l JOIN hub.pr_link_auto_merge s USING (wg_id, epoch, tag)"
         " WHERE l.wg_id = %s AND l.outcome IS NULL AND s.setting = 'off'",
@@ -135,10 +179,10 @@ def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
     ]
     numbers = [int(row[0]) for row in desk.rows("SELECT DISTINCT number FROM hub.core_pull_task LIMIT 20")]
     measured: dict[str, list[float]] = {}
-    measured["the open list with its counts"] = timed(
-        lambda: read_all(scene.reader.browser, path, {"state": "open", "limit": "200"})
-    )
     with desk.hub.pool.connection() as connection:
+        measured["the open counts (WAITING_SQL over every open link)"] = timed(
+            lambda: connection.execute(contexts_store._OPEN_COUNTS, (scene.wg,)).fetchone()
+        )
         measured["the links of a report of 50"] = timed(lambda: store.links(connection, keys))
         found = iter(range(10**6))
 

@@ -457,14 +457,14 @@ class Link:
 
 OFF_PULLS = merge_requests.OFF_PULLS
 PULL_OFF = (
-    "COALESCE((SELECT mct.repo_id::text || ':' || mct.number FROM hub.pr_involvement mi"
-    " JOIN hub.core_pull_task mct ON mct.id = mi.id"
-    " WHERE mi.wg_id = {link}.wg_id AND mi.epoch = {link}.epoch AND mi.tag = {link}.tag"
-    f" ORDER BY mi.at DESC, mi.id DESC LIMIT 1) IN ({OFF_PULLS}), false)"
+    "COALESCE(("
+    + merge_requests.NEWEST_PULL.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
+    + f") IN ({OFF_PULLS}), false)"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
-`WAITING_SQL`): the link's pull request (its newest involvement, one index probe) is one of `OFF_PULLS` - every link of
-every session, task and workgroup the hub keeps for the same core pull request, under every key epoch (the pull
+`WAITING_SQL`): the link's pull request (its newest involvement row, `merging.requests.NEWEST_PULL`) is one of
+`OFF_PULLS` - every link without an outcome of every session, task and workgroup the hub keeps for the same core pull
+request, under every key epoch (the pull
 request's side of `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
 holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
 merge order through an older session's link left `inherit` while the newest one was `off`)."""
@@ -1793,12 +1793,7 @@ def restarts(state: State | None) -> bool:
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
 
-_NEWEST_PULL = (
-    "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number FROM hub.pr_involvement {alias}i"
-    " JOIN hub.core_pull_task {alias}ct ON {alias}ct.id = {alias}i.id WHERE {alias}i.wg_id = {wg}"
-    " AND {alias}i.epoch = {epoch} AND {alias}i.tag = {tag} ORDER BY {alias}i.at DESC, {alias}i.id DESC LIMIT 1"
-)
-"""The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement (as `OFF_PULLS`)."""
+_NEWEST_PULL = merge_requests.NEWEST_PULL
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
     " FROM hub.pr_link ol WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"

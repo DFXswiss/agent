@@ -103,6 +103,37 @@ def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_reques
     assert found["state"] == "merging", found
 
 
+@pytest.mark.parametrize("bound", ["ended", "unmapped"])
+def test_an_off_holds_only_from_a_link_without_an_outcome_of_the_same_core_pull_request(
+    checkpoints: Checkpoints, bound: str
+) -> None:
+    """Review 2 of #2085 at 2791950c: the pull requests held `off` are those of links set `off` that have no outcome
+    yet, each taken from the link's newest involvement row alone. An `off` link with an outcome (`merged`) holds
+    nothing any more; and a link whose newest involvement has no task link of the core pull request (a repository the
+    hub does not keep as core) neither holds nor is held - the order merges through the scene's link."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off")
+    desk = checkpoints.outbox.desk
+    if bound == "ended":
+        desk.execute(
+            "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()"
+            " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            *key,
+        )
+    else:
+        desk.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'read', %s, now() + interval '1 hour', now())",
+            uuid7(),
+            *key,
+            task,
+            uuid7(),
+            SEALED,
+        )
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+
+
 def test_an_off_of_another_workgroups_link_stays(checkpoints: Checkpoints) -> None:
     """The person's setting takes back only the `off` of links of its own workgroup: an `off` of a link of another
     workgroup of the same pull request stays and still holds it."""

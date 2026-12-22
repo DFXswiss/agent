@@ -417,15 +417,28 @@ pushed, rebased, resolved its conflicts, or a person asked the task to work on i
 the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
 `merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
 it the task's own (Review 2 of 1dc41ba)."""
-OFF_PULLS = (
-    "SELECT op.pull FROM hub.pr_link_auto_merge os CROSS JOIN LATERAL (SELECT oct.repo_id::text || ':' || oct.number"
-    " AS pull FROM hub.pr_involvement oi JOIN hub.core_pull_task oct ON oct.id = oi.id WHERE oi.wg_id = os.wg_id"
-    " AND oi.epoch = os.epoch AND oi.tag = os.tag ORDER BY oi.at DESC, oi.id DESC LIMIT 1) op WHERE os.setting = 'off'"
+NEWEST_PULL = (
+    "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number"
+    " FROM (SELECT {alias}i.id FROM hub.pr_involvement {alias}i"
+    " WHERE {alias}i.wg_id = {wg} AND {alias}i.epoch = {epoch} AND {alias}i.tag = {tag}"
+    " ORDER BY {alias}i.at DESC, {alias}i.id DESC LIMIT 1) {alias}newest JOIN hub.core_pull_task {alias}ct"
+    " ON {alias}ct.id = {alias}newest.id"
 )
-"""The core pull requests of every link set `off`, each as `<repo_id>:<number>`: a link's pull request is that of its
-newest involvement (as `agent_hub.automerge.hubfacts.kept_many` takes it), one index probe per link set `off`.
+"""The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement row alone - one probe of
+`pr_involvement_pull` and one of the primary key of `hub.core_pull_task`, whatever the number of the link's rows; none
+when that row has no task link (a repository the hub does not keep as core, another organization), so such a link
+neither holds nor is held (Review 2 of #2085 at 2791950c: walking the rows until one had a task link cost one probe per
+row). `{alias}` prefixes the aliases, `{wg}`, `{epoch}` and `{tag}` name the link."""
+OFF_PULLS = (
+    "SELECT ("
+    + NEWEST_PULL.format(alias="o", wg="os.wg_id", epoch="os.epoch", tag="os.tag")
+    + ") FROM hub.pr_link_auto_merge os JOIN hub.pr_link ol ON ol.wg_id = os.wg_id AND ol.epoch = os.epoch"
+    " AND ol.tag = os.tag AND ol.outcome IS NULL WHERE os.setting = 'off'"
+)
+"""The core pull requests of every link set `off` that has no outcome yet, each as `<repo_id>:<number>`
+(`NEWEST_PULL`): a link with an outcome holds nothing any more, so the set is bounded by the links still open.
 Uncorrelated, so a statement builds it once as a hashed set, whatever the number of links it decides (Review 2 of #2085:
-joined per link, it cost the square of a pull request's involvement rows)."""
+joined per link, the first form cost the square of a pull request's involvement rows)."""
 PULL_OFF = (
     "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
     f" AND r.id::text || ':' || %(number)s::text IN ({OFF_PULLS}))"
