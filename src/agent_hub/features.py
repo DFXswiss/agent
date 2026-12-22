@@ -260,6 +260,14 @@ the web client `/o/:org/pulls` shows every view of the open pull requests and th
 hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
 person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
 of the route and the pages are as before; nothing is recorded behind the switch."""
+PULLS_AGE_FILTER = "pulls_age_filter"
+"""The age filter of the one page "Pull Requests" (ADR-1516 section 11, the owner's order of 2026-12-22,
+contracts/changes/PULLS-AGE-FILTER.md): the query `age` (`24h`, `3d`, `7d`, `agent_hub.pulls.age`) of
+`GET /v1/orgs/{org}/pulls/open-counts`, `.../open-list`, `.../open-history` and `GET /v1/workgroups/{wg}/pr-links`,
+which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org}/pulls/open-all` takes `24h`, `3d` or
+`7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
+`/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
+snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -304,6 +312,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    PULLS_AGE_FILTER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
