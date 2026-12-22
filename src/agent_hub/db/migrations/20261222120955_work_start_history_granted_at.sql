@@ -8,7 +8,7 @@
 -- `hub.keep_row` keeps only the watched columns (`target`, `closed_at`), so the overwritten time was lost. The trigger
 -- now watches `granted_at` as well and still fires only when a watched column changes:
 -- the renewal of a live grant and the poll of a waiting ticket move only `expires_at` and `retry_at` and call no
--- trigger function (M44 of docs/platform/hub-call-inventory.md).
+-- trigger function (V23 of docs/platform/hub-call-inventory.md).
 --
 -- The previous hub code runs on this schema unchanged: the trigger only adds rows to `hub.row_history`.
 
