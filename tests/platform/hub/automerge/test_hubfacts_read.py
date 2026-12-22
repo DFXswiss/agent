@@ -1,189 +1,137 @@
-"""The hub's REST read of the facts of auto-merge (ADR-1316 P5): `GitHubApp.rest` with its ETag cache and
-`hubfacts.AppRead` (`rules.read.GitHubRead`) over it - GitHub fully mocked (`test_github_app.GitHub`)."""
+"""The read of the hub's facts builds (`hubfacts.AppRead`, incident of 2026-12-22): one instance serves the builds of
+one pass and gives an answer it read in the last `MEMO_S` again without a request, so the rules of a build and the
+builds of a repository do not ask GitHub for the same answer again; the build's last read of the pull request always
+asks (`AppRead.fresh`).
+
+Red on the old state: every read of a build was a request - the same pull request, its files and the checks of its
+head several times per build, and the same repository, branch rules and files of the base for every build of a pass."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
+from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.automerge import hubfacts
-from agent_hub.pulls import github_app
-from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RestAnswer
-from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub, refusal
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from tests.platform.hub.automerge.test_hubfacts_build import EXPECTED, NOW, NUMBER, REPO, Rules, pull, rules, world
 
-PULL = "/repos/o/r/pulls/7"
-
-
-@pytest.fixture(scope="module")
-def key() -> rsa.RSAPrivateKey:
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+__all__ = ["rules"]
 
 
-@pytest.fixture
-def github() -> GitHub:
-    return GitHub()
+@dataclass
+class Clock:
+    now: float = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
 
 
-@pytest.fixture
-def app(key: rsa.RSAPrivateKey, github: GitHub) -> GitHubApp:
-    credentials = AppCredentials(app_id=42, installation_id=77, key=key)
-    return GitHubApp(credentials, transport=github.transport(), clock=Clock(), api_url="https://api.github.test")
+@dataclass
+class FakeApp:
+    """The reader's App client as `AppRead` uses it (`rest`): answers by path, a failure where it is an exception;
+    every call is recorded."""
+
+    answers: dict[str, Any] = field(default_factory=dict)
+    calls: list[tuple[str, tuple[tuple[str, str], ...]]] = field(default_factory=list)
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        self.calls.append((path, tuple(sorted((name, str(value)) for name, value in (params or {}).items()))))
+        found = self.answers[path]
+        if isinstance(found, Exception):
+            raise found
+        return RestAnswer(found)
 
 
-def run(coroutine: Any) -> Any:
-    return asyncio.run(coroutine)
+def read(app: FakeApp, clock: Clock | None = None) -> hubfacts.AppRead:
+    return hubfacts.AppRead(app, clock or Clock())  # type: ignore[arg-type]
 
 
-def answer(data: Any, *, etag: str | None = '"e1"', link: str | None = None, status: int = 200) -> httpx.Response:
-    headers = {"x-ratelimit-remaining": "4000", "x-ratelimit-reset": str(int(NOW) + 3600)}
-    if etag is not None:
-        headers["etag"] = etag
-    if link is not None:
-        headers["link"] = link
-    return httpx.Response(status, json=data, headers=headers)
+def test_the_same_answer_is_read_once_within_the_memo_and_given_as_a_copy() -> None:
+    app = FakeApp({"/repos/o/r": {"default_branch": "develop", "list": [1]}})
+    clock = Clock()
+    found = read(app, clock)
+    first = asyncio.run(found.get("/repos/o/r"))
+    first["list"].append(2)  # a caller's change reaches no other caller
+    assert asyncio.run(found.get("/repos/o/r")) == {"default_branch": "develop", "list": [1]}
+    assert len(app.calls) == 1
+    assert found.asked == 1
+    asyncio.run(found.get("/repos/o/r", {"page": 2}))  # another query is another answer
+    assert len(app.calls) == 2
+    clock.now += hubfacts.MEMO_S
+    asyncio.run(found.get("/repos/o/r"))  # the memo ran out: asked again
+    assert len(app.calls) == 3
 
 
-def test_a_rest_read_sends_the_etag_back_and_a_304_answers_from_the_kept_body(app: GitHubApp, github: GitHub) -> None:
-    github.token()
-    github.queue(PULL, answer({"number": 7}), httpx.Response(304), answer({"number": 7, "x": 1}, etag='"e2"'))
-    first = run(app.rest(PULL))
-    assert (first.data, first.cached) == ({"number": 7}, False)
-    again = run(app.rest(PULL))
-    assert (again.data, again.cached) == ({"number": 7}, True)
-    assert github.requests[2].headers["if-none-match"] == '"e1"'
-    changed = run(app.rest(PULL))
-    assert changed.data == {"number": 7, "x": 1}
-    # the budget the answer named is the guard's reading
-    assert app.guard.remaining == 4000
+def test_fresh_always_asks_github() -> None:
+    app = FakeApp({"/repos/o/r/pulls/7": {"head": {"sha": "a" * 40}}})
+    found = read(app)
+    asyncio.run(found.get("/repos/o/r/pulls/7"))
+    asyncio.run(found.fresh("/repos/o/r/pulls/7"))
+    asyncio.run(found.fresh("/repos/o/r/pulls/7"))
+    assert len(app.calls) == 3
+    assert found.asked == 3
 
 
-def test_an_answer_without_etag_is_not_kept_and_a_query_is_part_of_the_address(app: GitHubApp, github: GitHub) -> None:
-    github.token()
-    github.queue(PULL, answer([1], etag=None), answer([2]), answer([3]))
-    assert run(app.rest(PULL)).data == [1]
-    assert run(app.rest(PULL, {"page": 1})).data == [2]
-    assert "if-none-match" not in github.requests[2].headers
-    assert run(app.rest(PULL, {"page": 2})).data == [3]
-    assert github.requests[3].url.params["page"] == "2"
+def test_a_missing_file_is_kept_and_any_other_failure_is_asked_again() -> None:
+    app = FakeApp(
+        {
+            "/repos/o/r/contents/.github/auto-merge.json": GitHubAppError("not_found", 404),
+            "/repos/o/r/rules/branches/develop": GitHubAppError("rate_limited", 403),
+        }
+    )
+    found = read(app)
+    assert asyncio.run(found.file("o/r", ".github/auto-merge.json", "develop")) is None
+    assert asyncio.run(found.file("o/r", ".github/auto-merge.json", "develop")) is None
+    assert len(app.calls) == 1
+    for _ in range(2):
+        with pytest.raises(GitHubAppError, match="rate_limited"):
+            asyncio.run(found.get("/repos/o/r/rules/branches/develop"))
+    assert len(app.calls) == 3  # a hold of the budget is never kept
 
 
-def test_a_read_that_keeps_nothing_sends_no_etag_and_keeps_no_answer(app: GitHubApp, github: GitHub) -> None:
-    """`keep` false (ADR-1468, E-67): an answer that carries code is read without the ETag and never stays in the
-    cache, also where the address was read and kept before."""
-    github.token()
-    github.queue(PULL, answer({"a": 1}), answer({"a": 2}))
-    run(app.rest(PULL))
-    assert run(app.rest(PULL, keep=False)).data == {"a": 2}
-    assert "if-none-match" not in github.requests[2].headers
-    assert app.etags[(PULL, ())][1] == {"a": 1}  # the kept answer is not replaced by the one read without keeping
-    compare = "/repos/o/r/compare/develop...abc"
-    github.queue(compare, answer({"files": []}))
-    assert run(app.rest(compare, keep=False)).data == {"files": []}
-    assert [key[0] for key in app.etags] == [PULL]
+def test_the_pages_of_a_list_are_kept_each() -> None:
+    app = FakeApp({"/repos/o/r/pulls/7/files": [{"filename": "a.py"}]})
+    found = read(app)
+    assert asyncio.run(found.items("/repos/o/r/pulls/7/files")) == [{"filename": "a.py"}]
+    assert asyncio.run(found.items("/repos/o/r/pulls/7/files")) == [{"filename": "a.py"}]
+    assert len(app.calls) == 1
 
 
-def test_the_etag_cache_keeps_the_newest_addresses(
-    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(github_app, "ETAGS_MAX", 1)
-    github.token()
-    github.queue(PULL, answer({"a": 1}))
-    github.queue("/repos/o/r", answer({"b": 1}))
-    run(app.rest(PULL))
-    run(app.rest("/repos/o/r"))
-    assert [key[0] for key in app.etags] == ["/repos/o/r"]
+def _app_of_world() -> FakeApp:
+    """The world of the build tests (`test_hubfacts_build.world`) as the App client answers it."""
+    answers = world()
+    app = FakeApp(dict(answers.answers))
+    app.answers[f"/repos/{REPO}/pulls/{NUMBER}"] = pull()
+    for path, text in answers.files.items():
+        encoded = base64.b64encode(str(text).encode()).decode()
+        app.answers[f"/repos/{REPO}/contents/{path}"] = {"content": encoded}
+    return app
 
 
-@pytest.mark.parametrize(
-    ("response", "code"),
-    [
-        (refusal(404, "Not Found"), "not_found"),
-        (refusal(403, "Resource not accessible by integration"), "forbidden"),
-        (httpx.Response(502, text="Bad Gateway"), "unavailable"),
-        (httpx.Response(304), "refused"),  # a 304 without a kept answer
-        (httpx.Response(200, content=b"not json"), "invalid_answer"),
-    ],
-)
-def test_every_refusal_of_a_rest_read(app: GitHubApp, github: GitHub, response: httpx.Response, code: str) -> None:
-    github.token()
-    github.queue(PULL, response)
-    with pytest.raises(GitHubAppError) as error:
-        run(app.rest(PULL))
-    assert error.value.code == code
+def test_a_second_build_within_the_memo_asks_github_only_whether_the_head_moved(rules: Rules) -> None:
+    """The measurement of the change on the build tests' world: the first build asks every answer once; a second
+    build of the same pass (the next build of the repository, or the same pull request again within `MEMO_S`) asks
+    only the build's last read of the pull request, which finds a head that moved."""
+    app = _app_of_world()
+    found = read(app)
+    first = asyncio.run(hubfacts.build(found, REPO, NUMBER, protected=(".github/workflows/**",), now=NOW))
+    assert first.facts == EXPECTED
+    once = found.asked
+    assert once == len(set(app.calls)) + 1  # every answer once, and the last read of the pull request
+    second = asyncio.run(hubfacts.build(found, REPO, NUMBER, protected=(".github/workflows/**",), now=NOW))
+    assert second.facts == EXPECTED
+    assert found.asked - once == 1
+    assert app.calls[-1] == (f"/repos/{REPO}/pulls/{NUMBER}", ())
 
 
-def test_a_rest_read_of_json_null_and_a_rate_limit(app: GitHubApp, github: GitHub) -> None:
-    github.token()
-    github.queue(PULL, httpx.Response(200, content=b"null"))
-    assert run(app.rest(PULL)).data is None
-    github.queue(PULL, refusal(429, "You have exceeded a secondary rate limit.", **{"retry-after": "30"}))
-    with pytest.raises(GitHubAppError) as error:
-        run(app.rest(PULL))
-    assert (error.value.code, error.value.reset_at) == ("rate_limited", NOW + 30)
-    with pytest.raises(GitHubAppError) as held:  # held: nothing is sent
-        run(app.rest(PULL))
-    assert held.value.code == "throttled"
-
-
-def test_a_refused_token_is_dropped(app: GitHubApp, github: GitHub) -> None:
-    github.token()
-    github.queue(PULL, httpx.Response(401))
-    with pytest.raises(GitHubAppError):
-        run(app.rest(PULL))
-    github.token()
-    github.queue(PULL, answer({}))
-    run(app.rest(PULL))
-    assert github.paths().count("/app/installations/77/access_tokens") == 2
-
-
-def test_a_rest_path_is_a_path_without_query(app: GitHubApp) -> None:
-    for path in ("repos/o/r", "/repos/o/r?x=1"):
-        with pytest.raises(ValueError, match="REST path"):
-            run(app.rest(path))
-
-
-def test_a_next_page_is_named_by_githubs_link() -> None:
-    assert RestAnswer([], '<https://api.github.com/x?page=2>; rel="next"').has_next
-    assert not RestAnswer([], "").has_next
-
-
-def test_the_read_of_the_rule_modules(app: GitHubApp, github: GitHub) -> None:
-    read = hubfacts.AppRead(app)
-    github.token()
-    files = "/repos/o/r/pulls/7/files"
-    github.queue(files, answer([1, 2], link='<x?page=2>; rel="next"'), answer([3]))
-    assert run(read.items(files)) == [1, 2, 3]
-    runs = "/repos/o/r/commits/a/check-runs"
-    github.queue(runs, answer({"check_runs": [{"id": 1}]}))
-    assert run(read.items(runs, key="check_runs", params={"filter": "all"})) == [{"id": 1}]
-    assert github.requests[-1].url.params["filter"] == "all"
-    github.queue(files, answer([1], link='rel="next"'))
-    with pytest.raises(GitHubAppError, match="invalid_answer"):  # more pages than allowed
-        run(read.items(files, max_pages=1))
-    github.queue(files, answer({"not": "a list"}))
-    with pytest.raises(GitHubAppError, match="invalid_answer"):
-        run(read.items(files))
-    contents = "/repos/o/r/contents/.github/pr-guard.json"
-    text = base64.b64encode('{"a": "ä"}'.encode()).decode()
-    github.queue(contents, answer({"content": text}))
-    assert run(read.file("o/r", ".github/pr-guard.json", "develop")) == '{"a": "ä"}'
-    assert github.requests[-1].url.params["ref"] == "develop"
-    github.queue(contents, refusal(404, "Not Found"))
-    assert run(read.file("o/r", ".github/pr-guard.json", "develop")) is None
-    # GitHub wraps the base64 in lines, so it is decoded as the device decodes it (not strictly); a padding error,
-    # text that is no UTF-8, a content that is no text and an answer that is no object do not read
-    broken: Any
-    for broken in ({"content": 5}, {"content": "a"}, {"content": base64.b64encode(b"\xff").decode()}, []):
-        github.queue(contents, answer(broken, etag=None))
-        with pytest.raises(GitHubAppError, match="invalid_answer"):
-            run(read.file("o/r", ".github/pr-guard.json", "develop"))
-    github.queue(contents, refusal(403, "Forbidden"))
-    with pytest.raises(GitHubAppError, match="forbidden"):
-        run(read.file("o/r", ".github/pr-guard.json", "develop"))
-    github.queue(PULL, answer({"n": 1}, etag=None))
-    assert run(read.get(PULL)) == {"n": 1}
+def test_the_classes_file_is_read_as_json() -> None:
+    """The world's files go through `AppRead.file` as GitHub's contents answer (base64), unchanged."""
+    app = _app_of_world()
+    text = asyncio.run(read(app).file(REPO, ".github/auto-merge.json", "develop"))
+    assert text is not None
+    assert json.loads(text)["schema"] == "auto-merge/v1"

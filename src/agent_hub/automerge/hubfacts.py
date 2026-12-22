@@ -10,7 +10,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`per_page` 100), a file of a branch decoded from base64. The one exception is a git blob (`BLOBS`, the baselines
   of the visual carry, ADR-1525): read without its ETag, so no content stays in the cache (E-67), and so each read
   costs budget; the carry therefore keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and
-  reads a blob once, not on every build.
+  reads a blob once, not on every build. One `AppRead` serves the builds of one pass and gives an answer it read in
+  the last `MEMO_S` again without a request: the rules of a build read the pull request, its files and the checks of
+  its head several times, and the builds of a repository its branch rules and the files of its base (incident of
+  2026-12-22); only the last read of the pull request, which finds a head that moved, always asks (`AppRead.fresh`).
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -71,11 +74,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import hashlib
 import importlib
 import json
 import re
-from collections.abc import Collection, Mapping, Sequence
+import time
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -153,15 +158,56 @@ class Unbuilt(Exception):
 # ---------------------------------------------------------------------------------------------- the read
 
 
-class AppRead:
-    """`rules.read.GitHubRead` over the reader's App client (module docstring, "Read")."""
+MEMO_S = 30.0
+"""How long `AppRead` gives an answer again without asking GitHub (module docstring, "Read"): far shorter than any
+rebuild (`REBUILD_S`), long enough for the builds of one pass."""
 
-    def __init__(self, app: GitHubApp) -> None:
+
+class AppRead:
+    """`rules.read.GitHubRead` over the reader's App client (module docstring, "Read"). One instance serves the builds
+    of one pass (`build_due`) and gives an answer it already read in the last `MEMO_S` again without a request
+    (`_memo`): the rules of one build read the same pull request, its files and the checks of its head several times,
+    and the builds of one repository read the same repository, branch rules and files of the base (incident of
+    2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). A `not_found` is kept like an
+    answer; every other failure, a hold of the budget among them, is not. `fresh` always asks GitHub: the build's last
+    read of the pull request, which finds a head that moved during the build."""
+
+    def __init__(self, app: GitHubApp, clock: Callable[[], float] = time.monotonic) -> None:
         self.app = app
+        self.clock = clock
+        self.memo: dict[tuple[str, tuple[tuple[str, str], ...], bool], tuple[float, Any]] = {}
+        self.asked = 0
+        """The requests sent to the App client (a page is one), for the measurement of a pass."""
+
+    async def _rest(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
+        """GitHub's answer of `path` and `params`, or the one read in the last `MEMO_S` (module docstring, "Read");
+        a copy, so no caller sees another's changes."""
+        key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())), keep)
+        now = self.clock()
+        kept = self.memo.get(key)
+        if kept is not None and now - kept[0] < MEMO_S:
+            found = kept[1]
+            if isinstance(found, GitHubAppError):
+                raise found
+            return copy.deepcopy(found)
+        self.asked += 1
+        try:
+            answer = await self.app.rest(path, params, keep=keep)
+        except GitHubAppError as error:
+            if error.code == "not_found":
+                self.memo[key] = (now, error)
+            raise
+        self.memo[key] = (now, answer)
+        return copy.deepcopy(answer)
 
     async def get(self, path: str, params: Params | None = None) -> Any:
         """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
         `keep` false, so no file content stays in the reader's ETag cache beyond its caller (E-67)."""
+        return (await self._rest(path, params, keep=BLOBS not in path)).data
+
+    async def fresh(self, path: str, params: Params | None = None) -> Any:
+        """One answer asked of GitHub whatever was read before (the build's check for a moved head)."""
+        self.asked += 1
         return (await self.app.rest(path, params, keep=BLOBS not in path)).data
 
     async def items(
@@ -169,7 +215,7 @@ class AppRead:
     ) -> list[Any]:
         found: list[Any] = []
         for number in range(1, max_pages + 1):
-            answer = await self.app.rest(path, {**(params or {}), "per_page": PAGE, "page": number})
+            answer = await self._rest(path, {**(params or {}), "per_page": PAGE, "page": number})
             page = answer.data.get(key) if key is not None and isinstance(answer.data, dict) else answer.data
             if not isinstance(page, list):
                 raise GitHubAppError("invalid_answer")
@@ -707,7 +753,8 @@ async def build(
             "red_checks": red,
         }
     )
-    again = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
+    # asked of GitHub whatever the build read before (`AppRead.fresh`): the head may have moved during the build
+    again = _obj(await getattr(read, "fresh", read.get)(f"/repos/{repo}/pulls/{number}"))
     if _obj(again.get("head")).get("sha") != head:
         raise Moved
     return Built(head.lower(), base_ref, facts, checked)
