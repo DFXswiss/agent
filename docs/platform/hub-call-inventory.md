@@ -1446,10 +1446,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   The heartbeat of the device socket (`/v1/device/ws`, open, section 5) that carries a measurement adds one statement in its transaction: the hub's reservations of that one device (`agent_hub.scheduler.diskroom.RESERVED_SQL`, bounded by its floor).
   That statement reads the indexes `work_start_granted_at`, `vm_device_counted`, `session_device_pending` and `vm_device_stopped`, and runs only for a device that reports its disk figures and container size.
   The heartbeat's insert into `hub.device_load` writes five more columns, its update of `hub.device` two more.
-  `tests/platform/hub/stream/test_free_figure_timing.py` measures each single call at the hub against the bound: the heartbeat, `record_load`, the reservations of one device and three of the lists.
-  Its volume is that of `test_runner_version_timing.py` with 2,000 measurements per device (600,000 rows) and 1,000 granted work starts; `E87_BASE=1` measures the base.
-  Measured: not yet; it is a timing test of the release suites, which run on GitHub's runners on a person's start, and no figure is guessed here.
-  The routes stay where they are: V43 for the first two, not measured for the others.
+  `tests/platform/hub/stream/test_free_figure_timing.py` measures each single call at the hub against the bound: the heartbeat, `record_load`, the reservations of one device and the five lists; `E87_BASE=1` measures the base.
+  Measured 2026-12-22 for #2059 on a work VM with 1 core (aarch64), 2 GiB and PostgreSQL 16.16, by a plain script on a freshly migrated hub database, through the hub's own recording (`agent_hub.http.timing`: every request at the hub, every statement under its owner; the heartbeat path under `timing.attributed`).
+  Volume: 302 devices of one organization, 202 of them assigned to its workgroup and online, 100 certified platform devices not assigned (the candidates); 604,002 rows of `hub.device_load`, 302 session VMs and 1,000 granted work starts within the reservations' window; 100,001 tasks and 520,001 sessions (20,000 resting).
+  100 calls each, base (merge base c6cef679, `E87_BASE=1`) and head alternating: base, head, base, head; the slowest single call in ms, base then head.
+  The heartbeat with a measurement (`presence.heartbeat`, one transaction) 2.1, 2.5 and 2.9, 3.5; `record_load` alone 0.4, 0.5 and 1.0, 1.0; the reservations of one device 1.9, 1.6 and 1.2, 0.7; the slowest statement of the heartbeat 0.6, 0.9 (base: the presence update) and 1.0, 1.5 (head: `RESERVED_SQL`).
+  `GET /v1/orgs/{org}/devices` 43.1, 36.4 and 36.9, 41.8 (slowest statement 12.8, 7.5 and 7.3, 7.4); `GET /v1/platform/fleet` 42.5, 42.0 and 39.1, 40.6 (8.2, 8.3 and 9.6, 8.6); `GET /v1/workgroups/{wg}` 7.4, 8.9 and 7.2, 7.6 (1.4, 2.0 and 1.0, 1.0); `…/device-candidates` 4.4, 3.9 and 5.1, 5.3 (0.8, 0.7 and 0.8, 0.8).
+  `GET /v1/monitoring/overview` 522.5, 570.9 and 587.4, 574.9: 100 of 100 calls over 100 ms on base and head alike, all of it one statement the change does not touch, the overview's visible sessions (`monitoring.read`, `SELECT s.id, s.task_id, ... count(*) OVER ()`, slowest 493.8, 531.9 and 507.0, 543.7 ms) over the 20,000 resting sessions of this volume; that is [V57](#v57), not caused by #2059.
+  A first head round that ran beside a `git clone` in the same VM (heartbeat 4.6 ms, overview 1092.3 ms) is left out.
+  So #2059 adds at most about 1.5 ms to the heartbeat and nothing measurable to the lists; the first two routes stay V43, the overview V57, the others not measured by CI.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
@@ -1802,6 +1807,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair figures, two runs on the same work VM: cold 73.2 and 72.3 ms, warm largest 66.6 and 69.1 ms, so the largest single request, the cold one included, 73.2 ms; 0 of 42 over 100 ms.
 - Repair statements, two runs: the newest samples 16.7 and 15.7 ms, the visible sessions 14.9 and 15.0 ms, the count of the alarms 11.7 and 10.9 ms, the read of the work VMs 5.7 and 5.4 ms, every other statement at most 1.3 ms.
 - CI has not measured it, so the call stays a violation.
+- Measured again 2026-12-22 for #2059 at the volume of its entry under V43 (20,000 resting main sessions of the organization, 500,000 ended ones), work VM with 1 core and PostgreSQL 16.16, 100 calls per run, develop c6cef679 and #2059 alternating twice.
+  The slowest request 522.5, 570.9 and 587.4, 574.9 ms, 400 of 400 over 100 ms; the visible sessions (`SELECT s.id, s.task_id, ... count(*) OVER ()`, which orders every visible session by its newest transition) 493.8 to 543.7 ms on both.
 - Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
 - The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 

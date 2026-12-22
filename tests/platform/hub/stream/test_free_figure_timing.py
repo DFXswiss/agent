@@ -52,6 +52,8 @@ BOUNDED = frozenset(
         "GET /v1/orgs/{org}/devices",
         "GET /v1/workgroups/{wg}",
         "GET /v1/platform/fleet",
+        "GET /v1/workgroups/{wg}/device-candidates",
+        "GET /v1/monitoring/overview",
     }
 )
 GIB = 1024
@@ -91,6 +93,15 @@ FROM hub.device d
 """
 """Granted and created after every disk measurement the test sends (its clock moves 40 s), so the reservations hold
 them all."""
+CANDIDATES = 100
+"""Devices of the estate turned into certified platform devices that are not assigned to the workgroup, while its
+organization has platform access: the rows of `GET /v1/workgroups/{wg}/device-candidates`."""
+_CANDIDATES = """
+WITH picked AS (SELECT id FROM hub.device WHERE NOT (id = ANY(%(keep)s::uuid[])) ORDER BY id LIMIT %(candidates)s),
+  moved AS (UPDATE hub.device d SET kind = 'platform', owner_org = NULL, certified_seq = 1 FROM picked p
+    WHERE d.id = p.id RETURNING d.id)
+UPDATE hub.wg_device a SET unassigned_seq = 1 FROM moved m WHERE a.device_id = m.id AND a.wg_id = %(wg)s
+"""
 
 
 def _volume(desk: Desk, owner: psycopg.Connection[Any]) -> None:
@@ -100,13 +111,24 @@ def _volume(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     free = "" if BASE else ", free_milli, free_binding, free_cpu_milli, free_memory_milli, free_disk_milli"
     values = "" if BASE else ", 85, 'disk', 800, 700, 85"
     copy = "" if BASE else ", free_milli = 85, free_binding = 'disk'"
-    params = {"now": now, "rows": HISTORY, "capacity": Jsonb(capacity), "count": WAITING_STARTS, "wg": desk.wg}
+    keep = [desk.scene.device.id, desk.scene.other_device.id]
+    params = {
+        "now": now,
+        "rows": HISTORY,
+        "capacity": Jsonb(capacity),
+        "count": WAITING_STARTS,
+        "wg": desk.wg,
+        "keep": keep,
+        "candidates": CANDIDATES,
+    }
     with owner.transaction():
         owner.execute(_HISTORY.replace("<free>", free).replace("<values>", values), params)
         owner.execute(_COPY.replace("<copy>", copy), params)
         owner.execute(_STARTS, params)
         owner.execute(_VMS, params)
-        owner.execute("ANALYZE hub.device_load, hub.device, hub.work_start, hub.vm")
+        owner.execute(_CANDIDATES, params)
+        owner.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", (desk.org,))
+        owner.execute("ANALYZE hub.device_load, hub.device, hub.work_start, hub.vm, hub.wg_device, hub.org")
 
 
 def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], clock: Any) -> None:
@@ -185,9 +207,15 @@ def test_the_free_figure_answers_within_100_ms_at_production_volume(
         "GET /v1/orgs/{org}/devices": lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")),
         "GET /v1/workgroups/{wg}": lambda: _ok(browser.get(f"/v1/workgroups/{desk.wg}")),
         "GET /v1/platform/fleet": lambda: _ok(browser.get("/v1/platform/fleet")),
+        "GET /v1/workgroups/{wg}/device-candidates": lambda: _ok(
+            browser.get(f"/v1/workgroups/{desk.wg}/device-candidates")
+        ),
+        "GET /v1/monitoring/overview": lambda: _ok(browser.get("/v1/monitoring/overview", params={"org": desk.org})),
     }
     for name, call in calls.items():
         figures[name], client[name] = _at_hub(hub_time, call)
+    listed = browser.get(f"/v1/workgroups/{desk.wg}/device-candidates").json()["candidates"]
+    assert len(listed) == CANDIDATES
     if not BASE:
         devices = browser.get(f"/v1/orgs/{desk.org}/devices").json()["devices"]
         assert all(item["load"]["free_binding"] in ("disk", None) for item in devices)

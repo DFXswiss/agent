@@ -131,8 +131,11 @@ def test_an_older_measurement_never_moves_the_device_s_figure_back(scene: Scene,
 
 def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
     """A session VM of 20 GiB the hub registered on the device after its last disk measurement is not yet in the
-    measured figures: the disk share counts it (`diskroom.reservations`), as the placement does - from the measurement
-    of this very heartbeat, whose changed capacity the hub writes before it records the load."""
+    measured figures: the disk share counts it (`diskroom.reservations`), as the placement does. Once a heartbeat
+    measured more than `diskroom.SKEW` after the VM's creation holds the VM in its figures, the reservation ends with
+    that very heartbeat: the hub writes its changed capacity (`disk_measured_s`) before it records the load. With the
+    former order the reservations were read against the previous heartbeat's measurement and counted the VM a second
+    time beside its measured growth (40 GiB of room, 0.175, instead of 60 GiB, 0.262)."""
     desk = Desk(scene)
     device = scene.device.id
     client = live.device(device_key(hub.keys, scene.device, scene.org))
@@ -141,13 +144,21 @@ def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: 
     client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, before)))
     assert wait_for(lambda: len(history(hub, device)) == 1)
     assert history(hub, device)[0][1:] == (350, "disk", 1000, 1000, 350)  # 80 GiB of 228.225
-    hub.clock.advance(INTERVAL_S)
+    created = hub.clock.advance(INTERVAL_S)
     desk.vm(scene.device, "running")  # 20 GiB, created now
-    measured_at = hub.clock.advance(1)
-    client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, measured_at)))
+    # measured a second after the VM's creation: the measurement does not hold it yet, the hub reserves it
+    soon = hub.clock.advance(1)
+    client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, soon)))
     assert wait_for(lambda: len(history(hub, device)) == 2)
     assert history(hub, device)[1][1:] == (262, "disk", 1000, 1000, 262)  # 60 GiB of 228.225
     assert served(scene, device)["free"] == 0.262
+    # measured 100 s after the creation (beyond `SKEW`): the VM's 20 GiB are in the measured growth, no reservation
+    later = hub.clock.advance((created + timedelta(seconds=100) - soon).total_seconds())
+    assert later - created > diskroom.SKEW
+    client.heartbeat(measured(0, 0, **figures(100 * GIB, 40 * GIB, later)))
+    assert wait_for(lambda: len(history(hub, device)) == 3)
+    assert history(hub, device)[2][1:] == (262, "disk", 1000, 1000, 262)  # 60 GiB, the VM counted once
+    assert on_device(hub, device) == (262, "disk", later)
 
 
 def test_a_device_without_the_size_or_the_disk_figures_has_no_figure(
