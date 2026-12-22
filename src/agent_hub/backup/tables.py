@@ -623,6 +623,8 @@ RULES: tuple[TableRule, ...] = (
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
+    # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+    TableRule("pr_link_pull", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),

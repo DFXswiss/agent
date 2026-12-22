@@ -4,6 +4,10 @@ Status: Proposed (2026-12-14)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the reader stays read-only; the hub's state of the pull requests becomes the source of every coordination (work packages P2, P3, P5, P8), and the hub's second App that only it holds writes merges,
 decision D-1 of ADR-1316 as the owner took it on 2026-12-18 ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)); open for checks, statuses and actions (P10, P11a).
 The hub keeps every linked pull request of every repository its Apps are installed on (D-2).
+Since 2026-12-22 (contracts/changes/PR-LINK-PULLS.md) that holds for the end of a linked pull request: the hub keeps
+the pull request of every link a device or a member names in the clear (`hub.pr_link_pull`) and reads whether one of a
+closed task's links ended with the installation of section 2, bound to every repository it reaches
+(`agent_hub.pulls.linked`); that read is no reconciliation of the repository and adds nothing to its other sections.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the read-only reader App of section 2 is replaced by "DFX Agent" in the single-App work, without reusing the reader's key, and runs as it is until then.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): the reader moves to the role `reader` of the hub's one App once its parity is verified, and keeps its separate read-only App only until then.
 Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `review2` and `merge_ready` count only a Review 2 of the model the approval policy requires for the base (section 5).

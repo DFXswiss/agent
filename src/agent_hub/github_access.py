@@ -17,6 +17,10 @@ this module, with the organization it acts for.
   rows of `hub.core_repo`, `AUTHORIZED`, one statement keyed by `org_id` per pass). `core_repos.json` and the merge
   mandate name candidates only (inventory): a name in them is in no scope unless the organization's installation
   reaches it and the organization lists it. Before GitHub has answered once the scope is empty.
+- **The linked pull requests** (ADR-1316 D-2, `agent_hub.pulls.linked`): the hub's coordination covers every
+  repository its installation reaches, so the state of a pull request the organization's own links name is read in
+  any repository the installation reaches (`Scope.reaches`, `linked_client_for`), with the same token of exactly the
+  reads; that client serves only that read, and every other path keeps the scope above.
 - **The organization of every call**: `Scope.permits(org_id, repo)` holds only for the installation's organization;
   every path checks the organization it acts for (the reader's row, the build rule's task, the coordinator's task,
   the merge request) before it calls, and the scoped client (`client_of`, `GitHubApp(scope=...)`) refuses a
@@ -289,6 +293,18 @@ class Scope:
         name = repo.lower()
         return name in self._listed and name in self._installed
 
+    @property
+    def installed(self) -> frozenset[str]:
+        """What the installation reaches as GitHub last answered (`owner/name` in lower case; empty before its first
+        answer): the repositories of ADR-1316 D-2, whose linked pull requests the hub names and reads
+        (`agent_hub.pulls.linked`), never a grant of anything else."""
+        return self._installed
+
+    def reaches(self, repo: str) -> bool:
+        """Whether the installation reaches `repo` (`owner/name`, any case): the scope of the read of linked pull
+        requests (ADR-1316 D-2, `linked_client_for`) - only their state is read with it, never a merge or a write."""
+        return repo.lower() in self._installed
+
     def permits(self, org_id: Any, repo: str | None) -> bool:
         """Whether organization `org_id` may have `repo` read or written through this installation."""
         return repo is not None and str(org_id) == self.org_id and self.covers(repo)
@@ -488,21 +504,35 @@ def client_for(config: Any) -> GitHubApp | None:
     of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
     each job checks the organization it acts for with `Scope.permits` before it calls."""
     _made(config)
-    installation, scope = _Process.installation, _Process.scope
-    if scope is None:
-        return None
+    scope = _Process.scope
+    return None if scope is None else _client(scope.covers)
+
+
+def linked_client_for(config: Any) -> GitHubApp | None:
+    """The read client of the linked pull requests of ADR-1316 D-2 (`agent_hub.pulls.linked`): the client of
+    `client_for`, of the same installation and with the same token of exactly the reads, bound to every repository the
+    installation reaches (`Scope.reaches`) instead of the listed ones - D-2's coverage. Only the job `pulls.linked`
+    takes it, and only to read whether a pull request a link names is open, merged or closed; None as `client_for`."""
+    _made(config)
+    scope = _Process.scope
+    return None if scope is None else _client(scope.reaches)
+
+
+def _client(covered: Callable[[str], bool]) -> GitHubApp | None:
+    """A read client of the process's installation bound to `covered` (`client_for`, `linked_client_for`)."""
+    installation = _Process.installation
     if installation is None:
         from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
         from agent_hub.dfx_app.scoped_reader import ScopedReaderApp  # noqa: PLC0415
 
         provider = shared.current()
-        return None if provider is None else ScopedReaderApp(provider, scope.covers)
+        return None if provider is None else ScopedReaderApp(provider, covered)
     from agent_hub.pulls.github_app import READ_PERMISSIONS, GitHubApp  # noqa: PLC0415 - imports the configuration
 
     # a token of exactly the reads, never the installation's own permissions: also a `writer=yes` installation lends
     # the reader no token that can write, and an answer that is not exactly that is never used (`_minted`)
     return GitHubApp(
-        installation.credentials, api_url=installation.api_url, scope=scope.covers, permissions=READ_PERMISSIONS
+        installation.credentials, api_url=installation.api_url, scope=covered, permissions=READ_PERMISSIONS
     )
 
 

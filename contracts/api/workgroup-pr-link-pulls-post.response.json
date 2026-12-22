@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-pulls-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/pr-links/pulls response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/pr-links/pulls: per item one count - named (the hub stored the name now, audited pr.named), unchanged (named so already), kept (a device named the link otherwise, which the hub keeps) and no_link (the workgroup has no link of that epoch and tag).",
+  "type": "object",
+  "properties": {
+    "named": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unchanged": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "kept": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "no_link": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "named",
+    "unchanged",
+    "kept",
+    "no_link"
+  ],
+  "additionalProperties": false
+}

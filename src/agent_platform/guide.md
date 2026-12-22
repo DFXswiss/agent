@@ -1255,6 +1255,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr name --wg <wg_id>                    # name the open links' pull requests to the hub, so ended ones leave the list (write access)
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M

@@ -244,6 +244,15 @@ the hub no longer calls current (older than 15 minutes) fresh through a device.
 A person who writes into the task reopens it as always; its next session
 is told by the watch.
 
+Amended on 2026-12-22 (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): no device watches a closed task's link, so
+the hub settles it itself once its pull request ended. A link whose pull request the hub knows in the clear
+(`hub.pr_link_pull`: named by a device's involvement row or by a member, `agent_hub.pulls.linked`) and that has no
+outcome takes `merged` or `closed` on its watch row when the hub's own state of that pull request says so - the
+reader's (ADR-1137) for a repository the hub keeps current, else the job `pulls.linked`'s read with the hub's own
+installation - and `checking` for a stored `closed` the hub reads open again. The task stays closed, no outcome is
+booked and nothing is told; a link whose pull request the hub cannot read (no installation reaches the repository, a
+read that fails) keeps its stored state and stays open.
+
 ### 5. Visibility
 
 `GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at, current}` per link, and so do

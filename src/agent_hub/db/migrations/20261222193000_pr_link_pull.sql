@@ -1,0 +1,65 @@
+-- 20261222193000_pr_link_pull: the hub keeps the pull request of a linked tag in the clear and its own read of its state (ADR-1316 D-2)
+-- requires: 20261221213001_pr_watch_pull
+-- requires: 20261214110324_core_pulls
+--
+-- ADR-1316 decision D-2: the hub's coordination covers every repository the hub's Apps are installed on, and the hub
+-- stores the repository and the number of every linked pull request in the clear. This migration builds the smallest
+-- part of it (`agent_hub.pulls.linked`): a pull request of a link whose task was closed leaves the open list once it
+-- ended, whatever repository it is in. Nothing of the coordination of the core repositories (merge, text, Ready,
+-- reviews) is extended.
+--
+-- `hub.pr_link_pull` names the pull request of one opaque tag of a workgroup epoch (the key of `hub.pr_link`,
+-- 04-crypto.md section 4.11a): its organization, `repo` (`owner/name` in lower case) and `number`, who named it -
+-- `device` (a device's involvement row of ADR-650 that carries `pull`, ADR-1137 section 6; `named_by` its session) or
+-- `member` (a member with write access who opened the link with the workgroup key, `agent-platform pr name`;
+-- `named_by` the user) - and when. A tag can be named before any link has it (an involvement row of a pull request no
+-- link names yet), so there is no foreign key to `hub.pr_link`; the rows of a link are found by its key.
+--
+-- The hub's own state of the pull request, written only by the hub's synchronizer (KONZEPT E-93): `state` (`open`,
+-- `merged`, `closed`) with GitHub's `updated_at` of it (`github_at`, a later read or delivery never sets an older one)
+-- and the hub's time of that read or delivery (`read_at`); both null while the hub never read it. A read that failed
+-- keeps the last state and records only `read_error` (a code, never GitHub's text) and `tried_at`: a failed read is never
+-- taken as an end. The pull request of a repository the hub keeps itself (`hub.core_repo`) is never read here: its state
+-- is the reader's (`hub.core_pull`).
+--
+-- The hub deletes no row (E-66); an overwritten row is kept in `hub.row_history` by the trigger, but for an update
+-- that only moves the times of a read (`read_at`, `tried_at`, its bump columns).
+--
+-- Settled by itself after the deploy: every link whose tag a device's involvement row already named to the hub for a
+-- core repository (`hub.core_pull_task` under the row's own ID, ADR-1137 section 6) is named here once, from that
+-- record of the hub; other links are named by the next involvement row of their pull request or by a member.
+
+CREATE TABLE hub.pr_link_pull (
+  wg_id      uuid        NOT NULL,
+  epoch      integer     NOT NULL CHECK (epoch >= 1),
+  tag        text        NOT NULL CHECK (length(tag) = 43 AND tag ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$'),
+  org_id     uuid        NOT NULL,
+  repo       text        NOT NULL CHECK (repo ~ '^[a-z0-9][a-z0-9-]{{0,38}}/[a-z0-9._-]{{1,100}}$'),
+  number     integer     NOT NULL CHECK (number > 0),
+  source     text        NOT NULL CHECK (source IN ('device', 'member')),
+  named_by   uuid        NULL,
+  named_at   timestamptz NOT NULL,
+  state      text        NULL CHECK (state IN ('open', 'merged', 'closed')),
+  github_at  timestamptz NULL,
+  read_at    timestamptz NULL,
+  read_error text        NULL CHECK (read_error IN ('not_installed', 'not_found', 'forbidden', 'failed')),
+  tried_at   timestamptz NULL,
+  PRIMARY KEY (wg_id, epoch, tag),
+  CONSTRAINT pr_link_pull_read CHECK ((state IS NULL) = (read_at IS NULL) AND (state IS NULL) = (github_at IS NULL))
+);
+CREATE INDEX pr_link_pull_number ON hub.pr_link_pull (repo, number);
+
+CREATE TRIGGER pr_link_pull_history AFTER UPDATE OR DELETE ON hub.pr_link_pull
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id,epoch,tag', '', '', '', 'read_at,tried_at');
+
+REVOKE ALL ON hub.pr_link_pull FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.pr_link_pull TO {writer};
+
+INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)
+SELECT DISTINCT ON (i.wg_id, i.epoch, i.tag) i.wg_id, i.epoch, i.tag, x.org_id, r.full_name, x.number, 'device',
+  i.session_id, i.created_at
+FROM hub.pr_involvement i
+JOIN hub.core_pull_task x ON x.id = i.id
+JOIN hub.core_repo r ON r.id = x.repo_id
+WHERE r.full_name ~ '^[a-z0-9][a-z0-9-]{{0,38}}/[a-z0-9._-]{{1,100}}$' AND x.number > 0
+ORDER BY i.wg_id, i.epoch, i.tag, i.at DESC, i.id DESC;

@@ -19,8 +19,10 @@ sealed anew, as a retry does; the stored body stays - is `replayed`; the operati
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
 section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
-task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists, else the field
-changes nothing; a replay writes no link either. A `pull` of a session outside the core organization is refused (`400`
+task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists; for every
+repository the hub keeps the pull request with the row's tag (`agent_hub.pulls.linked.name`, ADR-1316 D-2: the device's
+list names every repository the installation reaches), so a link of it leaves the open list once it ended; a replay
+writes neither. A `pull` of a session outside the core organization is refused (`400`
 at `/pull`, `tasks.check_pull`), before anything is stored. A new row takes the global audit lock before the link and
 its audit (the lock order of migration `20261214231556_core_pull_claimed`: the audit lock, the task, the repository,
 the pull request rows), so it never holds the locks of a link while it waits for the audit lock. Its insert holds only
@@ -62,7 +64,7 @@ from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
-from agent_hub.pulls import tasks
+from agent_hub.pulls import linked, tasks
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -228,6 +230,17 @@ def register(
             role=role,
             at=operation[3],
             pull=pull,
+        )
+        # the pull request of the tag in the clear, whatever repository (ADR-1316 D-2): a link of it leaves the open
+        # list once it ended, also after its task closed (`agent_hub.pulls.linked`)
+        linked.name(
+            connection,
+            link=(session.wg_id, epoch, tag),
+            org_id=session.org_id,
+            pull=pull,
+            source="device",
+            by=session.session_id,
+            now=now,
         )
     _audit(
         connection,

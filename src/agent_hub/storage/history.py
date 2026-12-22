@@ -583,6 +583,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a member's new name or a new state overwrites the row; a read that only moves
+        # the times of the read keeps nothing (bump columns)
+        "pr_link_pull": (Kept(WG, ("wg_id", "epoch", "tag"), bumped=("read_at", "tried_at")),),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),

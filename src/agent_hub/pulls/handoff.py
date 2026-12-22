@@ -5,7 +5,9 @@ the request that stored the delivery has committed, outside that request, in the
 delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and moves the relay's position - only for a
 delivery new in the feed (never a replay), with the payload it parsed from the stored body
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
-`unlisted_at` NULL, matched by its `full_name`) changes nothing.
+`unlisted_at` NULL, matched by its `full_name`) changes nothing here, but for one thing: a `pull_request` delivery of
+any repository writes the state it carries on the links that name that pull request (`agent_hub.pulls.linked.
+from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never older than the stored one).
 
 **Written at once, without a call to GitHub** (the delivery's `seq` in `delivery_seq`, `written_by` `delivery`; every
 change of a pull request's state, head, draft, CI or class is a row of `hub.core_pull_change` with cause `delivery`):
@@ -76,7 +78,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, tasks
+from agent_hub.pulls import derive, linked, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks import store
@@ -690,6 +692,9 @@ def hand_off(connection: Any, event: str, payload: Mapping[str, Any], seq: int, 
     full_name = repo_of(payload)
     if handler is None or full_name is None:
         return []
+    if event == "pull_request":
+        # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2)
+        linked.from_delivery(connection, full_name, payload, now)
     reads: list[Read] = []
     for repo in listed_repos(connection, full_name):
         reads.extend(handler(Hand(connection, repo, event, payload, seq, now)))

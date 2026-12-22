@@ -774,6 +774,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     While the feature `pulls_stale_by_person` is on the answer adds `person_id`, the link's responsible person now by the hub's rule (PR-STALE-BY-PERSON).
     The person is an active user member of the organization, as for a task (`400 request_invalid` at `/assignee_id` otherwise); the same value changes nothing.
     Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
+- Endpoint: `POST /v1/workgroups/{wg}/pr-links/pulls` **(PR-LINK-PULLS, ADR-1316 D-2)**
+  - Right: wg:write
+  - Request → Response: `{items:[{epoch,tag,repo,number}]}` (1–200) → `{named,unchanged,kept,no_link}`: a member who opened the workgroup's links with the workgroup key (`agent-platform pr name`) names their pull requests in the clear (`hub.pr_link_pull`, source `member`, `agent_hub.pulls.linked.named_by_member`), so the hub settles a closed task's link by its own read once the pull request ended (ADR-608 §4 amendment of 2026-12-22).
+    A tag of no link of the workgroup is `no_link`; a device's other name of the tag stays (`kept`); a member's earlier name is replaced and read afresh; the same name again is `unchanged`. Nothing is deleted.
+    The request takes the audit lock before any naming row. Audit `pr.named {epoch}` per name stored, the tag as target
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
@@ -5143,13 +5148,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
     for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
-    a `pull` of a repository not or no longer listed is stored nowhere and changes nothing else.
+    a `pull` of a repository not or no longer listed writes no task link and changes nothing else.
+    **PR-LINK-PULLS (ADR-1316 D-2):** with a new row the hub keeps every `pull`, whatever repository, with the row's tag (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name; `agent_hub.pulls.linked.name`).
     The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`; the routes of ADR-1137 §7 join the same rule, `responsible_join`, into their one statement) follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3) with the conflict watch's working roles:
     the open task of the newest `created` row (`via` `created`), else the newest open task with a row in `watch.WORKING_ROLES` (`working`; a `read` row alone never counts), else the closed creator (`created_closed`), else the title's task (`title`), else none
 - Endpoint: `GET /v1/device/core-repos` **(ADR-1137 §6)**
   - Right: device:wg
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
+    **PR-LINK-PULLS (ADR-1316 D-2):** the list also names every repository the organization's installation reaches as the hub last read it (`github_access.Scope.installed`; at most 1000 names in all, the core repositories first), so a device names those pull requests too.
     Read audit `read.device.core_repos`
 - Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
   - Right: device:wg

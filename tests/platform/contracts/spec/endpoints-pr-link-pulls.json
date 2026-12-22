@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by PR-LINK-PULLS (contracts/changes/PR-LINK-PULLS.md, ADR-1316 D-2): a member names the pull requests of a workgroup's links to the hub; 03-api.md section 4.6.",
+  "rights": [
+    "wg:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/pulls",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

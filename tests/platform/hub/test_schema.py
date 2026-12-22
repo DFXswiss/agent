@@ -903,6 +903,24 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
         ("created_at", TS),
     ],
+    # ADR-1316 D-2, migration 20261222193000_pr_link_pull: the pull request of a tag in the clear and the hub's own
+    # read of its state
+    "pr_link_pull": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("org_id", U),
+        ("repo", T),
+        ("number", INT),
+        ("source", T),
+        ("named_by", U),
+        ("named_at", TS),
+        ("state", T),
+        ("github_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("tried_at", TS),
+    ],
     # ADR-650, migration 0081_pr_involvement: who took part in a pull request
     "pr_involvement": [
         ("id", U),
@@ -3540,6 +3558,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link": ("wg_id", "epoch", "tag"),
     "pr_link_watch": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_link_pull": ("wg_id", "epoch", "tag"),  # ADR-1316 D-2
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
     "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
@@ -3627,6 +3646,9 @@ PLAINTEXT_ALLOWED = {
     # the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository
     # (ADR-1316 P3, migration 20261221213001_pr_watch_pull; ADR-1137 section 8)
     ("pr_link_watch", "repo_id"),
+    # the pull request of a linked tag in the clear (ADR-1316 D-2, migration 20261222193000_pr_link_pull): `owner/name`
+    # in lower case (a CHECK of the form) - a name, never a file or a text of the repository
+    ("pr_link_pull", "repo"),
     # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
     # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
     ("core_pull_stage", "repo_id"),
@@ -4020,6 +4042,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
+        ("pr_link_pull", "(repo, number)"),  # ADR-1316 D-2, migration 20261222193000_pr_link_pull
         # ADR-1088, migration 20261214082911_pr_auto_fix
         (
             "pr_fix",
@@ -4522,6 +4545,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "deploy_target",  # retired, never deleted (E-66, migration 20261219165955_deploy_mailbox)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "core_pull_decision",  # overwritten, never deleted (E-66, migration 20261222132748_e93_pull_decision)
+            "pr_link_pull",  # overwritten, never deleted (E-66, ADR-1316 D-2, migration 20261222193000_pr_link_pull)
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",

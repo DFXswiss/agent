@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.named.json",
+  "title": "audit detail pr.named",
+  "description": "detail of audit rows with action pr.named (contracts/changes/PR-LINK-PULLS.md, ADR-1316 D-2): a member with write access named the pull request of a link to the hub (POST /v1/workgroups/{wg}/pr-links/pulls, actor the user), so the hub reads its state and settles the link once it ended; the workgroup epoch of the tag key. The opaque tag is the row's target and the link's task its task; the pull request itself is not in the detail. Metadata only (02-data-model.md section 2.9); every value is flat like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    }
+  },
+  "required": [
+    "epoch"
+  ],
+  "additionalProperties": false
+}

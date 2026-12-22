@@ -13,6 +13,7 @@
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
 | `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
+| `POST /v1/workgroups/{wg}/pr-links/pulls` (ADR-1316 D-2, `agent_hub.pulls.linked.named_by_member`) | `wg:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
@@ -43,7 +44,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub import features
+from agent_hub import features, github_access
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
@@ -60,7 +61,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import core_repos, device_pull, tasks
+from agent_hub.pulls import core_repos, device_pull, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
@@ -176,6 +177,23 @@ class AssigneeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     assignee_id: Uuid7 | None
+
+
+class NamingItem(BaseModel):
+    """One item of `POST /v1/workgroups/{wg}/pr-links/pulls`: a link's key and its pull request in the clear."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
+    number: int = Field(ge=1, le=MAX_EPOCH)
+
+
+class NamingRequest(BaseModel):
+    """Body of `POST /v1/workgroups/{wg}/pr-links/pulls` (ADR-1316 D-2, `agent_hub.pulls.linked.named_by_member`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[NamingItem] = Field(min_length=1, max_length=linked.NAMES_MAX)
 
 
 DeviceRole = Literal[
@@ -700,6 +718,26 @@ async def put_pr_link_assignee(
     return await asyncio.to_thread(_assign, context, user, _link_path(wg, epoch, tag), assignee, context.clock())
 
 
+def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, now: datetime) -> dict[str, int]:
+    items = [linked.Naming(item.epoch, item.tag, item.repo, item.number) for item in body.items]
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+        found = linked.named_by_member(connection, user, wg, items, now=now)
+        if found["named"] == 0:
+            unchanged()
+        return found
+
+
+@router.post("/v1/workgroups/{wg}/pr-links/pulls", auth="browser", right="wg:write")
+async def post_pr_link_pulls(
+    context: Context, principal: CurrentPrincipal, wg: str, body: NamingRequest
+) -> dict[str, int]:
+    """A member names the pull requests of the workgroup's links in the clear (ADR-1316 D-2,
+    `agent_hub.pulls.linked.named_by_member`): `{named, unchanged, kept, no_link}`."""
+    user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
+    return await asyncio.to_thread(_name_pulls, context, user, wg_id, body, context.clock())
+
+
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
 
 
@@ -731,12 +769,16 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 
 @router.get("/v1/device/core-repos", auth="device", right="device:wg", read_resource="device.core_repos")
 async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`)."""
+    """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`), and
+    every repository the core organization's installation reaches (ADR-1316 D-2, as the process last read it)."""
     core_org = context.config.core_repos_org
+    scope = github_access.scope_of(context)
+    mine = scope is not None and core_org is not None and scope.org_id == str(core_org)
+    installed = scope.installed if scope is not None and mine else frozenset()
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: tasks.device_list(connection, view, core_org),
+        lambda connection, view, _device: tasks.device_list(connection, view, core_org, installed),
         read=True,
     )
 

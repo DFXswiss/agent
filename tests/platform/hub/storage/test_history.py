@@ -926,6 +926,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",
+        # ADR-1316 D-2: a read of a linked pull request that changes nothing but its times
+        # (20261222193000_pr_link_pull)
+        "pr_link_pull",
     }
 
 

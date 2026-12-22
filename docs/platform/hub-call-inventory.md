@@ -3268,6 +3268,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/pr-links` | browser | plain | violation [V36](#v36) |
 | POST | `/v1/workgroups/{wg}/pr-links` | browser | plain | not measured |
+| POST | `/v1/workgroups/{wg}/pr-links/pulls` | browser | plain | not measured |
 | DELETE | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |

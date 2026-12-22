@@ -1,0 +1,64 @@
+# PR-LINK-PULLS – the hub keeps the pull request of a link in the clear and settles a closed task's ended link
+
+Report of 2026-12-22: the Pull Requests page (`/o/<org>/pulls`) counted merged and closed pull requests as open
+(DFXServer/server#4139, DFXswiss/btc-wallet#293, d-EURO/monitoring#111, DFXswiss/intern#689, DFXswiss/backend#7004).
+A link is an opaque tag, the conflict watch assigns only the links of open tasks (ADR-608), and the hub's reader keeps
+only its listed repositories (ADR-1137), so a pull request whose task was closed before it ended stayed open for ever.
+
+Decision D-2 of ADR-1316 (the hub's coordination covers every repository the hub's Apps are installed on, and the hub
+stores the repository and number of every linked pull request in the clear): this change builds its smallest part, the
+end of a linked pull request of any repository. Nothing else of the coordination (merge, text rule, Ready, reviews)
+reaches the repositories outside the core list.
+
+Additive contract change (ADR-027 section 3); no runner change: the runner names a pull request for every repository
+of the hub's list already.
+
+## API
+
+- `GET /v1/device/core-repos` (`api/device-core-repos.response.json`): the list names, besides the coordinated core
+  repositories, every repository the core organization's installation reaches as the hub last read it (at most 1000
+  names in all). A device of the organization so names the pull request of its involvement rows of those repositories
+  too (`pull` of `POST /v1/device/pr-involvement`).
+- `POST /v1/device/pr-involvement`: a row's `pull` writes the task link of ADR-1137 section 6 only for a coordinated
+  core repository, as before; for every repository the hub also keeps the pull request with the row's tag
+  (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name).
+- New `POST /v1/workgroups/{wg}/pr-links/pulls` `{items: [{epoch, tag, repo, number}]}` (`api/workgroup-pr-link-pulls-
+  post.*`, right `wg:write`, at most 200 items): a member who opened the links with the workgroup key names their pull
+  requests - for the links stored before this change, also of a wiped task no device can name any more. Answers the
+  counts `{named, unchanged, kept, no_link}`: a tag of no link of the workgroup is `no_link`, a device's other name stays
+  (`kept`), a member's earlier name is replaced and read afresh. The request takes the audit lock before any naming row.
+  Nothing is deleted.
+- New audit action `pr.named` `{epoch}` (`audit/pr.named.json`, group `pr`), target the link's tag, actor the user, one
+  row per name stored.
+- Tool: `agent-platform pr name --wg <wg>` opens every open link of the workgroup with the user's key (the sealed body
+  verified against its tag) and posts the opened ones in pages of 200; locked, unavailable and unverified links are
+  counted, never sent.
+
+## Data
+
+- Migration `20261222193000_pr_link_pull`: `hub.pr_link_pull` (key: workgroup, epoch, tag) with the organization,
+  `repo` (`owner/name` in lower case), `number`, `source` (`device`, `member`), `named_by`, `named_at`, and the hub's own
+  read: `state` (`open`, `merged`, `closed`), GitHub's `updated_at` of it (`github_at`), `read_at`, `read_error`
+  (`not_installed`, `not_found`, `forbidden`, `failed`) and `tried_at`. History trigger on the naming and the state;
+  writer grants SELECT, INSERT, UPDATE.
+- The migration names every tag a device's involvement row named for a core repository before (`hub.core_pull_task`
+  under the row's ID): those links settle by themselves after the deploy.
+
+## The job `pulls.linked` (every 60 seconds, one process)
+
+- Reads, with the installation of the core organization bound to every repository it reaches
+  (`github_access.linked_client_for`) and only while its budget is `ok`, the state of the named pull requests of
+  closed tasks' links without an outcome that are not known merged, in repositories the hub does not keep itself:
+  at most 5 repositories per pass, one GraphQL query of at most 50 pull requests each; a pull request is read again
+  after 10 minutes, a closed one after 6 hours. A repository the installation does not reach is not read
+  (`not_installed`); a failed read keeps the stored state.
+- A `pull_request` delivery writes the state it carries at once (`pulls.handoff`); the newer of GitHub's `updated_at`
+  wins.
+- Settles at most 200 links per pass: a closed task's link without an outcome whose watch does not hold `merged` takes
+  `merged` or `closed` on its watch row (`hub.pr_link_watch`) when its pull request ended - by the reader's state for a
+  repository the hub keeps current, by the job's read otherwise - and `checking` for a stored `closed` the hub reads
+  open again. The open list and every figure read that row (`store.OPEN_FILTER`). The live frame `pr_watch` follows.
+
+## Rollout
+
+Hub only. An older hub answers the new route `404`; the runner is unchanged.

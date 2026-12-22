@@ -13,7 +13,9 @@ core repository to its task from three sources, the first that applies:
    without it) is refused `400 request_invalid` at `/pull` (`check_pull`), so a device that breaks another
    organization's opaque tag is visible. The device learns the organization and the repositories from
    `GET /v1/device/core-repos` (`device_list`): the hub decides (E-76), the device only adds the field for a row of that
-   organization and a repository on that list.
+   organization and a repository on that list. The list also names every repository the organization's installation
+   reaches (ADR-1316 D-2): the `pull` of such a row writes no task link here, the hub only keeps the pull request with
+   the row's tag (`agent_hub.pulls.linked.name`), so a link of it leaves the open list once it ended.
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
    the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation),
@@ -78,11 +80,22 @@ def _bounds(prefix: str) -> tuple[str, str]:
     return f"{prefix}-0000-0000-0000-000000000000", f"{prefix}-ffff-ffff-ffff-ffffffffffff"
 
 
-def device_list(connection: Connection, view: DeviceView, core_org: str | None) -> dict[str, Any]:
+DEVICE_LIST_MAX = 1000
+"""The most repositories `device_list` names (the contract's bound, as many as the installation's scope reads)."""
+NAMED_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
+"""A repository as the hub names and keeps it: `owner/name` in lower case (`hub.pr_link_pull.repo`)."""
+
+
+def device_list(
+    connection: Connection, view: DeviceView, core_org: str | None, installed: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
     repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
     request in the clear only for a row of that organization; `org_id` null and an empty list for every other device
-    or a hub without that organization. An alias without its mapping is no entry (no name to compare)."""
+    or a hub without that organization. An alias without its mapping is no entry (no name to compare). `installed`
+    adds every repository the organization's installation reaches (ADR-1316 D-2, `github_access.Scope.installed`), so
+    the device names the pull request of those rows too and the hub keeps it with the link
+    (`agent_hub.pulls.linked`); the list stays at most `DEVICE_LIST_MAX` names, the core repositories first."""
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
         return {"org_id": None, "repositories": []}
@@ -91,7 +104,10 @@ def device_list(connection: Connection, view: DeviceView, core_org: str | None) 
         " AND coordinated ORDER BY full_name",
         (core_org,),
     ).fetchall()
-    return {"org_id": core_org, "repositories": [str(row[0]) for row in rows]}
+    core = [str(row[0]) for row in rows]
+    reached = {name for name in installed if NAMED_RE.fullmatch(name)} - set(core)
+    more = sorted(reached)[: max(0, DEVICE_LIST_MAX - len(core))]
+    return {"org_id": core_org, "repositories": sorted(core + more)}
 
 
 def check_pull(core_org: str | None, org_id: UUID) -> None:

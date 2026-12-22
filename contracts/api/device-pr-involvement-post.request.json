@@ -50,7 +50,7 @@
   "additionalProperties": false,
   "$defs": {
     "pull": {
-      "description": "The pull request in the clear (ADR-1137 section 6): sent only for a row of the organization and a repository of GET /v1/device/core-repos; the hub refuses it (400 at /pull) for a session of another organization and writes its task link only for a repository it lists.",
+      "description": "The pull request in the clear (ADR-1137 section 6): sent only for a row of the organization and a repository of GET /v1/device/core-repos; the hub refuses it (400 at /pull) for a session of another organization and writes its task link only for a repository it lists. For every repository the hub also keeps the pull request with the row's tag (contracts/changes/PR-LINK-PULLS.md, ADR-1316 D-2), so a link of it leaves the open list once it ended.",
       "type": "object",
       "properties": {
         "repo": {

@@ -514,6 +514,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.named",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },

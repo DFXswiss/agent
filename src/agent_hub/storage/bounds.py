@@ -549,6 +549,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_link_pull": ("entity", "at most one per pull-request tag of a workgroup epoch (ADR-1316 D-2)"),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "pr_fix_setting": ("entity", "at most one per pull request of the central state (ADR-1088)"),
