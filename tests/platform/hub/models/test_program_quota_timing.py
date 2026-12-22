@@ -37,6 +37,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BOUND, SEEDED, _estate, _slowest
+from tests.platform.hub.models.test_program_quota import as_central
 from tests.platform.hub.quiet import quiet
 
 _READINGS = """
@@ -94,7 +95,7 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, pinned_estate: str
+    keys: Keys, pinned_estate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     codex = pinned_estate
     writer = UUID(keys.bill.scene.writer.id)
@@ -102,12 +103,21 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the polling device of the writer
     counter = iter(range(1, 10_000))
+    figures: dict[str, list[float]] = {}
+
+    # decision of 2026-12-22 (variant B): a device that is no central executor is refused (`binding.family_refused` in
+    # both handlers), nothing stored; then the polling device becomes the central executor that reads (`as_central`)
+    def refused() -> None:
+        assert meter.status("quota", _body(keys, -120, 40), meter.low) == ("rejected", "forbidden")
+
+    figures["POST /v1/device/outbox (quota with family, refused: no central executor)"] = _slowest(refused)
+    as_central(keys, monkeypatch, meter.low)
 
     def push() -> None:
         # each push a newer reading below 100 %: the write and the decision after it, never a move of the session
         assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 40), meter.low) == ("ok", None)
 
-    figures = {"POST /v1/device/outbox (quota with family)": _slowest(push)}
+    figures["POST /v1/device/outbox (quota with family)"] = _slowest(push)
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
         readings: list[Any] = []

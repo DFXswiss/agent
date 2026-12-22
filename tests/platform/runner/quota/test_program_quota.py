@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.central import role
 from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
 from agent_runner.credentials import cache
 from agent_runner.login.program_login import KIND
@@ -100,9 +101,17 @@ def add(env: Env, body: dict[str, Any], *, version: int = 1) -> None:
     )
 
 
+def central(_context: Any, _desired: Any) -> bool:
+    """The device acts as a central executor (`central.role.acting`): only there does the poller read."""
+    return True
+
+
 def poller(env: Env, endpoint: Endpoint) -> program_quota.ProgramQuotaPoller:
+    """The poller of a central executor, the only device that reads (decision of 2026-12-22, variant B)."""
     return program_quota.ProgramQuotaPoller(
-        context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
+        context=env.context,
+        client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler)),
+        central=central,
     )
 
 
@@ -150,6 +159,53 @@ def test_a_reading_is_reported_under_the_family(store_dsn: str) -> None:
         assert [entry["window"] for entry in item["windows"]] == ["five_hour", "seven_day"]
         assert f"runner.quota program_reported owner={ALICE} windows=2" in env.log()
         await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+def test_a_device_that_is_no_central_executor_never_opens_the_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-62, decision of 2026-12-22 (variant B): on a device that is no central executor - the poller's own role
+    check (`central.role.acting`) finds no certificate naming it - the login is never opened, its record never fetched
+    for a read and the usage endpoint never asked, also while the hub names the owner and takes the family."""
+    touched: list[str] = []
+
+    def opened(*_args: Any, **_kwargs: Any) -> Any:
+        touched.append("opened")
+        raise AssertionError("the login was opened")
+
+    async def fetch(*_args: Any, **_kwargs: Any) -> Any:
+        touched.append("fetch")
+        raise AssertionError("the record was fetched")
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        assert await cache.fetch(env.context, ALICE, KIND) is not None  # cached here, ready to be opened
+        monkeypatch.setattr(cache, "opened", opened)
+        monkeypatch.setattr(cache, "fetch", fetch)
+        found = program_quota.ProgramQuotaPoller(
+            context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
+        )
+        assert found.central is role.acting  # the default: the device's own check
+        for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
+            await found.tick(desired(ALICE), at)
+        assert endpoint.seen == []
+        assert touched == []
+        assert found.owners == {}
+        assert await quota_items(env) == []
+        await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(store_dsn: str) -> None:
+    """The poller the task `quota` uses (`program_quota.poller`) takes the device's own role check by default."""
+
+    async def body(env: Env, _endpoint: Endpoint) -> None:
+        assert program_quota.poller(env.context).central is role.acting
+        assert program_quota.poller(env.context) is program_quota.poller(env.context)
+        assert not role.acting(env.context, desired(ALICE))
 
     run(store_dsn, body)
 
@@ -397,7 +453,9 @@ def test_a_transport_error_is_logged_by_type_only(store_dsn: str) -> None:
             raise httpx.ConnectError(f"no route {request.headers['authorization']}")
 
         found = program_quota.ProgramQuotaPoller(
-            context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(broken))
+            context=env.context,
+            client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(broken)),
+            central=central,
         )
         await found.tick(desired(ALICE), NOW)
         assert f"runner.quota program_poll_failed owner={ALICE} error=ConnectError" in env.log()
