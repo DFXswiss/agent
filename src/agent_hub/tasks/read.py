@@ -513,15 +513,19 @@ MODEL_SWITCHED = "session.model_switched"
 """The audit action of a model switch of a session (ADR-081 section 5)."""
 SWITCH_FIELDS = ("from_access", "to_access", "from_model", "to_model", "cause", "until")
 """The detail of a model switch (`agent_hub.audit.detail_schemas`) that `model_switch` serves."""
+MODEL_SWITCH_SQL = (
+    "SELECT at, session_id, detail FROM hub.audit"
+    f" WHERE task_id = %s AND action = '{MODEL_SWITCHED}' ORDER BY seq DESC LIMIT 1"
+)
+"""The task's newest model switch through the partial index `audit_task_rare` (migration
+`20261219184500_audit_task_rare`): the action is a literal, so a generic plan of the prepared statement matches the
+index's predicate as well; with a parameter it walked `audit_task` and filtered every audit row of the task."""
 
 
 def model_switch(connection: Connection, task: UUID) -> dict[str, Any] | None:
     """The task's newest model switch (`session.model_switched`, ADR-081 section 5) with its time and session, null
     without one; its detail is the one the audit row's schema checked when it was written."""
-    found = connection.execute(
-        "SELECT at, session_id, detail FROM hub.audit WHERE task_id = %s AND action = %s ORDER BY seq DESC LIMIT 1",
-        (task, MODEL_SWITCHED),
-    ).fetchone()
+    found = connection.execute(MODEL_SWITCH_SQL, (task,)).fetchone()
     if found is None:
         return None
     at, session, detail = found
