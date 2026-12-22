@@ -791,8 +791,9 @@ def box_path(workdir: Path, request_id: str, runtime: Path | None = None) -> Pat
     directory of the rootless engine's socket, `/run/user/<uid>`, which the engine sees as well) when that is private to
     the account; else in the temporary directory when its paths fit there. A working directory under a long home or test
     path thus never makes the bind of a socket fail: where no place fits, the login is refused before anything starts
-    (`SandboxError("box_invalid")`). The name in the other two places also hashes the working directory, so two working
-    directories never share a box there."""
+    (`SandboxError("box_invalid")`). On the Linux runner host (its unit has `PrivateTmp=yes`) the temporary directory is
+    practically never reached, because `/run/user/<uid>` is private and short there. The name in the other two places
+    also hashes the working directory, so two working directories never share a box there."""
     natural = workdir.parent / ("box-" + hashlib.sha256(request_id.encode()).hexdigest()[:12])
     if _fits(natural):
         return natural

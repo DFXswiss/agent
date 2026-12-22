@@ -10,9 +10,10 @@ import contextlib
 import importlib.metadata
 import json
 import os
+import shutil
 import socket
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -228,6 +229,23 @@ class FakeManager:
         self.exited = True
 
 
+REAL_ROOTLESS_SOCKET = container.rootless_socket
+"""`rootless_socket` itself, before `own_runtime` replaces it for every test."""
+
+
+@pytest.fixture(autouse=True)
+def own_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A short runtime directory of this account (0700) for each test in place of `/run/user/<uid>`: a box that does
+    not fit beside a long `tmp_path` lands here, never in the machine's real runtime or temporary directory, and goes
+    with the test."""
+    runtime = Path(tempfile.mkdtemp(prefix="rt-"))
+    monkeypatch.setattr(container, "rootless_socket", lambda uid=None: runtime / "docker.sock")
+    try:
+        yield runtime
+    finally:
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
 def workdir(tmp_path: Path) -> Path:
     found = tmp_path / "login-req1"
     found.mkdir(mode=0o700)
@@ -358,7 +376,7 @@ def test_the_docker_client_reads_no_login_and_talks_only_to_the_rootless_engine(
         "DOCKER_HOST": "unix:///run/user/1234/docker.sock",
         "LC_ALL": "C",
     }
-    assert container.rootless_socket(1234) == engine
+    assert REAL_ROOTLESS_SOCKET(1234) == engine
     assert container.DOCKER.startswith("/")
 
 
@@ -1149,7 +1167,8 @@ def test_a_failing_docker_run_refuses_with_its_reason(tmp_path: Path) -> None:
 
 def test_a_login_directory_that_exists_already_refuses_before_anything_starts(tmp_path: Path) -> None:
     work = workdir(tmp_path)
-    container.box_path(work, "req1").write_text("", encoding="utf-8")  # not ours to replace
+    planted = container.box_path(work, "req1")  # beside the work directory or in this test's own runtime directory
+    planted.write_text("", encoding="utf-8")  # not ours to replace
     docker = FakeDocker()
 
     async def go() -> None:
@@ -1157,10 +1176,14 @@ def test_a_login_directory_that_exists_already_refuses_before_anything_starts(tm
             IMAGE, "req1", work, URL, starter=FakeManager, timeout=5.0, log=lambda _: None, run=docker
         )
 
-    with pytest.raises(SandboxError) as caught:
-        asyncio.run(go())
-    assert caught.value.reason == "box_invalid"
-    assert docker.calls == []
+    try:
+        with pytest.raises(SandboxError) as caught:
+            asyncio.run(go())
+        assert caught.value.reason == "box_invalid"
+        assert docker.calls == []
+        assert planted.is_file()  # left as it was
+    finally:
+        planted.unlink(missing_ok=True)
 
 
 def test_the_sweep_and_the_helpers_fail_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
