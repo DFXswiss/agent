@@ -250,16 +250,16 @@ device that had `off` (so such a platform device does not get root in its guests
 the update, ADR-465 section 6) - with an audit row `device.decision` with the device as actor (in the organisation's
 audit for an organisation's device).
 The hub's job `device.decision_carry` writes it within about 30 s of the
-runner's first start on version 8, and the device takes it at once; until then the kind default applies, so a platform
+runner's first start on version 11, and the device takes it at once; until then the kind default applies, so a platform
 device that must stay without root should have no session VM started in those seconds (drain it before the update,
 platform-release.md section 2.2).
 A value equal to the kind default (`off` on an organisation's device, `on` on a
 platform device) writes nothing.
 The hub takes a decision of one device only from a
-runner of version 8 or later: for an older runner, which keeps its own former settings, both routes answer
+runner of version 11 or later: for an older runner, which keeps its own former settings, both routes answer
 `409 decision_ignored` until the device is updated.
-Until every device runs 8 (the hub's minimum runner version
-then rises to 8), an operator sets a platform or kind default only to the former runner default; any other value is
+Until every device runs 11 (the hub's minimum runner version
+then rises to 11), an operator sets a platform or kind default only to the former runner default; any other value is
 `409 decision_ignored`, since the older runners would keep their former one.
 From then on only the hub decides:
 the admin switches it off with the route above, and a later report changes nothing.

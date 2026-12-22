@@ -1,6 +1,7 @@
 """ADR-1153 decision 10: the light-check rule of every merge (`agent_runner.github.checks_rule`). Which checks are light
-comes from the repository's trusted `.github/pr-guard.json`; the newest run of each on exactly the head decides. The
-merge through the operation pipeline is proved in `test_merge_reviews.py`, auto-merge in `test_automerge.py`.
+comes from the repository's trusted `.github/pr-guard.json`; the newest run of each on exactly the head decides. Since
+WP-29c the pre-check of `github.merge` no longer calls it (the hub judges the light checks, `test_merge_reviews.py`);
+its last caller is the device's auto-merge attempt (`test_automerge.py`), which WP-29a removes.
 
 Red on the old state: the module did not exist, and `github.merge` with the default criteria read no check at all."""
 
@@ -188,7 +189,9 @@ def test_a_repository_without_light_checks_and_a_file_out_of_form() -> None:
     assert judged("{", [], []).startswith("checks_rule=light_unreadable: ")
 
 
-def test_the_merge_reads_what_the_rule_needs() -> None:
-    """Every merge reads the head's check runs and workflow runs (a company account's App, ADR-681 section 2)."""
+def test_the_merge_pre_check_reads_no_light_checks() -> None:
+    """WP-29c (RG-03): the pre-check of `github.merge` judges no light checks, so with the default criteria it asks
+    neither the head's check runs nor its workflow runs (a company account's App, ADR-681 section 2); the hub judges
+    them."""
     reads = merge.gate_reads(WorkgroupSettings(frozenset(), (), False), None, REPO)
-    assert reads >= merge.LIGHT_READS
+    assert not reads & {"checks", "actions"}

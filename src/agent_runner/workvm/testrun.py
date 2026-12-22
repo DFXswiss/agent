@@ -67,6 +67,17 @@ pattern is linear, so untrusted output cannot slow the runner. The tail reaches 
 answer: the `test.run` event carries no output and only the command's program name with its size, SHA-256 and line
 count (`operations.contentfree.run_command`; the hub keeps no file contents, owner decision of 2026-12-12).
 
+**Hard lifetime** (ADR-1849, `lifetime`): while the hub names `run_vm_lifetime` (the switch `run_vm_lifetime`: the bound
+and its windows for finalization and teardown), it is read once per run before its VM is obtained - a value the runner
+cannot read fails the operation `workvm_unavailable` (`decision_missing`) before any VM is used - and the VM lives at
+most that long from its allocation (`WorkVms.allocated_at`, after the queue): the export into the VM, the vault items,
+the job and its polls run as one task the host cancels at `Lifetime.work_until`; the job's limit is the requested one
+(default 3600 s) or what is left of the life when that is shorter, and a run the life ended is `timed_out` with the
+reason `lifetime`. The tail and the timeline take at most the hub's `finalize_seconds` (else the tail comes from the
+host's mirror), the VM is deleted at once, and the result names `lifetime` (`limit_seconds`, `deadline_at`, `reached`,
+`cleanup` `deleted` or `pending`); a deletion that did not go through is logged `runner.alert run_vm_cleanup_pending`
+and repeated by the sweep. Without the field nothing of this applies.
+
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
 (`jobmemory.remember`); a run whose VM gives no timeline ends as before.
@@ -92,8 +103,9 @@ from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents.guest_features import RUN_LIFETIME, current_guest, without_lifetime
 from agent_runner.vaultuse import vm as vault_vm
-from agent_runner.workvm import jobmemory, jobs, records, resources, sync
+from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     OLD_HELPER,
@@ -316,6 +328,8 @@ class TestRuns:
     spool_keep: int = SPOOL_KEEP
     poll_seconds: float = POLL_SECONDS
     clock: Callable[[], float] = time.monotonic
+    tick: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """How the lifetime's bound waits between two looks at `clock` (`lifetime.bounded`, ADR-1849)."""
     active: dict[str, Active] = field(default_factory=dict)
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     reconcile_held: bool = False
@@ -416,9 +430,15 @@ class TestRuns:
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
+        try:  # read once per run: a later switch never moves its deadline (ADR-1849)
+            policy = self.workvms.run_lifetime()
+        except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran
+            raise OperationFailed("workvm_unavailable", message=lifetime.MISSING, cause="decision_missing") from None
         begun = self.clock()
         vm = await self.workvms.obtain(session, scope=RUN_SCOPE, cpus=cpus, triggered_by=ctx.operation.actor_id)
-        ready_ms = int((self.clock() - begun) * 1000)
+        got = self.clock()
+        ready_ms = int((got - begun) * 1000)
+        life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.store.now())
         self.store.log(
             f"runner.testrun sized run_id={active.run_id} cpus={cpus} reason={choice.reason}"
             f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
@@ -437,8 +457,8 @@ class TestRuns:
             resources=choice.body(),
         )
         outcome = Outcome(spool=Spool(exported.parent / "output", self.spool_keep))
-        try:  # from here on the VM goes on every path
-            self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
+
+        async def work() -> None:
             await self._insert(run, vm, digest)
             await self._event(run, "running")
             await self._execute_job(
@@ -449,10 +469,34 @@ class TestRuns:
                 exported=exported,
                 outcome=outcome,
                 vault=Items(ctx.context, vault),
+                life=life,
             )
+
+        try:  # from here on the VM goes on every path
+            self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
+            if life is None:
+                await work()
+            else:  # the host ends setup and job by `work_until`, whatever the guest does (ADR-1849)
+                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.tick)
+                if not done:
+                    self.store.log(f"runner.testrun lifetime_reached run_id={run.run_id} workvm_id={vm.id}")
+                    if outcome.state is None:
+                        outcome.end("timed_out", reason=lifetime.REASON)
+                        outcome.unanswered = True  # the guest may be stuck: its timeline is not asked for
         finally:
-            await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active)))
-        return run.result
+            await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active, life)))
+        return await self._for_guest(session, run.result)
+
+    async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
+        """The result as the session's guest knows it: a guest before `RUN_LIFETIME` gets no `lifetime` and the reason
+        null for `lifetime` (its contracts know neither, ADR-1849); the row and the event keep both. The same older form
+        (`guest_features.without_lifetime`) reaches the stored result through `answer_for` for every other reader."""
+        if "lifetime" not in result and result.get("reason") != lifetime.REASON:
+            return result
+        if await current_guest(self.workvms.deps.db, session.vm_id, RUN_LIFETIME):
+            return result
+        older: dict[str, Any] = without_lifetime({"result": result})["result"]
+        return older
 
     async def _vault_precheck(self, ctx: OperationContext, entries: Sequence[Mapping[str, Any]]) -> None:
         """The vault items of the run (ADR-904 stage S1c), checked before any VM is used and asked from the hub without
@@ -496,6 +540,7 @@ class TestRuns:
         exported: Path,
         outcome: Outcome,
         vault: Items | None = None,
+        life: lifetime.Lifetime | None = None,
     ) -> None:
         try:
             await self.workvms.push_export(vm, session, ".", exported)
@@ -509,23 +554,40 @@ class TestRuns:
             if opened is None:
                 return
             placed = opened
+        # the job's limit: the requested one, shorter when the VM's lifetime leaves less (ADR-1849)
+        timeout = run.timeout if life is None else life.job_seconds(run.timeout, self.clock())
+        if timeout < 1:  # setup used up the VM's life: the job does not start
+            placed.clear()
+            outcome.end("timed_out", reason=lifetime.REASON)
+            return
         spec = jobs.start_input(run.command, [], None, [item.spec() for item in placed])
         placed.clear()
         job_id = jobs.new_job_id()
-        started = await shell(jobs.start_argv(job_id, run.cwd, run.timeout), stdin=spec, timeout=30.0, limit=4096)
+        started = await shell(jobs.start_argv(job_id, run.cwd, timeout), stdin=spec, timeout=30.0, limit=4096)
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
             return
         outcome.job_id, outcome.job_started_at = job_id, self.store.now()
-        await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome)
+        await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome, timeout=timeout)
+        if timeout < run.timeout and outcome.state == "timed_out" and outcome.reason is None:
+            outcome.reason = lifetime.REASON  # the lifetime, not the requested limit, ended it
 
     async def _follow(
-        self, vm: WorkVm, shell: jobs.Shell, job_id: str, *, run: Run, active: Active, outcome: Outcome
+        self,
+        vm: WorkVm,
+        shell: jobs.Shell,
+        job_id: str,
+        *,
+        run: Run,
+        active: Active,
+        outcome: Outcome,
+        timeout: int | None = None,
     ) -> None:
-        """Poll the job until it ends, mirroring its output to the host (module docstring step 4, HOT-45)."""
+        """Poll the job until it ends, mirroring its output to the host (module docstring step 4, HOT-45); `timeout`
+        is its limit (the run's, or shorter by the VM's lifetime)."""
         spool = outcome.spool
         assert spool is not None
-        deadline = self.clock() + run.timeout
+        deadline = self.clock() + (run.timeout if timeout is None else timeout)
         heard = self.clock()
         ended: jobs.Piece | None = None
         while True:
@@ -674,8 +736,29 @@ class TestRuns:
             ended_at=ended,
         )
 
-    async def _finish(self, vm: WorkVm, run: Run, outcome: Outcome, active: Active) -> None:
-        """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5)."""
+    async def _collect(
+        self, vm: WorkVm, run: Run, outcome: Outcome, ended: datetime
+    ) -> tuple[str, dict[str, Any] | None]:
+        """The tail and log reference of the run's job, then its memory timeline (module docstring step 5)."""
+        assert outcome.job_id is not None
+        kept = await self._keep(vm, run, outcome, outcome.job_id)
+        await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
+        return kept
+
+    def _mirrored(self, outcome: Outcome) -> tuple[str, dict[str, Any] | None]:
+        """The tail and log reference from the host's mirror alone, without asking the VM (ADR-1849: a finalization
+        that ran out of time)."""
+        spool = outcome.spool
+        tail = "" if spool is None else jobs.text(spool.last(TAIL_CHARS * 4))[-TAIL_CHARS:]
+        mirrored = 0 if spool is None else spool.end
+        return tail, log_reference(max(outcome.output_bytes, mirrored), NOWHERE)
+
+    async def _finish(
+        self, vm: WorkVm, run: Run, outcome: Outcome, active: Active, life: lifetime.Lifetime | None = None
+    ) -> None:
+        """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5). With a
+        lifetime (ADR-1849) the tail and the timeline take at most until `finalize_until` - else the tail comes from
+        the host's mirror - and the result names the lifetime and whether the deletion is confirmed."""
         if outcome.state is None:
             outcome.end("error", reason="vm_lost")  # the executor was cancelled while the job ran
         tail = outcome.note
@@ -683,11 +766,22 @@ class TestRuns:
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
         ended = self.store.now()  # the job's end, before the tail is read
         try:
-            if outcome.job_id is not None:
-                tail, log = await self._keep(vm, run, outcome, outcome.job_id)
-                await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
+            if outcome.job_id is not None and life is None:
+                tail, log = await self._collect(vm, run, outcome, ended)
+            elif outcome.job_id is not None and life is not None:
+                until = life.finalize_until(self.clock())
+                done, kept = await lifetime.bounded(
+                    self._collect(vm, run, outcome, ended), until, self.clock, self.tick
+                )
+                if kept is None:
+                    self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
+                tail, log = kept if kept is not None else self._mirrored(outcome)
         finally:
-            await self.workvms.delete(vm, reason=reason or "run_ended")
+            deleted = await self.workvms.delete(vm, reason=reason or "run_ended")
+        # with a lifetime only (ADR-1849): the deletion confirmed from the VM's row, never reported as done before it is
+        confirmed = life is None or deleted or await self.workvms.gone(vm.id)
+        if not confirmed:  # the sweep repeats it
+            self.store.log(f"runner.alert run_vm_cleanup_pending run_id={run.run_id} workvm_id={vm.id}")
         state = str(outcome.state)
         run.result = {
             "run_id": run.run_id,
@@ -701,6 +795,10 @@ class TestRuns:
             "reason": _result_reason(outcome.reason),
             "resources": run.resources,
         }
+        if life is not None:
+            run.result["lifetime"] = life.body(
+                reached=outcome.reason == lifetime.REASON, cleanup="deleted" if confirmed else "pending"
+            )
         await self._end(run, state)
         self.store.log(
             f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"

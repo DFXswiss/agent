@@ -22,7 +22,10 @@ before the runners, and from then on no new session of the DFX organization star
 went back to 6: while it is below 7, the hub's decision of every base is the base's `review2_model`, also when the
 release's acceptance artifact accepts the preferred program (`agent_hub.automerge.rules.policy.gates_take_decision`),
 and a runner of version 6 takes that model itself, so its gates decide the same (the same test pins this until the
-gates leave the runner).
+gates leave the runner). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner
+of this release judges no reviews, no Review 2 model and no light checks (the device's auto-merge attempt still does
+until #1938, WP-29a, and the Ready rule until #1939, WP-29b), and the same test also fails when a runner module reads
+the Review 2 model outside its shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -84,18 +87,32 @@ RAISES: dict[int, Raise] = {
     5: Raise("ADR-1490", RULE, "a runner of version 4 drops the notices of the kind supervision"),
     6: Raise("ADR-1836", VM, "a runner of version 5 ignores work_max_cpus and starts a work VM above the cap"),
     7: Raise("ADR-1882", RULE, "a runner of version 6 ignores review2_models; its GitHub gates take the base's model"),
-    8: Raise("ADR-820", VM, "a runner of version 7 ignores decisions and runs its VMs with the settings of its own"),
+    8: Raise(
+        "ADR-1417",
+        RULE,
+        "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
+    ),
+    11: Raise("ADR-820", VM, "a runner of version 10 ignores decisions and runs its VMs with the settings of its own"),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
 `MINIMUM` whose entry is not `VM`."""
+RESERVED: dict[int, str] = {
+    9: "#1970 (P9b, the moved-target check on the hub)",
+    10: "#1939 (WP-29b, Ready decided and written by the hub)",
+}
+"""Runner versions below `agent_runner.sync.ws.RUNNER_VERSION` that an open pull request holds (the orchestrator
+fixed the numbers of the open raises on 2026-12-22: #1970 takes 9, #1939 takes 10, #1966 takes 11, whichever merges
+first keeps its number): such a version has no entry in `RAISES` yet, and the pull request that holds it moves it
+from here into `RAISES` with its reason. No version is in both, and every version from 2 to the runner version is in
+one of them."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
 same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
 ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
 to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
-DECISIONS_VERSION = 8
-"""The first runner version that takes the hub's `decisions` (`RAISES[8]`, ADR-820 WP-00). While `MINIMUM` is below it,
+DECISIONS_VERSION = 11
+"""The first runner version that takes the hub's `decisions` (`RAISES[11]`, ADR-820 WP-00). While `MINIMUM` is below it,
 the hub refuses a decision of one device whose runner is older and a platform or kind default other than the former
 runner default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former
 runner defaults (`tests/platform/hub/device/test_runner_minimum_vm_only.py`); a later release raises `MINIMUM` to it

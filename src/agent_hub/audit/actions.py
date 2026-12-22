@@ -252,6 +252,7 @@ AUDIT_ACTIONS = frozenset(
         "agent.pairing",
         "agent.register",
         "agent.revoke",
+        "agent.takeover",
         "audit.repeat",
         "auth.login",
         "auth.passkey_add",
@@ -391,6 +392,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
+        "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",

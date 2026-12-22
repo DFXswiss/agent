@@ -34,6 +34,7 @@ Line numbers refer to 57c8c4a.
 - names: `agent_runner.github.merge:serialised`, `agent_runner.github.merge:lock_key`, `agent_runner.github.merge:LOCK_WAIT_S`, `agent_runner.github.merge:RETARGETED`
 - kind: schedule, threshold, local-state
 - decides: that on a base that declares migration series this device merges one pull request at a time per repository and base, under an in-process lock and an advisory lock of its own store; that a merge waits at most 120 s for the one before it and then fails `timeout`, retryable; and that a base that changed while the merge waited is refused `merge_outdated`.
+  Since ADR-1905 and WP-29a (RG-04) no device merges: `serialised` and `lock_key` have no production caller left and stay only for the parity copy `tests/platform/hub/automerge/rules/device_original.py`.
 - inputs: the device's store, the daemon's event loop, the pull request's base.
 - hub knows today: the operation and its outcome; not which merges wait for each other.
 - two devices differ: the lock exists only in one device's store, so two devices (or two executors with separate stores) merge onto the same base at once and both pass the migration check against the same tip (ADR-855 section 1 says so).

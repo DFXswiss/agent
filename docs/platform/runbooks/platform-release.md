@@ -168,21 +168,21 @@ Before such a hub release the operator checks which devices still run an older r
 
 A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
 
-**A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 8).**
-A runner of version 8 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
+**A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 11).**
+A runner of version 11 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
 limits, the browser's limits and operator root - only from the device state's `decisions`; it holds no default.
 Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
 `runner.alert decision_missing`), so the hub of the release goes first, as always.
-The release keeps the hub's `MINIMUM` at 6: a runner before 8 keeps working with its own former defaults, which the
+The release keeps the hub's `MINIMUM` at 6: a runner before 11 keeps working with its own former defaults, which the
 hub's platform and kind defaults equal, and the hub refuses a decision of one such device and, while `MINIMUM` is
-below 8, any platform or kind default other than the former runner default (`409 decision_ignored`); a
-later release raises `MINIMUM` to 8 once every device, also an organisation's own, runs 8 (§1.2).
+below 11, any platform or kind default other than the former runner default (`409 decision_ignored`); a
+later release raises `MINIMUM` to 11 once every device, also an organisation's own, runs 11 (§1.2).
 **Before a hub way back to a release older than the runners'** (§3, and the hub steps of §0) check which runners are
-of version 8 or later; if any is, the way back stops new work on them until the hub is forward again:
+of version 11 or later; if any is, the way back stops new work on them until the hub is forward again:
 
 ```sql
 SELECT id, kind, runner_version, agent_version FROM hub.device
-WHERE state = 'active' AND runner_version >= 8;
+WHERE state = 'active' AND runner_version >= 11;
 ```
 
 Take the way back only when that list is empty, or accept that those devices start no new work until the hub runs a
@@ -334,12 +334,17 @@ environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `US
 The installers write no `HOME` into the plist, and none is needed there: without
 it in a step's environment Lima's `limactl` stops and `doctor` reports `lima_missing` and `vz_unavailable` on a
 healthy device; an account the database does not know is red `account_unknown`.
+Every command of a step, as root or as the runner account, runs in `/`, never in the working directory the release command started the script in: the runner account cannot read the administrator's home, and Python fails there in its import machinery (`PermissionError`, the plan of 2026-12-21).
 `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
 restart) when the runner does not change - green only while the running daemon runs, else exit 3
 `current_not_running` -, `images` builds only the images whose bundle changed and records each in
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
 builds it again).
+A work image build the runner refuses with `workvm_image_exists` (an image of the same source tag was built the same day) counts as built when `workvm image list` of the release, with the release's templates, says that the ready work image carries the release's source tag (`state=current`).
+The release then prints `release.images.workvm state=current build=exists image=<name>`, records the release in `components.json` and goes on green, cleanup included.
+Any other refusal, and `workvm_image_exists` while the ready image is of other sources, missing or unreadable, stays red `image_workvm_failed`.
+The golden has no such refusal on the release's path: a build without `--tag` takes the next free version.
 A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
 the record wrong - remove its entry, and the next release builds it.
@@ -387,6 +392,7 @@ drain left behind.
 Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
+The red line keeps that form; where a reason has a cause to show, it stands on its own lines right before it (`release.images.<name>.output <line>`, `release.plan.output <cause>`, §4).
 
 Settings: a device keeps none of its own, and none is read from or written on it (KONZEPT E-50).
 The base directory
@@ -465,7 +471,7 @@ written by a green switch) and start; what the new runner recorded since the swi
 
 ## 3. The hub's side
 
-Before any way back of the hub, check the runners of version 8 or later (§0.2, ADR-820): a hub without `decisions`
+Before any way back of the hub, check the runners of version 11 or later (§0.2, ADR-820): a hub without `decisions`
 makes them refuse new work.
 The hub's way back follows the risk ([ADR-618 §1](../adr/618-platform-release-in-minutes.md)): no pending migration -
 the previous image on the same database; a pending migration - the restore point the release took right before the
@@ -489,6 +495,7 @@ The daily backup and the organization exports
   - Action: nothing changed; make the directory readable for root or remove it (a stripped device has none, runner-installation.md §7) and release again
 - Line: `reason=plan_failed` (exit 1)
   - Meaning: `components.py` of the release gave no decision
+  - Cause: the line `release.plan.output <cause>` right before it: the last non-empty line of its stderr (of its stdout when stderr has none; for a traceback the exception), the credentials of a URL shown as `***@`, as one line of printable ASCII of at most 400 characters; `exit=<code>` when it wrote nothing, `answer_unreadable <exception class>` when its answer was no decision
   - Action: nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py | <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error
 - Line: `reason=busy` (exit 1)
   - Meaning: another run on the device still goes on
@@ -558,8 +565,10 @@ The daily backup and the organization exports
   - Meaning: a build failed
     The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
     A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
+    An `output` line `runner.error code=workvm_image_exists` here means that an instance of the image's name exists but the ready work image is not the one of the release's sources (a refusal with a ready image of those sources is green, `build=exists`).
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
     Read the `output` lines first: `image.log` is written only for a failed Lima step.
+    For `workvm_image_exists`, `agent-runner workvm image list` as the runner account names the ready image and the source tag.
 - Line: `reason=workvm_volume_unreadable` (exit 1)
   - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
   - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again

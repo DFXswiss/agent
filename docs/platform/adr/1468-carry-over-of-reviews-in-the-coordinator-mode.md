@@ -1,6 +1,8 @@
 # ADR-1468: In the working mode `coordinator` the hub carries Review 1 and Review 2 over a head whose own diff did not change
 
 Status: Proposed (2026-12-17, decision of the owner); amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 1 and the [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) addendum of 2026-12-15; builds on [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no A38 reviews any more; the hub's merge executor judges them and refuses a carried head with its own reason (`review1`, `review2`).
+The device code `review_rule=review_head_mismatch` of section 6 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -91,6 +93,8 @@ The decision, as the task's order states it:
 - `github.merge`, the device's re-check of auto-merge right before the merge call (`agent_runner.github.automerge.merge_checks`), the Ready rule of ADR-1298 and the approval gate `agent/approval` read only the A38 review comments on GitHub, with the guard's protected parser (`agent_cli.a38_review`).
 - They run on a device and cannot read the hub's record: a device route or an order field for it is new device work under E-88 and E-89 (a new route on the inventory, a raised runner version), which this change does not build.
 - Auto-merge's hub facts are left strict as well, so the hub orders no merge its device would refuse.
+- Status of 2026-12-21 (WP-29a, RG-04): the device's re-check of auto-merge (`automerge.merge_checks`) named in the first point is removed with the device's merge, so that point reads since then for `github.merge`, the Ready rule and the approval gate only.
+  The hub's merge executor merges instead, and auto-merge's hub facts still count no carried review: the hub hands its executor no merge of a carried head, where the point above says "orders no merge its device would refuse".
 - Consequence: a carried head is not merged by auto-merge, and `github.merge` refuses it with `review_rule=review_head_mismatch`; a person who merges it on GitHub owes no review, because the merge obligation counts the record.
 - In DFXswiss/agent the gate does not judge yet and almost every pull request is merged by a person, so the saving holds there.
 - Private repositories carry nothing (section 4): their full suite needs a Review 1 comment of the head, which a record is not.
