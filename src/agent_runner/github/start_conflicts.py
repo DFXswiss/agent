@@ -72,7 +72,6 @@ agent outside the platform's operations, and a branch pushed by a local agent: n
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -355,8 +354,9 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
     base_side = {b[path][1] for path in plan.content} | {o[path][1] for path in plan.content if path in o}
     head_side = {a[path][1] for path in plan.content} - base_side
     task_id = getattr(ctx.session, "task_id", None)
-    # one scratch per operation: its contents are sealed with the task's key and removed at once
-    name = f"start-{hashlib.sha256(str(ctx.operation.id).encode()).hexdigest()[:24]}"
+    # one scratch per operation (`op-start-<operation ID>`): its contents are sealed with the task's key and removed at
+    # once; the prefix keeps it apart from the operation's own scratch, and `snapshot.sweep` removes a forgotten one
+    name = f"start-{ctx.operation.id}"
     scratch = await bulkio.run(snapshot.fresh, ctx.context, name, task_id)
     try:
         store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), fmt)

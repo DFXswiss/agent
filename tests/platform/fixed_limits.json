@@ -1205,6 +1205,9 @@
    "MAX_CONFLICTS_LISTED": "page",
    "MAX_PATHS_NAMED": "size"
   },
+  "src/agent_runner/github/start_conflicts.py": {
+   "NAME_MAX": "size"
+  },
   "src/agent_runner/github/merge_commit.py": {
    "MAX_NAMED": "answer"
   },
@@ -3025,7 +3028,8 @@
    "/oneOf/1/properties/work_cap_scopes/anyOf/0/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
-   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer",
+   "/oneOf/1/properties/conflict_free_start/anyOf/0/properties/working_branches/maxItems": "answer"
   },
   "contracts/api/device-work-start.response.json": {
    "/oneOf/2/properties/cpus/maximum": "integer"
