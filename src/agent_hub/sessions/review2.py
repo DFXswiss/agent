@@ -2,15 +2,17 @@
 
 `review2_models` of `GET /v1/device/state`: per base of the approval policy that names a preferred Review 2 model, the
 model the hub decided Review 2 must name now (`agent_hub.automerge.rules.policy.Policy.decisions`: the preferred model
-while the release's acceptance artifact names its program accepted, else the base's `review2_model`). The device's
+while the release's acceptance artifact names its program accepted and every device the hub gives work takes the
+decision, ADR-1932 section 2, else the base's `review2_model`). The device's
 gates take it (`agent_runner.github.review2_decision`) and decide nothing of their own. A policy that does not load
 names nothing, and the device then refuses every merge into such a base (`review_unreadable`), as it would without a
 decision.
 
-The decision is a fact of the hub's release - the shipped policy and the acceptance artifact -, the same for every
-device and every request: it is decided once per process (`_DECIDED`, keyed by both inputs, so a test that hands the
-hub another policy or acceptance gets its own decision), and no request parses the policy again or runs a statement for
-it.
+The decision is a fact of the hub's release - the shipped policy, the acceptance artifact and the minimum runner
+version (`agent_hub.device.runner_version.MINIMUM`) -, the same for every
+device and every request: it is decided once per process (`_DECIDED`, keyed by the inputs, so a test that hands the
+hub another policy, acceptance or minimum runner version gets its own decision), and no request parses the policy again
+or runs a statement for it.
 """
 
 from __future__ import annotations
@@ -23,13 +25,13 @@ from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 
 FIELD = "review2_models"
-_DECIDED: dict[tuple[int, Callable[[str], bool]], Mapping[str, str]] = {}
-"""The decision per shipped policy and acceptance (module docstring)."""
+_DECIDED: dict[tuple[int, Callable[[str], bool], bool], Mapping[str, str]] = {}
+"""The decision per shipped policy, acceptance and whether every device takes it (module docstring)."""
 
 
 def models() -> dict[str, str]:
     """`review2_models` of the device state (module docstring)."""
-    key: tuple[int, Any] = (id(policy.SHIPPED), acceptance.accepted)
+    key: tuple[int, Any, bool] = (id(policy.SHIPPED), acceptance.accepted, policy.gates_take_decision())
     found = _DECIDED.get(key)
     if found is None:
         try:

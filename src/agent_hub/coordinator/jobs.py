@@ -2,7 +2,8 @@
 decides every task with the mode on (`store.candidates`, at most `SWEEP_LIMIT` per pass, going on after the last task
 of the pass before), each in a transaction of its own (`store.step`), so it holds no row a request needs longer than
 one decision (ADR-1191 section 3). A new job is told to the device of the task's newest main session after the
-commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A task whose
+commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A job no session can
+take starts a main session (`store.wake`), whose placement hints go out after the same commit. A task whose
 decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task.
 """
 
@@ -36,17 +37,24 @@ def sweep(context: Any) -> int:
     _after[0] = tasks[-1] if tasks else store.FIRST
     told = 0
     for task_id in tasks:
+        effects = Effects()  # the hints of a session the wake started (`store.wake`), sent after the commit
         try:
             with transaction(context.pool) as connection:
-                stepped = store.step(connection, task_id, now, context.config.features)
+                stepped = store.step(
+                    connection,
+                    task_id,
+                    now,
+                    context.config.features,
+                    online_seconds=context.config.device_online_seconds,
+                    effects=effects,
+                )
         except Exception:  # one task's failure is logged with its ID and never stops the others' decisions
             LOG.exception("coordinator.sweep task=%s failed", task_id)
             continue
         if stepped is not None and stepped.device is not None:
-            effects = Effects()
             effects.hint(stepped.device, NOTICE_HINT, {})
-            effects.flush()
             told += 1
+        effects.flush()
     return told
 
 

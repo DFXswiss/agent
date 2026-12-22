@@ -978,6 +978,12 @@ packages that add them.
   - Why it is needed: the revision tag of the recipe already names another digest at the registry; an immutable tag is never written again (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner raises `REVISION` in `build.conf`; the next head is built
   - Started by: operator
+- Code: `runner_not_updated`
+  - Where: session end (hub), first transition of its successor
+  - Class: `technical`
+  - Why it is needed: a resting session on an online device whose runner stayed below the minimum runner version longer than the hub's grace after a release gets no new instruction there (KONZEPT E-89, contracts/changes/RUNNER-NOT-UPDATED.md); the device did not fail
+  - Handling: the step the platform starts (E-05): within the grace the session stays and takes its instruction in place once the runner is updated; after it the platform ends the session there and the task continues by itself on an updated device, from the last saved checkpoint
+  - Started by: hub
 - Code: `rights_denied`
   - Where: operation
   - Class: `rights`

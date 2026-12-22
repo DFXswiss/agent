@@ -109,7 +109,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
-from agent_hub.sessions.derive import DEVICE_FAILED, FAILED, MODEL_OUTDATED, STOPPED, STOPPING
+from agent_hub.sessions.derive import DEVICE_FAILED, FAILED, MODEL_OUTDATED, RUNNER_NOT_UPDATED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -179,6 +179,7 @@ RETRY_REASONS = (
     RETRY_REASON,
     MODEL_RETRY_REASON,
     DEVICE_FAILED,
+    RUNNER_NOT_UPDATED,
     MODEL_OUTDATED,
     RECOVERY_REASON,
     BRANCH_REASON,
@@ -187,7 +188,9 @@ RETRY_REASONS = (
     OPEN_PULL_REASON,
 )
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
-that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3) and the successor of a
+that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3), the successor of a
+resting session moved off a device whose runner stayed below the minimum (`runner_not_updated`,
+`agent_hub.failover.outdated`) and the successor of a
 start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as amended,
 `agent_hub.models.choice.replace_outdated`), the conflict watch's
 start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it), the next session of a task that
