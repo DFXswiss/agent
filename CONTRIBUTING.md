@@ -100,7 +100,7 @@ The review does not change files.
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
   A work VM has exactly 1 core while the hub says so (owner decision of 2026-12-22, [KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)).
   Every work VM - task, session, subagent and browser VM and the test VM of `test.run` - has 1 core, and no larger work VM is offered anywhere, in the owner's words: "grössere arbeits vm dürfen gar nicht angeboten werden".
-  Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and the class table stays the offer of the session VM of a workgroup, of a CI check and of history.
+  Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
   Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.

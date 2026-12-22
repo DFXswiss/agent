@@ -12,8 +12,8 @@ The owner's decision of 2026-12-22 (KONZEPT E-96, ADR-2054), in the owner's word
 1 core arbeits vm erlaubt sein". While `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of
 one `test.run` included: the device state names the cap also when `work_vm_one_core` is off (the new switch implies
 it), the scopes add `run`, and the hub's admission of work starts refuses a ticket of the kind `work` above the cap
-(`start_cap`, `start_refused`), whatever the device asks. The VM of one CI check (kind and scope `ci`) and a login VM
-keep their sizes.
+(`start_cap`, `start_refused`), whatever the device asks. The rule does not touch the VM of one CI check (kind and
+scope `ci`), which keeps its cores, or a login VM.
 
 The hub names the cap in the device state (`work_max_cpus`); the device applies it and has none of its own (rule E-76,
 ADR-820). Switching it off is the one line of the switch in `agent_hub/features.json`: the device state then names null

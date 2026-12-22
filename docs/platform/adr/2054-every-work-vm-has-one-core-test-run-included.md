@@ -5,7 +5,7 @@ Status: Proposed (2026-12-22); the owner's decision of 2026-12-22 behind the swi
 - [KONZEPT](../KONZEPT.md): [E-96](../KONZEPT.md#e-96), [E-84](../KONZEPT.md#e-84), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: While the switch `work_vm_one_core_all` is on, every work VM has exactly one core: the hub names the cap for the scopes `task`, `session`, `browser` and `run` in the device state, and its admission of work starts refuses a start of the kind `work` above one core, whatever the device asks.
-  The VM of one CI check and a login VM keep their sizes.
+  This rule does not touch the VM of one CI check, which keeps its cores, or a login VM.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -64,7 +64,7 @@ It is not enough that the hub refuses a larger request: no surface offers a work
 
 1. **The catalogue separates the work-VM offer.**
    `contracts/vm/packages.json` (and its byte copies `src/agent_hub/vm_packages.json` and `src/agent_runner/vm_packages.json`) holds `work_vm`: `cpus` `[1]` and `message`, the fixed first sentence of a refused work VM size.
-   The class table (`classes`, `message`) stays the offer of the session VM of a workgroup, of a CI check and of history.
+   This view does not change the class table (`classes`, `message`); this rule does not touch the session VM of a workgroup, a CI VM or history.
    The readers are `agent_hub.vm_size.WORK_CPUS` and `WORK_SENTENCE`, `agent_runner.vm_size.WORK_CPUS`, `WORK_SENTENCE` and `work_message`, and the guest's `agent_guest.vmsize`, which serves only work-VM calls and holds the work-VM view (`SIZES` `{1}`, `SENTENCE` `work_vm.message`).
 2. **The inputs take only 1.**
    `common.json#/$defs/work_vm_cpus` (`enum [1]`) is the `cpus` of the request definitions: `params_workvm_request` and `params_test_run` (`ops/objects.json`) and `input_workvm_exec` and `input_workvm_browse` (`mcp/objects.json`), so the advertised input schema of `workvm_exec` and `workvm_browse` names `enum [1]`.
@@ -81,7 +81,7 @@ It is not enough that the hub refuses a larger request: no surface offers a work
    - `.agent/ci.json` and the CI definitions: unchanged, a CI check is no work VM; its legacy names stay as history of the transition.
 5. **Where the line runs.**
    A work VM is a VM of the scopes `task`, `session`, `browser` and `run` of `agent_runner.workvm.manager.WorkVms` that a session asks for (`request`, `call`, `agent_runner.workvm.testrun.TestRuns`, `agent_runner.workvm.browser`), and every ticket of the kind `work` of `POST /v1/device/work-start`.
-   The session VM of a workgroup (`agent_hub.workgroups.session_vm`, `vm_cpus` of the device state, `agent_runner.vm.pool`) and a CI check (scope `ci`, `agent_runner.ci.area`, `.agent/ci.json`, the kind `ci` of the admission) are no work VMs and keep the class table; a login VM (scope `login`) keeps `LOGIN_CPUS`.
+   The session VM of a workgroup (`agent_hub.workgroups.session_vm`, `vm_cpus` of the device state, `agent_runner.vm.pool`) and a CI check (scope `ci`, `agent_runner.ci.area`, `.agent/ci.json`, the kind `ci` of the admission) are no work VMs, and this rule does not change their size; a CI VM keeps its cores, and a login VM (scope `login`) keeps `LOGIN_CPUS`.
 6. **The switch.**
    The offer is gone without a switch: for the ordinary work VMs the cap of `work_vm_one_core` already holds wherever it is on, so nothing runs differently there.
    One part changes running behaviour without a switch: a session of a new guest that names `cpus` above 1 for `test.run` is refused by the guest's schema and size check, while an older guest and a repository declaration are refused only while `work_vm_one_core_all` is on.
@@ -92,7 +92,7 @@ It is not enough that the hub refuses a larger request: no surface offers a work
 
 A test that cannot run on one core and its 2 GiB of RAM cannot run in a work VM while the switch is on.
 Which such tests exist and what happens to them is a decision of the owner; this decision weakens the rule for none of them.
-The CI checks of `.agent/ci.json` are no work VMs and keep their sizes.
+The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and this rule does not change their size.
 
 ## Activation, compatibility and rollback
 

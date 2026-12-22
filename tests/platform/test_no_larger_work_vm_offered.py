@@ -5,7 +5,7 @@ arbeits vm dürfen gar nicht angeboten werden". This test reads what a session, 
 work VMs - every tool description and input schema of the guest, the harness rules, the guide and the help of the agent
 tool, the operation contracts and every refusal sentence of a work VM size on the guest, the runner and the hub - and
 fails on any that names a work VM above 1 core as something one can get. The session VM of a workgroup and the VM of a
-CI check are no work VMs: their sizes stay the class table, which the last tests keep.
+CI check are no work VMs: this rule does not touch them, and a CI VM keeps its cores, which the last tests keep.
 """
 
 from __future__ import annotations
@@ -133,7 +133,7 @@ def test_no_refusal_of_a_work_vm_size_offers_a_larger_one() -> None:
         assert offers(text) == [], text
         assert offers(f"{text} work VM") == [], text  # judged as a sentence about a work VM even where it names none
         assert runner_vm_size.SENTENCE not in text, text
-    assert caught.value.message.startswith(runner_vm_size.SENTENCE)  # a session or CI VM keeps the class sentence
+    assert caught.value.message.startswith(runner_vm_size.SENTENCE)  # a session or CI VM: the class sentence
 
 
 def test_the_scan_finds_an_offer() -> None:
@@ -146,7 +146,7 @@ def test_the_scan_finds_an_offer() -> None:
     assert offers("A work VM has exactly 1 CPU core; cpus 4 asks for 4.") == []
 
 
-# -- the session VM and the CI checks keep the class table -------------------------------------------------------------
+# -- the rule does not touch the session VM and the CI checks ---------------------------------------------------------
 
 
 def test_the_session_vm_and_ci_keep_their_sizes() -> None:

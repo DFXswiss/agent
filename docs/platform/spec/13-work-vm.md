@@ -73,7 +73,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
   Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120 and 16/49152/240 (15 GiB of disk per core as on `M6`, ADR-1085 addendum of 2026-12-19).
   The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
-  The class table is the offer of the session VM of a workgroup (`session_vm_cpus`), of a CI check and of history; a work VM is offered in one size only, the work-VM view `work_vm` of the catalogue: exactly 1 core, 2 GiB RAM and 15 GiB disk (§12.0b, [KONZEPT E-96](../KONZEPT.md#e-96), owner decision of 2026-12-22).
+  This rule does not touch the session VM of a workgroup (`session_vm_cpus`), a CI VM (which keeps its cores) or history; a work VM is offered in one size only, the work-VM view `work_vm` of the catalogue: exactly 1 core, 2 GiB RAM and 15 GiB disk (§12.0b, [KONZEPT E-96](../KONZEPT.md#e-96), owner decision of 2026-12-22).
   No text, schema, example or error message offers a larger work VM: the inputs `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse` take only 1 (`common.json#/$defs/work_vm_cpus`), and a refused work VM size names the sentence `work_vm.message`.
   The hub's cap enforces it at run time for every request and declaration (§12.0a, §12.0b).
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
@@ -1327,8 +1327,8 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   applies both and has neither of its own (`workvm/work_cap.py`).
   Absent (an older hub) or null: the class table applies; a value in another form, or no device state yet: every
   start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
-- The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps the class
-  table's sizes, and login VMs are not touched.
+- The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps its cores,
+  and this rule does not touch it or a login VM.
 - The test VM of one `test.run` (scope `run`) is capped at run time while `work_vm_one_core_all` is on (§12.0b); no
   text, schema or example offers it a larger size in either case.
 - A larger `cpus` or resource declaration of a capped request is refused naming each source and its cores, before any

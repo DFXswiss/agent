@@ -519,4 +519,4 @@ the booking of D3 (the volume less `HOST_DISK_RESERVE_GIB` less the nominal disk
 
 The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein" ([KONZEPT E-96](../KONZEPT.md#e-96)).
 While the switch `work_vm_one_core_all` is on, every work VM - the test VM of `test.run` included - has exactly one core, and a larger request or declaration is refused ([ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
-The size tables of this decision do not change: the cap is a rule of the hub, and the VM of a CI check, the Claude session hosts and the login VMs keep the sizes of the class table.
+The size tables of this decision do not change: the cap is a rule of the hub, and it does not touch the VM of a CI check (which keeps its cores), the Claude session hosts or the login VMs.

@@ -156,8 +156,8 @@ ADR-1085 D2)."""
 WORK_CPUS: tuple[int, ...] = tuple(int(cpus) for cpus in _CATALOGUE["work_vm"]["cpus"])
 """The work-VM view of the catalogue (`work_vm.cpus`, owner decision of 2026-12-22, KONZEPT E-96, ADR-2054): the only
 size a work VM - task, session, subagent and browser VM and the test VM of `test.run` - is offered in, 1 core. The
-class table (`SIZES`, `ALL_SIZES`) stays the offer of the session VM of a workgroup (`session_vm_cpus`), of a CI check
-and of history."""
+class table (`SIZES`, `ALL_SIZES`) is not changed by it: this rule does not touch the session VM of a workgroup
+(`session_vm_cpus`), a CI VM (which keeps its cores) or history."""
 WORK_SENTENCE = str(_CATALOGUE["work_vm"]["message"])
 """The fixed first sentence of a refused work VM size (`work_vm.message`)."""
 OLD_NAMES: Mapping[str, int] = CLASSES[SOLD].legacy_names

@@ -100,7 +100,7 @@ def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
 def test_the_work_vm_view_offers_one_core_and_leaves_the_class_table() -> None:
     """ADR-2054 (owner decision of 2026-12-22, "grössere arbeits vm dürfen gar nicht angeboten werden"): the work-VM
     view offers exactly 1 core, a size of every class with the RAM and disk of its row, and its sentence names the rule
-    and no larger size; the class table, the offer of the session VM and of CI, keeps its sizes."""
+    and no larger size; the class table, which this rule does not touch, keeps its rows."""
     document = load_json(CATALOGUE)
     assert document["work_vm"]["cpus"] == [1]
     message = document["work_vm"]["message"]

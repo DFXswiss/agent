@@ -318,7 +318,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (pull request 1836, its ADR-1836).
   Not a defect either, the owner's decision of 2026-12-22 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)), which amends that amendment.
-  Every work VM has exactly 1 core, the test VM of one `test.run` included, no larger work VM is offered anywhere, and while the switch `work_vm_one_core_all` is on the hub refuses a larger work start; only the session VM of a workgroup and the VM of one CI check keep the sizes of the class table.
+  Every work VM has exactly 1 core, the test VM of one `test.run` included, no larger work VM is offered anywhere, and while the switch `work_vm_one_core_all` is on the hub refuses a larger work start; this rule does not touch the session VM of a workgroup or the VM of one CI check, which keeps its cores.
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
