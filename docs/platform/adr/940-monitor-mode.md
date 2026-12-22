@@ -403,6 +403,8 @@ run:
       kept, and the hub revokes the agent. A new session that does not run yet reports nothing, and the hub orders
       again. A failure of the guest reports the claim missing with the state kept, so the hub's restore bound
       (30 minutes) ends a restore that keeps failing.
+    - Closing the task also ends a parked orchestrator (`drop_parked_of_tasks` in `close_tasks`, `dropped`), so a
+      reopen never takes it over.
     - Never taken over: an orchestrator of another task or owner, one the owner revoked, one replaced, or one whose
       task the owner paired anew (`drop_parked` at the registration of new keys: `replaced`). One on another device is
       revoked (`dropped`), and so is one nobody takes over within 24 hours (`TAKEOVER_BOUND_SECONDS`). Then the page

@@ -539,7 +539,9 @@ def test_the_next_main_session_on_the_same_device_takes_over_the_parked_orchestr
     assert len([t for t in _takeovers(scene) if t[1]["step"] == "taken"]) == 1
 
 
-@pytest.mark.parametrize("case", ["person_stop", "closed_task", "other_device", "re_paired", "revoked", "bound"])
+@pytest.mark.parametrize(
+    "case", ["person_stop", "closed_task", "closed_after_park", "other_device", "re_paired", "revoked", "bound"]
+)
 def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_allow_it(
     world: World, fleet: Fleet, case: str
 ) -> None:
@@ -567,20 +569,32 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
         register(nxt)  # the owner opened the page and paired the new session: new keys are registered
     if case == "revoked":
         assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code in (200, 204)
+    if case == "closed_after_park":
+        # the owner closes the task after its session parked the pairing: the next main session (a reopen, ADR-763)
+        # finds nothing to take over
+        closed = scene.user.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+        assert closed.status_code == 200, closed.text
+        row = agent_row(scene.hub, agent.agent_id)
+        assert row is not None
+        assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
     if case == "bound":
         world.hub.clock.advance(orchestrator.TAKEOVER_BOUND_SECONDS + 1)
         with world.hub.pool.connection() as connection, connection.transaction():
             assert orchestrator.expire_restores(connection, world.hub.clock()) == [
                 (uuid.UUID(scene.user.id), agent.agent_id)
             ]
-    if case != "re_paired":
+    if case not in ("re_paired", "closed_after_park"):  # a closed task's session takes no transition
         transition(nxt, "working")
+    if case == "closed_after_park":
+        with world.hub.pool.connection() as connection, connection.transaction():
+            assert orchestrator.take_over(connection, uuid.UUID(nxt.session), world.hub.clock()) == (False, [])
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
     assert row["state"] == "revoked"
     assert str(row["session_id"]) == scene.session  # never bound to the new session
     steps = [detail["step"] for _agent, detail in _takeovers(scene)]
-    assert steps == {"other_device": ["parked", "dropped"], "re_paired": ["parked", "dropped"]}.get(case, ["parked"])
+    dropped = ("other_device", "re_paired", "closed_after_park")
+    assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
 
 
 FORMERLY_REFUSED_WRITES = [

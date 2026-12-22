@@ -46,7 +46,8 @@ agents, none is replaced). The flow at the hub:
    (`take_over`, at its first `working`/`idle`): the agent is rebound to it, and the restore of step 6 puts the state
    into its VM - without a new browser approval, as a VM switch does. Never another task or owner, never a revoked
    or replaced pairing, never one the owner paired anew (`drop_parked` at the registration of new keys), never on
-   another device (`dropped`, revoked); a parked one nobody takes over within `TAKEOVER_BOUND_SECONDS` is revoked
+   another device (`dropped`, revoked), never after its task was closed (`drop_parked_of_tasks`); a parked one nobody
+   takes over within `TAKEOVER_BOUND_SECONDS` is revoked
    (`expire_restores`). Each step is audited `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
@@ -754,6 +755,27 @@ def drop_parked(connection: Connection, task: UUID, owner: UUID, session_id: UUI
         store.revoke(connection, user, agent_id, now, reason="replaced")
         _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)
     return [row[0] for row in parked]
+
+
+_PARKED_OF_TASKS = (
+    "SELECT a.id, a.user_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE s.task_id = ANY(%s::uuid[]) AND s.depth = 0 AND s.state IN ('stopped', 'failed') AND a.state = 'active'"
+    f" AND a.vm_claim = 'missing' AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.task_id = s.task_id)"
+    " ORDER BY a.id FOR UPDATE OF a"
+)
+
+
+def drop_parked_of_tasks(connection: Connection, task_ids: list[UUID], now: datetime) -> list[tuple[UUID, UUID]]:
+    """The tasks are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction): the parked orchestrators
+    of their ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a
+    closed hosted orchestrator (ADR-763) never takes one over (step 7); the `(user, agent)` pairs revoked now."""
+    if not task_ids:
+        return []
+    rows = connection.execute(_PARKED_OF_TASKS, (task_ids,)).fetchall()
+    for agent_id, user, ended in rows:
+        store.revoke(connection, user, agent_id, now, reason="session_ended")
+        _takeover_audit(connection, agent_id, "dropped", ended, other=None, now=now)
+    return [(user, agent_id) for agent_id, user, _ended in rows]
 
 
 UNFIT = frozenset({"not_private", "not_platform"})
