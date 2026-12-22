@@ -163,9 +163,9 @@ def test_a_child_or_no_device_state_never_gets_it() -> None:
     assert MAIN["runtime_max_sec"] == 8 * 3600  # every other main session keeps 8 h
 
 
-def test_the_marked_ids_are_read_in_one_pass_as_marked_reads_them() -> None:
-    """`marked_ids` gives exactly the sessions `marked` gives, from one pass over the list: only the JSON `true`, an
-    item that is no object or names no session skipped, the first entry of a session counting."""
+def test_the_marked_ids_are_read_in_one_pass_as_kept_reads_them() -> None:
+    """`marked_ids` gives exactly the sessions whose `entry` is `kept`, from one pass over the list: only the JSON
+    `true`, an item that is no object or names no session skipped, the first entry of a session counting."""
     ids = [session_id(n) for n in range(1, 8)]
     desired = {
         "sessions": [
@@ -185,7 +185,7 @@ def test_the_marked_ids_are_read_in_one_pass_as_marked_reads_them() -> None:
     }
     found = lifetime.marked_ids(desired)
     assert found == {ids[0], ids[6]}
-    assert found == {sid for sid in ids if lifetime.marked(desired, sid)}
+    assert found == {sid for sid in ids if lifetime.kept(lifetime.entry(desired, sid))}
     assert lifetime.marked_ids(None) == frozenset()
     assert lifetime.marked_ids({}) == frozenset()
     assert lifetime.marked_ids({"sessions": None}) == frozenset()

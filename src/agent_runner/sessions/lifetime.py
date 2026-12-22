@@ -74,15 +74,11 @@ def kept(found: Mapping[str, Any] | None) -> bool:
     return found is not None and found.get("orchestrator_kept") is True
 
 
-def marked(desired: Mapping[str, Any] | None, session_id: str) -> bool:
-    """`kept` of the session's entry in `desired`: it runs without a lifetime (`limits`)."""
-    return kept(entry(desired, session_id))
-
-
 def marked_ids(desired: Mapping[str, Any] | None) -> frozenset[str]:
-    """The IDs of every session `marked` in `desired`, in one pass over its list (`prompts.deliver.suspend_idle` asks
-    for each of its sessions: one scan per session would make the pass quadratic). The same reading as `entry`: an
-    item that is no object or names no session is skipped, and only the first entry of a session counts."""
+    """The IDs of every session whose entry in `desired` is `kept`, in one pass over its list
+    (`prompts.deliver.suspend_idle` asks for each of its sessions: one scan per session would make the pass quadratic).
+    The same reading as `entry`: an item that is no object or names no session is skipped, and only the first entry of
+    a session counts."""
     found: set[str] = set()
     seen: set[str] = set()
     for item in (desired or {}).get("sessions") or ():
