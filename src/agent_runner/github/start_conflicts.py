@@ -5,8 +5,8 @@ with `develop`, and its new pull request into `develop` had all those conflicts 
 start commit as its only own change. CONTRIBUTING's "Branch from develop" did not prevent it, and the platform told
 conflicts only of pull requests that existed (`watch`, `keeper`).
 
-While the hub names `conflict_free_start` true in the device state (the switch `conflict_free_start` of
-`src/agent_hub/features.json`, `agent_hub.sessions.device_state`), two executors check the start before they write:
+While the hub names the order `conflict_free_start` in the device state (the switch `conflict_free_start` of
+`src/agent_hub/features.json`, `agent_hub.sessions.conflict_start`), two executors check the start before they write:
 
 - `github.create_pull_request` (`pulls.create_pull_request`): after an open pull request of the same head and base was
   looked for (that one is still answered as before, `existing`), the head must merge into the current head of the
@@ -14,7 +14,8 @@ While the hub names `conflict_free_start` true in the device state (the switch `
   also another pull request's branch, which no text recommends (ADR-2039 section 5: stacked work still targets the base
   branch); for a head in the identity's fork the head commit is read in the fork.
 - `github.create_branch` (`branches.create_branch`): a starting point that is not the current head of the repository's
-  working branch (`develop`, else the default branch, `working_branch`) must merge into that head without conflicts. A
+  working branch - the first of the order's `working_branches` that exists, in the hub's order, today `develop` and
+  then the default branch (`working_branch`) - must merge into that head without conflicts. A
   starting point that does - another branch or commit as well - stays allowed, and so does one without a common history
   with it (an orphan branch such as `gh-pages`, which is no work on the working branch).
 
@@ -36,7 +37,8 @@ base tip, the head commit, the working branch or the merge itself (`reading`) - 
 attempts after 2, 8 and 30 seconds, `operations.pipeline`) and then answers it failed and retryable; nothing is created
 before the check answered. A rate limit keeps its own handling (the pipeline holds the operation for GitHub's quota).
 A ref GitHub answers missing (`404`) is no unknown state: a missing head or base of a pull request is `not_found`, as
-GitHub's refusal of the `POST` would be, and a missing `develop` means the default branch is the working branch. A
+GitHub's refusal of the `POST` would be, and a missing working branch makes the next of the hub's order the working
+branch; when none of them exists, the operation fails `not_found` (`NO_WORKING_BRANCH`). A
 merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only
 truncated - is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
 that always passes: start from the current base.
@@ -61,13 +63,21 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
 
 FIELD = "conflict_free_start"
-"""The device state's field (`agent_hub.sessions.device_state`): true while the hub's switch `conflict_free_start` is
-on."""
-_HELD: list[bool] = [False]
-"""The `conflict_free_start` of the newest device state: false before the first and for a state without it (a hub
-before ADR-2039): the executors then write as before, as the hub ordered nothing else."""
-WORKING = "develop"
-"""The working branch of a repository that has it (CONTRIBUTING: "Branch from develop"); else its default branch."""
+"""The device state's field (`agent_hub.sessions.device_state`, `agent_hub.sessions.conflict_start`): while the hub's
+switch `conflict_free_start` is on, `{"working_branches": [...]}` - the names of the working branch in the hub's order,
+`DEFAULT_BRANCH` for the repository's default branch; null while it is off."""
+WORKING_BRANCHES = "working_branches"
+DEFAULT_BRANCH = ":default"
+"""The entry of `working_branches` that names the repository's default branch (no branch name holds a colon)."""
+_HELD: list[tuple[str, ...] | None] = [None]
+"""The working branches of the newest device state's order: None before the first and for a state without the order
+(a hub before ADR-2039, the switch off, or a value of another form): the executors then write as before, as the hub
+ordered nothing else."""
+NO_WORKING_BRANCH = (
+    "None of the working branches the platform names ({names}) exists in {repo}, so whether the branch would start"
+    " with merge conflicts cannot be told and nothing was created (ADR-2039). Tell the person; the platform's list of"
+    " working branches is the hub's."
+)
 CONFLICTS = "head_conflicts_with_base"
 UNKNOWN = "mergeability_unknown"
 PULL_REFUSED = (
@@ -100,22 +110,33 @@ TOO_LARGE_STEP = (
 )
 
 
+def _names(order: object) -> tuple[str, ...] | None:
+    """The working branches of an order `{"working_branches": [...]}`: a list of at least one branch name or
+    `DEFAULT_BRANCH`; None for anything else."""
+    names = order.get(WORKING_BRANCHES) if isinstance(order, Mapping) else None
+    if not isinstance(names, list) or not names:
+        return None
+    if not all(name == DEFAULT_BRANCH or branch_valid(name) for name in names):
+        return None
+    return tuple(str(name) for name in names)
+
+
 def take(desired: Mapping[str, Any] | None) -> None:
     """Keep the order of the device state `desired` (None: no state, nothing changes); a state without the field, or
-    with another value than true, orders no check."""
+    with a value of another form, orders no check."""
     if desired is None:
         return
-    _HELD[0] = desired.get(FIELD) is True
+    _HELD[0] = _names(desired.get(FIELD))
 
 
 def forget() -> None:
     """Back to no device state (tests, a restart)."""
-    _HELD[0] = False
+    _HELD[0] = None
 
 
 def ordered() -> bool:
     """Whether the newest device state orders the check (module docstring)."""
-    return _HELD[0]
+    return _HELD[0] is not None
 
 
 @dataclass(frozen=True)
@@ -204,11 +225,9 @@ async def tip(client: GitHubClient, repo: str, branch: str) -> str | None:
     return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
 
 
-async def working_branch(client: GitHubClient, repo: str) -> tuple[str, str]:
-    """`(name, head commit)` of the repository's working branch: `develop` where it exists, else the default branch."""
-    found = await tip(client, repo, WORKING)
-    if found is not None:
-        return WORKING, found
+async def _default(client: GitHubClient, repo: str) -> tuple[str, str]:
+    """`(name, head commit)` of the repository's default branch; a name that is no branch name, or a default branch
+    without a head, is an invalid answer of GitHub."""
     default = ops.obj((await client.request("GET", f"/repos/{repo}")).data).get("default_branch")
     if not branch_valid(default):
         raise ops.invalid()
@@ -216,6 +235,20 @@ async def working_branch(client: GitHubClient, repo: str) -> tuple[str, str]:
     if head is None:
         raise ops.invalid()
     return str(default), head
+
+
+async def working_branch(client: GitHubClient, repo: str) -> tuple[str, str]:
+    """`(name, head commit)` of the repository's working branch: the first of the hub's `working_branches` that exists,
+    in the hub's order (`DEFAULT_BRANCH` the default branch); the device adds no name and no order of its own.
+    `not_found` when none of them exists."""
+    names = _HELD[0] or ()
+    for name in names:
+        if name == DEFAULT_BRANCH:
+            return await _default(client, repo)
+        head = await tip(client, repo, name)
+        if head is not None:
+            return name, head
+    raise OperationFailed("not_found", message=NO_WORKING_BRANCH.format(names=", ".join(names), repo=repo))
 
 
 async def _common(client: GitHubClient, start: Start) -> str | None:

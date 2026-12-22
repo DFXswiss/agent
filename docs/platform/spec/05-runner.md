@@ -5041,7 +5041,7 @@ Pipeline for every `request_operation`:
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2);
-    while the device state names `conflict_free_start` true (ADR-2039, `start_conflicts`), before the write: the working branch `GET /git/ref/heads/develop` (else `GET /repos/{r}` and its default branch) → for another commit the merge base `GET /compare/{tip}...{sha}` →
+    while the device state names the order `conflict_free_start` (ADR-2039, `start_conflicts`), before the write: the working branch, the first of the order's `working_branches` that exists (`GET /git/ref/heads/{name}`, for `:default` `GET /repos/{r}` and its default branch) → for another commit the merge base `GET /compare/{tip}...{sha}` →
     the three trees and the line merge of the files both sides changed, as `github.merge_base` computes them (contents from the base's tarball when many are missing, else `GET /git/blobs`) → `head_conflicts_with_base` or `mergeability_unknown`
 - Type: `github.commit`
   - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`;
@@ -5094,7 +5094,7 @@ Pipeline for every `request_operation`:
   - Steps: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
     CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3);
-    while the device state names `conflict_free_start` true (ADR-2039, `start_conflicts`), between the lookup and the `POST`: `GET /git/ref/heads/{base}` and the head's `GET /git/ref/heads/{head}` (in the fork for a fork's head; a missing one is `not_found`) →
+    while the device state names the order `conflict_free_start` (ADR-2039, `start_conflicts`), between the lookup and the `POST`: `GET /git/ref/heads/{base}` and the head's `GET /git/ref/heads/{head}` (in the fork for a fork's head; a missing one is `not_found`) →
     `GET /compare/{tip}...{head}` (`<fork owner>:<head>` for a fork's head) → the merge as for `github.create_branch` → `head_conflicts_with_base` or `mergeability_unknown`, and no `POST`
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)

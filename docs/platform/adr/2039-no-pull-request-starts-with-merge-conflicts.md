@@ -62,7 +62,8 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
      The only exception: the work is impossible without that pull request's unmerged code, and that pull request is free of conflicts at that moment (`mergeable` freshly read true); it is then named under `Depends on`.
      The stacked pull request still targets the base branch, the working branch, never the other pull request's branch.
      Reason: the lower pull request must be free of conflicts, and the check of the stacked pull request against the base branch then proves that the lower one's code it carries merges as well; a stacked pull request into the other branch would prove nothing about the base branch.
-     The session rules state the rule where a session plans its branch, and every text of the platform (the session rules, the refusals, the specifications) names only the base branch as the target.
+     Every text of the platform (the refusals, the specifications) names only the base branch as the target.
+     The session rules state the rule where a session plans its branch in a pull request of their own, since they reach every session at once, whatever the switch says; this pull request does not change them.
 6. **Not covered.**
    A pull request opened with `gh pr create`, on GitHub's web page or by a local agent outside the platform's operations, and a branch a local agent pushes with git, pass none of these executors.
    The conflict watch still tells a conflict of such a pull request once it is linked to a task.
@@ -73,7 +74,9 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    It decides nothing of its own ([E-76](../KONZEPT.md#e-76)): the hub orders it through the device state, the rule is fixed, and the retries are the pipeline's.
    The reads of GitHub at execution time are those of every GitHub executor today; [E-93](../KONZEPT.md#e-93), which moves every read to the central synchronizer, has no database fact for a branch a session pushed seconds ago, and the check moves with the executors when E-93 is built.
 8. **The switch.**
-   The behaviour is behind the feature switch `conflict_free_start`: the hub names it as the boolean `conflict_free_start` in the device state (`agent_hub.sessions.device_state`), and the runner takes it with every device state (`start_conflicts.take`).
+   The behaviour is behind the feature switch `conflict_free_start`: while it is on, the hub names the order `conflict_free_start` in the device state (`agent_hub.sessions.conflict_start`), and the runner takes it with every device state (`start_conflicts.take`).
+   The order carries the working branches a new branch is checked against, `{"working_branches": ["develop", ":default"]}` from the hub's one constant `WORKING_BRANCHES`, `:default` the repository's default branch as the named last resort ([E-76](../KONZEPT.md#e-76)).
+   The runner takes the first of them that exists and adds no name, no order and no fallback of its own; when none exists, the operation fails `not_found`.
    Off, and towards a runner of an older release or a device state of an older hub, both executors write as before.
    The runner version rises to 9 with the kind `rule`; the hub's minimum does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 9. **Older guests** know neither code: a guest without the contract change `ADR-2039` reads `head_conflicts_with_base` as `conflicts_unresolved` and `mergeability_unknown` as `upstream_error`, each with its message (`guest_features.STARTS`).

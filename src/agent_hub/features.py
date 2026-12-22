@@ -250,10 +250,11 @@ person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_
 of the route and the pages are as before; nothing is recorded behind the switch."""
 CONFLICT_FREE_START = "conflict_free_start"
 """No branch and no pull request starts with merge conflicts (ADR-2039, `agent_runner.github.start_conflicts`): the
-device state names `conflict_free_start` true, and the executors of `github.create_pull_request` and
-`github.create_branch` refuse a head that does not merge into the current head of its base (of the working branch for a
-new branch) without conflicts (`head_conflicts_with_base`, or `mergeability_unknown` when that cannot be told). Off, the
-device state names it false and both executors write as before. No route is behind it."""
+device state names the order `conflict_free_start` with the hub's working branches
+(`agent_hub.sessions.conflict_start`), and the executors of `github.create_pull_request` and `github.create_branch`
+refuse a head that does not merge into the current head of its base (of the working branch for a new branch) without
+conflicts (`head_conflicts_with_base`, or `mergeability_unknown` when that cannot be told). Off, the device state names
+it null and both executors write as before. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

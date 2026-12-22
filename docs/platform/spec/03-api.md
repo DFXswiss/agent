@@ -5965,7 +5965,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: repo, branch
   - Window: 24 h
   - Result: `{branch,sha}` (409, or 422 "Reference already exists", at GitHub ⇒ `branch_exists`, non-retryable; a retry that finds the branch at the resolved commit succeeds)
-  - No start with merge conflicts (ADR-2039, while the device state names `conflict_free_start` true): before anything is written, a resolved commit that is not the current head of the repository's working branch (`develop`, else the default branch) is merged with that head.
+  - No start with merge conflicts (ADR-2039, while the device state names the order `conflict_free_start`): before anything is written, a resolved commit that is not the current head of the repository's working branch is merged with that head.
+    The working branch is the first of the order's `working_branches` that exists, in the hub's order (today `develop`, then `:default`, the default branch); none existing is `not_found`.
     Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge that cannot be told with `mergeability_unknown`.
     A commit that merges cleanly, one behind the working branch and one without a common history with it stay allowed.
 - Type: `github.commit`
@@ -6012,7 +6013,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: repo, head, base
   - Window: 7 days; additionally, if the executor finds an open PR with the same head/base at GitHub, the operation ends `succeeded` with that PR and `result.existing:true`, and MCP reports `status:"duplicate"` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without getting the answer, then without `existing` (05-runner.md section 12.1); CI counts only a result without `existing` (16-ci-runners.md section 17.3)
-  - No start with merge conflicts (ADR-2039, while the device state names `conflict_free_start` true): after the look for an open pull request of the same head and base, which is answered as above, the executor merges the head with the current head of the given base.
+  - No start with merge conflicts (ADR-2039, while the device state names the order `conflict_free_start`): after the look for an open pull request of the same head and base, which is answered as above, the executor merges the head with the current head of the given base.
     The given base counts, also a release branch; the head commit of a fork's head is read in the fork.
     A base that is another pull request's branch is technically checked against that branch, but no text recommends it: stacked work still targets the base branch (ADR-2039 section 5a).
     Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge it cannot tell with `mergeability_unknown` (retryable while GitHub did not answer a read); nothing is opened then.

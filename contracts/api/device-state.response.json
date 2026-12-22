@@ -219,8 +219,31 @@
           "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives work takes the decision (ADR-1932 section 2), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
         "conflict_free_start": {
-          "type": "boolean",
-          "description": "ADR-2039 (the switch conflict_free_start): true, the executors of github.create_pull_request and github.create_branch refuse a head that does not merge into the current head of its base (of the working branch, develop or else the default branch, for a new branch) without conflicts with head_conflicts_with_base, or with mergeability_unknown when that cannot be told, and create nothing; false, and absent from an older hub, they write as before"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "working_branches": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                }
+              },
+              "required": [
+                "working_branches"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-2039 (the switch conflict_free_start, agent_hub.sessions.conflict_start): while on, the executors of github.create_pull_request and github.create_branch refuse a head that does not merge into the current head of its base without conflicts with head_conflicts_with_base, or with mergeability_unknown when that cannot be told, and create nothing; a new branch is checked against the first of working_branches that exists in the repository, in this order, the entry :default naming the repository's default branch, and none existing is not_found; the runner adds no name and no order of its own; null while off, and absent from an older hub (or a value of another form), both executors write as before"
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"

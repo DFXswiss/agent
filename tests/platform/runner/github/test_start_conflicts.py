@@ -152,10 +152,14 @@ SCRATCH: list[Path] = [Path()]
 """The runner's `tmp_dir` of the test: the merge's contents are kept there while it runs (`snapshot.fresh`)."""
 
 
+ORDER = {"working_branches": ["develop", ":default"]}
+"""The hub's order `conflict_free_start` of the device state, as `agent_hub.sessions.conflict_start.order` names it."""
+
+
 @pytest.fixture(autouse=True)
 def ordered() -> Iterator[None]:
-    """The hub's order of the device state (`conflict_free_start` true), forgotten after each test."""
-    start_conflicts.take({start_conflicts.FIELD: True})
+    """The hub's order of the device state, forgotten after each test."""
+    start_conflicts.take({start_conflicts.FIELD: ORDER})
     yield
     start_conflicts.forget()
 
@@ -238,7 +242,7 @@ def test_work_stacked_on_a_conflict_free_pull_request_targets_the_base_branch_an
 
 def test_without_the_hub_s_order_both_executors_write_as_before(store_dsn: str, double: GitHub) -> None:
     async def body(env: Env) -> None:
-        start_conflicts.take({start_conflicts.FIELD: False})
+        start_conflicts.take({start_conflicts.FIELD: None})
         made = await execute(env, "github.create_branch", {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"})
         assert made["sha"] == refs(double)["refs/heads/pulls-every-open-pr"]
         assert "existing" not in await execute(env, "github.create_pull_request", pull("pulls-age-filter"))
@@ -247,14 +251,28 @@ def test_without_the_hub_s_order_both_executors_write_as_before(store_dsn: str, 
     run(store_dsn, double, body)
 
 
-def test_the_order_is_taken_from_the_device_state_only_as_true() -> None:
+def test_the_order_is_taken_from_the_device_state_only_in_its_form() -> None:
+    """Only `{"working_branches": [<branch name or :default>, ...]}` orders the check; no state keeps the last order,
+    and anything else - absent, null, the former boolean, an empty or malformed list - orders none."""
     start_conflicts.take(None)  # no state: the last order stays
     assert start_conflicts.ordered()
-    for state in ({}, {start_conflicts.FIELD: "true"}, {start_conflicts.FIELD: 1}, {start_conflicts.FIELD: False}):
-        start_conflicts.take({start_conflicts.FIELD: True})
-        start_conflicts.take(state)
-        assert not start_conflicts.ordered(), state
-    start_conflicts.take({start_conflicts.FIELD: True})
+    values: tuple[object, ...] = (
+        None,
+        True,
+        "develop",
+        {},
+        {"working_branches": []},
+        {"working_branches": "develop"},
+        {"working_branches": ["develop", 1]},
+        {"working_branches": ["bad..name"]},
+    )
+    for value in values:
+        start_conflicts.take({start_conflicts.FIELD: ORDER})
+        start_conflicts.take({start_conflicts.FIELD: value})
+        assert not start_conflicts.ordered(), value
+    start_conflicts.take({})
+    assert not start_conflicts.ordered()
+    start_conflicts.take({start_conflicts.FIELD: ORDER})
     start_conflicts.forget()
     assert not start_conflicts.ordered()
 
@@ -497,6 +515,26 @@ def test_a_working_branch_that_cannot_be_read_is_an_invalid_answer() -> None:
     found = {develop: missing, f"/repos/{repo}": {"default_branch": "trunk"}}
     found[f"/repos/{repo}/git/ref/heads/trunk"] = {"object": {"sha": "c" * 40}}
     assert asyncio.run(start_conflicts.working_branch(Answers(found), repo)) == ("trunk", "c" * 40)  # type: ignore[arg-type]
+
+
+def test_the_working_branch_is_the_first_of_the_hub_s_order_that_exists() -> None:
+    """E-76: the runner takes the working branches in the hub's order and adds none of its own - the first name that
+    exists counts, `:default` the default branch; an order without `:default` whose names are all missing is
+    `not_found`, never a branch of the device's choice."""
+    repo = "o/r"
+    missing = GitHubError("not_found", status=404)
+    answers = {
+        f"/repos/{repo}/git/ref/heads/main-line": missing,
+        f"/repos/{repo}/git/ref/heads/trunk": {"object": {"sha": "d" * 40}},
+        f"/repos/{repo}/git/ref/heads/develop": {"object": {"sha": "e" * 40}},
+    }
+    start_conflicts.take({start_conflicts.FIELD: {"working_branches": ["main-line", "trunk", "develop"]}})
+    assert asyncio.run(start_conflicts.working_branch(Answers(answers), repo)) == ("trunk", "d" * 40)  # type: ignore[arg-type]
+    start_conflicts.take({start_conflicts.FIELD: {"working_branches": ["main-line"]}})
+    with pytest.raises(OperationFailed) as caught:
+        asyncio.run(start_conflicts.working_branch(Answers(answers), repo))  # type: ignore[arg-type]
+    assert caught.value.code == "not_found"
+    assert "None of the working branches the platform names (main-line) exists in o/r" in str(caught.value.message)
 
 
 def test_the_double_compares_across_its_fork_network_and_seeds_merge_commits(

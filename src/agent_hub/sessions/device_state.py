@@ -33,10 +33,12 @@
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
 
-- `conflict_free_start` (ADR-2039): the switch `conflict_free_start` of the hub's environment. True: the executors of
-  `github.create_pull_request` and `github.create_branch` refuse a head that does not merge into the current head of its
-  base without conflicts (`agent_runner.github.start_conflicts`); false, and absent from an older hub, they write as
-  before. A constant of the configuration: no statement reads it.
+- `conflict_free_start` (ADR-2039, `agent_hub.sessions.conflict_start`): while the switch `conflict_free_start` of the
+  hub's environment is on, `{"working_branches": [...]}`: the executors of `github.create_pull_request` and
+  `github.create_branch` refuse a head that does not merge into the current head of its base without conflicts
+  (`agent_runner.github.start_conflicts`), and a new branch is checked against the first of the named working branches
+  that exists (`:default` the repository's default branch). Null while off, and absent from an older hub: both
+  executors write as before. A constant of the configuration: no statement reads it.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -160,12 +162,12 @@ from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.features import CONFLICT_FREE_START, WARM_VM_POOL
+from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import conflict_start, controls, prompts, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -470,8 +472,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
-        # ADR-2039: whether new branches and pull requests are refused when they start with merge conflicts
-        "conflict_free_start": request.config.features.enabled(CONFLICT_FREE_START),
+        # ADR-2039: the order to refuse new branches and pull requests that start with merge conflicts, with the working
+        # branches a new branch is checked against (null while the switch is off)
+        conflict_start.FIELD: conflict_start.order(request.config.features),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -495,7 +498,7 @@ SECTION = Section(
         "report_vm_purpose",
         "run_vm_lifetime",
         review2.FIELD,
-        "conflict_free_start",
+        conflict_start.FIELD,
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",
