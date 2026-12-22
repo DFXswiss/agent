@@ -71,6 +71,20 @@ describe('the header search', () => {
     }
   });
 
+  it('marks a query by an operator or a keyword in capitals; a lower-case query the parser takes is unmarked', () => {
+    // the parser takes these, but they hold no operator and no keyword in capitals: they may as well be titles
+    for (const text of ['urgency is empty', 'order by urgency', 'topic in (Payments)', 'this is empty']) {
+      const found = classifySearch(text, true);
+      expect(found, text).toMatchObject({ kind: 'query', text, marked: false });
+      expect(found.kind === 'query' && 'where' in found.parsed, text).toBe(true);
+    }
+    // the same query with an operator, or with a keyword in capitals, is marked
+    expect(classifySearch('urgency = high', true)).toMatchObject({ kind: 'query', marked: true });
+    expect(classifySearch('urgency IS EMPTY', true)).toMatchObject({ kind: 'query', marked: true });
+    // a refused text is a query only when it is marked
+    expect(classifySearch('status = ', true)).toMatchObject({ kind: 'query', marked: true, parsed: { code: 'end' } });
+  });
+
   it('leads a query to the query field of the task overview, in the fragment (WM-11b)', () => {
     expect(overviewQueryPath('org 1', ' status = "In progress" ')).toBe(
       '/o/org%201/tasks#query=status+%3D+%22In+progress%22',

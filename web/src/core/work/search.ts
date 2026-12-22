@@ -11,10 +11,11 @@
 //   that searches titles - the header search jumps, the overview's search filters its list, and both stay.
 // - a query of the query language (`status = todo AND assignee = currentUser()`; ADR-906 section 6, work package WM-11b):
 //   a text the parser of WM-11a takes, or one it refuses that holds an operator of the language or one of its keywords
-//   written in capitals as a word of its own (`queryMarked`) - any other text the parser refuses is a title. The header
-//   search does not run the query: it leads it to the query field of the task overview, the one place that applies a
-//   query, with the text in the fragment (`#query=`, `overviewQueryPath`), which a browser never sends; a refused query
-//   is said and never led there.
+//   written in capitals as a word of its own (`queryMarked`) - any other text the parser refuses is a title. A text the
+//   parser takes without such a mark (`urgency is empty`, `order by urgency`) may as well be a title: it stays a title
+//   first, and the query is only offered beside it (`marked` false). The header search does not run the query: it leads
+//   it to the query field of the task overview, the one place that applies a query, with the text in the fragment
+//   (`#query=`, `overviewQueryPath`), which a browser never sends; a refused marked query is said and never led there.
 import { QUERY_TEXT_KEY } from '../calm/query';
 import { COMPARE, tokens } from '../query/parse';
 import { isProblem, parsedQuery, type QueryProblem } from '../query/search';
@@ -33,7 +34,13 @@ export type SearchText =
   | { readonly kind: 'key'; readonly prefix: string; readonly number: number }
   | { readonly kind: 'number'; readonly number: number }
   | { readonly kind: 'title'; readonly text: string }
-  | { readonly kind: 'query'; readonly text: string; readonly parsed: Tree | QueryProblem };
+  | {
+      readonly kind: 'query';
+      readonly text: string;
+      readonly parsed: Tree | QueryProblem;
+      /** The text holds an operator or a keyword in capitals (`queryMarked`); else it may as well be a title. */
+      readonly marked: boolean;
+    };
 
 /** The most characters of a search text (the overview's search field takes the same). */
 export const SEARCH_MAX = 200;
@@ -69,7 +76,8 @@ export function classifySearch(text: string, keys: boolean): SearchText {
   const number = typedNumber(trimmed);
   if (number !== null) return { kind: 'number', number };
   const parsed = parsedQuery(trimmed);
-  if (!isProblem(parsed) || queryMarked(trimmed)) return { kind: 'query', text: trimmed, parsed };
+  const marked = queryMarked(trimmed);
+  if (!isProblem(parsed) || marked) return { kind: 'query', text: trimmed, parsed, marked };
   return { kind: 'title', text: trimmed };
 }
 

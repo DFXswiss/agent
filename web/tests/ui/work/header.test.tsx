@@ -351,6 +351,64 @@ describe('the header search', () => {
     await waitFor(() => expect(router.state.location.hash).toBe('#q=topic+%3D+Nowhere'));
   });
 
+  it('keeps the title search first for a lower-case query without a mark, the query second (WM-11b)', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />, true);
+    type('urgency is empty');
+    // the title search is there at once, as before WM-11b; the query waits for the names
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    await waitFor(() =>
+      expect(options().map((item) => item.textContent)).toEqual([
+        'Search the titles of all tasks for "urgency is empty"',
+        'Find the tasks of this query on the task overview',
+      ]),
+    );
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+      /^2 results\. Use the arrow keys to choose one and Enter to open it\.$/,
+    );
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('2 results'));
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    // Enter takes the first option: the title search, as for any title
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=urgency+is+empty'));
+    // the second option leads the query on
+    type('order by urgency');
+    await waitFor(() => expect(options()).toHaveLength(2));
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#query=order+by+urgency'));
+  });
+
+  it('never says an unmarked text the resolver refuses as a refused query: it is a title (WM-11b)', async () => {
+    const { t } = await world();
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('this is empty');
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\./));
+    expect(screen.getByTestId('work.search.status')).not.toHaveTextContent('This is no query');
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "this is empty"']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
+    expect(screen.getByTestId('work.search.live')).not.toHaveTextContent('This is no query');
+  });
+
+  it('offers an unmarked text as a title only when the names could not be read, without a word of a query (WM-11b)', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency is empty');
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\./));
+    expect(screen.getByTestId('work.search.status')).not.toHaveTextContent('could not be read');
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+  });
+
   it('says when the names a query reads could not be read, and offers the title search (WM-11b)', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => {

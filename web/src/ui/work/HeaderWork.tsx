@@ -16,8 +16,11 @@
 // overview does (`useQuery` of WM-11a, the same reads, each once): a query the resolver takes offers "Find the tasks of
 // this query", which leads it to that query field with the text in the fragment (`#query=`, never sent to the hub); a
 // refused query is said with the character or the field it concerns, the field is marked invalid, the refusal is
-// announced, and it offers only the title search of the same text - it is never led to the overview. The header search
-// evaluates no query itself: the overview is the one place that applies one (its hub part with the reader's zone).
+// announced, and it offers only the title search of the same text - it is never led to the overview. A text the parser
+// takes without an operator or a keyword in capitals (`urgency is empty`) may as well be a title: its title search stays
+// the first option, as before WM-11b, the query is the second one when the resolver takes it, and it is never said as
+// refused. The header search evaluates no query itself: the overview is the one place that applies one (its hub part
+// with the reader's zone).
 //
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
@@ -165,12 +168,16 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
   const userId = useStore((state) => state.me.userId, app.store);
   const namesRead = useNamesRead(org, parsedQuery);
   const query = useQuery(org, kind.kind === 'query' ? kind.text : '', userId, parsedQuery && namesRead === 'read');
+  // a text the parser took without an operator or a keyword in capitals may as well be a title (`marked` of
+  // `classifySearch`): its title search stays the first option, the query is only offered beside it, and it is never
+  // said as a refused query - a text the resolver refuses is simply a title
+  const unmarked = kind.kind === 'query' && !kind.marked;
   const parseProblem = kind.kind === 'query' && isProblem(kind.parsed) ? kind.parsed : null;
-  const queryProblem = parseProblem ?? (parsedQuery && namesRead === 'read' ? query.problem : null);
+  const queryProblem = parseProblem ?? (parsedQuery && !unmarked && namesRead === 'read' ? query.problem : null);
   const problemText = useProblemText(queryProblem);
   const queryWaits = parsedQuery && (namesRead === 'reading' || (namesRead === 'read' && query.pending));
   const queryReady = parsedQuery && namesRead === 'read' && !query.pending && query.problem === null;
-  const queryUnread = parsedQuery && namesRead === 'failed';
+  const queryUnread = parsedQuery && !unmarked && namesRead === 'failed';
   const foundRow: TaskRow | null =
     kind.kind === 'key' && lookup.status === 'found' ? lookup.row : kind.kind === 'number' ? numberRow : null;
   const foundWords = useStore(
@@ -200,23 +207,24 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
       go: () => finish(`/o/${encodeURIComponent(foundRow.org_id)}/t/${encodeURIComponent(foundRow.task_id)}`),
     });
   }
-  if (queryReady) {
-    const typed = text.trim().slice(0, SEARCH_MAX);
-    options.push({
-      id: `${id}-query`,
-      label: t('worknav.search.query'),
-      go: () => finish(overviewQueryPath(org, typed)),
-    });
-  }
-  // a text that is no query here may be a title: a refused query offers the title search of the same text, never the query
-  if (kind.kind === 'title' || missed || problemText !== null || queryUnread) {
-    const typed = text.trim().slice(0, SEARCH_MAX);
+  const typed = text.trim().slice(0, SEARCH_MAX);
+  const queryOption: SearchOption = {
+    id: `${id}-query`,
+    label: t('worknav.search.query'),
+    go: () => finish(overviewQueryPath(org, typed)),
+  };
+  // a marked query the resolver takes comes first: the person wrote a query
+  if (queryReady && !unmarked) options.push(queryOption);
+  // a text that is no query here may be a title: a refused query offers the title search of the same text, never the
+  // query; an unmarked text keeps it first, so Enter searches the titles as for any title
+  if (kind.kind === 'title' || missed || problemText !== null || queryUnread || unmarked) {
     options.push({
       id: `${id}-titles`,
       label: t('worknav.search.titles', { text: typed }),
       go: () => finish(overviewSearchPath(org, typed)),
     });
   }
+  if (queryReady && unmarked) options.push(queryOption);
   // no option in words of its own, else the count in the plural form of the language
   const counted = t(`worknav.search.options.${optionsForm(options.length, locale)}`, {
     count: formatNumber(options.length, locale),
