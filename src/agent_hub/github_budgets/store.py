@@ -657,7 +657,7 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
 
 def _words(connection: Any, names: Iterable[tuple[str, str]] | None, since: datetime) -> list[tuple[Any, ...]]:
     rows = connection.execute(
-        "SELECT identity, resource, device_id, received_at, rate_limit, remaining, reset_at"
+        "SELECT identity, resource, device_id, received_at, rate_limit, remaining, reset_at, seen_at"
         " FROM hub.github_budget_word WHERE received_at >= %s ORDER BY identity, resource, device_id",
         (since,),
     ).fetchall()
@@ -670,9 +670,11 @@ def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | Non
     None), ordered by identity and resource."""
     fresh = now - timedelta(seconds=view.FRESH_S)
     words: dict[tuple[str, str], list[view.Word]] = {}
-    for identity, resource, device, received, limit, remaining, reset in _words(connection, names, fresh):
+    for identity, resource, device, received, limit, remaining, reset, seen in _words(connection, names, fresh):
         words.setdefault((identity, resource), []).append(
-            view.Word(str(device), received.timestamp(), int(limit), int(remaining), reset.timestamp())
+            view.Word(
+                str(device), received.timestamp(), int(limit), int(remaining), reset.timestamp(), seen.timestamp()
+            )
         )
     found: list[view.View] = []
     since = now - timedelta(seconds=max(view.RATE_S, view.HELD_S))
@@ -693,7 +695,8 @@ def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | Non
             )
             for row in rows
         ]
-        reset = min((item.reset for item in listed if item.reset > wall), default=None)
+        live = [item for item in listed if item.reset > wall]
+        reset = view.window_of(live) if live else None  # the window the view goes by, its sessions
         sessions = 0
         if reset is not None:
             row = connection.execute(

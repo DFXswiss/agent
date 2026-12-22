@@ -11,6 +11,7 @@ The statements below that D-1 is open, and the exception to E-62 and KM-36 it na
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): one shared credential provider on the hub holds that key; section 9 keeps the question as it was asked.
 Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396): for image builds D-6 is narrowed - the build VM receives no registry token and no read token; the central executor reads the code and pushes.
 The loop of the image builds - the heads of the build rules' branches, their queue and the placement of the build VM - is the part of P11b for image builds and runs on the hub; the central executor carries out only the calls with a credential, on the hub's order.
+Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the execution that stays on a runner device runs inside its VMs; on macOS only the launcher of ADR-2020 runs.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no

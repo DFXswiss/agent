@@ -285,6 +285,7 @@ Devices of an organization keep only what [A25](docs/platform/KONZEPT.md#a-25) n
 Its only software is the runner, the same on every device: it carries out the hub's commands, writes
 everything to its own local database and synchronizes it completely with the hub in the background, so that a started
 task goes on while the hub is unreachable.
+Changed by [E-96](docs/platform/KONZEPT.md#e-96) (2026-12-22): on macOS that software is only the launcher of ADR-2020, and the local database lies inside the VMs; the next section holds.
 Each of these is a blocking defect, whoever ordered the change and whatever an older ADR, spec or runbook says:
 
 - A change - code, installer, configuration, runbook or instruction to an operator - puts anything beyond the runner and
@@ -301,6 +302,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
   it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
+- A change introduces or keeps a start that is possible only on the device its session already runs on, for a session, work, test, CI or browser VM or a child session, or states such a binding as a rule (the owner's sharpening of 2026-12-22: it must not matter at all on which device a VM runs).
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device.
   A fix that only
@@ -335,6 +337,19 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
   not name E-78 in its first cell is a defect, except the rows that exist today.
+
+## Only a minimal VM launcher on macOS (E-96)
+
+This is a rule of the owner ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs only the launcher, which starts, stops and deletes Lima VMs on the hub's order and reports; the worst case of any failure is one blocked VM, never a blockage of macOS.
+Each of these is a blocking defect, whoever ordered the change:
+
+- A change - code, installer, runbook or instruction to an operator - puts anything else of the platform on the macOS of a runner device: a daemon, a periodic job, a database, an account, a sudo rule, a wrapper or a script, also as part of today's runner.
+- A change gives the launcher a function outside the closed list of ADR-2020 section 3, or a decision of its own.
+- A change weakens or drops a hard limit of ADR-2020 section 6 or its test: it adds a lookup of a user or a group, a process start beyond the budget, a call without a time limit, a local database, an account per VM, a sudo call or a listening socket.
+- A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
+- A change records an exception to E-96 or weakens its text; only the owner changes the rule.
+
+Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
 ## A device decides nothing (E-76)
 
