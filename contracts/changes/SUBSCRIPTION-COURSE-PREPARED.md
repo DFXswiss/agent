@@ -7,7 +7,8 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
 
 - `api/subscriptions-summary.response.json`, `history` of `general` and `fable`: the optional `prepared_at` (a time), the oldest preparation of the parts the course used.
   The course's figures are those of then: a step after it has no value yet.
-  Absent from older hubs, and absent while no part of the caller's course is prepared yet (right after the release): the course is then still an object with its steps, and every value is null; it is never null for a request with a span.
+  A course that used no part (none of the caller's subscriptions has a sample) has the time of the job's last pass that prepared every subscription and token file with samples.
+  Absent from older hubs, and absent while no part of the caller's course is prepared and the job has not yet prepared every subscription and token file with samples once (right after the release): the course is then still an object with its steps, and every value is null; it is never null for a request with a span.
 - The course equals the one the request computed before from every sample at the time of its preparation; `subscriptions.prune_history` may since have removed samples it was computed from.
 - The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
 - A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.

@@ -1571,11 +1571,13 @@ def variant(
 class PreparedCourse:
     """The prepared series of a request's course (`agent_hub.subscriptions.courses.read`), the key of the series of
     each row that verifies, in the order of the rows (`series_key`), and the series of the token files the request's
-    granted organizations list now by the key of their name (`name_key`, the fold of `sources`)."""
+    granted organizations list now by the key of their name (`name_key`, the fold of `sources`), and the time of the
+    last pass that prepared every series with samples (`courses.filled`)."""
 
     series: dict[str, courses.Series]
     keys: list[str]
     files: dict[str, str]
+    filled_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -1727,7 +1729,7 @@ def read(
     for label in found.labels:
         files.setdefault(name_key(label), courses.file_series(user, label))
     series = courses.read(connection, [*keys, *files.values()], query.span)
-    return Inputs(rows, prepared=PreparedCourse(series, keys, files))
+    return Inputs(rows, prepared=PreparedCourse(series, keys, files, courses.filled(connection)))
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1869,6 +1871,8 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
         countable = [row for row in rows if not unverifiable(row)]
         steps, prepared_at = prepared_steps(countable, inputs.prepared, query.span)
         made = course_values(countable, lines_of(rows, at), steps, query.span, variants=query.variants)
+        # no series used (no row had a sample): the time of the last pass that prepared every series with samples
+        prepared_at = prepared_at or inputs.prepared.filled_at
         if prepared_at is not None:
             for chart in made.values():
                 chart["prepared_at"] = format_time(prepared_at)

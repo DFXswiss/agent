@@ -16,7 +16,9 @@
 -- class 3c, as `task_attention`); in no export.
 --
 -- `subscription_course_pass`: one row: the hub's time of the last pass, the database's time it began (`seen_at`, the
--- clock of `stored_at`) and whether every series with samples was prepared.
+-- clock of `stored_at`), whether every series with samples was prepared, and the hub's time of the last pass that
+-- prepared every series with samples (`filled_at`, null before the first): the time of a course none of whose rows has
+-- a series (a caller whose subscriptions never had a sample).
 --
 -- `stored_at` of `subscription_sample` and `operator_sample`: when a sample was stored (the database's clock), so a pass
 -- reads only what was stored since the last one. The existing rows read `-infinity` (a constant default, no rewrite of
@@ -38,7 +40,8 @@ CREATE TABLE hub.subscription_course_pass (
   id           integer     PRIMARY KEY CHECK (id = 1),
   prepared_at  timestamptz NOT NULL,
   seen_at      timestamptz NOT NULL,
-  discovered   boolean     NOT NULL
+  discovered   boolean     NOT NULL,
+  filled_at    timestamptz
 );
 
 ALTER TABLE hub.subscription_sample ADD COLUMN stored_at timestamptz NOT NULL DEFAULT '-infinity';

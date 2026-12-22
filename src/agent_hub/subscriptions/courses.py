@@ -17,9 +17,10 @@ each row's parts from its series - a record named like a token file its granted 
 request) takes the file's part in a step in which the record has no sample of its own, as `summary.sources` does - and
 per line the mean of its rows' figures in the order of the rows, as the request computed it before. A step the series
 does not hold yet has no sample. `prepared_at` of the answer is the oldest preparation of the series it used: steps
-after it are those of then. The request reads exactly the series of its rows and of the token files listed now, by
-their keys, never a file series by its prefix (a label no longer listed, or one of a user who lost the role
-`operator`, stays stored and is never read).
+after it are those of then; a course that used no series (none of its rows had a sample) has the time of the last pass
+that prepared every series with samples (`filled`), and none before the first such pass. The request reads exactly the
+series of its rows and of the token files listed now, by their keys, never a file series by its prefix (a label no
+longer listed, or one of a user who lost the role `operator`, stays stored and is never read).
 
 **The grid** (`STEPS`, `window`): the four steps of the ranges of the web (`HISTORY_RANGES` of
 `web/src/core/subscriptions/summary.ts`, the same in `agent_platform.subsummary.RANGES`), each prepared over the longest
@@ -58,6 +59,8 @@ READ = (
     "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
     " WHERE step = %s AND series = ANY(%s)"
 )
+FILLED = "SELECT filled_at FROM hub.subscription_course_pass WHERE id = 1"
+"""The hub's time of the last pass that prepared every series with samples (`filled`)."""
 
 
 def record_series(record: str) -> str:
@@ -118,3 +121,10 @@ def read(connection: Connection, keys: list[str], span: history.Query) -> dict[s
     """The prepared series of `keys` (a request's rows and the token files listed now) for the step of `span` (a span
     `checked` admits), by their key; a key without a prepared series is missing (module docstring)."""
     return dict(decoded(row) for row in connection.execute(READ, (span.step, sorted(set(keys)))).fetchall())
+
+
+def filled(connection: Connection) -> datetime | None:
+    """The time of the last pass that prepared every series with samples (None before the first): the time of a
+    course none of whose rows has a series - then none of them had a sample (module docstring)."""
+    found = connection.execute(FILLED).fetchone()
+    return None if found is None else found[0]

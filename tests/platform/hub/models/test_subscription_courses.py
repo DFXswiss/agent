@@ -194,6 +194,32 @@ def test_a_record_with_own_samples_takes_no_file_while_its_series_is_not_prepare
         assert _without_time(answer[key]["history"]) == expected[fable]
 
 
+def test_a_course_without_any_sample_has_the_time_of_the_last_complete_pass(keys: Keys) -> None:
+    """A caller whose subscription never had a sample: before the first pass that prepared every series with samples
+    the course has no `prepared_at` (the tool's `not_prepared`), after it the time of that pass - also after a later
+    pass that left fills to the next one - and no figure, as computed from every sample."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _record(meter, writer, new_id())  # no reading: no sample
+    span = courses.window(300, keys.hub.clock())
+    query = {"since": format_time(span.until - timedelta(days=1)), "until": format_time(span.until), "step": "300"}
+    before = _answered(keys, writer.id, query)
+    assert "prepared_at" not in before
+    assert subsummary._not_prepared(before)
+    run_pass(keys.hub)
+    filled_at = keys.hub.clock()
+    keys.hub.clock.advance(300)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        # a later pass that left fills (over its budget): `filled_at` stays the one of the complete pass
+        connection.execute(prepared.PASSED, {"at": keys.hub.clock(), "seen": keys.hub.clock(), "discovered": False})
+    assert keys.rows("SELECT discovered, filled_at FROM hub.subscription_course_pass") == [(False, filled_at)]
+    found = _answered(keys, writer.id, query)
+    assert found["prepared_at"] == format_time(filled_at)
+    assert not subsummary._not_prepared(found)
+    assert _without_time(found) == _computed(keys, writer.id, query)[False]
+    assert all(value is None for line in found["lines"] for value in line["values"])
+
+
 def test_a_piece_of_the_records_gives_the_rows_of_the_owners_read(keys: Keys) -> None:
     user, records, query = _records(keys)
     span = history.checked(query["since"], query["until"], query["step"], keys.hub.clock())

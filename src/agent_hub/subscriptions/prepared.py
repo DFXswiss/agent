@@ -73,10 +73,13 @@ that pass and committed after it)."""
 PASS = "SELECT seen_at, discovered FROM hub.subscription_course_pass WHERE id = 1"
 """The database's time the last pass began (`stored_at` is on that clock) and whether it left no series unfilled."""
 PASSED = (
-    "INSERT INTO hub.subscription_course_pass (id, prepared_at, seen_at, discovered) VALUES (1, %s, %s, %s)"
+    "INSERT INTO hub.subscription_course_pass (id, prepared_at, seen_at, discovered, filled_at)"
+    " VALUES (1, %(at)s, %(seen)s, %(discovered)s, CASE WHEN %(discovered)s THEN %(at)s END)"
     " ON CONFLICT (id) DO UPDATE SET prepared_at = EXCLUDED.prepared_at, seen_at = EXCLUDED.seen_at,"
-    " discovered = EXCLUDED.discovered"
+    " discovered = EXCLUDED.discovered,"
+    " filled_at = coalesce(EXCLUDED.filled_at, hub.subscription_course_pass.filled_at)"
 )
+"""The pass's row; `filled_at` moves only with a pass that prepared every series with samples."""
 KNOWN = (
     "SELECT series, step, since, prepared_at FROM hub.subscription_course_series"
     " WHERE (series, step) > (%(series)s, %(step)s) ORDER BY series, step LIMIT %(page)s"
@@ -408,7 +411,9 @@ def prepare_courses(context: Any) -> Pass:
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
     with transaction(context.pool) as connection:
-        connection.execute(PASSED, (now, seen[0] if seen is not None else now, done.left == 0))
+        connection.execute(
+            PASSED, {"at": now, "seen": seen[0] if seen is not None else now, "discovered": done.left == 0}
+        )
     done.seconds = time.monotonic() - began
     LOG.info(
         "subscriptions.prepare_courses advanced=%d filled=%d left=%d seconds=%.1f",

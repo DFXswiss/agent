@@ -1575,8 +1575,9 @@ board).
   - Notes: each record's and token file's part in the course of "net free" per step of the web, kept by the job `subscriptions.prepare_courses` from `subscription_sample` and `operator_sample` (ADR-1191 §4, hub migration 20261222130258_subscription_course);
     `GET /v1/me/subscriptions/summary` computes the lines from the parts of its rows; replaced by the next pass without a copy (derived, `agent_hub.storage.history.EXEMPT` class 3c) and in no export
 - Table: `subscription_course_pass`
-  - Columns: `id` PK (= 1), `prepared_at`, `seen_at` (the database's time the pass began), `discovered` bool
-  - Notes: the position of the job `subscriptions.prepare_courses`; with `stored_at` of `subscription_sample` and `operator_sample` (the existing rows `-infinity`) a pass reads only the samples stored since
+  - Columns: `id` PK (= 1), `prepared_at`, `seen_at` (the database's time the pass began), `discovered` bool, `filled_at` (null before the first pass that prepared every series with samples)
+  - Notes: the position of the job `subscriptions.prepare_courses`; with `stored_at` of `subscription_sample` and `operator_sample` (the existing rows `-infinity`) a pass reads only the samples stored since;
+    `filled_at` is the time of a course none of whose rows has a series
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);

@@ -2705,7 +2705,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("general", B),
         ("fable", B),
     ],
-    "subscription_course_pass": [("id", INT), ("prepared_at", TS), ("seen_at", TS), ("discovered", BOOL)],
+    "subscription_course_pass": [
+        ("id", INT),
+        ("prepared_at", TS),
+        ("seen_at", TS),
+        ("discovered", BOOL),
+        ("filled_at", TS),
+    ],
     "operator_sample": [
         ("device_id", U),
         ("label", T),
