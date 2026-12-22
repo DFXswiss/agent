@@ -681,6 +681,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
   },
+  'src/ui/screens/open-pulls/EveryOpenPull.tsx': {
+    count: 2,
+    reason:
+      'the four fixed orders of the list of every open pull request (SORTS) and the blockers of one row, at most the ' +
+      'twelve of the closed enum BLOCKERS (ADR-1516 section 10)',
+  },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
