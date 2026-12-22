@@ -401,6 +401,53 @@ def test_a_session_keeps_only_the_changes_its_trigger_watches_and_its_delete(wri
     assert (kept[1][2]["state"], kept[1][2]["estimate_ms"], kept[1][3:]) == ("stopped", 5, ("session", session))
 
 
+def test_a_work_start_keeps_the_grant_and_its_time_that_a_judgement_voids(writer: Connection) -> None:
+    """E-66 (20261222143700_work_start_history_granted_at): a ticket judged again loses its grant and its grant time
+    (`capacity/starts.py` `dispatch`, #1855); the history keeps both. A renewal of the lease changes neither and keeps
+    nothing; a close keeps the grant it ends and leaves the grant time in the row."""
+    org, owner, task, session = _org(writer), _principal(writer), uuid7(), uuid7()
+    device = _principal(writer, "device")
+    writer.execute(
+        "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
+        " updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+        (device, secrets.token_bytes(32), secrets.token_bytes(32), org, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        (session, FIXED_NOW, task),
+    )
+    [(seq,)] = writer.execute(
+        "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, target, granted_at) VALUES (%s, '00000000000000a1', %s, 'work', 1, 2048, 20480, %s,"
+        " %s, %s, %s, %s) RETURNING seq",
+        (session, device, FIXED_NOW, LATER, FIXED_NOW, device, FIXED_NOW),
+    ).fetchall()
+    writer.execute("UPDATE hub.work_start SET expires_at = %s WHERE seq = %s", (LATEST, seq))  # a renewal
+    assert _history(writer, "work_start") == []
+    writer.execute(  # judged again (`starts.py`): the grant and its time are void
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
+        (LATEST, 20480, seq),
+    )
+    writer.execute(  # granted again, then closed
+        "UPDATE hub.work_start SET target = %s, granted_at = %s WHERE seq = %s", (device, LATER, seq)
+    )
+    writer.execute("UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s", (LATEST, seq))
+    kept = _history(writer, "work_start")
+    assert all(row[:2] == ("update", {"seq": seq}) and row[3:] == ("session", session) for row in kept), kept
+    assert [row[2] for row in kept] == [
+        {"target": str(device), "granted_at": T0},
+        {"target": None, "granted_at": None},
+        {"target": str(device), "closed_at": None},
+    ]
+    assert writer.execute("SELECT granted_at FROM hub.work_start WHERE seq = %s", (seq,)).fetchone() == (LATER,)
+
+
 def test_the_selection_kinds(writer: Connection) -> None:
     org = _org(writer)
     user = _principal(writer)
