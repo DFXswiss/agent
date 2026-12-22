@@ -17,7 +17,9 @@ rights profile, approving is no operation at all.
    of exactly the current head, never while a person's draft hold stands (ADR-1905); else `rights_denied` with
    `ready_rule=<code>`. The mutation is sent under the rule's permit; the client refuses it without one.
 5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
-   1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
+   1024 characters is cut, labels outside the contract are left out; the result has no `truncated`). When only the
+   title or the text changed, GitHub's answer to step 2 is the pull request after the change and gives the result
+   instead: no read follows.
 6. The labels added `ci` (any case, trimmed: `label_names.has_ci`) to a pull request that is an open draft after the
    change: `POST /repos/{r}/actions/workflows/ci-after-review-1.yml/dispatches {ref: <default branch>, inputs: {pr}}`
    (`start_gate`, ADR-1145). The hub lets `ci` through only once a defect-free Review 1 comment names the head
@@ -73,17 +75,23 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     path = f"/repos/{repo}/pulls/{number}"
     current = ops.obj((await client.request("GET", path)).data)
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
+    patched: dict[str, Any] | None = None
     if texts:
-        await client.request("PATCH", path, body=texts)
+        answer = (await client.request("PATCH", path, body=texts)).data
+        patched = answer if isinstance(answer, dict) else None  # an answer of another form: read as before
     if "labels" in params:
+        patched = None  # the labels change after the text: GitHub's answer to the text's change is not the result
         await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
     if "draft" in params and bool(params["draft"]) != ops.flag(current.get("draft")):
+        patched = None  # nor is it after a change of the draft state
         node = ops.text(current.get("node_id"), NODE_ID_RE)
         if params["draft"]:
             await client.graphql(TO_DRAFT, {"id": node})
         else:
             await ready(ctx, client, repo, number, current)
-    after = ops.obj((await client.request("GET", path)).data)
+    # step 5: GitHub answers the change of the text alone with the whole pull request after it, so that answer is
+    # the result and is not read again (a read right after the write is always a counted `200`)
+    after = patched if patched else ops.obj((await client.request("GET", path)).data)
     if "labels" in params and has_ci(params["labels"]) and not has_ci(current.get("labels")):
         await start_gate(ctx, client, repo, number, after)
     return result_of(after)

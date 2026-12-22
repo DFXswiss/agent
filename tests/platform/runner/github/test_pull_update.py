@@ -64,13 +64,34 @@ def test_a_task_changes_the_title_and_the_text_of_its_pull_request(store_dsn: st
             "Closes #17.\n\nTested on Safari.",
             "open",
         )
-        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}", f"GET {PULL}"]
+        # GitHub's answer to the PATCH is the pull request after it: no read follows (before: a third, counted read)
+        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}"]
         sent = [r for r in github.double.journal.records() if r["method"] == "PATCH"]
         assert [r["body"] for r in sent] == [{"title": "Fix the login", "body": "Closes #17.\n\nTested on Safari."}]
-        # only the text: the title stays
-        texted = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "body": ""})
+        # only the text: the title stays; a draft state that does not change sends nothing and reads nothing either
+        start = len(github.journal())
+        params = {"repo": REPO, "number": 1, "body": "", "draft": False}
+        texted = await execute(env, "github.update_pull_request", params)
         assert texted["title"] == "Fix the login"
         assert pull_of(github)["body"] == ""
+        assert github.journal()[start:] == [f"GET {PULL}", f"PATCH {PULL}"]
+        # with labels the answer to the text's PATCH is no longer the result: the pull request is read after both
+        start = len(github.journal())
+        params = {"repo": REPO, "number": 1, "title": "Fix the login page", "labels": ["bug"]}
+        labelled = await execute(env, "github.update_pull_request", params)
+        assert (labelled["title"], labelled["labels"]) == ("Fix the login page", ["bug"])
+        assert github.journal()[start:] == [
+            f"GET {PULL}",
+            f"PATCH {PULL}",
+            f"PATCH /repos/{REPO}/issues/1",
+            f"GET {PULL}",
+        ]
+        # nor after a change of the draft state
+        start = len(github.journal())
+        params = {"repo": REPO, "number": 1, "title": "Fix the login", "draft": True}
+        drafted = await execute(env, "github.update_pull_request", params)
+        assert (drafted["title"], drafted["draft"]) == ("Fix the login", True)
+        assert github.journal()[start:] == [f"GET {PULL}", f"PATCH {PULL}", "POST /graphql", f"GET {PULL}"]
         never_merges(github)
 
     with_env(store_dsn, github, body)
@@ -183,6 +204,8 @@ def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monke
         sent.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
         if request.url.path == "/graphql":
             return httpx.Response(answers["graphql_status"], json=answers["graphql"])
+        if request.method == "PATCH" and "patch" in answers:
+            return httpx.Response(200, json=answers["patch"])
         return httpx.Response(200, json=answers["pull"])
 
     async def main() -> None:
@@ -226,6 +249,20 @@ def test_answers_outside_the_contract_and_graphql_refusals(store_dsn: str, monke
             answers["graphql_status"] = 502
             server = await fails(env, "github.update_pull_request", params)
             assert (server.code, server.retryable) == ("upstream_error", True)
+            # a text change alone: GitHub's answer to the PATCH is the result, unless it is no object - then the pull
+            # request is read as before
+            texts = {"repo": "o/r", "number": 8, "title": "New"}
+            answers["patch"] = pull_answer(title="New")
+            del sent[:]
+            assert (await execute(env, "github.update_pull_request", texts))["title"] == "New"
+            assert [(method, path) for method, path, _body in sent] == [
+                ("GET", "/repos/o/r/pulls/8"),
+                ("PATCH", "/repos/o/r/pulls/8"),
+            ]
+            answers["patch"] = ["not", "an", "object"]
+            del sent[:]
+            assert (await execute(env, "github.update_pull_request", texts))["title"] == "T"
+            assert [method for method, _path, _body in sent] == ["GET", "PATCH", "GET"]
 
     asyncio.run(main())
 
@@ -263,8 +300,7 @@ def test_through_the_pipeline_a_task_changes_title_and_text(store_dsn: str, gith
             f"GET /repos/{REPO}",
             *gate,
             f"GET {PULL}",
-            f"PATCH {PULL}",
-            f"GET {PULL}",
+            f"PATCH {PULL}",  # its answer is the result: the pull request is not read again
         ]
         assert (pull_of(github)["title"], pull_of(github)["body"]) == ("Fix the login", "Closes #17.")
         # registered at the hub like every operation (audited there); no dedupe fields: setting values is idempotent

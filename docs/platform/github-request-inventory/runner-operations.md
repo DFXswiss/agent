@@ -207,7 +207,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (Ready rule, merge pre-check) | Once per check; fresh window except for `github.merge`. | write, calling type, core | The default branch for the policy override. | Minutes. |
 | R-060 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}/contents/{override path}?ref={default}` | Same | Once per check; ETag only. | write, calling type, core | The repository's override of the approval policy. | The default branch's current file. |
 | R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Ready rule and merge pre-check (`review_rule.facts`) | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
-| R-062 | src/agent_runner/github/pull_update.py | update_pull_request | REST | `GET /repos/{r}/pulls/{n}` (before and after) | `github.update_pull_request` executor | Twice per operation; the second follows the writes. | write, `github.update_pull_request`, core | Node ID and draft before; the result after. | Now. |
+| R-062 | src/agent_runner/github/pull_update.py | update_pull_request | REST | `GET /repos/{r}/pulls/{n}` (before and after) | `github.update_pull_request` executor | Twice per operation, the second after the writes; once for a change of title or text alone, whose `PATCH` answer is the result. | write, `github.update_pull_request`, core | Node ID and draft before; the result after. | Now. |
 | R-063 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/pulls/{n}` | Title or body given | At most once. | write, `github.update_pull_request`, core | Changes the title and the text. | A write. |
 | R-064 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/issues/{n}` with `labels` | Labels given | At most once. | write, `github.update_pull_request`, core | Replaces the labels. | A write. |
 | R-065 | src/agent_runner/github/pull_update.py | update_pull_request | GraphQL | **WRITE** mutation `convertPullRequestToDraft` | `draft: true` on a pull request that is no draft | At most once. | write, `github.update_pull_request`, graphql | Sets the draft state. | A write. |
@@ -457,7 +457,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Content reads: R-035, R-036.
 - `github.update_pull_request`, text or labels
   - Pre-check: P, R-037, R-035 one to three times, [R-038], [R-054, R-055, R-056].
-  - Executor: R-062, [R-063], [R-064], R-062, [R-067].
+  - Executor: R-062, [R-063], [R-064], R-062 (none after R-063 alone: its answer is the result), [R-067].
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.
 - `github.update_pull_request`, `draft: false`
