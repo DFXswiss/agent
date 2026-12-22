@@ -82,16 +82,17 @@ RAISES_DIR = "runner_raises"
 """The directory of the raise files in the package data of `agent_runner`, a byte copy of the hub's (a test)."""
 
 
-def raise_files(directory: Path | None = None) -> list[str]:
-    """The names of the raise files in `directory` (default: `RAISES_DIR` of this package), sorted; none while the
-    directory is missing (a release without a raise file ships none)."""
+def raise_count(directory: Path | None = None) -> int:
+    """The number of raise files in `directory` (default: `RAISES_DIR` of this package), 0 while the directory is
+    missing (a release without a raise file ships none). The runner needs only the count, never an order of them: the
+    hub keeps the raises (`agent_hub.device.runner_version`)."""
     found = Path(str(resources.files("agent_runner").joinpath(RAISES_DIR))) if directory is None else directory
     if not found.is_dir():
-        return []
-    return sorted(entry.name for entry in found.iterdir() if entry.name.endswith(".json"))
+        return 0
+    return sum(1 for entry in found.iterdir() if entry.name.endswith(".json"))
 
 
-RUNNER_VERSION = FROZEN_VERSION + len(raise_files())
+RUNNER_VERSION = FROZEN_VERSION + raise_count()
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
 connection: the frozen version plus one per raise file, counted once at import (version N is the first N raises in
 merge order; a raise is only ever added, so a released number never changes its meaning). A release raises it when its

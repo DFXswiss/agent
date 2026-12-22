@@ -64,13 +64,14 @@ def test_the_frozen_raises_are_pinned_and_gapless() -> None:
 def test_the_runner_and_the_hub_ship_the_same_raise_files() -> None:
     """A byte copy, as `vm_packages.json`: the hub imports nothing of the runner (`test_import_boundaries.py`), so each
     package reads its own."""
-    hub, runner = runner_version.raise_files(HUB_DIR), runner_ws.raise_files(RUNNER_DIR)
+    hub, runner = runner_version.raise_files(HUB_DIR), runner_version.raise_files(RUNNER_DIR)
     assert hub == runner
+    assert runner_ws.raise_count(RUNNER_DIR) == len(runner)
     for name in hub:
         assert (HUB_DIR / name).read_bytes() == (RUNNER_DIR / name).read_bytes(), name
     assert (HUB_DIR / "README.md").read_bytes() == (RUNNER_DIR / "README.md").read_bytes()
     assert runner_version.raise_files() == hub  # the package data the hub reads at import is this directory
-    assert runner_ws.raise_files() == runner
+    assert runner_ws.raise_count() == len(runner)
 
 
 def stray(directory: Path) -> list[str]:
@@ -105,8 +106,7 @@ def test_every_raise_file_is_in_form() -> None:
 
 
 def test_the_runner_version_is_the_frozen_version_plus_the_files_on_both_sides() -> None:
-    files = runner_ws.raise_files(RUNNER_DIR)
-    assert runner_ws.FROZEN_VERSION + len(files) == runner_ws.RUNNER_VERSION
+    assert runner_ws.FROZEN_VERSION + runner_ws.raise_count(RUNNER_DIR) == runner_ws.RUNNER_VERSION
     assert runner_version.version_of(runner_version.raise_files(HUB_DIR)) == runner_version.RELEASE_VERSION
     assert runner_version.RELEASE_VERSION == runner_ws.RUNNER_VERSION
 
@@ -126,15 +126,15 @@ def test_two_raise_files_count_the_same_in_either_order(tmp_path: Path) -> None:
     write(second, "PR-2059.json")
     write(second, "ADR-1965.json")
     (first / "README.md").write_text("not a raise", encoding="utf-8")
-    for read in (runner_version.raise_files, runner_ws.raise_files):
-        assert read(first) == read(second) == ["ADR-1965.json", "PR-2059.json"]
+    assert runner_version.raise_files(first) == runner_version.raise_files(second) == ["ADR-1965.json", "PR-2059.json"]
+    assert runner_ws.raise_count(first) == runner_ws.raise_count(second) == 2
     assert runner_version.version_of(runner_version.raise_files(first)) == runner_version.FROZEN_VERSION + 2
-    assert runner_version.version_of(runner_ws.raise_files(second)) == runner_ws.FROZEN_VERSION + 2
+    assert runner_ws.FROZEN_VERSION + runner_ws.raise_count(second) == runner_ws.FROZEN_VERSION + 2
 
 
 def test_a_missing_directory_holds_no_raise(tmp_path: Path) -> None:
     assert runner_version.raise_files(tmp_path / "absent") == []
-    assert runner_ws.raise_files(tmp_path / "absent") == []
+    assert runner_ws.raise_count(tmp_path / "absent") == 0
     assert runner_version.version_of([]) == runner_version.FROZEN_VERSION
 
 
