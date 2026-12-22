@@ -902,8 +902,12 @@ def disk_measured_of(
             for name, gib, base in entries:
                 shared = None if base is None else found.get(base)
                 disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
+        # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
         return diskfit.figures(
-            None if container is None else container[1], work[1] if limited and work is not None else None, disks
+            None if container is None else container[1],
+            work[1] if limited and work is not None else None,
+            disks,
+            None if container is None else container[0],
         )
 
     async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:

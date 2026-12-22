@@ -151,7 +151,7 @@ _STORE_ALL = (
 )
 """The transitions of several sessions (each once) in one statement, each after the session's newest."""
 _UPDATE_ALL = (
-    "UPDATE hub.session s SET state = k.state, state_reason = k.reason,"
+    "UPDATE hub.session s SET state = k.state, state_reason = k.reason, active_at = k.received_at,"
     " ready_at = CASE WHEN k.state = 'prompt_delivering' THEN COALESCE(s.ready_at, k.received_at) ELSE s.ready_at END,"
     " first_working_at = CASE WHEN k.state = 'working' THEN COALESCE(s.first_working_at, k.received_at)"
     " ELSE s.first_working_at END,"
@@ -170,7 +170,9 @@ _UPDATE_ALL = (
     " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id"
 )
 """The session rows of several transitions in one statement (module docstring, step 4; the row's old values in every
-`s.` of a `SET` expression, as in an update of one row)."""
+`s.` of a `SET` expression, as in an update of one row). `active_at` takes the new transition's `received_at` in the
+same row version (the order key of the overview, migration `20261222182519_session_active_order`), so the deferred
+trigger `session_transition_active_at` finds nothing left to write at the commit."""
 
 
 @dataclass(frozen=True)

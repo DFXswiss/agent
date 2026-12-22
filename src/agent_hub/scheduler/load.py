@@ -47,7 +47,9 @@ placement lock in the placing transaction by `refreshed`, right before each deci
 Load (ADR-819): the device's newest stored load measurement (`hub.device.load_score`, `load_measured_at`, written by
 `agent_hub.stream.presence.heartbeat` with every heartbeat that carries one) counts as `Candidate.load`; the placement
 reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
-`LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client judges the age a second time.
+`LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client judges the age a second time. With it the
+device list serves the free figure the hub stored with the same measurement (ADR-2020 D-2020-15: `free`,
+`free_binding`, `free_shares`), read from the stored columns and never computed in the request.
 
 The minimum runner version (KONZEPT E-89, ADR-1299): every candidate carries whether its running runner is below the
 version this hub release expects (`Candidate.below_minimum`, from `hub.device.runner_version`; a runner that named
@@ -115,6 +117,10 @@ from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
 from agent_hub.scheduler.core import (
+    FREE_CPU,
+    FREE_DISK,
+    FREE_FULL_MILLI,
+    FREE_MEMORY,
     NO_DEVICE,
     OTHER,
     PLATFORM_ACCESS_REQUIRED,
@@ -123,6 +129,7 @@ from agent_hub.scheduler.core import (
     Candidate,
     Capacity,
     Decision,
+    Free,
     Load,
     NoPlacement,
     Placement,
@@ -184,39 +191,73 @@ def class_allows(switches: Switches | None = None, *, run: bool = False) -> str:
 
 
 LOAD_COLUMNS = (
-    "d.load_score, d.load_measured_at,"
-    " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
-    " (SELECT l.memory_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at)"
+    "d.load_score, d.load_measured_at, d.free_milli, d.free_binding,"
+    " (SELECT ARRAY[l.cpu_use_pct, l.memory_use_pct, l.free_cpu_milli, l.free_memory_milli, l.free_disk_milli]"
+    " FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at)"
 )
-"""Four columns of a device list's query over `hub.device d`: the current score and its time (the copy on the device)
-and the two figures of the same measurement, read from its history row by the primary key (`stored_load`)."""
+"""`LOAD_WIDTH` columns of a device list's query over `hub.device d`: the current score, its time and the free figure
+with its binding resource (the copy on the device), and the two figures and the three free shares of the same
+measurement, read from its history row by the primary key in one probe (`stored_load`). The request reads the stored
+figure only and never computes it (ADR-2020 D-2020-15, E-87, ADR-1191)."""
+LOAD_WIDTH = 5
+"""The number of columns of `LOAD_COLUMNS`, which close a device list's row (`row[-LOAD_WIDTH:]`)."""
 
 
-def stored_load(score_pct: Any, measured_at: Any, cpu: Any = None, memory: Any = None) -> Load | None:
+def stored_load(
+    score_pct: Any, measured_at: Any, free_milli: Any = None, free_binding: Any = None, history: Any = None
+) -> Load | None:
     """The stored load of a device from its columns (`LOAD_COLUMNS`, or the first two alone); None for a device that
-    never reported a measurement."""
+    never reported a measurement. `history`: the measurement's history row as `[cpu, memory, cpu share, memory share,
+    disk share]` (None while it is not readable, each share None for a row from before the free figure)."""
     if score_pct is None or measured_at is None:
         return None
+    cpu, memory, cpu_milli, memory_milli, disk_milli = [None] * 5 if history is None else list(history)
+    free = None
+    if cpu_milli is not None and memory_milli is not None:
+        free = Free(
+            milli=None if free_milli is None else int(free_milli),
+            binding=None if free_binding is None else str(free_binding),
+            cpu_milli=int(cpu_milli),
+            memory_milli=int(memory_milli),
+            disk_milli=None if disk_milli is None else int(disk_milli),
+        )
     return Load(
         score=int(score_pct),
         measured_at=measured_at,
         cpu_use_pct=None if cpu is None else int(cpu),
         memory_use_pct=None if memory is None else int(memory),
+        free=free,
     )
 
 
+def _fraction(milli: int | None) -> float | None:
+    """A share in thousandths as the API's number from 0 to 1 with three decimals."""
+    return None if milli is None else round(milli / FREE_FULL_MILLI, 3)
+
+
 def load_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
-    """`load` of a device row of the API (03-api.md section 4.5, ADR-819 section 9): the score, the two figures it was
-    computed from, the hub's time of the measurement and whether it is fresh at `now`; None (null) for a device that
+    """`load` of a device row of the API (03-api.md section 4.5, ADR-819 section 9, ADR-2020 D-2020-15): the score, the
+    two figures it was computed from, the hub's time of the measurement, whether it is fresh at `now`, and the free
+    figure of the same measurement - `free` (0 to 1, three decimals), the resource that binds it (`free_binding`:
+    `cpu`, `memory` or `disk`) and the three shares (`free_shares`), each null where it is not known (a device that
+    reports no disk figures or no container size, a measurement from before the figure); None (null) for a device that
     never reported a measurement."""
     if found is None:
         return None
+    free = found.free
     return {
         "score_pct": found.score,
         "cpu_pct": found.cpu_use_pct,
         "memory_pct": found.memory_use_pct,
         "measured_at": format_time(found.measured_at),
         "fresh": found.fresh(now),
+        "free": None if free is None else _fraction(free.milli),
+        "free_binding": None if free is None else free.binding,
+        "free_shares": {
+            FREE_CPU: None if free is None else _fraction(free.cpu_milli),
+            FREE_MEMORY: None if free is None else _fraction(free.memory_milli),
+            FREE_DISK: None if free is None else _fraction(free.disk_milli),
+        },
     }
 
 

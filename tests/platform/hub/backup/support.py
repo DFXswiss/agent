@@ -683,6 +683,24 @@ class Estate:
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
                 (device.id, wg, now, now, device.id, now, now),
             ),
+            # the order key and the open numbers of the overview (V57, migration 20261222182519_session_active_order):
+            # a later transition of the session (its `active_at` is no longer its `created_at`), an ended session and an
+            # open one on the running VM, so a restore that derived `active_at` again or counted the VMs wrong differs
+            (
+                "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+                " VALUES (%s, 2, 'idle', %s, %s, %s)",
+                (self.session, now + timedelta(minutes=1), now + timedelta(minutes=1), device.id),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at, ended_at) VALUES (%s, %s, %s, %s, %s, %s, NULL, 0, 'stopped', %s, %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'vm-0000000a', 0, 'working', %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now),
+            ),
             (
                 "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
                 " dedupe_epoch, dedupe_tag, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'github.comment',"
@@ -1741,6 +1759,24 @@ class Estate:
                     now,
                     now,
                 ),
+            ),
+            # the link of that involvement row, set `off`, and the row's task link of the core pull request: the setting
+            # row takes that pull request (migration 20261222193551_pr_link_auto_merge_pull), and a restore keeps it
+            (
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (wg, "T" * 42 + "Q", self.task, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+                " VALUES (%s, 1, %s, 'off', '{}', %s, %s)",
+                (wg, "T" * 42 + "Q", self.session, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+                " source, at) VALUES ('01930033-0000-7000-8000-0000000006a0', %s, %s, 7, %s, %s,"
+                " '01930033-0000-7000-8000-0000000006a0', 'pushed', 'operation', %s)",
+                (org, core_repo, self.task, self.session, now),
             ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (

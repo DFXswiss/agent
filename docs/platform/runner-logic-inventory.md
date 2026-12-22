@@ -568,6 +568,7 @@ covers that.
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
     Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
+    Since #2106 (2026-12-22) the module is gone: #1938 (WP-29a) removed its last caller; the hub keeps the rule (`agent_hub.automerge.rules.light`), whose parity reference is the frozen test copy `tests/platform/hub/automerge/rules/checks_rule_original.py`.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -5460,8 +5461,6 @@ covers that.
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
-- Module: `src/agent_runner/github/checks_rule.py`
-  - Items: RG-03
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`
