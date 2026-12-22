@@ -48,6 +48,10 @@ Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that wai
 `impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
 answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
 the ticket only: the session decides whether it asks again, for the same or a smaller size.
+
+The one-core rule of every work VM (ADR-2054, the switch `work_vm_one_core_all`): while it is on, a
+ticket of the kind `work` above `agent_hub.sessions.work_cap.start_cap` ends at once with `impossible` and the reason
+`cap`, whatever the device asks; the kind `ci` is judged as before.
 """
 
 from __future__ import annotations
@@ -63,8 +67,10 @@ from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
+from agent_hub.features import Switches
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, judge
+from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
@@ -454,12 +460,25 @@ def _unjudged_locked(
 
 
 def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended tickets have separate outcomes
-    db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    now: datetime,
+    online: int,
+    *,
+    effects: Effects,
+    switches: Switches | None = None,
 ) -> dict[str, Any]:
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action == "close":
         return _close(db, key, now)  # only ends the caller's own ticket: no placement lock (module docstring)
+    cap = work_cap.start_cap(switches, req.kind)
+    if cap is not None and req.cpus > cap:
+        # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
+        # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
+        _close(db, key, now)
+        return work_cap.start_refused(req.cpus, cap)
     unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged

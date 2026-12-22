@@ -31,6 +31,7 @@
 - `src/agent_runner/github/joblogs.py` | GA-03
 - `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
 - `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45
+- `src/agent_runner/github/labeller.py` | GA-55
 - `src/agent_runner/github/listing.py` | GA-46
 - `src/agent_runner/github/merge.py` | DW-03, DY-01, DY-02, GA-47, GA-48, GA-49, GA-50
 - `src/agent_runner/github/merge3.py` | GA-51
@@ -764,10 +765,26 @@
 - adr538: P4
 - risk: medium
 
+### GA-55  Which account writes a label and the gate's dispatch: the operation's own or the company App
+- where: `src/agent_runner/github/labeller.py` `labeller` (111), `company_app` (69), `may_act` (94), `may_label_of` (62), `WRITE_ROLES` (52); its callers `src/agent_runner/github/comments.py` (`always`) and `src/agent_runner/github/pull_update.py`; line numbers of `develop` 3df1f301 (#2050 added the module)
+- names: `agent_runner.github.labeller:labeller`, `agent_runner.github.labeller:company_app`, `agent_runner.github.labeller:may_act`, `agent_runner.github.labeller:may_label_of`, `agent_runner.github.labeller:WRITE_ROLES`
+- kind: choose, fallback, policy-check
+- decides: which client writes the labels of an operation (and, with `gate`, the gate's dispatch).
+  The operation's own client when it already is a company App's, else the author's account when the pre-check found it may label (one of `WRITE_ROLES`) and the caller does not ask `always`.
+  Else the company App whose installation names the repository's owner and whose record the operation may act with; without one the operation fails with `upstream_error` and nothing is written.
+- inputs: the operation's client, the pre-check's fact `may_label` (`precheck.repo_access`), the device's App records (`approval_gate.app_records`), the identity rules (`identity.usable_in`, `identity.opens`), the caller's `always` (`github.comment`, the owner's decision of 2026-12-22).
+- hub knows today: the identity of the operation and the App records it stored; it does not know which account wrote a label (only the device's log line `by=<who>`).
+- two devices differ: only between releases: a runner before #2050 writes the label with the author's account and loses it where the account may only read; the choice between author and App depends on the pre-check each device made.
+- verdict: moves
+- why: which account writes is the same rule as the resolution of an identity (WP-26): the hub, which holds the records and the identity rules, names the writer of a label in the operation's registration answer, and the device writes with the client it is given.
+  The refusal text (`refused`) stays as the device's report of what GitHub answered.
+- adr538: P4
+- risk: medium
+
 ## Notes
 
 - **Coverage.**
-  All 31 files were read completely: 54 items, 8 files without an item.
+  All 32 files were read completely: 55 items, 8 files without an item; `labeller.py` (GA-55) was added after #2050.
 - **One-word verdicts.**
   Five items carry a part that stays, named in their `why` field: GA-31 and GA-35 (a zero-trust re-check kept by the party that opens the record), GA-39 (the lock around the workspace import), GA-52 (the export), GA-54 (the import call).
   Their decision moves, so their verdict is `moves`.

@@ -1436,6 +1436,10 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-97](KONZEPT.md#e-97)
+  - Bearing on the key model: Every work VM has one core while the hub says so: a size rule of the hub, no key bearing.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
