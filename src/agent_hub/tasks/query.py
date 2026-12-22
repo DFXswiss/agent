@@ -905,7 +905,7 @@ def condition(query: Query | None, reader: Reader) -> tuple[list[str], list[Any]
     return [sql], params
 
 
-def _hoisted(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
+def _hoisted(node: Leaf | Group | Not, reader: Reader, joined: frozenset[str] = frozenset()) -> tuple[str, list[Any]]:
     """The condition of `node` with every clause that reads no derived value outside the sub-select per task, at
     every level of the tree: a list function among them (`linkedTasks`) is then one hashed sub-select of the
     statement, not one inside the sub-select per task (ADR-1191: an `or` of `linkedTasks` and `situation` over
@@ -915,21 +915,22 @@ def _hoisted(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
     merged (`_merged_lists`) and its copies checked once; the children that read only derived values are one
     sub-select that joins each source once; a child that reads both is split again the same way. `not` keeps its
     child's split. Every part is two-valued (`_sql`), so the parts combine with the group's operator as its children
-    did."""
-    if not _reads_derived(node):
+    did. A clause over a source the statement joins itself (`joined`, the aliases of `joined_condition`) counts as
+    plain."""
+    if not _reads_derived(node, joined):
         return _sql(node, reader)
-    if isinstance(node, Leaf) or not _reads_plain(node):
-        return _with_sources(node, reader)
+    if isinstance(node, Leaf) or not _reads_plain(node, joined):
+        return _with_sources(node, reader, joined)
     if isinstance(node, Not):
-        sql, params = _hoisted(node.child, reader)
+        sql, params = _hoisted(node.child, reader, joined)
         return f"NOT {sql}", params
-    plain = [child for child in node.children if not _reads_derived(child)]
-    derived = [child for child in node.children if _reads_derived(child) and not _reads_plain(child)]
-    mixed = [child for child in node.children if _reads_derived(child) and _reads_plain(child)]
+    plain = [child for child in node.children if not _reads_derived(child, joined)]
+    derived = [child for child in node.children if not _reads_plain(child, joined)]
+    mixed = [child for child in node.children if _reads_derived(child, joined) and _reads_plain(child, joined)]
     found = [
         *([_sql(Group(node.op, tuple(plain)), reader)] if plain else []),
-        *([_with_sources(Group(node.op, tuple(derived)), reader)] if derived else []),
-        *(_hoisted(child, reader) for child in mixed),
+        *([_with_sources(Group(node.op, tuple(derived)), reader, joined)] if derived else []),
+        *(_hoisted(child, reader, joined) for child in mixed),
     ]
     parts: list[tuple[str, list[Any]]] = []
     for part in found:
@@ -937,51 +938,53 @@ def _hoisted(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
             parts.append(part)
     if len(parts) == 1:
         return parts[0]
-    joined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
-    return f"({joined})", [value for _sql_text, params in parts for value in params]
+    combined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
+    return f"({combined})", [value for _sql_text, params in parts for value in params]
 
 
-def _reads_derived(node: Leaf | Group | Not) -> bool:
-    return any(leaf.field.derived is not None for leaf in _leaves(node))
+def _sources(node: Leaf | Group | Not, joined: frozenset[str] = frozenset()) -> dict[str, str]:
+    """The derived sources of the clauses of `node`, each once, but those the statement joins itself (`joined`)."""
+    found = {leaf.field.derived for leaf in _leaves(node) if leaf.field.derived is not None}
+    return dict(sorted(source for source in found if source[0] not in joined))
 
 
-def _reads_plain(node: Leaf | Group | Not) -> bool:
-    return any(leaf.field.derived is None for leaf in _leaves(node))
+def _reads_derived(node: Leaf | Group | Not, joined: frozenset[str] = frozenset()) -> bool:
+    return bool(_sources(node, joined))
 
 
-def _joins(node: Leaf | Group | Not, provided: Mapping[str, str] | None = None) -> list[str]:
-    """Each derived source of the clauses of `node` once, as a join after `hub.task t` (`QueryField.derived`); a
-    source the statement provides from its own joins (`provided`: alias to a select of its columns) as that select."""
-    sources = dict(sorted({leaf.field.derived for leaf in _leaves(node) if leaf.field.derived is not None}))
-    own = provided or {}
-    return [
-        f"CROSS JOIN LATERAL ({own[alias]}) {alias}"
-        if alias in own
-        else f"LEFT JOIN LATERAL ({select}) {alias} ON TRUE"
-        for alias, select in sources.items()
-    ]
+def _reads_plain(node: Leaf | Group | Not, joined: frozenset[str] = frozenset()) -> bool:
+    return any(leaf.field.derived is None or leaf.field.derived[0] in joined for leaf in _leaves(node))
 
 
-def _with_sources(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
-    """The condition of `node` inside one sub-select per task that joins each derived source of its clauses once."""
+def _with_sources(
+    node: Leaf | Group | Not, reader: Reader, joined: frozenset[str] = frozenset()
+) -> tuple[str, list[Any]]:
+    """The condition of `node` inside one sub-select per task that joins each derived source of its clauses once
+    (those the statement joins itself it reads from the statement)."""
     sql, params = _sql(node, reader)
-    return f"(SELECT {sql} FROM (SELECT 1) one {' '.join(_joins(node))})", params
+    joins = " ".join(
+        f"LEFT JOIN LATERAL ({select}) {alias} ON TRUE" for alias, select in _sources(node, joined).items()
+    )
+    return f"(SELECT {sql} FROM (SELECT 1) one {joins})", params
 
 
 def joined_condition(
-    query: Query | None, reader: Reader, provided: Mapping[str, str] | None = None
+    query: Query | None, reader: Reader, provided: Mapping[str, str]
 ) -> tuple[list[str], list[Any], list[str]]:
-    """The condition of a query's `where` as `condition` answers it, for a statement that joins the derived sources
-    itself: the clauses (with their parameters) compare the columns of the sources, and the joins - each derived source
-    once, `LEFT JOIN LATERAL (...) alias ON TRUE`, without parameters - follow `FROM hub.task t` and the statement's
-    other joins. A source the statement holds already is named in `provided` (its alias to a select over the
-    statement's own columns, joined `CROSS JOIN LATERAL`). The database then reads the sources with the statement's own
-    join of the tasks, not with one sub-select per task (ADR-1191: on the WM-10 scene of 40,001 tasks fifty `situation`
-    clauses took 26 ms that way, 13 ms joined and 10.5 ms from the statement's own join). None without a `where`."""
+    """The condition of a query's `where` as `condition` answers it, for a statement that holds some derived sources
+    in its own joins: `provided` maps the alias of such a source to a select over the statement's columns. Its clauses
+    compare the statement's columns like a plain clause, and the joins (`CROSS JOIN LATERAL (...) alias`, without
+    parameters, one per provided source the tree reads) follow the statement's own joins; every other derived source is
+    read by a sub-select per task as `condition` does. The counters join the attention record of each task anyway, so
+    `situation` and `overview` cost them no sub-select per task (ADR-1191: on the WM-10 scene of 40,001 tasks fifty
+    `situation` clauses took 26 ms with the sub-select and 10.5 ms from the statement's own join). None without a
+    `where`."""
     if query is None or query.where is None:
         return [], [], []
-    sql, params = _sql(query.where, reader)
-    return [sql], params, _joins(query.where, provided)
+    joined = frozenset(provided)
+    sql, params = _hoisted(query.where, reader, joined)
+    used = {leaf.field.derived[0] for leaf in _leaves(query.where) if leaf.field.derived is not None} & joined
+    return [sql], params, [f"CROSS JOIN LATERAL ({provided[alias]}) {alias}" for alias in sorted(used)]
 
 
 # --- the order of the list by hub fields ---

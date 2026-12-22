@@ -1553,9 +1553,9 @@ def test_the_clauses_without_a_derived_value_stay_outside_the_sub_select(
     joined: list[Any] = []
     real = query._with_sources
 
-    def recorded(node: Any, given: Reader) -> tuple[str, list[Any]]:
+    def recorded(node: Any, given: Reader, *more: Any) -> tuple[str, list[Any]]:
         joined.append(node)
-        return real(node, given)
+        return real(node, given, *more)
 
     monkeypatch.setattr(query, "_with_sources", recorded)
     shapes: list[tuple[Json, list[str], int]] = [
@@ -1619,14 +1619,38 @@ def test_the_counters_join_the_derived_sources_and_batch_the_lists(desk: Desk) -
             assert "(SELECT 1) one" not in clauses[0]
             # the six calls of a group are one select of the batch: one part by ID, one by handle
             assert clauses[0].count("FROM unnest(%s::uuid[], %s::text[])") == (2 if tree is trees[3] else 1)
-            if reads_derived:
-                assert query.joined_condition(parsed, reader)[2][0].startswith("LEFT JOIN LATERAL (")
+            # without a source the statement provides, the condition is `condition`'s, joins none
+            alone = query.joined_condition(parsed, reader, {})
+            assert (alone[0], alone[1], alone[2]) == (*query.condition(parsed, reader), [])
             found = counted(joined=(clauses, params, joins))
             assert found == counted(where=query.condition(parsed, reader)), tree
             apart = {"where": {key: [{"and": [child]} for child in children] for key, children in tree.items()}}
             if "not" not in tree:
                 assert found == counted(where=query.condition(query.parse(json.dumps(apart)), reader)), tree
     assert _counted(desk, {"where": trees[0]}) == len(_ids(_list(desk, {"where": trees[0]})))
+    # a derived source the statement does not hold (`epic`) stays a sub-select per task beside the joined one
+    mixed = query.parse(json.dumps({"where": {"or": [_leaf("epic", "empty"), empty, calls[0]]}}))
+    (clause,), _params, joins = query.joined_condition(mixed, reader, read.COUNTED_SOURCES)
+    assert joins == [f"CROSS JOIN LATERAL ({query_fields.ATTENTION_CODES}) att"]
+    assert clause.count("(SELECT 1) one") == 1
+    assert "hub.task_attention" not in clause
+    with desk.hub.pool.connection() as connection:
+        found = read.count_tasks(
+            connection,
+            [UUID(desk.wg)],
+            state=None,
+            ticket=read.TicketFilter(),
+            today=today,
+            joined=([clause], _params, joins),
+        )
+        assert found == read.count_tasks(
+            connection,
+            [UUID(desk.wg)],
+            state=None,
+            ticket=read.TicketFilter(),
+            today=today,
+            where=query.condition(mixed, reader),
+        )
     # a function with a batch needs its members
     batch_only = QueryFunction(TASK, args=(TASK,), value=lambda _reader, _args: None, batch=lambda _r, _c: ("", []))
     with pytest.raises(RegistryError, match="batch but no members"):
