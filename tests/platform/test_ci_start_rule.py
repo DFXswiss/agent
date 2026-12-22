@@ -791,7 +791,7 @@ def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str
     return found
 
 
-RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
+RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run"
 """Every newer commit of a release pull request starts a newer run of each release workflow, which judges the new head
 (no canceller fires for a commit of develop or staging as the head of a pull request, and no release workflow has a
 concurrency group, so the older run ends by itself and reports on the older head only)."""
@@ -835,7 +835,8 @@ RELEASE_CONFLICT_RULE = (
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
-release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
+release pull request starts no newer run and its older head keeps the only run; a push canceller would race the newer
+run, so no workflow changes."""
 RELEASE_WRONG = (
     "each newer commit starts a newer run in the same group",
     # the testing spec without the conflict limit (Review 1 at 6d03e219)
@@ -904,7 +905,7 @@ def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
-def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+def test_the_docs_state_when_a_release_pull_request_s_newer_commit_starts_a_newer_run(relative: str) -> None:
     text = _doc(relative)
     assert normal(RELEASE_COMMIT_RULE) in text
     assert normal(RELEASE_CONFLICT_RULE) in text
@@ -2181,7 +2182,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
-    # cancels it in the same group: no paths filter, and the type synchronize (a review of another repository)
+    # judges the new head; nothing is cancelled: no paths filter, and the type synchronize (a review of another
+    # repository)
     *[
         (
             f"R-release-{how}-{name}",
@@ -5463,6 +5465,20 @@ def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
         "the Review 1 comment of the head exists"
     )
     assert expected in text
+
+
+def test_adr_889_no_longer_says_the_release_source_check_cancels_per_pull_request() -> None:
+    """Review 1 of #2001 (D3): the release source check has no concurrency group since #2001 (ADR-902 section 1 point
+    3), so ADR-889 names that change instead of its former group per pull request."""
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "`a38-pr-event` and `platform-release-source` already cancel per pull request" not in text
+    assert (
+        normal(
+            "`platform-release-source` did so until #2001, since which it has no concurrency group, so GitHub cancels "
+            "none of its runs ([ADR-902](902-no-ci-before-review-1.md) section 1 point 3)"
+        )
+        in text
+    )
 
 
 COMMENT_RULE = (
