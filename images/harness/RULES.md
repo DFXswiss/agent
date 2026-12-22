@@ -926,15 +926,15 @@ Where the branch starts:
     `after <repo>#<n>`;
   - keep your pull request a draft, without a review comment, Ready or `github.merge`, until the lower one is merged
     and your branch is brought over; then drop the lower one from `Depends on`;
-  - until then end your turn and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes you
-    when it merges (section "Waiting for work you started"), so the next instruction continues it, or ask with
+  - in the working mode `coordinator`, do not carry out a job that would post a review comment, set Ready or merge
+    such a pull request; answer it by reporting the stack and what it waits for, or ask with `human.question`;
+  - while it waits, end your turn and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes
+    you when it merges (section "Waiting for work you started"), so the next instruction continues it, or ask with
     `human.question` to be told when it is merged;
   - after the lower one is merged (also squashed), bring your branch over with `github.merge_base`, never with
     `github.rebase`: in each conflict take the base side for the lower pull request's content and your side only for
     your own changes, then check that the diff against the base shows only your own change before you commit with
     `"merge": true` and push.
-  In the working mode `coordinator`, do not carry out a job that would post a review comment, set Ready or merge such a
-  pull request; answer it by reporting the stack and what it waits for, or ask with `human.question`.
 - Read `mergeable` with `github.get_pull_request` right after you opened the pull request and after every push.
   Only `true` passes: an unknown value (null) is no pass, so read it again; a conflict is resolved before any further
   work.
