@@ -247,7 +247,8 @@ ROLLUP = (
 buckets for 800) - and each touched bucket reads its own five minutes of samples through the primary key (`LATERAL`;
 `OFFSET 0` keeps the planner from pulling it up into a plain join), run without JIT (`roll_up_buckets`). At 400 work
 VMs over 568,000 raw samples, with the 1,200 buckets a pass touches (the late-commit window included), the statement
-took 231-313 ms as a join of the touched buckets to every raw sample; measured figures since are in #2074.
+took 311-365 ms as a merge join of the touched buckets to every raw sample, JIT compiled; the figures since are in
+#2074.
 Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
 does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
 counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and the pass's start (`STARTED`) is not before
