@@ -47,6 +47,11 @@ the filter reveals nothing of another workgroup. With `person` each read takes t
 workgroups the caller reads and the person's tasks among them (`candidates`). Every count without `person` stays as it
 is, one statement.
 
+The age (ADR-1516 section 11, the feature `pulls_age_filter`): both reads take an optional `older`, one of
+`agent_hub.pulls.age.AGES`, and then count, sum and list only the open pull requests GitHub opened before the hub's time
+of the request minus that bound (`OLDER`), alone or together with `person`. The condition reads the stored
+`created_at` of each open pull request the count reads already, so no statement is added.
+
 Only the organization's own rows count, so a setting of another organization that names the same repository reads
 nothing of the core organization (ADR-1516 section 3).
 """
@@ -68,6 +73,7 @@ from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.pulls import age
 from agent_hub.pulls.ignores import IGNORED
 
 Connection = psycopg.Connection[Any]
@@ -95,22 +101,28 @@ ENTRIES: LiteralString = (
 """The entries of the setting with their listed row and whether its count is current (`{where}`: one more condition)."""
 
 
+OLDER: LiteralString = " AND p.created_at < " + age.OLDER
+"""The condition of the age filter on the pull request `p` (module docstring, "The age"): opened before the hub's time
+of the request minus the bound."""
+
+
 @cache
-def _mine() -> LiteralString:
+def _mine(older: bool = False) -> LiteralString:
     """The open pull requests of the person (module docstring, "The responsible person") in the current entries: those
     whose responsible task is one of the person's tasks `%(tasks)s` (`candidates`). The rule runs once over the open
     pull requests it can name a task for: a `claimed` one by its rows in one grouped pass (`tasks.RESPONSIBLE_BY_ROWS`,
     the task links joined once), an unclaimed one only by its title's task prefix, and only where that prefix is one of
     the person's tasks' (`%(prefixes)s`), through `tasks.responsible_join`. Every other open pull request costs one look
-    at its row. The rule's module is imported here, not with this one: it would close an import cycle through the
-    readers of auto-merge."""
+    at its row. With `older` (the age filter) only those older than the age are looked at (`OLDER`). The rule's module
+    is imported here, not with this one: it would close an import cycle through the readers of auto-merge."""
     from agent_hub.pulls import tasks  # noqa: PLC0415 - see the docstring
 
     return (
         "mine_tasks AS MATERIALIZED (SELECT unnest(%(tasks)s::uuid[]) AS id),"
         " open_pulls AS MATERIALIZED (SELECT p.repo_id, p.number, p.claimed, p.title FROM hub.core_pull p"
         " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current) AND p.state = 'open'"
-        " AND (p.claimed OR p.title ~ '^[0-9a-f]{8} - ')),"
+        + (OLDER if older else "")
+        + " AND (p.claimed OR p.title ~ '^[0-9a-f]{8} - ')),"
         " by_rows AS (SELECT x.repo_id, x.number FROM open_pulls o JOIN hub.core_pull_task x ON x.repo_id = o.repo_id"
         " AND x.number = o.number AND x.org_id = %(org)s JOIN hub.task xt ON xt.id = x.task_id WHERE o.claimed"
         " GROUP BY x.repo_id, x.number HAVING " + tasks.RESPONSIBLE_BY_ROWS + " IN (SELECT m.id FROM mine_tasks m)),"
@@ -145,13 +157,14 @@ def candidates(connection: Connection, org_id: UUID, person: UUID, wgs: Sequence
 
 
 @cache
-def _counts(person: bool) -> LiteralString:
+def _counts(person: bool, older: bool = False) -> LiteralString:
     """The counts of the page (module docstring): the setting's names in order, each with the open pull requests of the
     organization's listed row of that name (the unique index `core_repo_listed_name`, the partial index of the open pull
-    requests of a repository); with `person` only those of the person (`_mine`), counted per repository in one pass."""
+    requests of a repository); with `person` only those of the person (`_mine`), counted per repository in one pass;
+    with `older` only those older than the age (`OLDER`)."""
     if person:
         return (
-            "WITH " + ENTRIES.replace("{where}", "") + ", " + _mine() + " SELECT e.name, CASE WHEN e.current THEN"
+            "WITH " + ENTRIES.replace("{where}", "") + ", " + _mine(older) + " SELECT e.name, CASE WHEN e.current THEN"
             " coalesce(c.n, 0) END FROM entries e LEFT JOIN (SELECT m.repo_id, count(*) AS n FROM mine m"
             " GROUP BY m.repo_id) c ON c.repo_id = e.repo_id ORDER BY e.position"
         )
@@ -159,7 +172,9 @@ def _counts(person: bool) -> LiteralString:
         "SELECT s.name, CASE WHEN r.id IS NULL OR r.read_at IS NULL OR r.read_error IS NOT NULL"
         " OR r.read_failure IS NOT NULL OR r.reconciled_at IS NULL"
         " OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
-        " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END"
+        " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open'"
+        + (OLDER if older else "")
+        + ") END"
         " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
         " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
         " WHERE o.org_id = %(org)s ORDER BY s.position"
@@ -173,11 +188,13 @@ AFTER_NONE = 2**31
 
 
 @cache
-def _open_list(person: bool) -> LiteralString:
+def _open_list(person: bool, older: bool = False) -> LiteralString:
     """One repository of the setting (module docstring): its name as the setting holds it, whether its count is current
     (the negation of the condition of `_counts` that makes a count null), the count, and one page of its open pull
     requests by the unique index `(repo_id, number)` or the partial index of the open ones; with `person` the count and
-    the page hold only the person's (`_mine`), as `_counts` does."""
+    the page hold only the person's (`_mine`), as `_counts` does; with `older` only those older than the age
+    (`OLDER`), in the count and the page alike."""
+    condition: LiteralString = OLDER if older else ""
     page: LiteralString = (
         " (SELECT coalesce(jsonb_agg(jsonb_build_object('number', x.number, 'title', x.title,"
         " 'author', x.author, 'draft', x.draft, 'base', x.base, 'release', x.release, 'created_at', x.created_at,"
@@ -185,11 +202,16 @@ def _open_list(person: bool) -> LiteralString:
         " FROM (SELECT p.number, p.title, p.author, p.draft, p.base, p.release, p.created_at, p.updated_at, "
         + IGNORED
         + " AS ignored FROM hub.core_pull p {join} WHERE p.repo_id = {repo} AND p.state = 'open'"
-        " AND p.number < %(after)s ORDER BY p.number DESC LIMIT %(limit)s) x)"
+        + condition
+        + " AND p.number < %(after)s ORDER BY p.number DESC LIMIT %(limit)s) x)"
     )
     if person:
         return (
-            "WITH " + ENTRIES.replace("{where}", "AND lower(s.name) = %(name)s") + ", " + _mine() + " SELECT e.name,"
+            "WITH "
+            + ENTRIES.replace("{where}", "AND lower(s.name) = %(name)s")
+            + ", "
+            + _mine(older)
+            + " SELECT e.name,"
             " e.current, CASE WHEN e.current THEN (SELECT count(*) FROM mine) END, CASE WHEN e.current THEN"
             + page.replace("{join}", "JOIN mine m ON m.repo_id = p.repo_id AND m.number = p.number").replace(
                 "{repo}", "e.repo_id"
@@ -198,8 +220,11 @@ def _open_list(person: bool) -> LiteralString:
         )
     return (
         "SELECT s.name, c.current,"
-        " CASE WHEN c.current THEN (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open')"
-        " END, CASE WHEN c.current THEN" + page.replace("{join}", "").replace("{repo}", "r.id") + " END"
+        " CASE WHEN c.current THEN (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open'"
+        + condition
+        + ") END, CASE WHEN c.current THEN"
+        + page.replace("{join}", "").replace("{repo}", "r.id")
+        + " END"
         " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
         " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
         " CROSS JOIN LATERAL (SELECT " + CURRENT + " AS current) c"
@@ -319,11 +344,18 @@ def _person_params(person: Person | None) -> dict[str, Any]:
     return {"tasks": list(person.tasks), "prefixes": sorted({str(task)[:8] for task in person.tasks})}
 
 
-def counts(connection: Connection, org_id: UUID, now: datetime, person: Person | None = None) -> dict[str, Any]:
+def _age_params(older: str | None) -> dict[str, Any]:
+    return {} if older is None else {"age_hours": age.hours(older)}
+
+
+def counts(
+    connection: Connection, org_id: UUID, now: datetime, person: Person | None = None, older: str | None = None
+) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) at the hub's time `now`, with `person`
-    only the person's open pull requests."""
+    only the person's open pull requests, with `older` (one of `age.AGES`) only those older than it."""
     rows = connection.execute(
-        _counts(person is not None), {"org": org_id, "stale": STALE_SECONDS, "now": now, **_person_params(person)}
+        _counts(person is not None, older is not None),
+        {"org": org_id, "stale": STALE_SECONDS, "now": now, **_person_params(person), **_age_params(older)},
     ).fetchall()
     repos = [{"repo": name, "open": None if count is None else int(count)} for name, count in rows]
     counted = [repo["open"] for repo in repos if repo["open"] is not None]
@@ -344,14 +376,16 @@ def open_list(
     after: int | None,
     now: datetime,
     person: Person | None = None,
+    older: str | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-list` (module docstring) for the repository `name` (`owner/name`
-    in lower case) at the hub's time `now`, with `person` only the person's; `not_found` when the setting does not
-    name it."""
+    in lower case) at the hub's time `now`, with `person` only the person's, with `older` (one of `age.AGES`) only
+    those older than it; `not_found` when the setting does not name it."""
     row = connection.execute(
-        _open_list(person is not None),
+        _open_list(person is not None, older is not None),
         {
             **_person_params(person),
+            **_age_params(older),
             "org": org_id,
             "user": user,
             "name": name,

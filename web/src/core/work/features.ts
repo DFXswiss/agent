@@ -168,6 +168,14 @@ export const PULLS_ONE_PAGE = 'pulls_one_page';
 /** Whether this hub has the one complete page "Pull Requests" switched on. */
 export const pullsOnePageOn = (state: StoreState): boolean => featureOn(state.config.config, PULLS_ONE_PAGE);
 
+/** The age filter of the one page "Pull Requests" (ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md): on, the
+ *  filter at the top of `/o/:org/pulls` also offers the age (All, > 24h, > 3d, > 7d), which reaches every read of the
+ *  page as the query `age`, and the figure "Older than 24 h" leaves the page. Off, the page is as before. */
+export const PULLS_AGE_FILTER = 'pulls_age_filter';
+
+/** Whether this hub has the age filter of the one page "Pull Requests" switched on. */
+export const pullsAgeFilterOn = (state: StoreState): boolean => featureOn(state.config.config, PULLS_AGE_FILTER);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

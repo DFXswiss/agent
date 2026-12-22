@@ -31,8 +31,9 @@ figure and the list agree; `uncounted` names the repositories of the setting wit
 requests no row holds (as `overview.counts` names them). The filters are the hub's, checked by the route: `repo`
 (an entry of the setting, any case, else `404 not_found`), `state` (`STATES`), `person` (a user: the open pull
 requests whose responsible task in a workgroup the caller reads is that person's, by `overview.candidates`; `none`:
-those without a responsible task, `tasks.none_where`), `age` (`AGES`: open for longer than a day, a week or 30 days)
-and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change,
+those without a responsible task, `tasks.none_where`), `age` (`AGES`: open for longer than a day, a week or 30 days;
+with the feature `pulls_age_filter` also the choices `24h`, `3d` and `7d` of the age filter at the top of the page,
+`HOURS`) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change,
 `state` by the order of precedence of `state`, then newest first). A page holds at most `OPEN_ALL_MAX` rows; `after`
 is the ID of the last row of the page before (keyset paging in the chosen order).
 
@@ -55,7 +56,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import overview, tasks
+from agent_hub.pulls import age, overview, tasks
 
 Connection = psycopg.Connection[Any]
 
@@ -85,6 +86,9 @@ running, or no check at all), Review 1 and Review 2 (missing on the head, or wit
 NEXT = ("person", "author", "merge", "ci", "release")
 AGES = {"day": 24, "week": 24 * 7, "month": 24 * 30}
 """The filter `age`: open for longer than this many hours."""
+HOURS = {**AGES, **age.AGES}
+"""The bound of every value of `age`: those of `AGES` and, while the feature `pulls_age_filter` is on (the route checks
+it), the choices of the age filter at the top of the page (`agent_hub.pulls.age.AGES`, ADR-1516 section 11)."""
 SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
@@ -288,7 +292,7 @@ def open_all(
     if found.state is not None:
         params["rank"] = STATES.index(found.state) + 1
     if found.age is not None:
-        params["hours"] = AGES[found.age]
+        params["hours"] = HOURS[found.age]
     if found.person is not None:
         mine = overview.candidates(connection, org_id, found.person, wgs)
         params["tasks"] = mine

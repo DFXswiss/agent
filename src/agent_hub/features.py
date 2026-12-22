@@ -242,6 +242,13 @@ route `PUT /v1/github-identities/{id}/head-read-installation`, the verification 
 `dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
 verified and every head read goes through the organization's chosen installation as before; a stored authorization
 stays stored and is used by nothing."""
+PULLS_AGE_FILTER = "pulls_age_filter"
+"""The age filter of the one page "Pull Requests" (ADR-1516 section 11, the owner's order of 2026-12-22,
+contracts/changes/PULLS-AGE-FILTER.md): the query `age` (`24h`, `3d`, `7d`, `agent_hub.pulls.age`) of
+`GET /v1/orgs/{org}/pulls/open-counts`, `.../open-list`, `.../open-history` and `GET /v1/workgroups/{wg}/pr-links`,
+and those three values of `age` of `.../open-all`, which keep only the pull requests open for longer than that. Off,
+the query is no parameter of those routes and `open-all` takes only its values of before; the snapshots of the open
+history count their pull requests per age whatever the switch, as data the hub keeps."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -283,6 +290,7 @@ FEATURES = (
     FLEET_DEVICE_HARDWARE,
     PULLS_ONE_PAGE,
     HEAD_READ_INSTALLATION,
+    PULLS_AGE_FILTER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
