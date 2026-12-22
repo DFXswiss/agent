@@ -32,7 +32,7 @@
     },
     "purpose": {
       "type": "string",
-      "description": "What the VM is for (ADR-1836): a test_run or ci VM needs the run_disk_gib of the device's class whatever its cores (contracts/vm/packages.json, contracts/changes/ADR-1085-run-disk.md); absent: ci for the kind ci, else work.",
+      "description": "What the VM is for (ADR-1836): a test_run or ci VM needs the run_disk_gib of the device's class whatever its cores (contracts/vm/packages.json, contracts/changes/ADR-1085-run-disk.md); absent: work for every kind (an older runner, which clones the disk of its cores).",
       "enum": [
         "work",
         "test_run",

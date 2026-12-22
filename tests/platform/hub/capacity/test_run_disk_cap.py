@@ -102,6 +102,8 @@ def test_the_hubs_need_of_a_test_or_ci_start_is_the_disk_its_clone_gets() -> Non
 def test_a_work_start_names_the_purpose_that_sizes_its_disk() -> None:
     session = "01a23640-0acc-7a10-bd28-7c9c4c0abcfb"
     base = {"session_id": session, "ticket": "0123456789abcdef", "cpus": 8, "action": "poll"}
-    assert starts.Request.model_validate({**base, "kind": "ci"}).disk_purpose == "ci"
+    assert starts.Request.model_validate({**base, "kind": "ci", "purpose": "ci"}).disk_purpose == "ci"
+    # an older runner names no purpose and clones even a CI VM at the disk of its cores: the hub reserves that disk
+    assert starts.Request.model_validate({**base, "kind": "ci"}).disk_purpose == "work"
     assert starts.Request.model_validate({**base, "kind": "work"}).disk_purpose == "work"
     assert starts.Request.model_validate({**base, "kind": "work", "purpose": "test_run"}).disk_purpose == "test_run"

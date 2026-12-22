@@ -53,8 +53,11 @@ def m6(scene: Moves, *devices: Actor) -> None:
     scene.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = ANY(%s::uuid[])", [d.id for d in devices])
 
 
-def sized(session: str, ticket: int, cpus: int, action: str = "poll", kind: str = "work") -> dict[str, Any]:
-    return {**request(session, ticket, action), "cpus": cpus, "kind": kind}
+def sized(
+    session: str, ticket: int, cpus: int, action: str = "poll", kind: str = "work", purpose: str | None = None
+) -> dict[str, Any]:
+    named = {} if purpose is None else {"purpose": purpose}
+    return {**request(session, ticket, action), "cpus": cpus, "kind": kind, **named}
 
 
 def ticket(scene: Moves, session: str) -> list[tuple[Any, ...]]:
@@ -200,7 +203,8 @@ def test_a_subagent_that_fits_later_waits_with_the_disk_as_reason(scene: Moves) 
     assert ticket(scene, sub) == [(None, "disk", 15 * GIB, False)]
 
 
-def test_a_ci_check_its_controller_can_never_hold_ends_at_once(scene: Moves) -> None:
+def ci_session(scene: Moves) -> str:
+    """A working main session whose task has a pull-request link of the workgroup: its CI checks may start."""
     task, session = scene.task(state="working")
     scene.desk.execute(
         "INSERT INTO hub.pr_link (wg_id,epoch,tag,task_id,session_id,created_at) VALUES (%s,1,'test',%s,%s,%s)",
@@ -209,15 +213,32 @@ def test_a_ci_check_its_controller_can_never_hold_ends_at_once(scene: Moves) -> 
         session,
         scene.now(),
     )
+    return session
+
+
+def test_a_ci_check_its_controller_can_never_hold_ends_at_once(scene: Moves) -> None:
+    session = ci_session(scene)
     # a device whose most for one VM is below the disk of a CI VM (the class's `run_disk_gib`, 15 GiB)
     scene.desk.online(scene.room, {**NEW_MINI, disk.ROOM: 10 * GIB, disk.MAX: 10 * GIB})
     controller = scene.fleet.client(scene.room)
-    answer = controller.post(PATH, json=sized(session, 1, 8, kind="ci")).json()
+    answer = controller.post(PATH, json=sized(session, 1, 8, kind="ci", purpose="ci")).json()
     assert (answer["state"], answer["need_mib"], answer["max_mib"]) == ("impossible", 15 * GIB, 10 * GIB)
     # ADR-1085 addendum of 2026-12-22: on the new mini (60 GiB at most) a CI check of 8 cores fits, since its disk is
     # the cap, not the 120 GiB of its cores
     scene.desk.online(scene.room, NEW_MINI)
-    assert controller.post(PATH, json=sized(session, 2, 8, kind="ci")).json() == {"state": "grant"}
+    assert controller.post(PATH, json=sized(session, 2, 8, kind="ci", purpose="ci")).json() == {"state": "grant"}
+
+
+def test_a_ci_check_of_an_older_runner_without_purpose_needs_the_disk_of_its_cores(scene: Moves) -> None:
+    """An older runner names no `purpose` and still clones a CI VM at the disk of its cores (120 GiB for 8 cores);
+    the hub is deployed first, so it must reserve that disk, never the capped `run_disk_gib` (15 GiB): on the new mini
+    (60 GiB at most for one VM) such a check can never fit, where the same check of a current runner gets its grant."""
+    session = ci_session(scene)
+    scene.desk.online(scene.room, NEW_MINI)
+    controller = scene.fleet.client(scene.room)
+    answer = controller.post(PATH, json=sized(session, 1, 8, kind="ci")).json()
+    assert (answer["state"], answer["need_mib"], answer["max_mib"]) == ("impossible", 120 * GIB, 60 * GIB)
+    assert ticket(scene, session) == [(None, "disk", 120 * GIB, True)]
 
 
 def test_a_main_session_no_device_can_ever_hold_ends_at_once(scene: Moves) -> None:

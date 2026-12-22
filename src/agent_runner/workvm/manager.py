@@ -1086,14 +1086,14 @@ class WorkVms:
     def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
         self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
+        """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
+        pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
+        (`_disk_fits`, `Deps.disk_measured`, `slot_state`, `capacity.usage`)."""
         self.base_gib = 0
         """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
         self.over_cap: set[tuple[int, int]] = set()
         """`(base GiB, cap GiB)` already alarmed: a base larger than the disk cap of test and CI VMs
         (`_clone_gib`, log line `runner.alert workvm_disk_over_cap`, once per base and cap)."""
-        """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
-        pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
-        (`_disk_fits`, `Deps.disk_measured`, `slot_state`, `capacity.usage`)."""
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
         # Cancellation handles only. No ordering or memory is reserved while the hub holds a ticket.

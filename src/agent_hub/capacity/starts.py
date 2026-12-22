@@ -107,12 +107,14 @@ class Request(BaseModel):
     action: Literal["poll", "refuse", "close"]
     purpose: Literal["work", "test_run", "ci"] | None = None
     """What the VM is for (ADR-1836's purposes): a `test_run` or `ci` VM needs the class's `run_disk_gib` whatever its
-    cores (`disk.need_mib`, ADR-1085 addendum of 2026-12-22); absent: `ci` for the kind `ci`, else `work`."""
+    cores (`disk.need_mib`, ADR-1085 addendum of 2026-12-22); absent: `work` for every kind."""
 
     @property
     def disk_purpose(self) -> str:
-        """The purpose that sizes the disk: the kind `ci` is always a CI VM, else the named purpose or `work`."""
-        return "ci" if self.kind == "ci" else (self.purpose or "work")
+        """The purpose that sizes the disk: the named purpose, else `work` for every kind. Only an older runner names
+        none, and it still clones the disk of its cores also for a `ci` start (the hub is deployed first), so a start
+        without `purpose` reserves that disk, never the capped `run_disk_gib`."""
+        return self.purpose or "work"
 
 
 def _admit(
