@@ -89,6 +89,38 @@ def test_a_refused_code_of_the_real_full_login_ends_code_invalid(store_dsn: str,
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
+FULL_THEN = (
+    "import sys; "
+    'print("If the browser didn\'t open, visit:", flush=True); '
+    "print('https://auth.example/oauth/authorize?x=1', flush=True); "
+    "print('Paste code here if prompted >', flush=True); "
+    "sys.stdin.readline(); "
+    "print(\"Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in "
+    'again.", flush=True); sys.exit(1)'
+)
+"""A full login whose save failed after the code: the text of the real program for a failed keychain lookup (the login
+double's `auth login` with a failing lookup shows the same, `doubles/login_cli/test_full_login.py`; through the relay
+its private `security` answers lookups with 44, so the double cannot fail there and a one-off stands for it)."""
+
+
+def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, tmp_path: Path) -> None:
+    """The other arm of CLI-355 decision 7: a full login that ends non-zero without the refusal text is no refused code;
+    the relay answers `login_cli_failed` and stores nothing."""
+
+    async def check(run: Run) -> None:
+        hub = SubscriptionHub(run.env.hub).install()
+        first = await run.wait_bodies(1)
+        assert first[0]["url"] == "https://auth.example/oauth/authorize?x=1"
+        follow = await run.follow({"code": "some#code"})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
+        assert hub.puts == []
+
+    body = {"mode": "manual", "subscription_id": RECORD}
+    argv = script_argv(FULL_THEN)
+    run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
+
+
 def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_profile_scope(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
