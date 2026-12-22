@@ -318,6 +318,10 @@
         "pulls_one_page": {
           "type": "boolean",
           "description": "ADR-1516 section 9 (contracts/changes/PULLS-ONE-PAGE.md): the web client shows every view of the open pull requests on the one page /o/:org/pulls, and GET /v1/workgroups/{wg}/pr-links takes the query person, which keeps only that responsible person's links in the rows, counts and stale_people; absent from a hub older than the feature, which a client reads as off"
+        },
+        "e93_agent_db_authority": {
+          "type": "boolean",
+          "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

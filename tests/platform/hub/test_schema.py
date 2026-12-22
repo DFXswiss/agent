@@ -1673,6 +1673,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("built_at", TS),
         ("source_read_at", TS),
     ],
+    # the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision)
+    "core_pull_decision": [
+        ("repo_id", U),
+        ("number", INT),
+        ("org_id", U),
+        ("head_sha", T),
+        ("assessed_sha", T),
+        ("verdict", T),
+        ("blockers", A),
+        ("rule_version", T),
+        ("assessed_at", TS),
+        ("facts_built_at", TS),
+        ("pull_changed_at", TS),
+    ],
     "core_repo": [
         ("id", U),
         ("org_id", U),
@@ -3462,6 +3476,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
     "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
+    "core_pull_decision": ("repo_id", "number"),  # E-93, ADR-1869 part 1
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "ui_health_slot": ("day", "version", "view", "slot"),
@@ -3551,6 +3566,9 @@ PLAINTEXT_ALLOWED = {
     # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
     # row ID, never a name
     ("core_pull_facts", "repo_id"),
+    # the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision): the
+    # repository's row ID, never a name
+    ("core_pull_decision", "repo_id"),
     # the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the
     # repository's row ID, never a name
     ("core_pull_order", "repo_id"),
@@ -3959,6 +3977,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("core_pull_intent", "(repo_id, number, head_sha, recorded_at)"),
         ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
         ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
+        # E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision: the decisions whose pull request may end
+        ("core_pull_decision", "(repo_id, number) WHERE (verdict <> 'ended'::text)"),
         # ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded
         ("core_pull_intent_run", "(org_id, key, outcome)"),
         ("core_pull_intent_run", "(org_id, key) WHERE (outcome <> 'claimed'::text)"),
@@ -4430,6 +4450,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "deploy_target",  # retired, never deleted (E-66, migration 20261219165955_deploy_mailbox)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
+            "core_pull_decision",  # overwritten, never deleted (E-66, migration 20261222132748_e93_pull_decision)
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",
