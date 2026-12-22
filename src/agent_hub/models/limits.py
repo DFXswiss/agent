@@ -102,7 +102,12 @@ while the record had free quota):
 
 - a readable reading of the record (`read`; a reading the usage endpoint refused, `unavailable`, never reaches it)
   taken after the block and after the record's current version was written (`updated_at`): the usage endpoint
-  accepted the token of that version;
+  accepted the token of that version. The organization's subscription of a further program's family (its primary
+  record of `<family>_subscription`, ADR-1882 as amended on 2026-12-21) is read by its measuring device under the
+  family's key of the organization (`own:<family>:<org>`), while its sessions are ordered and limited under the
+  record's ID: such a reading is applied to the record's key as well (`agent_hub.models.outbox.quota_read`), so it
+  ends the record's blocks and the hub decides again for the record's sessions like for every record of the
+  organization;
 - an answered request (`worked`, from a `usage` item with output tokens and the request's time `at`) of a session
   whose order in effect at `at` - the newest order the hub made for it up to then - named the record and was carried
   out, made after the block and after the current version was written. An item without `at` (an older runner) ends

@@ -218,18 +218,28 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
     limit either, but the usage area dropped the windows read before it (`hub.quota_snapshot`) or stored it as the
     family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
-    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it."""
+    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it.
+
+    A reading of a family whose owner is an organization holding the family's subscription as its primary record
+    (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its sessions are
+    ordered under the record's ID (`access.org_program_step`), so the reading is applied to the record's key too
+    (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record that works
+    again")."""
     if binding.family_ignored(body.family):
         return
+    keys: list[str]
     if body.family is not None:
-        key = limits.own_key(body.owner_id, body.family)
+        keys = [limits.own_key(body.owner_id, body.family)]
+        held = access.org_record(item.connection, UUID(str(body.owner_id)), f"{body.family}_subscription")
+        keys += [] if held is None else [str(held)]
     else:
-        key = body.subscription_id or limits.own_key(body.owner_id)
+        keys = [body.subscription_id or limits.own_key(body.owner_id)]
     if body.unavailable:
         if body.subscription_id is None:
-            _again(item, access.READING, limits.sessions_on(item.connection, [key], waiting=True))
+            _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
         return
-    _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
+    windows = [entry.model_dump() for entry in body.windows]
+    _read(item, [(key, windows, moment(body.fetched_at)) for key in keys])
 
 
 def _online(item: ItemContext) -> relay.Online:

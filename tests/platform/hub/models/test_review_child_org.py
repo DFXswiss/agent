@@ -249,6 +249,71 @@ def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_f
     ]
 
 
+def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | None]:
+    """The organization's reading of the second program's family, pushed by the device that holds its key (its
+    measuring device, `polling.poll_owners` of an organization) as `quota` with `family` and the organization as
+    owner."""
+    from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
+
+    body: dict[str, Any] = {
+        "owner_id": _desk(keys).org,
+        "family": "openai",
+        "fetched_at": format_time(keys.hub.clock()),
+    }
+    if unavailable:
+        body["unavailable"] = True
+    else:
+        body["windows"] = [{"window": "five_hour", "used_percent": 12, "resets_at": None, "severity": None}]
+    keys.online(keys.device)
+    return keys.status("quota", body, keys.device)
+
+
+def test_a_reading_of_the_organizations_subscription_ends_a_wrong_block_and_decides_again(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1979: the measuring device reads the organization's record under the family's key of the
+    organization (`own:openai:<org>`), while the limits of its sessions are kept under the record's ID. A readable
+    reading is applied to the record's key as well (`outbox.quota_read`): it ends a block of the record's current
+    version made of one wrong `401`/`403` (`limits._works`, "A record that works again"), and the hub decides again for
+    the sessions on the record (`limits.sessions_on`); a reading the usage endpoint refused (`unavailable`) ends
+    nothing but decides again for the sessions that wait on the record."""
+    from agent_hub.models import limits, pending  # noqa: PLC0415
+    from agent_hub.usage import binding  # noqa: PLC0415
+
+    session, record = _pinned_main(keys)
+    now = keys.hub.clock()
+    # the record's current version was written before the block and the reading
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", now - timedelta(hours=1), record)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at,"
+        " identity) VALUES (%s, %s, 'blocked', %s, NULL, %s, %s, %s, %s, '1')",
+        new_id(), record, now - timedelta(minutes=1), _desk(keys).org, session, keys.device.id, now,
+    )  # fmt: skip
+    queued: list[tuple[str, list[Any]]] = []
+    reported = pending.sessions
+
+    def spy(connection: Any, effects: Any, sessions: Any, trigger: str, at: Any) -> None:
+        queued.append(("reported", sorted(str(found) for found in sessions)))
+        reported(connection, effects, sessions, trigger, at)
+
+    monkeypatch.setattr(pending, "sessions", spy)
+    binding.bind(keys.hub.config)
+    try:
+        # refused by the usage endpoint: the block stays, the sessions that wait on the record are asked again
+        assert _org_reading(keys, unavailable=True) == ("ok", None)
+        assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", record) == [(None,)]
+        assert queued == [("reported", [])]
+        queued.clear()
+        # readable: the block of the record's current version ends by the reading, its session is decided again
+        assert _org_reading(keys) == ("ok", None)
+    finally:
+        binding.unbind()
+    assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", record) == [
+        (limits.ENDED_BY_READING,)
+    ]
+    assert ("reported", [session]) in queued
+
+
 def test_two_sessions_of_one_organization_read_its_record_once_in_a_pass(keys: Keys) -> None:
     """ADR-1191 section 4: a pass of `access.decide_again` reads the organization's record of the family once for
     every session of the organization pinned to the second program (`org_record` with the pass's kept reads)."""

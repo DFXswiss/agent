@@ -99,6 +99,7 @@ The subscription of the second program is held by the organization exactly like 
    It takes the task owner's own record of the same family and model only when the organization holds none, the session's device does not hold `OCK`, or the organization's record is used up or refused.
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
+   A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
    Such a session is no session of the first program's subscriptions of the organization: the hold by urgency never holds it by their figure (`access._subject` names no source for a session pinned to a further family).
    Its row of the decision log names no source (`access._logged_source`), so it is no moment they served again (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends no outage of them.
    The log row keeps the record's ID in `chosen`; the current order keeps `shared`, which the runner reads; no schema or index changes.
@@ -107,6 +108,8 @@ The subscription of the second program is held by the organization exactly like 
    It renews a running session from the organization's cached version (`model.gateways._organization_target`); the stamp names the organization, so the owner's own record of the same version is another access.
    In the relay form (05-runner.md section 10.2a) the central executor opens the same record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver`): only while it holds the organization's credential key and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
    Every device of the organization, the executor included, re-reads the record on the organization's change notice (`credentials.identities.refresh`), and the session keeps the label `subscription` (`model.ordered.label_of`).
+   A runner of version 8 refuses the order `shared` of such a session and a `program.login` naming `owner`, so this amendment raises `RUNNER_VERSION` to 9 (E-89, `agent_hub.device.runner_version.RAISES`, kind `rule`).
+   The hub's `MINIMUM` stays 6 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so an older runner keeps its work and refuses only those two forms (`contracts/changes/org-program-subscription.md`).
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
 6. **The device's check of the request.**
