@@ -276,8 +276,7 @@ def test_the_gates_already_read_the_pull_request(store_dsn: str, start_github: A
 
 def test_every_caller_reads_the_files_with_its_own_client() -> None:
     """The migration check opens no client of its own (ADR-1153): the gates' reads of every merge hold the pull
-    request's files through the light-check rule's reads, auto-merge's facts client through its `READS`."""
-    assert merge.LIGHT_READS >= merge.MIGRATION_READS
+    request's files (`gate_reads`), auto-merge's facts client through its `READS`."""
     assert merge.gate_reads(WorkgroupSettings(frozenset(), (), False), None, REPO) >= merge.MIGRATION_READS
     assert frozenset(automerge.READS) >= merge.MIGRATION_READS
 

@@ -1,9 +1,10 @@
 """Executors `github.get_pull_request` and `github.create_pull_request` (05-runner.md section 12.1, 03-api.md
 section 9).
 
-`get_pull_request` answers brief unless `brief` is false or `body_offset` is given (`_brief`); a brief answer is read
-with one GraphQL query (`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is
-the same either way.
+`get_pull_request` answers brief unless `brief` is false or `body_offset` is given (`_brief`); a brief answer of a pull
+request of a core repository comes from the hub's reader while it keeps it fresh (`hubpull.brief`, ADR-1417 amendment
+of 2026-12-21: no request to GitHub, `hub_read_at` names its age), else it is read with one GraphQL query
+(`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is the same either way.
 The full answer: `GET /repos/{r}/pulls/{n}`,
 `GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
 while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the bound of
@@ -54,7 +55,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import app, merge, ops, pullbatch, pullquery
+from agent_runner.github import app, hubpull, merge, ops, pullbatch, pullquery
 from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -192,15 +193,24 @@ def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str | None]:
     return {"review2_model": None if model == review_rule.GOVERNED_UNKNOWN else model}
 
 
+async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
+    """The brief answer (module docstring): the hub's state of a core pull request without a request to GitHub, else
+    one GraphQL query, REST the fallback."""
+    kept = await hubpull.brief(ctx, repo, number)
+    if kept is not None:
+        return {**kept, **review2_of(repo, kept)}
+    queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)
+    pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
+    result, cut_title, _cut_body = _header(pull)
+    result.update(mergeability(pull))
+    result.update(review2_of(repo, result))
+    return await _brief(client, repo, result, cut_title, state)
+
+
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     if app.brief_read(ctx.params):
-        queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)  # one GraphQL query, REST the fallback
-        pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
-        result, cut_title, _cut_body = _header(pull)
-        result.update(mergeability(pull))
-        result.update(review2_of(repo, result))
-        return await _brief(client, repo, result, cut_title, state)
+        return await _brief_read(ctx, client, repo, number)
     offset = int(ctx.params.get("body_offset", 0))
     # a continuation of the body reads the pull request once: no files, comments or patches, no wait for `mergeable`
     pull = await read_pull(client, repo, number, settled=offset == 0)

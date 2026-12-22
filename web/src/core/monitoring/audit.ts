@@ -232,6 +232,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.central_secrets',
   'read.device.context',
   'read.device.context.chunk',
+  'read.device.core_pull',
   'read.device.core_repos',
   'read.device.credential',
   'read.device.fix_orders',

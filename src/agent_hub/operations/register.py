@@ -98,9 +98,12 @@ registration runs in one transaction:
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
-   no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
-   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
-   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   no subagent yet), before any child or device. One with the rights profile `review` of a task without a pin whose
+   model the hub's catalog does not offer is `rejected` `model_not_allowed` unless it is the reviewer of ADR-1882
+   decision 4 (the runner passes such a request on, ADR-1882 amendment of 2026-12-21). H4c (ADR-1259 section 3, rule
+   E-76, `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file is no state the default branch held (`changed`)
+   or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
@@ -241,6 +244,13 @@ CHILD_VERSION_REFUSAL = "workvm_unavailable"
 version and no other device takes the child (KONZEPT E-89, `agent_hub.operations.placement.below_minimum`): an
 existing code of the closed list that an older runner reads, and that says what is true for the session - no place
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
+CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
+child cannot wait for a device: the parent's runner has not announced `capacity.move`, no other active device of the
+workgroup did, or the child runs a program of its own (ADR-1882) (rule E-92, `agent_hub.operations.placement.Waits`):
+the same existing code of the closed list as `CHILD_VERSION_REFUSAL`, read
+by every runner, and what is true - no place for a work VM of the child now, ask again later. No full or ineligible
+device is named instead."""
 
 
 class DedupeRequest(Strict):
@@ -835,7 +845,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     """H4b: a `subagent.request` of a task pinned to a combination (ADR-1027 section 6) that names a model outside the
     combination is `rejected` `params_invalid` - the child runs the pinned program, family and access kind, only a
     model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
-    (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
+    (the contract refuses it). A task without a pin (or while the pin does not hold) refuses a `review` request whose
+    model the hub's catalog does not offer, `rejected` `model_not_allowed`: the runner passes such a request on
+    unchecked (ADR-1882 decision 4 as amended 2026-12-21) and only the reviewer the hub decided leaves the catalog.
+    None for every other request."""
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
@@ -850,11 +863,15 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
         # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
-    if held is None or request.child_model is None:
+    if request.child_model is None:
         return None
-    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
-        return None
-    return "rejected", "params_invalid"
+    model = str(request.child_model)
+    if held is None:
+        # ADR-1882 decision 4 as amended 2026-12-21: the runner passes on a `review` request whose model its packaged
+        # catalog does not list, so a task without a pin takes only a model the hub's catalog offers
+        unknown = request.child_profile == review_child.PROFILE and not known.catalog.offered(model)
+        return ("rejected", "model_not_allowed") if unknown else None
+    return None if combinations.model_allowed(known.catalog, held, model) else ("rejected", "params_invalid")
 
 
 def _review_decision(
@@ -975,11 +992,15 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None]:
+) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device."""
+    would not start it on the model of its owner's setting for subagents, or of its own program (ADR-1882) for which no
+    device runs that program, is refused (`CHILD_MODEL_REFUSAL`); one with no usable eligible device with room that
+    cannot wait for one (`placement.Waits`, not `routable`: the parent's runner cannot follow a child elsewhere, no
+    other device could take it, or it runs a program of its own) is refused `CHILD_CAPACITY_REFUSAL`
+    (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner version), a routable one is accepted and waits
+    without a device; every other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -992,10 +1013,13 @@ def _child_placement(
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
     )
-    if device is None:
+    if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
-        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
+        if old:
+            return "denied", CHILD_VERSION_REFUSAL, None
+        # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
+        return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device
 
 

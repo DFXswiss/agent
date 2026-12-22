@@ -180,9 +180,10 @@ def test_the_hub_refuses_a_release_on_the_facts_of_the_pre_check(
 def test_a_base_that_does_not_read_is_refused_by_the_pre_check(
     store_dsn: str, tmp_path: Path, found: dict[str, Any]
 ) -> None:
-    """A base that does not read fails closed before the hub's release check: the review and light-check rules of every
-    merge (ADR-1153) cannot read the rules of an unnamed base, so the pre-check refuses it (`upstream_error`), no
-    release fact is sent and nothing is merged."""
+    """A base that does not read fails closed before the hub's release check: the checks of the merge (protected
+    branches, agent CI's gate, the migration and text checks) cannot read the rules of an unnamed base, so the pre-check
+    refuses it (`upstream_error`, `merge._pull`; since WP-29c without the review and light-check rules that refused it
+    before), no release fact is sent and nothing is merged."""
     calls: list[str] = []
 
     async def body(r: R10) -> None:
