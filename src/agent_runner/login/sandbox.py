@@ -13,7 +13,8 @@ Every automatic login drives its own browser, nothing is shared between logins:
   on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
-selector, `click_at` a viewport point, and `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None). Every
+selector, `click_at` a viewport point, `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
+(a script's value and the picture of the same moment, one helper call in the login VM). Every
 failure is `SandboxError` with a short reason (never a page text or secret); the automation treats it as
 `browser_failed`.
 """
@@ -54,6 +55,10 @@ IMAGE_BYTES = 100 * 1024
 QUALITIES = (60, 45, 30)
 CALL_TIMEOUT = 27.0
 TLS_TIMEOUT = 10.0
+BROWSER_ARGS = ("--disable-blink-features=AutomationControlled",)
+"""The login browser does not announce itself as remote-controlled (`navigator.webdriver`), so the provider's check for
+humans judges the owner's answer and not the driver of the page (2026-12-22); the owner still answers every check. The
+login VM's browser takes the same flag (`workvm-browser`), the login container's too (`image/server.js`)."""
 BROWSERS_DIR = "ms-playwright"
 """Chromium of the platform install profile, below the runner home (`profile.py`)."""
 
@@ -143,10 +148,17 @@ class HelperSandbox:
         await self._call("browser_click", {"x": x, "y": y})
 
     async def picture(self) -> Picture | None:
-        """The viewport for a check for humans; only this call asks the helper for a picture, and it goes to the hub's
-        relay only, never into a stored response or event (ADR-100 amendment of 2026-12-12)."""
+        """The viewport for a check for humans; only this call and `observe` ask the helper for a picture, and it goes
+        to the hub's relay only, never into a stored response or event (ADR-100 amendment of 2026-12-12)."""
         image = (await self._call("browser_evaluate", {"expression": "0"}, picture=True))[1]
         return None if image is None else Picture(image.width, image.height, image.jpeg)
+
+    async def observe(self, script: str) -> tuple[str, Picture | None]:
+        """`evaluate(script)` and the picture of the same moment in one helper call: a check for humans looks at the
+        page once per round instead of twice (each call goes through the VM's shell, 2026-12-22)."""
+        answer, image = await self._call("browser_evaluate", {"expression": script}, picture=True)
+        picture = None if image is None else Picture(image.width, image.height, image.jpeg)
+        return answer.result or "null", picture
 
     async def close(self) -> None:
         await self.release()
@@ -231,7 +243,7 @@ class ProcessSandbox:
         manager = starter()
         try:
             pin = await asyncio.to_thread(server_pin, url)
-            args = [] if pin is None else [f"--ignore-certificate-errors-spki-list={pin}"]
+            args = [*BROWSER_ARGS, *([] if pin is None else [f"--ignore-certificate-errors-spki-list={pin}"])]
             playwright = await manager.__aenter__()
             context = await playwright.chromium.launch_persistent_context(str(profile_dir), headless=True, args=args)
             page = await context.new_page()
@@ -269,6 +281,10 @@ class ProcessSandbox:
             if len(data) <= IMAGE_BYTES:
                 return Picture(int(size["width"]), int(size["height"]), data)
         return None
+
+    async def observe(self, script: str) -> tuple[str, Picture | None]:
+        """`evaluate(script)` and the picture (`HelperSandbox.observe`); here both are local calls."""
+        return await self.evaluate(script), await self.picture()
 
     async def close(self) -> None:
         try:

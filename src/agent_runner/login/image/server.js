@@ -14,6 +14,8 @@ delete process.env.LOGIN_TOKEN; // the browser it launches does not inherit it
 chromium
   .launchServer({
     headless: true,
+    // not announced as remote-controlled (`navigator.webdriver`), as the login VM's browser (sandbox.BROWSER_ARGS)
+    args: ["--disable-blink-features=AutomationControlled"],
     host: "127.0.0.1",
     port: 3000,
     wsPath: "/" + token,

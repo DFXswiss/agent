@@ -40,6 +40,13 @@ const SOCKET = process.env.WORKVM_BROWSER_SOCKET || '/run/workvm-browser.sock';
 const DIRECT_START = process.env.WORKVM_BROWSER_START === 'direct';
 const UNIT = 'workvm-browser';
 const VIEWPORT = { width: 1280, height: 800 };
+// The X screen holds the whole window: the viewport plus the browser's own bars (tabs, address line). With a screen of
+// only the viewport's size the window reached below its edge (outerHeight 931 on a screen of 800, 2026-12-22): a person
+// on VNC could not see or click the bottom of the page, and a window larger than its screen is no real one.
+const SCREEN = { width: VIEWPORT.width, height: 1024 };
+// The browser does not announce itself as remote-controlled (`navigator.webdriver`), so a provider's check for humans
+// judges the person's answer and not the driver of the page; the person still answers every check (2026-12-22).
+const BROWSER_ARGS = ['--disable-blink-features=AutomationControlled'];
 const DISPLAY_NAME = ':99';
 const XVFB = '/usr/bin/Xvfb';
 const DISPLAY_WAIT_MS = 5000;
@@ -915,7 +922,7 @@ async function startDisplay() {
   if (process.env.WORKVM_BROWSER_DISPLAY === 'none' || !fs.existsSync(XVFB)) return null;
   const socketPath = `/tmp/.X11-unix/X${DISPLAY_NAME.slice(1)}`;
   if (!fs.existsSync(socketPath)) {
-    const screenSize = `${VIEWPORT.width}x${VIEWPORT.height}x24`;
+    const screenSize = `${SCREEN.width}x${SCREEN.height}x24`;
     const child = childProcess.spawn(XVFB, [DISPLAY_NAME, '-screen', '0', screenSize, '-nolisten', 'tcp'], {
       detached: true,
       stdio: 'ignore',
@@ -942,7 +949,9 @@ async function serve() {
   const screen = await startDisplay();
   const context = await chromium.launchPersistentContext(path.join(DIR, 'profile'), {
     headless: screen === null,
-    args: screen === null ? ['--no-sandbox'] : ['--no-sandbox', '--window-position=0,0', `--window-size=${VIEWPORT.width},${VIEWPORT.height}`],
+    args: screen === null
+      ? ['--no-sandbox', ...BROWSER_ARGS]
+      : ['--no-sandbox', ...BROWSER_ARGS, '--window-position=0,0', `--window-size=${VIEWPORT.width},${VIEWPORT.height}`],
     env: screen === null ? process.env : { ...process.env, DISPLAY: screen },
     viewport: VIEWPORT,
     acceptDownloads: true,

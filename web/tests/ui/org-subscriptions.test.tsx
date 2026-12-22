@@ -81,6 +81,41 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
+  it('leads an admin through the fall-back: own browser, the sign-in link read by the device, the code', async () => {
+    // 2026-12-22: the provider keeps refusing the device's browser; the admin signs in in their own browser and needs
+    // neither the subscription's mailbox nor its password: the device reads the sign-in mail and shows its link here
+    const { t } = await orgWorld();
+    const d = device(t);
+    orgDevices(t, t.device.id);
+    mount(t, page(), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await d.verify(0, 1, IMAGE);
+    fireEvent.click(await screen.findByTestId('claude.verify.relay'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    expect(await d.opened(1)).toEqual({ relay: true, owner: t.org });
+    const url = 'https://claude.ai/oauth/authorize?login_hint=x';
+    await d.respond(0, { step: 'authorize', url, automation: 'failed', reason: 'human_check' });
+    expect(await screen.findByTestId('claude.authorize.open')).toHaveAttribute('href', url);
+    // until the mail is there: what to do in the own browser, and that the device reads the mailbox
+    expect(screen.getByTestId('claude.mail.waiting')).toHaveTextContent('you need no access to that mailbox');
+    const link = 'https://claude.ai/magic-link#token-of-the-mail';
+    await d.respond(0, { step: 'mail', link });
+    const open = await screen.findByTestId('claude.mail.open');
+    expect(open).toHaveAttribute('href', link);
+    expect(open).toHaveAttribute('target', '_blank');
+    expect(screen.queryByTestId('claude.mail.waiting')).toBeNull();
+    fireEvent.change(screen.getByTestId('claude.code'), { target: { value: 'abc#123' } });
+    fireEvent.click(screen.getByTestId('claude.code.send'));
+    await waitFor(() => expect(d.sent).toHaveLength(3));
+    expect(await d.opened(2)).toEqual({ code: 'abc#123', owner: t.org });
+    const reads = t.client.of(list(t)).length;
+    await d.respond(2, { step: 'done', email: ORG_MAILBOX.email }, true);
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
+  });
+
   it('logs one without a mailbox in by hand, and a second click closes it again', async () => {
     const { t } = await orgWorld();
     const d = device(t);

@@ -29,6 +29,11 @@ and stores nothing.
   the final `{step:"done", email}` names the mailbox address the subscription signed in with. When the automation is
   switched off, the extra is missing or a page is not as expected, the flow falls back to the relay with
   `{step:"authorize", url, automation:"failed"}` (the web shows `login_automation_failed`).
+- The relay's mail (the fall-back of 2026-12-22, `_relay_mailbox`, `_watch_mail`): when the full login of a person's
+  `extended` request relays and the subscription has its own mailbox (or the automatic login's plan one), the device
+  reads the sign-in mail the person asks for in their own browser from that mailbox and answers `{step:"mail", link}`
+  (else `{step:"mail", code}`), and stores the login only for that mailbox's address (`token_invalid` for another
+  account, e.g. the person's own one in that browser). The person needs neither the mailbox nor its password.
 
 Failures end with `{step:"failed", code}`: `timeout`, `login_cli_failed`, `code_invalid`, `token_invalid`,
 `credential_missing`, `upstream_error`, `upstream_unreachable` (`contracts/requests/objects.json`); a malformed root or
@@ -65,15 +70,17 @@ from typing import Any, Protocol
 import httpx
 
 from agent_cli.account_login import Mailbox
+from agent_cli.store import StoreError
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
-from agent_runner.login import automation, container, program_login
+from agent_runner.login import automation, container, mailcode, program_login
 from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
 from agent_runner.login.full_login import FullLogin
-from agent_runner.login.pages import Page
+from agent_runner.login.pages import CLASSIFY, Page, parse
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession, options
 from agent_runner.login.sandbox import (
+    Picture,
     ProcessSandbox,
     Sandbox,
     SandboxError,
@@ -248,8 +255,22 @@ class HumanCheck:
         self.frames = 0
         self.shown: str | None = None
 
-    async def show(self, sandbox: Sandbox) -> None:
-        picture = await sandbox.picture()
+    async def look(self, sandbox: Sandbox) -> tuple[Page, Picture | None]:
+        """The page and, from a sandbox that can (`observe`), its picture of the same moment in one call; else the
+        picture is taken apart by `show` (2026-12-22: two calls through the VM's shell per round made the picture
+        slow)."""
+        observe = getattr(sandbox, "observe", None)
+        if observe is None:
+            return await automation.classify(sandbox), None
+        try:
+            text, picture = await observe(CLASSIFY)
+        except SandboxError:
+            return parse(""), None
+        return parse(text), picture
+
+    async def show(self, sandbox: Sandbox, picture: Picture | None = None) -> None:
+        if picture is None:
+            picture = await sandbox.picture()
         if picture is None or picture.digest == self.shown:
             return
         if self.frames >= VERIFY_FRAMES:
@@ -309,14 +330,15 @@ class HumanCheck:
         seen = page
         while True:
             follow = await self.flow.wait_follow_up(min(self.opts.verify_tick, max(deadline - loop.time(), 0.0)))
-            outcome = "none" if follow is None else await self.click(sandbox, page, follow)
+            # a click is scaled to the page the owner's picture was taken of: the newest one
+            outcome = "none" if follow is None else await self.click(sandbox, seen if seen.width else page, follow)
             if outcome == "relay":
                 _line(self.flow, f"verify_relayed {_seen(seen)}")
                 raise AutomationFailed("human_check")
             watched = offer is not None and offer.viewers > 0
             if outcome == "clicked" or watched:  # only the owner gives the check its time again
                 deadline = loop.time() + self.opts.verify_wait
-            seen = await automation.classify(sandbox)
+            seen, picture = await self.look(sandbox)
             if seen.kind != "challenge":  # the page left the check: the login goes on with this page
                 _line(self.flow, f"verify_passed {_seen(seen)}")
                 await self.progress("verified")
@@ -325,7 +347,7 @@ class HumanCheck:
                 _line(self.flow, f"verify_timeout {_seen(seen)} frames={self.frames}")
                 raise AutomationFailed("human_check")
             if not watched:
-                await self.show(sandbox)
+                await self.show(sandbox, picture)
 
 
 def _seen(page: Page) -> str:
@@ -445,6 +467,72 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     return Plan(mailbox, str(email), account if isinstance(account, dict) else None)
 
 
+def _relay_mailbox(
+    flow: Flow, plan: Plan | None, stored: Stored | None, *, extended: bool
+) -> tuple[Mailbox, str] | None:
+    """The mailbox the device reads the sign-in mail of a relay from, with the address the login must be for (the
+    fall-back of 2026-12-22): only for a client that knows the step `mail` (`extended`), a person's request (never an
+    agent's: the link signs in), a subscription with its own mailbox (or the mailbox of the automatic login's plan) and
+    the mailbox automation switched on. None otherwise: the relay runs as before."""
+    if not extended or not flow.request.person or not flow.context.config.login_automation:
+        return None
+    if plan is not None:
+        return plan.mailbox, plan.email
+    if stored is not None and stored.mailbox is not None:
+        return stored.mailbox[0], stored.email or stored.mailbox[1]
+    return None
+
+
+async def _watch_mail(flow: Flow, url: str, mailbox: Mailbox, opts: LoginOptions, since: float) -> None:
+    """The relay's sign-in mail for the person (the fall-back of 2026-12-22): the person opens the link in their own
+    browser and asks the provider for the mail there; the device reads the subscription's own mailbox every
+    `mail_poll` seconds - INBOX only, the provider's sender, received after the link went out (`mailcode`) - and
+    answers `{step: "mail", link}` with the sign-in link of the newest such mail, else `{step: "mail", code}` with its
+    code. The person needs no mailbox and no password; the answer is sealed to the person's own key like every response.
+    It holds the mailbox's turn (`automation.mail_lock`) until it found a mail (and `mail_turn_hold` after it), so a
+    login of an alias of the same mailbox does not take this mail, and ends with the code's follow-up (cancelled).
+    A mailbox that cannot be read is logged once (`relay_mail_unreadable`) and read again."""
+    lock = automation.mail_lock(mailbox)
+    pattern = automation.magic_pattern(url)
+    warned = False
+    await lock.acquire()
+    held = True
+    try:
+        while True:
+            try:
+                link = await asyncio.to_thread(
+                    mailcode.newest_link,
+                    mailbox,
+                    since,
+                    pattern=pattern,
+                    mail_from=opts.mail_from,
+                    imap_factory=opts.imap_factory,
+                )
+                code = (
+                    None
+                    if link is not None
+                    else await asyncio.to_thread(
+                        mailcode.newest_code, mailbox, since, mail_from=opts.mail_from, imap_factory=opts.imap_factory
+                    )
+                )
+            except (imaplib.IMAP4.error, OSError, StoreError):
+                if not warned:
+                    _line(flow, "relay_mail_unreadable")
+                    warned = True
+                link = code = None
+            if link is not None or code is not None:
+                _line(flow, f"relay_mail kind={'link' if link is not None else 'code'}")
+                found = {"step": "mail", "link": link} if link is not None else {"step": "mail", "code": code}
+                await flow.respond(found)
+                held = False
+                asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
+                return
+            await asyncio.sleep(opts.mail_poll)
+    finally:
+        if held:
+            lock.release()
+
+
 async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
     """The follow-up with the code; late `{click}`/`{relay}` follow-ups of a check for humans are passed over."""
     while True:
@@ -453,6 +541,33 @@ async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
             raise Failed("timeout")
         if set(follow.request.body) not in ({"click"}, {"relay"}):
             return follow
+
+
+def _authorize_answer(url: str, mode: str, reason: str | None) -> dict[str, object]:
+    """`authorize` with the link; an automatic login's says that the automation failed, and why (`reason`, only to an
+    `extended` client)."""
+    answer: dict[str, object] = {"step": "authorize", "url": url}
+    if mode == "automatic":
+        answer["automation"] = "failed"
+        if reason is not None:
+            answer["reason"] = reason
+    return answer
+
+
+async def _relay(
+    flow: Flow, url: str, answer: Mapping[str, object], relay: tuple[Mailbox, str] | None, opts: LoginOptions
+) -> FollowUp:
+    """The relay: the link goes out (`answer`) and the follow-up with the code is awaited; with `relay` the device
+    reads the sign-in mail of the subscription's own mailbox for the person meanwhile (`_watch_mail`)."""
+    await flow.respond(dict(answer))
+    watch = None if relay is None else asyncio.create_task(_watch_mail(flow, url, relay[0], opts, time.time()))
+    try:
+        return await _code(flow, opts)
+    finally:
+        if watch is not None:
+            watch.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watch
 
 
 async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
@@ -480,13 +595,12 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     target: FollowUp | None = None
     email: str | None = None
     if code is None:
-        answer: dict[str, object] = {"step": "authorize", "url": url}
-        if mode == "automatic":
-            answer["automation"] = "failed"
-            if extended and reason is not None:
-                answer["reason"] = reason
-        await flow.respond(answer)
-        target = await _code(flow, opts)
+        answer = _authorize_answer(url, mode, reason if extended else None)
+        # only the full login checks the address the program reports, so only it reads the mail for the person
+        relay = _relay_mailbox(flow, plan, stored, extended=extended) if session.full else None
+        target = await _relay(flow, url, answer, relay, opts)
+        if relay is not None:
+            email = relay[1]  # the login is stored only for the address of the mailbox the device read
         given = target.request.body.get("code")
         if set(target.request.body) != {"code"} or not isinstance(given, str) or not CODE_RE.fullmatch(given):
             await _fail(flow, "code_invalid", target)

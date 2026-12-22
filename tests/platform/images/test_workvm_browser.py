@@ -272,6 +272,23 @@ def test_navigate_answers_the_page_with_snapshot_refs_and_no_picture(helper: Hel
     assert 0 < image["width"] <= 960
 
 
+def test_the_browser_does_not_announce_itself_as_remote_controlled(helper: Helper, site: str) -> None:
+    """2026-12-22: the login VM's browser said `navigator.webdriver === true`, which a provider's check for humans reads
+    as a driven browser; the person still answers every check, the browser only stops announcing its driver."""
+    helper.call("browser_navigate", url=f"{site}/")
+    answer = helper.call("browser_evaluate", expression="navigator.webdriver", snapshot=False)
+    assert (answer["ok"], answer["result"]) == (True, "false")
+
+
+def test_the_screen_holds_the_whole_window() -> None:
+    """The X screen of the window is taller than the viewport: the browser's bars fit on it, so a person on VNC sees and
+    reaches the whole page (with a screen of the viewport's size the window reached 131 pixels below its edge)."""
+    source = HELPER.read_text(encoding="utf-8")
+    assert "const SCREEN = { width: VIEWPORT.width, height: 1024 };" in source
+    assert "const screenSize = `${SCREEN.width}x${SCREEN.height}x24`;" in source
+    assert "const BROWSER_ARGS = ['--disable-blink-features=AutomationControlled'];" in source
+
+
 def test_select_and_click_in_a_frame_by_ref(helper: Helper, site: str) -> None:
     page = helper.call("browser_navigate", url=f"{site}/")
     chosen = helper.call("browser_select", target=ref(page["snapshot"], "combobox", "Color"), values=["Green"])

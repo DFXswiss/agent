@@ -17,6 +17,9 @@
 //   `PreparedRequest.org`) passes its organization to every follow-up (`prepareRequest` takes the root's), so an
 //   active admin's code, click and relay reach the device of the organization's key; the device takes the admin's
 //   own identity as the person of the check.
+// - The relay's mail (fall-back of 2026-12-22): when the subscription has its own mailbox, the device reads the sign-in
+//   mail the person asks for in their own browser and answers `mail {link}` (else `mail {code}`); `loginProgress` adds
+//   it to `authorize` (`mail`), so the person opens the link in the same browser and needs no mailbox or password.
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
@@ -85,6 +88,12 @@ export function sendRelay(context: RequestsContext, original: PreparedRequest): 
   return followUp(context, original, { relay: true });
 }
 
+/** The sign-in link, else the code, of the mail the device read for the person (the relay's fall-back). */
+export interface SignInMail {
+  readonly link: string | null;
+  readonly code: string | null;
+}
+
 export type LoginProgress =
   | { readonly step: 'waiting' }
   | { readonly step: 'progress'; readonly stage: string }
@@ -93,6 +102,9 @@ export type LoginProgress =
       readonly url: string;
       readonly automationFailed: boolean;
       readonly reason: AutomationReason | null;
+      /** The sign-in mail the device read for the person from the subscription's own mailbox (`mail`), null until
+       *  then (and always from a device that reads none). */
+      readonly mail: SignInMail | null;
     }
   /** `image` is the relayed picture of this frame, null while it has not arrived (or did not verify). */
   | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage | null }
@@ -123,6 +135,7 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
         url: body.url,
         automationFailed: body.automation === 'failed',
         reason: body.reason ?? null,
+        mail: null,
       };
     case 'verify':
       return { step: 'verify', frame: body.frame, image: picture?.frame === body.frame ? picture.image : null };
@@ -135,8 +148,16 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
 
 /** The state of a login flow (module comment). */
 export function loginProgress(original: RequestView, followUp: RequestView | null): LoginProgress {
-  const last = [...verified(original), ...verified(followUp)].at(-1);
-  const fromLast = last === undefined ? null : fromBody(last.body, original.picture ?? null);
+  const all = [...verified(original), ...verified(followUp)];
+  // the relay's mail belongs to the link it follows: it adds to `authorize` and is no state of its own
+  const mailBody = all
+    .map((item) => item.body)
+    .filter((body) => body.step === 'mail')
+    .at(-1);
+  const last = all.filter((item) => item.body.step !== 'mail').at(-1);
+  let fromLast = last === undefined ? null : fromBody(last.body, original.picture ?? null);
+  if (fromLast !== null && fromLast.step === 'authorize' && mailBody?.step === 'mail')
+    fromLast = { ...fromLast, mail: { link: mailBody.link ?? null, code: mailBody.code ?? null } };
   if (fromLast !== null && (fromLast.step === 'done' || fromLast.step === 'failed')) return fromLast;
   const stopped = ended(followUp ?? original);
   if (stopped !== null) return stopped;

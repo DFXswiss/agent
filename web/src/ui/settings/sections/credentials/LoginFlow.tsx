@@ -13,6 +13,7 @@ import { loginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
+  type SignInMail,
   sendClick,
   sendCode,
   sendRelay,
@@ -37,16 +38,56 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
+/** The sign-in mail the device read from the subscription's own mailbox (the relay's fall-back): its link, opened in
+ *  the same browser as the authorization link, or its code to type there. Until it is there, what to do for it. */
+function SignInMailStep({ mail, watching }: { readonly mail: SignInMail | null; readonly watching: boolean }) {
+  const { t } = useI18n();
+  if (mail === null)
+    return watching ? (
+      <p aria-live="polite" data-testid="claude.mail.waiting">
+        {t('login-check.mail.waiting')}
+      </p>
+    ) : null;
+  return (
+    <div className="flex flex-col gap-2" data-testid="claude.mail">
+      {mail.link !== null && (
+        <>
+          <p>{t('login-check.mail.link-intro')}</p>
+          <a
+            className={`${PRIMARY} flex items-center`}
+            href={mail.link}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="claude.mail.open"
+          >
+            {t('login-check.mail.open')}
+          </a>
+        </>
+      )}
+      {mail.code !== null && (
+        <p data-testid="claude.mail.code">
+          {t('login-check.mail.code-intro')} <span className="font-mono text-lg">{mail.code}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Authorize({
   url,
   automationFailed,
   reason,
+  mail,
+  watching,
   sent,
   onCode,
 }: {
   readonly url: string;
   readonly automationFailed: boolean;
   readonly reason: AutomationReason | null;
+  readonly mail: SignInMail | null;
+  /** The device reads the sign-in mail for the person (an automatic login, whose subscription has its own mailbox). */
+  readonly watching: boolean;
   readonly sent: boolean;
   readonly onCode: (code: string) => void;
 }) {
@@ -79,6 +120,7 @@ function Authorize({
       >
         {t('credentials.claude.authorize.open')}
       </a>
+      <SignInMailStep mail={mail} watching={watching} />
       <label htmlFor="claude-code">{t('credentials.claude.code.label')}</label>
       <input
         id="claude-code"
@@ -101,10 +143,13 @@ function Authorize({
  * the login of a further subscription, KOR-69). */
 export function LoginRequest({
   prepared,
+  ownMailbox = false,
   onDone,
   onRetry,
 }: {
   readonly prepared: PreparedRequest;
+  /** The subscription has its own mailbox: the device reads the sign-in mail of the relay for the person. */
+  readonly ownMailbox?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onRetry: () => void;
 }) {
@@ -165,6 +210,8 @@ export function LoginRequest({
           url={progress.url}
           automationFailed={progress.automationFailed}
           reason={progress.reason}
+          mail={progress.mail}
+          watching={ownMailbox}
           sent={followUp !== null}
           onCode={(code) => void send(code)}
         />

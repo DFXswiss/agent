@@ -82,6 +82,7 @@ describe('loginProgress', () => {
       url: 'https://claude.ai/oauth/authorize?x=1',
       automationFailed: false,
       reason: null,
+      mail: null,
     });
     expect(loginProgress(view('delivered', [authorize]), view('pending', [], 'r2'))).toMatchObject({
       step: 'authorize',
@@ -109,8 +110,37 @@ describe('loginProgress', () => {
       url: 'https://claude.ai/x',
       automationFailed: true,
       reason: null,
+      mail: null,
     });
     expect(AUTOMATION_FAILED).toBe('login_automation_failed');
+  });
+
+  it('adds the sign-in mail the device read for the person to the link it follows', () => {
+    const fallback = ok(1, {
+      step: 'authorize',
+      url: 'https://claude.ai/x',
+      automation: 'failed',
+      reason: 'human_check',
+    });
+    const link = ok(2, { step: 'mail', link: 'https://claude.ai/magic-link#abc' });
+    expect(loginProgress(view('delivered', [fallback, link]), null)).toEqual({
+      step: 'authorize',
+      url: 'https://claude.ai/x',
+      automationFailed: true,
+      reason: 'human_check',
+      mail: { link: 'https://claude.ai/magic-link#abc', code: null },
+    });
+    const code = ok(2, { step: 'mail', code: '123456' });
+    expect(loginProgress(view('delivered', [fallback, code]), null)).toMatchObject({
+      step: 'authorize',
+      mail: { link: null, code: '123456' },
+    });
+    // the code the person pasted then ends the flow as before
+    const done = view('answered', [ok(1, { step: 'done', email: 'tessa@example.com' }, true)], 'r2');
+    expect(loginProgress(view('delivered', [fallback, link]), done)).toEqual({
+      step: 'done',
+      email: 'tessa@example.com',
+    });
   });
 
   it('reports failures of the device and of the hub, and ignores unverifiable responses', () => {

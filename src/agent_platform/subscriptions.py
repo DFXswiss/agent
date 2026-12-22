@@ -619,8 +619,15 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
     if found["step"] == "verify":
         return (
             f"a check for humans: a person looks at the picture of `agent-platform subscriptions check --request "
-            f"{request_id} --out frame.jpg` and clicks with `--click X,Y` (fractions of its width and height), or "
-            "gives up with `--relay`; never let a model answer it"
+            f"{request_id} --out frame.jpg` and clicks with `--click X,Y` (fractions of its width and height; one "
+            "click on the box is enough), or gives up with `--relay`; never let a model answer it. The web cannot "
+            'show this login\'s picture (it is sealed to this tool): there, "Log in now" starts a new login instead'
+        )
+    if found["step"] == "mail":
+        return (
+            "the device read the sign-in mail from the subscription's own mailbox: the user opens its link in the "
+            "browser of the authorization link (or types its code there), approves, and sends the shown code with "
+            f"`agent-platform claude login --request {request_id} --code` on stdin"
         )
     if found["step"] == "needs_human":
         return f"a person takes the screen over with `agent-platform vnc --login {request_id}`"

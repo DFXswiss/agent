@@ -154,8 +154,23 @@ def test_a_frame_right_in_the_body_or_the_root_has_no_container_of_its_own(paren
     assert (found.kind, found.why) == ("challenge", "widget")
 
 
-def test_the_email_page_keeps_its_challenge() -> None:
-    """Only the state after the address was sent passes a widget by: on the e-mail page every widget is the owner's."""
+def test_the_email_page_keeps_its_challenge_until_the_owner_solved_it() -> None:
+    """On the e-mail page an unsolved widget is the owner's, also an invisible one; a widget the owner solved blocks
+    nothing, so the automation sends the address after that one answer (2026-12-22: the solved widget kept the page a
+    check, and every picture showed it again)."""
     assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", "")).kind == "email"
     assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET)).kind == "challenge"
     assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", WIDGETS["invisible container"])).kind == "challenge"
+    for solved in ("solved turnstile", "solved recaptcha", "solved hcaptcha", "solved frame"):
+        found = classify(EMAIL_PAGE.replace("<!--WIDGET-->", WIDGETS[solved]))
+        assert (found.kind, found.marks) == ("email", frozenset({"email", "continue"})), solved
+
+
+def test_the_view_is_the_area_of_the_picture_without_the_scrollbar() -> None:
+    """A click into the owner's picture is scaled to `view`: the visual viewport the picture shows, never the window
+    with its scrollbar (a page that scrolls has one)."""
+    # a styled scrollbar takes its width out of the layout in every Chromium (no overlay scrollbar)
+    bar = "<style>::-webkit-scrollbar { width: 20px; height: 20px }</style>"
+    tall = EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET + bar + '<div style="height:3000px"></div>')
+    found = classify(tall)
+    assert (found.kind, found.width, found.height) == ("challenge", 1260, 800)

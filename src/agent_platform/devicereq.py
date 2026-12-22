@@ -121,6 +121,8 @@ MAX_SIDE = 4096
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
 USER_CODE_RE = re.compile(r"[A-Z0-9-]{4,16}")
 CODE_RE = re.compile(r"[!-~]{1,512}")
+MAIL_CODE_RE = re.compile(r"[0-9]{6}")
+"""The code of a sign-in mail (`mail` of `contracts/requests/claude.login.response.json`)."""
 MAC_BOX_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 POLL_S = 2.0
 WAIT_MAX_S = 600
@@ -205,6 +207,10 @@ def _login(body: dict[str, Any]) -> bool:
         return _keys(body, {"step", "frame"}) and _count(body["frame"], MAX_FRAMES)
     if step == "needs_human":
         return _keys(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
+    if step == "mail":  # the relay's sign-in mail the device read for the person (2026-12-22)
+        return (_keys(body, {"step", "link"}) and _match(body.get("link"), URL_RE)) or (
+            _keys(body, {"step", "code"}) and _match(body.get("code"), MAIL_CODE_RE)
+        )
     if step == "progress":
         return _keys(body, {"step", "stage"}) and body.get("stage") in PROGRESS_STAGES
     email_valid = "email" not in body or _match(body["email"], EMAIL_RE, 254)

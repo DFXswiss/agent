@@ -4335,6 +4335,16 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
 over.
+The relay's mail (2026-12-22): while the full login of a person's `extended` root waits for the code and the
+subscription has its own mailbox (or the automatic login's plan names one), the runner reads the sign-in mail the
+person asks for in their own browser from that mailbox (INBOX, the provider's sender, received after the link went
+out; the mailbox's turn as in the automation) and answers `{step:"mail", link}`, else `{step:"mail", code}`, once; it
+then stores the login only for that mailbox's address (`token_invalid` for another account).
+The person needs neither the mailbox nor its password.
+A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
+sends the address itself; the browsers of the login sandboxes do not announce themselves as remote-controlled
+(`--disable-blink-features=AutomationControlled`), and one round of the check reads the page and its picture with one
+call (`observe`).
 `mailbox.check {subscription_id}` checks the subscription's own mailbox.
 Hermetic tests only (login-CLI double
 + auth-page double + mail double); live tests of logins are forbidden.

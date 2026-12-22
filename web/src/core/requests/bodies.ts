@@ -99,6 +99,8 @@ export const PROGRAM_CODE_RE = /^[A-Za-z0-9-]{4,32}$/;
 export const LOGIN_RE = /^[A-Za-z0-9-]{1,39}$/;
 export const EMAIL_RE = /^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$/;
 export const CODE_RE = /^[!-~]+$/;
+/** The code of a sign-in mail (`mail` of `contracts/requests/claude.login.response.json`). */
+export const MAIL_CODE_RE = /^[0-9]{6}$/;
 /** An existing GitHub token (`contracts/requests/github.connect.request.json`): printable ASCII without spaces. */
 export const TOKEN_RE = /^[!-~]{1,4096}$/;
 /** A scope of a classic token (`X-OAuth-Scopes`). */
@@ -165,6 +167,9 @@ export type ResponseBody =
     }
   | { readonly step: 'progress'; readonly stage: (typeof PROGRESS_STAGES)[number] }
   | { readonly step: 'verify'; readonly frame: number }
+  /** `claude.login` (the relay's fall-back of 2026-12-22): the sign-in link, else the code, of the mail the device read
+   *  from the subscription's own mailbox for the person. */
+  | { readonly step: 'mail'; readonly link?: string; readonly code?: string }
   | {
       readonly step: 'done';
       readonly login?: string;
@@ -425,6 +430,11 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
             (body.reason === undefined || (AUTOMATION_REASONS as readonly unknown[]).includes(body.reason))
           );
         if (body.step === 'verify') return isVerify(body);
+        if (body.step === 'mail')
+          return (
+            (keysAre(body, ['step', 'link']) && matches(body.link, URL_RE, 2048)) ||
+            (keysAre(body, ['step', 'code']) && matches(body.code, MAIL_CODE_RE))
+          );
         if (body.step === 'progress')
           return keysAre(body, ['step', 'stage']) && (PROGRESS_STAGES as readonly unknown[]).includes(body.stage);
         return (

@@ -667,6 +667,57 @@ def test_the_check_is_given_up_and_the_log_names_the_page_seen_last(
     assert flow.lines == [f"runner.login {line} request_id=req-1\n" for line in lines]
 
 
+def test_the_helper_sandbox_observes_the_page_and_its_picture_in_one_call() -> None:
+    """2026-12-22: a round of the check for humans asked the login VM twice (the page, then its picture), each through
+    the VM's shell; `observe` asks once."""
+    sent: list[dict[str, Any]] = []
+    jpeg = base64.b64encode(b"\xff\xd8jpeg").decode()
+
+    async def run(payload: bytes) -> ShellResult:
+        sent.append(json.loads(payload))
+        image = {"width": 960, "height": 600, "jpeg": jpeg}
+        return ShellResult(0, answer(result=page("challenge"), image=image), False)
+
+    async def release() -> None:
+        return None
+
+    async def main() -> tuple[str, Picture | None]:
+        return await HelperSandbox(run, release).observe("CLASSIFY")
+
+    text, picture = asyncio.run(main())
+    assert (text, picture) == (page("challenge"), Picture(960, 600, b"\xff\xd8jpeg"))
+    assert len(sent) == 1
+    assert (sent[0]["tool"], sent[0]["picture"], sent[0]["arguments"]["expression"]) == (
+        "browser_evaluate",
+        True,
+        "CLASSIFY",
+    )
+
+
+def test_a_round_of_the_check_looks_once_at_a_sandbox_that_observes() -> None:
+    """With `observe` a round of the check takes the page and its picture in one look, never a second `picture`."""
+
+    class Observing(Scripted):
+        def __init__(self, pages_: list[str]) -> None:
+            super().__init__(pages_, picture=SHOT)
+            self.looks: list[str] = []
+
+        async def picture(self) -> Picture | None:
+            self.looks.append("picture")
+            return SHOT
+
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            self.looks.append("observe")
+            return self.pages[self.index], Picture(960, 600, b"\xff\xd8two" + bytes([len(self.looks)]))
+
+    flow = Flow([None, None, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Observing([page("challenge"), page("email")])
+    assert check_human(flow, box) == ["verified"]
+    # the first picture when the check starts, then one look per round
+    assert box.looks == ["picture", "observe", "observe", "observe"]
+    assert [body["step"] for body in flow.sent if "step" in body] == ["verify", "verify", "verify"]
+
+
 def test_the_log_names_the_page_that_ended_the_check() -> None:
     flow = Flow([follow({"click": {"x": 0.5, "y": 0.5}})])
     check_human(flow, Scripted([page("challenge"), page("check_email")], picture=SHOT))
