@@ -25,6 +25,7 @@
   "hub/contexts/test_pr_links_timing.py": 8.0,
   "hub/contexts/test_pr_person_filter_timing.py": 10.0,
   "hub/contexts/test_pr_stale_people_timing.py": 20.5,
+  "hub/contexts/test_pr_watch_pull_timing.py": 117.0,
   "hub/contexts/test_pr_who.py": 3.8,
   "hub/contexts/test_pr_who_timing.py": 4.9,
   "hub/contexts/test_untold_pass_timing.py": 6.5,
