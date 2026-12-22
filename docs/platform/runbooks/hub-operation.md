@@ -204,15 +204,18 @@ While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGEN
 ### 2.5 The ledger of GitHub's deliveries (ADR-2032 S1, switch `github_delivery_ledger`)
 
 While the switch `github_delivery_ledger` of `src/agent_hub/features.json` is on, the job `deliveryledger.compare` compares, every 30 seconds, the list of deliveries of each webhook of a GitHub App the hub holds the key of (the reader App of §2.1, and "DFX Agent" while its provider is verified) with the stored deliveries, and asks GitHub to send each missing one again.
-It needs no setting of its own: it lists with the App's JWT, which needs no permission; the organization webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.
-`GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared, its open gaps and the newest of them.
+It needs no setting of its own: it lists with the App's JWT, which needs no permission; the owners' webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.
+`GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them.
+A hook's first walk, after the switch is turned on, starts at the hub's newest stored delivery less 10 minutes: deliveries GitHub lists from before that are not compared and not asked for; if an incident before the switch lost deliveries, they come back through the reader's reconciliation (§2.1), not through the ledger.
+The job yields to the App's other uses: below 2 680 remaining points of the App's limit it sends nothing (`error.code` `throttled`), and a rate limit answer to its own request holds only the job.
 
 - `agent-hub-github-hook-unhealthy` with the reason `signature`: GitHub signs the webhook's deliveries with a secret no active hook of the hub holds.
   Set the App's webhook secret at GitHub to the secret of the hook the hub issued for it (§ "Hooks" of `03-api.md` section 4.17); once a delivery is accepted again, the job asks GitHub to send the refused ones again by itself.
-- The reason `missing`: deliveries GitHub could not deliver are open; the job asks for each at once, again after two minutes, at most three times.
+- The reason `missing`: deliveries GitHub could not deliver are open; the job asks for each at once, again after two minutes, at most three times GitHub accepted the ask, two asks a pass.
   It stays only while the route does not answer GitHub (§6, the hub's health) or GitHub refuses the redelivery.
-- The reasons `not_compared` and `list_failed`: the list was not read within 90 seconds; `error.code` of the route names why (`hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `unauthorized`: its key).
-- `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: older than GitHub's three days, or three redeliveries did not arrive) or an import was asked for (`import`: more than 2 000 missing in one walk, or the hub was down longer than three days).
+- The reasons `not_compared` and `list_failed`: the list was not read within 90 seconds; `error.code` of the route names why (`hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `throttled`: the job yields to the App's other uses; `unauthorized`: its key; `cursor_refused`: GitHub refused the walk's cursor twice in one pass).
+- The reason `import`: a walk asked for an import within the last 10 minutes; it clears by itself.
+- `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: older than GitHub's three days, or three redeliveries did not arrive) or an import was asked for (`import`: more than 2 000 missing in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
 ## 3. Database and start

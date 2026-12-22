@@ -358,7 +358,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `event`
 - Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
-  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong)
+  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong), `import` (a walk asked for an import within the last 600 seconds; it clears by itself)
+  - Hooks: only those the job compares now (the switch on, a current source); a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
   - Type: gauge
   - Labels: `hook` (`app:<App ID>`), `reason` / `hook` / `hook`, `reason` (`failed`, `signature`)
 - Metric: `agent_hub_github_delivery_gaps_total` (listed deliveries the hub did not hold, by reason: `failed`, `signature`, `request`, `owner`, `size`; the deliveries found missing per day are `increase(...{reason="failed"}[1d])`) / `agent_hub_github_delivery_gaps_closed_total` (closed gaps, by how: `stored`, `expired`, `import`; Grafana rule `agent-hub-github-deliveries-lost`);
