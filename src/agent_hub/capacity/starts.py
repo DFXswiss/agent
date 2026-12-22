@@ -16,6 +16,19 @@ this route. A task or session row another writer holds answers `agent_hub.errors
 nothing changed, and the runner polls the same ticket with the same action again. A `close` takes no row lock at all:
 it only ends the caller's own ticket.
 
+Without the placement lock (`_unjudged`, ADR-1191): only a judgement may give a grant, so only a judgement takes the
+placement lock. A `close` takes neither that lock nor a row (above). A `poll` that renews a live grant, waits out its
+retry time or waits for the release of its task never counts a device and never sets a target (it only voids one): it
+takes the task and session rows (`SKIP LOCKED`, as above) and its own ticket, and answers without the global audit
+lock. The release mark it reads
+is serialized by the session row it holds, as in the judged path, and a grant is still only written under the
+placement lock, so the one open grant of a device and the order of its tickets hold. A new ticket and a ticket the
+unlocked read finds due (no live grant, no release asked, its retry time passed) go to the judged path at once,
+which reads every row again under the lock; one that became due after that read is handed over as well, after the
+savepoint of `_unjudged` is rolled back, so the request takes the placement lock while it holds no row. Before this,
+every poll queued behind every audit writer (production 2026-12-19: 6090 of 6093 work starts over 100 ms in four
+minutes, the advisory lock their slowest statement).
+
 The disk decides like the RAM (contracts/changes/WORK-DISK.md, `agent_hub.capacity.disk`): the caller's own device
 gets no grant while the disk of the VM does not fit there now (the ticket waits with the reason `disk` and holds
 neither the device's one grant nor its turn), a target of a move must hold the disk now, and a start that no device can
@@ -635,16 +648,113 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request, task_id: UUID) 
     return task, session
 
 
+class _Judge(Exception):
+    """The ticket must be judged after all (its retry time passed and its task is not held): `_unjudged` rolls its
+    savepoint back, so the request holds no row again before it takes the placement lock."""
+
+
+def _unjudged(
+    db: room.Connection, device: UUID, req: Request, now: datetime, *, task_id: UUID, vm_class: str | None
+) -> dict[str, Any] | None:
+    """The answer to a poll that grants nothing and judges nothing, without the placement lock (module docstring,
+    "Without the placement lock"), or None when the ticket is to be judged: a new ticket, a refusal, or a ticket
+    without a live grant whose retry time has passed. The rows are taken in the order and with the `SKIP LOCKED` of
+    the judged path; the branches are those of `dispatch` after the lock, so the answer is the one the judged path
+    would give - except for a closed ticket, which answers `closed` before the size and session checks (it is final
+    either way). A ticket of kind `run` is always judged: its size, grant and attempt follow its target, which only the
+    judged path reads (`_dispatch_run`, ADR-1776)."""
+    key = (req.session_id, req.ticket, device, req.kind)
+    if req.action != "poll" or req.kind == "run":
+        return None
+    peek = db.execute(
+        f"SELECT w.closed_at, w.target IS NOT NULL AND w.expires_at > %s, w.retry_at <= %s, {marks.OPEN_SQL}"
+        " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
+        " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s",
+        (now, now, *key),
+    ).fetchone()
+    if peek is None:
+        return None  # a new ticket is judged at once
+    closed, live, due, held = peek
+    if closed is not None:
+        return {"state": "closed"}  # a closed ticket never opens again
+    if due and not live and not held:
+        # due by the unlocked read: judged at once, without taking its rows first; the judged path reads them all
+        # again under the placement lock, so a change since this read is decided there
+        return None
+    # whether it is due depends on its task's release mark as well (a held ticket answers `moving` whatever its retry
+    # time, and the backstop ends it there): decided under the row locks, handed to the judged path when it is due
+    try:
+        with db.transaction():
+            return _unjudged_locked(db, device, req, now, task_id=task_id, vm_class=vm_class, key=key)
+    except _Judge:
+        return None
+
+
+def _unjudged_locked(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    now: datetime,
+    *,
+    task_id: UUID,
+    vm_class: str | None,
+    key: tuple[Any, ...],
+) -> dict[str, Any]:
+    """`_unjudged` inside its savepoint, with the task, session and ticket rows taken; `_Judge` when the ticket must be
+    judged after all."""
+    _task, session = _lock_owner(db, device, req, task_id)
+    _task_id, state, task_state, _depth, _moved, held = session
+    if (req.kind == "work" and state not in LIVE) or task_state == "closed":
+        return _close(db, key, now)
+    if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
+        raise HubError("request_invalid")
+    need = memory_mib(req.cpus, vm_class)
+    disk_need = disk.need_mib(req.cpus, vm_class)
+    row = db.execute(
+        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool FROM hub.work_start"
+        " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
+        key,
+    ).fetchone()
+    assert row is not None  # the unlocked read found it, and `hub.work_start` keeps its rows
+    seq, cpus, memory, kind, target, closed, expires, retry, created, yielding = row
+    if (cpus, memory, kind) != (req.cpus, need, req.kind):
+        raise HubError("request_invalid")
+    if closed is not None:
+        return {"state": "closed"}
+    if target is not None and not held and expires > now:
+        db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
+        return {"state": GRANT_YIELD if yielding else "grant"}
+    if not held and retry <= now:
+        # due after all (another request of the ticket changed it since the unlocked read): judged under the lock
+        raise _Judge
+    # as in the judged path: a grant it held is void, and so is its time (`disk.reservations` counts a grant by it)
+    db.execute(
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
+        (now + LEASE, disk_need, seq),
+    )
+    if held:
+        if now - created >= BACKSTOP:
+            answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
+            return _end(db, seq, MOVING, answer, now)
+        db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
+        return {"state": "moving"}
+    return {"state": "waiting"}
+
+
 def dispatch(
     db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
 ) -> dict[str, Any]:
     if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and req.declared is not None):
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
-    occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action == "close":
+        # only ends the caller's own ticket (and a run's live attempt): no placement lock (module docstring)
         return _close(db, key, now, operation=req.operation_id)
+    unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
+    if unjudged is not None:
+        return unjudged
+    occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session
     if (
