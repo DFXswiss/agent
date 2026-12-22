@@ -477,9 +477,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
       ...(id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
     };
   };
-  return (
-    <Overview figures={(aged ? AGED_FIGURES : FIGURES).map(figure)} testId="pulls.summary" />
-  );
+  return <Overview figures={(aged ? AGED_FIGURES : FIGURES).map(figure)} testId="pulls.summary" />;
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */

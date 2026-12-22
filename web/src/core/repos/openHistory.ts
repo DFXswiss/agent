@@ -69,7 +69,12 @@ function point(value: unknown): HistoryPoint {
 }
 
 /** The address of the read of `org` for the window, the person and the age (`24h`, `3d`, `7d`, null for every age). */
-export function historyTarget(org: string, days: HistoryDays, person: string | null, age: string | null = null): string {
+export function historyTarget(
+  org: string,
+  days: HistoryDays,
+  person: string | null,
+  age: string | null = null,
+): string {
   const query = new URLSearchParams({ days: String(days) });
   if (person !== null) query.set('person', person);
   if (age !== null) query.set('age', age);

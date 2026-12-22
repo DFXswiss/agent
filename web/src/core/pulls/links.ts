@@ -407,8 +407,7 @@ export async function loadLinks(
   const obligations = options.obligations === true;
   const person = task === null ? (options.person ?? null) : null;
   const age = task === null ? (options.age ?? null) : null;
-  const key =
-    filteredListKey(wg, person, age, obligations) ?? (obligations ? obligationsKey(wg) : listKey(wg, task));
+  const key = filteredListKey(wg, person, age, obligations) ?? (obligations ? obligationsKey(wg) : listKey(wg, task));
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
