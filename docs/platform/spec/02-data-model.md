@@ -163,6 +163,12 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `org_member_span_fill`
   - Columns: `id` smallint PK (= 1), `after_org` uuid NULL, `done` boolean default false, `pending` uuid[] default empty
   - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is, `pending` the orgs whose log did not verify when the fill reached them (dropped once filled); written by the job's first pass (no row: the fill has not started); hub-wide state that names other orgs, so not exported (a restored hub fills again at its start)
+- Table: `org_access_totals`
+  - Columns: `org_id` PK, `requested_at`, `counted_at` NULL, `accounts`, `admins`, `passkeys`, `removed_passkeys`, `agents`, `inactive_agents`, `sessions`, `org_devices`, `platform_devices` (integers, default 0), `run_at` NULL, `run_after` NULL, `run_counts` jsonb NULL (an array of 7 sums)
+  - Notes: the totals of an organization's accounts and access that `GET /v1/orgs/{org}/access` answers (ADR-1811, `agent_hub.orgs.access_totals`, migration `20261219165512_org_access_totals`).
+    An admin's first page asks for them (`requested_at`, at most once a minute); the job `orgs.access_totals` counts every organization asked for in the last ten minutes whose totals are missing, half counted or older than a minute, in steps of at most 200 members, and stores them with the moment of the count (`counted_at`).
+    The running count keeps its moment, its last member and its sums in `run_*`.
+    Derived from the members, passkeys, agents and sessions, replaced by the job's own steps only, class `3c` (§2.10), not exported.
 - Table: `wg` [P]
   - Columns: `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL, `session_vm_cpus` integer (1-16, default 4: the cores of the workgroup's session VM, a size of a class table; migration `20261214082227_session_vm_cpus`, ADR-1085 D5)
 - Table: `wg_access` [P]
@@ -310,8 +316,8 @@ Size limits from `04-crypto.md` E8.
   - UNIQUE (`session_id`,`ticket`,`caller`,`kind`).
   - Partial indexes `work_start_waiting` (`seq`) WHERE `closed_at` NULL AND `target` NULL (the waiting tickets in their order) and `work_start_granted` (`target`,`expires_at`) WHERE `closed_at` NULL AND `target` NOT NULL (the open grants of a device, which count in its occupancy and bookings).
   - Writer gets `SELECT, INSERT, UPDATE` and USAGE on the sequence `work_start_seq_seq`, no DELETE ([E-66](../KONZEPT.md#e-66)): a closed or lapsed ticket stays as a row.
-  - History trigger `work_start_history` (hub migration `20261218024906_work_start_history`): a changed grant or close keeps the old `target` and `closed_at` in `row_history`, selected by the session.
-  - The trigger fires only when `target` or `closed_at` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time calls no trigger function.
+  - History trigger `work_start_history` (hub migrations `20261218024906_work_start_history` and `20261222143700_work_start_history_granted_at`): a changed grant or close keeps the old `target`, `closed_at` and `granted_at` in `row_history`, selected by the session.
+  - The trigger fires only when `target`, `closed_at` or `granted_at` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time calls no trigger function; `granted_at` changes only together with `target`, so watching it fires on no further update.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: written only by `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`, 03-api.md §6.1, 13-work-vm.md §2): a `poll` creates the ticket or renews its lease, a `refuse` gives a grant back, a `close` (or a session that ended, or a closed task) sets `closed_at`; a lease that lapsed without a close is taken up again by the next poll without its old grant.
 - Table: `task_attention` [P]
@@ -1149,7 +1155,7 @@ board).
   - Columns: `wg_id` PK, `org_id`, `scope_seq` bigint (0: no settings event), `event_id` uuid NULL (NULL exactly with `scope_seq` 0), `passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`, `separate_duties`, `protected_branches` text[] (at most 100), `published_kind` (`user`), `published_by`, `published_at`, `disputed_at` timestamptz NULL
   - Notes: the merge constraints of a workgroup in the clear, as the `settings.workgroup` event `scope_seq`/`event_id` holds them sealed (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19, hub migration `20261219132049_wg_merge_constraints`, `agent_hub.mergepolicy.constraints`).
     Only the event's author (a person) sets the row of an event; another person only confirms it; other constraints for the same event set `disputed_at`, and the hub refuses the workgroup's merges until the next settings event is published.
-    A person with `wg:write` publishes them, never a device (KONZEPT E-88): a workgroup no person published keeps the device's way; the hub keeps only those of the newest settings event of the scope it holds (index `event_wg_settings` of `event`, migration `20261219132050_event_wg_settings`) and applies them to its own merges.
+    A person with `wg:write` publishes them, never a device (KONZEPT E-88): a workgroup no person published has its finished links wait `constraints_unjudged` (WP-29a: no device merges); the hub keeps only those of the newest settings event of the scope it holds (index `event_wg_settings` of `event`, migration `20261219132050_event_wg_settings`) and applies them to its own merges.
     One row per workgroup, overwritten by the next publication, never deleted (rule E-66), every update kept in `row_history`
 - Table: `log_query`
   - Columns: (`operation_id`, `attempt` 1–4) PK, `org_id`, `wg_id`, `task_id`, `session_id`, `owner_id`, `triggered_by` NULL, `device_id`, `logql` (1–2048), `range_start`, `range_end`, `row_limit` (1–1000), `direction` (`backward`/`forward`), `outcome` NULL (`ok`, `params_invalid`, `upstream_error`, `timeout`), `entries` NULL, `started_at`, `finished_at` NULL;
@@ -1838,7 +1844,7 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 (– `package_ct`), `mailbox_use`, `mailbox_write`, `personal_rules_use`, `vault_send`, `github_app`, `github_default`, `github_enablement`,
 `agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at`,
 `enrolled_at`, `load_score` and `load_measured_at`: those two are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key),
-`work_start` (update only, w `target`, `closed_at`, only when one of them changed; `20261218024906_work_start_history`),
+`work_start` (update only, w `target`, `closed_at`, `granted_at`, only when one of them changed; `20261218024906_work_start_history`, `20261222143700_work_start_history_granted_at`),
 `session` (w the placement: `device_id`,
 `vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`,
 `retry_wait_until`, `retry_wait_at` (migration `20261210235036_retry_wait`); and the newest release mark of `0103_task_move_marks`:
@@ -1925,6 +1931,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: derived at runtime, the information is elsewhere
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
+  - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
@@ -1934,7 +1941,8 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
 - Class: `cursor`
   - Meaning: a position
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
-    `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`)
+    `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
+    `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
 - Class: `additive`
   - Meaning: an update only adds
@@ -1950,7 +1958,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
     every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
-    `0100_github_webhooks`), `github_delivery_relay` (the relay's position, only moved forward; `20261221213000_github_delivery_raw`),
+    `0100_github_webhooks`),
     `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;
     `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, `turn_session` with the delivery, `turn_ended_at` and `turn_end_reason` once, the order audited as `monitor.wake`; `20261211141501_monitor`, `20261212065926_monitor_turn_end`), `monitor_notice` (`delivered_at` and `delivered_by` set once, the delivery audited as `monitor.notice`;
@@ -2089,7 +2097,7 @@ wipe never changes the identity (legacy rule).
 - Table: `auto_merge_attempt` (ADR-695 §10, runner migrations `20261211125621_auto_merge_attempt`, `20261212064007_auto_merge_attempt_settled`, `20261215135430_auto_merge_attempt_unclear`, `20261215223519_auto_merge_attempt_head_sha`)
   - Columns: `id` uuid PK (the attempt ID the hub ordered), `task_id`, `wg_id`, `epoch`, `tag`, `outcome` NULL (`merged`, `refused`, `outdated`), `code` NULL, `created_at`, `done_at` NULL, `reported_at` NULL, `head_key` NULL (43 b64u), `head_sha` NULL (40 or 64 lower-case hex: the head the hub ordered, in the clear, ADR-1316 P5; null for a row written before)
   - Keys: index (`wg_id`, `epoch`, `tag`, `created_at`) WHERE `reported_at` IS NULL; CHECK `outcome` and `done_at` set together; CHECK `code` only with `refused`, or `upstream_error` with `outdated`
-  - Notes: an attempt of auto-merge is carried out at most once per ID (`agent_runner.github.automerge.begin`, written before anything else, 05-runner.md §11.5); a merge call whose answer was lost is settled `merged` only by a merge of exactly `head_sha` (`merged_now`; without one, never)
+  - Notes: since WP-29a a device carries out no attempt and writes a row only `outdated` (`automerge.unbegun`); rows written before are reported and settled as before (05-runner.md §11.5), a row without an outcome `merged` only by a merge of exactly `head_sha` (`merged_now`; without one, never)
 - Table: `subscription_cache` (KOR-69, runner migration 0032)
   - Columns: Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version)
   - Notes: the further subscriptions this device logs in, measures and re-seals (ADR-090)

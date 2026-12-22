@@ -898,7 +898,7 @@ def register(tree: Tree) -> None:
         _release_request,
         "the release request the device proposed for a pull request, checked as the gate checks it, and the hub's"
         " state of its approvals (approving needs your approval key in the web client)",
-        example="agent-platform release request --wg=<wg> --pull=<number>",
+        example="agent-platform release request --wg <wg_id> --pull <n>",
         words="freigabe release antrag produktion approvals status staging main request",
     )
     sub.add_argument("--wg", required=True, help="the workgroup with the release target")

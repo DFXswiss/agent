@@ -2341,6 +2341,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4).
+   Since WP-29a (RG-04) and ADR-1905 every merge is written by the hub's merge executor, which no device's
+   `merge_gate` reaches: the gate of every merge the executor writes is decided by the hub's declaration
+   `agent_hub.automerge.hubfacts.MERGE_GATE` (repository and the account whose statuses count; empty by default, like
+   `merge_gate`).
+   For a declared repository the hub's facts build runs the same gate (`agent_hub.automerge.rules.gate`), a head it
+   holds has `checks` `failure` in the kept facts, and the executor's assessment refuses it on every path; a device's
+   `merge_gate` gates only its own pre-check of `github.merge` (ADR-1905).
    `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read.

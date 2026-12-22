@@ -337,7 +337,7 @@ Both review comments name exactly that head and report the integer defects 0; ev
 The one exception to the head the comments name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the comments name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
-The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when GitHub or the device's own check right before the merge call refused it, and why a finished head cannot be merged.
+The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when its merge executor refused the merge (GitHub's rules, a stale head, the workgroup's criteria or a person's cancel), and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
 A person who sets a pull request's auto-merge to `off` keeps it out; the workgroup's switch stops all of it.
 A person merging a finished pull request by hand is a bug of the hub, not the process.
