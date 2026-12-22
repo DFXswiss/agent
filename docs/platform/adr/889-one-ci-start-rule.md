@@ -165,8 +165,9 @@ platform run), with a group per ref that cancels the older manual run.
 Start one with
 `gh workflow run <workflow>.yml --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow.
 
-The control workflows keep their triggers: `a38-pr-event` and `platform-release-source` already cancel per pull
-request; `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` (one release step at a time per branch, [ADR-943](943-release-pull-request-within-seconds.md)) are
+The control workflows keep their triggers: `a38-pr-event` cancelled per pull request until ADR-871 phase 3 removed
+it, and `platform-release-source` did so until #2001, since which it has no concurrency group, so GitHub cancels none
+of its runs ([ADR-902](902-no-ci-before-review-1.md) section 1 point 3); `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` (one release step at a time per branch, [ADR-943](943-release-pull-request-within-seconds.md)) are
 serialized on purpose (`cancel-in-progress: false`).
 The deploy workflows keep their own serialization; nothing of them
 changes.

@@ -70,6 +70,7 @@ That decision covers the evidence-based speed-ups of the coordinator mode, among
 Item 7 of the coordinator's phase 2 counts the effect from the hub's own records, per conflicting head of a task in the mode:
 
 - the conflict jobs: the history of the mode's row (`hub.row_history` of `hub.task_mode`, and the row itself), whose `driver_state->'order'` has the `kind` `conflict`, one per job ID;
+  amended by ADR-1417's addendum "Every open pull request" (2026-12-21): also the `order` of each state under `driver_state->'others'` (a pull request of the task besides its newest);
 - per conflict job: `paths` (a list was given) and `overlap` (its count; 0 is a predicted clean merge);
 - the model turns per conflict: the conflict jobs of the same head plus the `ask` jobs that followed them;
 - the failed preparations per job: `hub.operation` of the task with `type` `github.merge_base`, `created_at` between the job's `delivered_at` and the next head's step `observe`, by `state` and `error_code`;

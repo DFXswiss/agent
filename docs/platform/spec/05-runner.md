@@ -4591,25 +4591,26 @@ An item
 may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
 item carries, like any link.
 
-**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
-the watching device measures and carries out (ADR-820).
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge
+and only its merge executor merges (ADR-1660); the watching device merges nothing (WP-29a, RG-04, ADR-1932) and carries
+out only the answer's `ready` and `dispatch` (ADR-820).
 An assignment item with `auto_merge` is a link the hub made a
 candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link a
 person's setting restarted, a link nothing wants any more, with the workgroup switch off or without a valid merge
-account, ADR-695 §10 point 2): for such a link that may not carry the attempt out (no candidate, or restarted by a
-person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
-while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
-ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
-being carried out) and reports that; an item without it is read and reported exactly as before.
+account, ADR-695 §10 point 2): a hub of WP-29a always sends `attempt` null, and for an attempt a hub before it ordered
+the attempt's ID in `pending_attempt` (and `identity_id` null while the workgroup holds it): the device carries nothing
+out and reads nothing, reports the outcome it stored for that ID, and writes an ID it has no row for as `outdated` (it
+never began it) and reports that; an item without it is read and reported exactly as before.
 A link whose attempt the hub's merge executor carries out (ADR-1660 section 3) comes with `attempt` null and no
 `pending_attempt`: the device carries nothing out and reports no outcome for it; the hub takes the executor's.
 A link the device
 cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
 carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
 pending one, with facts null (`unopened_item`).
-A row without an outcome (the daemon stopped during its merge call) is
-settled from the pull request with the merge account (`outcome_of`): while `identity_id` is null, or while the device
-cannot open the link, it is not reported, and nothing merges meanwhile.
+A row without an outcome (a device before WP-29a stopped during its merge call) is
+settled from the pull request with the merge account (`outcome_of`, `merged` only at exactly the head the row
+recorded, else `outdated` with `upstream_error`): while `identity_id` is null, or while the device cannot open the
+link, it is not reported.
 After each round the device names its
 unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
 without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
@@ -4621,9 +4622,15 @@ Its report item carries `auto_merge {attempt}`: the device reads no facts (ADR-1
 The hub builds the facts of a candidate's head itself (`agent_hub.automerge.hubfacts`, with its reader's read-only App,
 kept in `hub.core_pull_facts`) and decides on them only while they are fresh (03-api.md, `POST /v1/device/pr-watch`).
 The round's reads of a link (an outcome settled from the pull request, the dispatch, the Ready marking) are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
-An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
+There is no type of work of an attempt any more (`auto_merge_attempt` and `automerge.ATTEMPT_KIND` are removed with
+`carry_out`, WP-29a); `quota.UNFRESH_KINDS` holds only `github.merge`.
 An `auto_merge` that misses a field or names no merge account (ADR-820 §4) is no order; the oldest outcome the hub has
 not taken is reported also then.
+An `attempt` an older hub still orders in the assignment or in the answer of a report (`{id, head_key, facts_key,
+merge_method, head_sha}`) is never carried out: the device records it `outdated` when it has no row for it
+(`unbegun`), with no GitHub read or write, and reports it; an assignment without an order in its form records nothing.
+The outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt.
 An `attempt` the assignment or the answer of a report orders (`{id, head_key, facts_key, merge_method, head_sha}`, and
 `change_class` for a classed link) is carried out once per ID (`runner.auto_merge_attempt`, written before anything
 else with the ordered head, so a restart never repeats it), with the merge account the hub names (`identity_id`, an
@@ -4638,8 +4645,10 @@ the authors and committers of its commits; a breach, or one of them GitHub refus
 `retryable` `GitHubError`: its rate limit, a `5xx`, a network error) ends the attempt `outdated` without a code, which
 the hub does not count against the head.
 Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
-the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
-migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with
+the merge account, agent CI's merge gate, the text rule, the migration check against the current tip of the base) and,
+until #1938 (WP-29a), the attempt's own re-check of the A38 review rule and the light checks of the head
+(`review_rule.refusal`, `checks_rule.refusal`), which since WP-29c (ADR-1932, amendment of 2026-12-21) are no check of
+`github.merge` any more; only then does the device call `PUT …/pulls/{n}/merge` with
 `sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
 `merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
 request that changed is `outdated` and nothing is called.
@@ -4929,10 +4938,8 @@ Pipeline for every `request_operation`:
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
    and approvals, `checks` and `statuses` for green checks and agent CI's gate);
-   the light-check rule of ADR-1153 always adds `pull_requests`, `checks` and `actions` (`merge.LIGHT_READS`: the pull request, the head's check runs and its workflow runs), whatever the workgroup's criteria say;
-   the review rule of ADR-1153 adds `pull_requests` and `issues` (`merge.REVIEW_READS`: the pull request's files, commits and comments) for every repository the approval policy serves, or every repository when the policy does not load (`merge.review_serves`);
-   the migration check of a base that
-   declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
+   since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check reads no review comments and no workflow runs - the light-check and review rules of ADR-1153 are the hub's, judged by its merge executor;
+   the migration check and the text check read the pull request's files with its `pull_requests` read, for every repository (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
    `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
    Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
@@ -5754,9 +5761,14 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
-  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
-  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the first usable device with
+  room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5);
+  with none, no device: the child is accepted as a child on another device that waits (`child_elsewhere`, listed
+  `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room -
+  never its parent's, which starts only children it requested itself - or ends it `stopped` once its request ended;
+  where it could never start (the parent's runner has not announced `capacity.move`, no other active device of the
+  workgroup did, or the child is a review subagent of its own program, ADR-1882) the request is denied with
+  `workvm_unavailable`, and a subagent of its own program that no device of the workgroup runs with `model_not_allowed`; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another
