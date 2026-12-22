@@ -203,6 +203,8 @@ told, if any.
 The hub keeps two times per link: `checked_at`, the newest report that read the pull request (shown,
 and what the hub decides `current` by, `watch.CURRENT_S`, section 5), and `polled_at`, the newest report at all (internal, the order of the
 assignment).
+For a closed task's link the hub also sets both times itself, to the time it writes its reader's state (§4, amendment
+of 2026-12-22).
 A link's first report creates its row (a first `checking` with both times of that report, so the link
 enters the order).
 `checking` changes nothing else at the hub but `polled_at`: a link that cannot be read keeps the time its
@@ -274,6 +276,8 @@ link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-o
 `current` is the hub's decision, on its own clock, whether the stored state may be shown as it is: `merged` always (it
 never changes), `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old
 (`watch.CURRENT_S`), `checking` never.
+The time counts from `checked_at`: for a closed task's link the hub wrote from its reader (§4, amendment of
+2026-12-22) that is the time of the hub's write, so such a `closed` counts as current for 15 minutes after it.
 The rule lives in the hub alone ([KONZEPT E-58](../KONZEPT.md#e-58): no client
 computes a state rule; the tool compares no time).
 `agent-platform pr list`/`pr show` use a state while `current` is true (`state_source: platform`) and read through a
@@ -363,6 +367,8 @@ The web's rows show the kept state at once and read
 through a device in the background only a link whose kept state is not current, one without one and a kept conflict;
 the hub sends the stream frame `pr_watch` to the readers of a link's workgroup when a report changed what they are
 shown, and a kept state newer than a device's answer wins over it in the row.
+The job `contexts.pr_watch_outcomes` sends the frame as well (amendment of 2026-12-22), after its commit and with
+`untold` null, for each closed task's link whose watch row it wrote from the hub's reader (§4).
 
 ## Amendment (2026-12-12, the bound)
 
@@ -469,6 +475,10 @@ The decision is now:
    so its frame follows the job's. The job never waits for a row (a report without a conflict item locks its links'
    rows before it may want the audit lock, so waiting would deadlock): a link whose row a writer holds at that moment
    is left to the next pass.
+   One writer since the amendment of 2026-12-22 takes no lock of the link's row: the hub's write of a closed task's
+   link from its reader (§4, `watch.reader_ended`) locks only the watch rows it writes, `FOR UPDATE SKIP LOCKED`, so
+   it never waits for a report, and leaves a row another writer holds to its next pass; it writes only links of
+   closed tasks, which this job never audits.
    One query then finds the links audited already, and the lock stays until the
    commit, so a concurrent pass still audits each reason once.
 5. **The task and its owner see it.**
@@ -514,6 +524,9 @@ The decision is now:
    (ADR-1153), and it fixes no obligation before.
    The watch's `closed` of such a link is not booked: a booked link leaves the watch, and its device reports only pull
    requests that ended, so a pull request reopened after the read would stay `closed`.
+   Since the amendment of 2026-12-22 the job first writes the watch row of a closed task's link from the hub's reader
+   (§4); that write books no outcome, completes no task and audits nothing, and it follows the reader when a pull
+   request it wrote `closed` is reopened.
 
 The bound replaces the open end of "Worst-case delay".
 A conflict of a live session on an online device is told within

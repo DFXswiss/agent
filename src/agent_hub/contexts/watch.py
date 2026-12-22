@@ -54,7 +54,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   link's workgroup, so an open
   "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
   only confirms a current state and `untold`, and the report of a closed task's link (it changes no stored state)
-  send nothing.
+  send nothing. The job `contexts.pr_watch_outcomes` sends the frame too, after its commit and with `untold` null, for
+  each closed task's link whose watch row it wrote from the hub's reader (`reader_frames`, "Closed tasks").
 - **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
   false` - except a link whose auto-merge outcome is pending (below), which stays assigned until the device reported
   that outcome; its report only decides auto-merge and renews the link's `polled_at` (so it moves to the end of the
@@ -1387,9 +1388,10 @@ def _conflict_events(
 
 
 FRAME = "pr_watch"
-"""The live frame of a link whose kept state or `untold` a report or the job `contexts.pr_watch_untold` changed (module
-docstring, "Live"; contracts/changes/PR-LIST-OPEN.md, ADR-608): `{wg_id, epoch, tag, watch, untold}`, only to the
-readers of the link's workgroup."""
+"""The live frame of a link whose kept state or `untold` a report or the job `contexts.pr_watch_untold` changed, or
+whose watch row the job `contexts.pr_watch_outcomes` wrote from the hub's reader (`reader_frames`) (module docstring,
+"Live"; contracts/changes/PR-LIST-OPEN.md, ADR-608): `{wg_id, epoch, tag, watch, untold}`, only to the readers of the
+link's workgroup."""
 
 
 def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
@@ -1626,7 +1628,8 @@ def watches(
     `conflict` and `closed` while the report that read them is at most `CURRENT_S` old, `checking` never (it is no
     state yet); a client reads a state that is not current fresh through a device - except that of a link with an
     outcome, which the link row carries itself and no client reads by itself (agent-platform never, the web only on
-    a person's "Check again"; contracts/changes/PR-LINKS.md)."""
+    a person's "Check again"; contracts/changes/PR-LINKS.md). The age counts from `checked_at`, which for a closed
+    task's link `reader_ended` wrote is the time of that write (module docstring, "Closed tasks")."""
     if not links:
         return {}
     rows = connection.execute(
