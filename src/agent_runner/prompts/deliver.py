@@ -262,7 +262,8 @@ class Deliverer:
         """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
         of waiting calls: every reader of `wanted` gives way to them (review of HOT-43; the holders of the lock: the
         conflict watch's notice `watch._hand`, the moved-target check's answer `moved_target._answer`, the obligation's
-        instruction `obligations.notify`, and the mode drivers)."""
+        instruction `obligations.notify`, a ping's wake `pings.wake`, and the mode drivers; the hand-over of the hub's
+        fix order `autofix.deliver` holds it on purpose without giving way, autofix.py:19)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
