@@ -20,7 +20,10 @@ epoch, in the clear - its organization, repository (`owner/name` in lower case) 
   `agent-platform pr name`): a member who opened the workgroup's open links with the workgroup key names their pull
   requests - for the links stored before, and for a wiped task whose device can name nothing any more. Only a tag of a
   link of the workgroup is taken (`no_link` otherwise). A member's name replaces a member's earlier one (it is read
-  afresh), never a device's (`kept`); the same name again is `unchanged`. Every name stored is audited `pr.named
+  afresh, and the link's watch row is set back to `checking` without the old pull request's conflict, reason and told
+  session, so an end the old name settled no longer counts), never a device's (`kept`); the same name again is
+  `unchanged`. A read or a delivery of the old pull request that arrives after the replacement names no row any more
+  (they write by repository and number). Every name stored is audited `pr.named
   {epoch}` on the link (actor the user). The request takes the audit lock first, the order of the involvement rows
   (audit lock, then the naming row), so the two never wait for each other in a cycle; the job takes no audit lock.
 - The migration names every tag a device's involvement row named for a core repository before (`hub.core_pull_task`
@@ -55,9 +58,10 @@ not hold it `merged`, takes the state of its named pull request on its watch row
 open list and every figure read, `agent_hub.contexts.store.OPEN_FILTER`): `merged` or `closed` when it ended, and
 `checking` (open again) for a stored `closed` the hub now reads open (a reopened pull request); a stored `merged` is
 final. A settled row drops the conflict and the device's earlier `reason` with it. At most `SETTLE_MAX` links per
-pass, one statement in a transaction of its own that locks only the watch rows it writes (in key order); the live
-frame `pr_watch` of each is sent after the commit (`watch.link_frame`; a crash between the two loses only that frame,
-the list reads the committed row). The task
+pass, one statement in a transaction of its own that locks the naming rows it reads without waiting (`SKIP LOCKED`: a
+link a member renames meanwhile is left to the next pass, and one renamed just before is read in its new, unread
+form) and the watch rows it writes (in key order); the live frame `pr_watch` of each is sent after the commit
+(`watch.link_frame`; a crash between the two loses only that frame, the list reads the committed row). The task
 stays closed, no outcome is booked (ADR-1153: a merge's obligations are not touched), no device is told. An open
 task's links stay the watching device's (ADR-608): this job never writes them.
 
@@ -157,19 +161,28 @@ def name(
         if found is None:
             connection.execute(_INSERT, row)
         elif found[:2] != (repo, pull[1]) and found[2] == "member":
-            # another member's name of the same tag: the new one is read afresh, nothing of the old pull request stays
+            # another member's name of the same tag: the new one is read afresh, nothing of the old pull request stays -
+            # neither its read nor the end it settled on the link's watch row, which is open again until the new pull
+            # request is read (`_REOPENED`)
             connection.execute(
                 "UPDATE hub.pr_link_pull SET org_id = %s, repo = %s, number = %s, named_by = %s, named_at = %s,"
                 " state = NULL, github_at = NULL, read_at = NULL, read_error = NULL, tried_at = NULL"
                 " WHERE wg_id = %s AND epoch = %s AND tag = %s",
                 (org_id, repo, pull[1], by, now, *link),
             )
+            connection.execute(_REOPENED, link)
             found = None
     if found is None:
         return "named"
     return "unchanged" if found[:2] == (repo, pull[1]) else "kept"
 
 
+_REOPENED: LiteralString = (
+    "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, reason = NULL,"
+    " told_key = NULL, told_at = NULL, told_session_id = NULL WHERE wg_id = %s AND epoch = %s AND tag = %s"
+)
+"""The link's watch row after a member named another pull request for its tag: open again (`checking`), without the
+old pull request's conflict, reason or told session; the row stays (its times and history with it)."""
 _INSERT: LiteralString = (
     "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -410,7 +423,8 @@ _SETTLE: LiteralString = (
     " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL LIMIT 1) cr ON true"
     " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = p.number"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = p.wg_id AND w.epoch = p.epoch AND w.tag = p.tag"
-    " WHERE t.state = 'closed' AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'),"
+    " WHERE t.state = 'closed' AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
+    " FOR UPDATE OF p SKIP LOCKED),"
     " due AS (SELECT wg_id, epoch, tag, CASE WHEN pull = 'open' THEN 'checking' ELSE pull END AS state FROM found"
     " WHERE (pull IN ('merged', 'closed') AND kept IS DISTINCT FROM pull) OR (pull = 'open' AND kept = 'closed')"
     ' ORDER BY wg_id, epoch, tag COLLATE "C" LIMIT %(max)s)'

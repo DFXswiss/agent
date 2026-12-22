@@ -163,9 +163,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   bound its `untold` names the hub's own reason (`reader` with `read` for the reader's state, `untied` for a name its
   records do not tie; "Bound"), never the device's `pending`. The hub hands no such link to a device to read: since
   the follow-up of #1968 no item carries `unbound`, which a runner of version 10 read at GitHub. A link of another
-  organization, or of a repository the reader does not read, which this coordination does not cover yet (D-2 of
-  ADR-1316), is read by the device as before. A runner before P3 works unchanged: it ignores `core`, `pull` and
-  `core_repos` and names no pull request.
+  organization, or of a repository the reader does not read, which this coordination does not cover yet (of D-2 of
+  ADR-1316 only the end of a closed task's link is built, `agent_hub.pulls.linked`), is read by the device as before.
+  A runner before P3 works unchanged: it ignores `core`, `pull` and `core_repos` and names no pull request.
 """
 
 from __future__ import annotations

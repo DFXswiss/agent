@@ -345,7 +345,7 @@
   "deeplink.all.sort.newest": "Newest first",
   "deeplink.all.sort.oldest": "Oldest first",
   "deeplink.all.empty": "No task of the organizations and workgroups you read is linked to this pull request.",
-  "hub.not_kept": "The hub does not keep this repository yet: so far it reads only the core repositories of the organization.",
+  "hub.not_kept": "The hub keeps no state row of this repository: that row exists only for the core repositories of the organization; of a closed task's link of another repository it reads only whether it ended.",
   "hub.no_row": "The hub keeps this repository but holds no pull request of this number yet.",
   "hub.read_not_installed": "The hub's GitHub App is not installed on this repository, so the hub cannot read it.",
   "hub.read_forbidden": "GitHub refuses the hub's GitHub App this repository, so the hub cannot read it.",

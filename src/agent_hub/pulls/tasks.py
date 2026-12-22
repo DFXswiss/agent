@@ -96,7 +96,8 @@ def device_list(
     or a hub without that organization. An alias without its mapping is no entry (no name to compare). `installed`
     adds every repository the organization's installation reaches (ADR-1316 D-2, `github_access.Scope.installed`), so
     the device names the pull request of those rows too and the hub keeps it with the link
-    (`agent_hub.pulls.linked`); the list stays at most `DEVICE_LIST_MAX` names, the core repositories first."""
+    (`agent_hub.pulls.linked`); the list stays at most `DEVICE_LIST_MAX` names (beyond that the core repositories are
+    kept first), sorted."""
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
         return {"org_id": None, "repositories": []}

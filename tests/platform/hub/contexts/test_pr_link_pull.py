@@ -247,7 +247,10 @@ def test_a_delivery_carries_the_end(ops: Ops, core_org: CoreOrg) -> None:
         assert linked.from_delivery(connection, "no-slash", payload, at(ops)) == 0
         assert linked.from_delivery(connection, REPO, {"pull_request": None}, at(ops)) == 0
         for broken in ({"number": "544"}, {"state": "draft"}, {"updated_at": "yesterday"}):
-            assert linked.from_delivery(connection, REPO, {"pull_request": {**payload["pull_request"], **broken}}, at(ops)) == 0
+            assert (
+                linked.from_delivery(connection, REPO, {"pull_request": {**payload["pull_request"], **broken}}, at(ops))
+                == 0
+            )
         assert linked.from_delivery(connection, REPO, payload, at(ops)) == 1
         # an older delivery changes nothing
         older = {"pull_request": {**payload["pull_request"], "state": "open", "updated_at": "2020-01-01T00:00:00Z"}}
@@ -359,6 +362,64 @@ def test_a_second_members_name_is_read_afresh(ops: Ops, core_org: CoreOrg) -> No
     assert open_list(ops)[0] == [544]
 
 
+def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 920c4225: the end the old (wrong) number settled does not outlive a member's other number - the
+    watch row is `checking` again, without conflict, reason or told session, before any read of the new pull request,
+    and stays so when that read fails; a late read or delivery of the old number settles nothing."""
+    close(ops, scene(ops, core_org, unnamed=(614,)))
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
+
+    def name(number: int) -> None:
+        body = {"items": [{"epoch": 1, "tag": OTHER, "repo": REPO, "number": number}]}
+        assert error(ops.scene.writer.browser.post(path, json=body))[1]["named"] == 1
+
+    name(614)
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+    github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
+    assert job(ops, github, scope) == 1
+    assert open_list(ops)[0] == [544]
+    ops.desk.execute(
+        "UPDATE hub.pr_link_watch SET reason = 'quota', told_key = %s, told_at = now(), told_session_id = %s"
+        " WHERE tag = %s",
+        "K" * 42 + "Q",
+        new_id(),
+        OTHER,
+    )
+    name(615)
+    watched = (
+        "SELECT state, conflict_key, reason, told_key, told_at, told_session_id FROM hub.pr_link_watch WHERE tag = %s"
+    )
+    assert ops.desk.rows(watched, OTHER) == [("checking", None, None, None, None, None)]
+    assert open_list(ops)[0] == [544, 614]
+    # the read of the new number fails: the link stays open
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.answers = {544: ("OPEN", at(ops))}
+    assert job(ops, github, scope) == 0
+    assert named(ops)[1] == (615, "member", None, "not_found")
+    assert open_list(ops)[0] == [544, 614]
+    # a late read or delivery of the old number names no row any more
+    with transaction(ops.hub.pool) as connection:
+        assert linked.store_reads(connection, ops.scene.org, NAME, [linked.Read(614, "merged", at(ops))], at(ops)) == 0
+        stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        late = {"pull_request": {"number": 614, "state": "closed", "merged": True, "updated_at": stamp}}
+        assert linked.from_delivery(connection, REPO, late, at(ops)) == 0
+    assert job(ops, github, scope) == 0
+    assert open_list(ops)[0] == [544, 614]
+
+
+def test_a_settling_leaves_a_naming_row_a_member_holds(ops: Ops, core_org: CoreOrg) -> None:
+    """The settling locks the naming rows it reads without waiting: a row a member's request holds is left to the next
+    pass, so a settling that overlaps a rename never writes the old pull request's end."""
+    close(ops, scene(ops, core_org))
+    ops.desk.execute("UPDATE hub.pr_link_pull SET state = 'merged', github_at = now(), read_at = now()")
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.pr_link_pull WHERE number = 614 FOR UPDATE")
+        with transaction(ops.hub.pool) as connection:
+            assert [row[2] for row in linked.settle(connection, at(ops))] == [TAG]
+    with transaction(ops.hub.pool) as connection:
+        assert [row[2] for row in linked.settle(connection, at(ops))] == [OTHER]
+
+
 def test_a_name_of_another_form_is_refused(ops: Ops, core_org: CoreOrg) -> None:
     """A repository that is no `owner/name` is no name (`invalid`); a member's request with one stores nothing."""
     scene(ops, core_org, unnamed=(544, 614))
@@ -370,7 +431,9 @@ def test_a_name_of_another_form_is_refused(ops: Ops, core_org: CoreOrg) -> None:
             )
             assert found == "invalid"
     with pytest.raises(HubError) as refused, transaction(ops.hub.pool) as connection:
-        linked.named_by_member(connection, UUID(ops.scene.writer.id), wg, [linked.Naming(1, TAG, "no-slash", 1)], now=now)
+        linked.named_by_member(
+            connection, UUID(ops.scene.writer.id), wg, [linked.Naming(1, TAG, "no-slash", 1)], now=now
+        )
     assert refused.value.code == "request_invalid"
     assert named(ops) == []
     with pytest.raises(HubError) as unknown, transaction(ops.hub.pool) as connection:

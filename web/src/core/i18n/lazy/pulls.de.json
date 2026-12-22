@@ -345,7 +345,7 @@
   "deeplink.all.sort.newest": "Neueste zuerst",
   "deeplink.all.sort.oldest": "Älteste zuerst",
   "deeplink.all.empty": "Kein Task der Organisationen und Workgroups, die du liest, ist mit diesem Pull Request verknüpft.",
-  "hub.not_kept": "Der Hub führt dieses Repository noch nicht: Bisher liest er nur die Kern-Repositories der Organisation.",
+  "hub.not_kept": "Der Hub führt keine Zustandszeile zu diesem Repository: Die gibt es nur für die Kern-Repositories der Organisation; beim Link eines geschlossenen Tasks in einem anderen Repository liest er nur, ob der Pull Request beendet ist.",
   "hub.no_row": "Der Hub führt dieses Repository, hat aber noch keinen Pull Request mit dieser Nummer.",
   "hub.read_not_installed": "Die GitHub-App des Hubs ist in diesem Repository nicht installiert, darum kann der Hub es nicht lesen.",
   "hub.read_forbidden": "GitHub verweigert der GitHub-App des Hubs dieses Repository, darum kann der Hub es nicht lesen.",
