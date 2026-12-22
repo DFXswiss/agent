@@ -1,6 +1,6 @@
 # GitHub request inventory: every other component (CLI, scripts, workflows, web client, guest)
 
-This file is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md) and of the plan [github-request-inventory.md](../github-request-inventory.md).
+This file is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md), the decision to replace requests to GitHub by the webhook deliveries the hub stores, and of the plan [github-request-inventory.md](../github-request-inventory.md).
 It was read from the code at commit `a3896471`, the base of the branch of that pull request.
 
 It covers everything outside `src/agent_hub`, `src/agent_platform`, `src/agent_core` and `src/agent_runner`, which have their own parts.
@@ -24,17 +24,17 @@ Packages under `src/`:
 Top-level directories and files:
 
 - `.agent/`: no request (`P1`: 0 files); `ci.json` names four commands of `scripts/agent_ci_check.py`, whose one fetch is row X-191.
-- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232 below).
+- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232 and X-238 below).
 - `.github/actions/a38-guard/`: calls GitHub at run time through the guard of `src/agent_cli` (rows X-001 to X-071); no workflow of this repository uses the action.
 - `contracts/`: no request (`P1`: 3 files, all schema descriptions and change notes that name operations).
-- `deploy/`: calls GitHub at run time (row X-200, the queue exporter of the monitoring host); `deploy/runner/Dockerfile` only installs the `gh` program at image build time.
+- `deploy/`: calls GitHub at run time (row X-200, the queue exporter of the monitoring host); the monitoring test stack downloads release archives from `github.com` (row X-236), and `deploy/runner/Dockerfile` downloads the `gh` program from a GitHub host at image build (row X-237).
 - `docs/`: no request; documentation only.
 - `e2e/`: calls GitHub only in the live test (rows X-195 to X-199); every other scenario runs against the doubles.
 - `examples/`: no request (`P1`: 0 files).
-- `images/`: no request at run time (`P1`: 1 file, the session rules text); `versions.json` holds download addresses of release archives used at image build time.
+- `images/`: no API request; the guest image build downloads two archives from `github.com` (rows X-234 and X-235); `P1` finds 1 file, the session rules text.
 - `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
 - `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
-- `scripts/`: calls GitHub at run time (rows X-175 to X-194 below).
+- `scripts/`: calls GitHub at run time (rows X-175 to X-194 and X-233 below).
 - `skills/`: no request (`P1`: 0 files).
 - `tests/`: excluded; tests run against doubles.
 - `web/`: no request; the proof is in section 2.4.
@@ -111,14 +111,14 @@ Files of `scripts/`:
 - `agent_ci_check.py`, `light_consistency.py`, `release/runner_update.py`: `git` fetches (rows X-191 to X-194).
 - `release-ancestry.sh`: the two `git fetch origin` lines are text of a repair hint it prints; it runs no fetch itself.
 - `hub_test_director.py`, `hub_test_requests.py`, `hub_test_operations.py`, `hub_test_orchestrator.py`, `probes/probe_live03.py`: requests to a hub under test, none to GitHub.
-- `release/runner_update.py`, `_fetch`: downloads program archives from the addresses of its lock file, some of them release archives hosted on GitHub; no API request.
-- `macos-package/`: lock files with download addresses for the package build.
+- `release/runner_update.py`, `_fetch`, called by `program_login`: downloads the pinned release archive of the second agent program from `github.com` (row X-233); the file's two Git calls are rows X-193 and X-194, and its other installs go to package registries (section 2.5).
+- `macos-package/`: `lock.json` holds pinned download addresses; `runner_update.py` reads it (row X-233), and so does `src/agent_runner/install/build.py`, which the runner part covers.
 
 Files of `deploy/` and `e2e/`:
 
 - `deploy/monitoring/agent_monitoring/actions_queue.py`: requests to GitHub (row X-200).
 - `deploy/monitoring/agent_monitoring/stack.py`, `sample.py`: requests to the monitoring stack; `sample.py` names a GitHub path only as a label text.
-- `deploy/monitoring/test-stack/versions.env`: download addresses of the test stack.
+- `deploy/monitoring/test-stack/versions.env`: download addresses of the test stack, two of them on `github.com` (row X-236).
 - `e2e/platform/live/driver.py`: requests to GitHub (rows X-195 to X-199).
 - `e2e/platform/orchestrator/live_bridge.py`, `run.py`, `routes/quota.py`: the relay of the live test and its host list.
 - `e2e/platform/orchestrator/device.py`, `relay.py`, `routes/sandbox_denials.py`: requests to the device under test.
@@ -139,6 +139,31 @@ Workflows:
 - `rg -l 'new WebSocket\(|new EventSource\(|XMLHttpRequest|sendBeacon' web/src` without test files: 0 files.
 - The 7 files with `fetch(` are `core/net/signedFetch.ts`, `core/account/session.ts`, `core/account/anon.ts`, `core/account/recover.ts`, `core/monitoring/longtasks.ts`, `core/config/check.ts` and `ui/screens/security/build.ts`; each requests a path of the client's own origin or of the configured Agent API origin.
 - The hub's content security policy (`src/agent_hub/http/headers.py`) allows connections to `'self'` only, so a browser would refuse a request to GitHub as well.
+
+### 2.5 Downloads from GitHub hosts
+
+A download of an archive or a package from a GitHub host is a request as well, although it spends no API budget.
+The search was `rg -e 'curl|wget|pip install|git\+https|releases/download|codeload|raw\.githubusercontent|ghcr\.io|github\.com'` over `scripts deploy images Dockerfile Makefile .github pyproject.toml docker-compose.yaml`.
+
+Hits that reach a GitHub host, each with its row:
+
+- `scripts/release/runner_update.py`, `program_login` through `_fetch`: the pinned release archive of the second agent program on `github.com`, named in `scripts/macos-package/lock.json` (row X-233).
+- `images/provision/install.sh`, `fetch`: the release archive of the second agent program on `github.com` (row X-234) and the source archive of the speech-to-text library by tag on `github.com` (row X-235), both pinned in `images/versions.json`.
+- `deploy/monitoring/test-stack/archive.sh`: the release archives of two monitoring programs on `github.com`, named in `versions.env` (row X-236).
+- `deploy/runner/Dockerfile`: the keyring and the package of the `gh` program from `cli.github.com` (row X-237).
+- Every `uses:` step of a workflow or of the composite action: the Actions runner downloads the pinned action from GitHub (row X-238).
+- `scripts/agent_ci_check.py`, `scripts/light_consistency.py`, `.github/workflows/auto-release-pr.yaml`: the Git fetches of rows X-191, X-192 and X-203.
+
+Hits that reach no GitHub host and have no row:
+
+- `pip install` in workflows, `Dockerfile`, `Makefile`, `deploy/runner/Dockerfile`, `scripts/agent_ci_check.py` and `runner_update.py`: the Python package index; `pyproject.toml` has no `git+https` dependency.
+- `runner_update.py`, the `npm install -g` of the first agent program: the package registry of Node.
+- `curl` in `scripts/guest-ci.sh`, `scripts/agent_ci_check.py` and `images/workvm/provision.sh`: the download sites of Node and of the Rust installer.
+- `images/provision/install.sh`, its other `fetch` calls: the Node download site, the Node and Python package registries, a model file host and a cloud storage host.
+- `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
+- `curl` in the two `agent-core` workflows: the identity token of the run and an endpoint of the operator, not GitHub's API.
+- `scripts/macos-package/lock.json` also names a Python build and a VM tool on `github.com`; no script of this part downloads them, `src/agent_runner/install/build.py` reads the file and belongs to the runner part.
+- `ghcr.io`, `codeload` and `raw.githubusercontent`: no hit outside tests.
 
 ## 3. The inventory
 
@@ -344,11 +369,11 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-192 | `scripts/light_consistency.py` | ui_tests | git | `git fetch --depth=1 origin refs/heads/develop` | `platform-pr-check` on a manual dispatch of a branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the tip of develop to compare paths | current at the judgment |
 | X-193 | `scripts/release/runner_update.py` | fetch | git | `git clone --bare {repository address}` | the release update of a device | once per device, first update | anonymous (public repository); not counted | the device's bare clone | current at the judgment |
 | X-194 | `scripts/release/runner_update.py` | fetch | git | `git fetch {repository address} {sha}` | the release update of a device | once per device per release | anonymous (public repository); not counted | the release commit | immutable |
-| X-195 | `e2e/platform/live/driver.py` | GitHubCleaner.check_private | REST | `GET /repos/{repo}` | the live test LIVE-02, started by a person | once per run | token of the live test account; not counted | that the test repository is private | current at the run |
-| X-196 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `GET pulls?state=open&per_page=100` | the live test LIVE-02, started by a person | once per run | token of the live test account; not counted | pull requests the run left open | current at the run |
-| X-197 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `PATCH pulls/{n}` (state closed) | the live test LIVE-02, started by a person | per left pull request | token of the live test account; not counted | closes it | none (write) |
-| X-198 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `GET git/matching-refs/heads/{prefix}` | the live test LIVE-02, started by a person | once per run | token of the live test account; not counted | branches the run left | current at the run |
-| X-199 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `DELETE git/refs/heads/{branch}` | the live test LIVE-02, started by a person | per left branch | token of the live test account; not counted | deletes it | none (write) |
+| X-195 | `e2e/platform/live/driver.py` | GitHubCleaner.check_private | REST | `GET /repos/{repo}` | the live GitHub test (LIVE-02), started by a person | once per run | token of the live test account; not counted | that the test repository is private | current at the run |
+| X-196 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `GET pulls?state=open&per_page=100` | the live GitHub test (LIVE-02), started by a person | once per run | token of the live test account; not counted | pull requests the run left open | current at the run |
+| X-197 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `PATCH pulls/{n}` (state closed) | the live GitHub test (LIVE-02), started by a person | per left pull request | token of the live test account; not counted | closes it | none (write) |
+| X-198 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `GET git/matching-refs/heads/{prefix}` | the live GitHub test (LIVE-02), started by a person | once per run | token of the live test account; not counted | branches the run left | current at the run |
+| X-199 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `DELETE git/refs/heads/{branch}` | the live GitHub test (LIVE-02), started by a person | per left branch | token of the live test account; not counted | deletes it | none (write) |
 | X-200 | `deploy/monitoring/agent_monitoring/actions_queue.py` | runs | REST | `GET actions/runs?status={queued or in_progress}&per_page=100&page={p}` | a timer of the monitoring host | every 5 minutes, two lists per repository, bounded pages | anonymous or a read-only token of that host; not counted | queued and running workflow runs per workflow | 5 minutes |
 | X-201 | `.github/workflows/agent-core-dev.yaml` | build-and-push / Notify infrastructure to pull :beta | gh CLI | `gh api repos/{repo}/dispatches` (POST) | `workflow_dispatch` only (the step is skipped on a push) | once per run | secret `DISPATCH_TOKEN` (note 10); not counted | tells another repository that an image exists | none (write) |
 | X-202 | `.github/workflows/agent-core-prd.yaml` | build-and-push / Notify infrastructure to pull :latest | gh CLI | `gh api repos/{repo}/dispatches` (POST) | `workflow_dispatch` only (the step is skipped on a push) | once per run | secret `DISPATCH_TOKEN` (note 10); not counted | tells another repository that an image exists | none (write) |
@@ -382,6 +407,12 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-230 | `.github/workflows/platform-pr-check.yml` | check / The release build checks of the web client | git | `git fetch --no-tags --depth=1 origin refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the tip of develop to compare paths | current at the judgment |
 | X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
 | X-232 | .github/workflows/ (ten workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit (19 steps, note 11) | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
+| X-233 | `scripts/release/runner_update.py` | program_login | HTTPS download | release archive of the second agent program on `github.com`, pinned in the lock file | the release update of a device | once per device when the pinned version differs | unauthenticated, no API bucket; not counted | the program binary, checked against its digest | immutable |
+| X-234 | `images/provision/install.sh` | fetch | HTTPS download | release archive of the second agent program on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the program binary of the guest image | immutable |
+| X-235 | `images/provision/install.sh` | fetch | HTTPS download | source archive of the speech-to-text library by tag on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the source the image build compiles | immutable |
+| X-236 | `deploy/monitoring/test-stack/archive.sh` | the script | HTTPS download | release archives of two monitoring programs on `github.com`, named in `versions.env` | `fetch.sh` or `provision.sh` of the monitoring test stack, started by a person | once per archive, kept by digest | unauthenticated, no API bucket; not counted | the programs of the test stack | immutable |
+| X-237 | `deploy/runner/Dockerfile` | the first `RUN` step | HTTPS download | keyring and package of the `gh` program from `cli.github.com` | a build of the legacy runner image | once per image build | unauthenticated, no API bucket; not counted | the `gh` program of the legacy runner | none (build) |
+| X-238 | .github/workflows/ and `.github/actions/a38-guard` | every `uses:` step of an action | HTTPS download | the pinned archive of each action, fetched by the Actions runner (61 steps, 9 actions) | each job that has the step | once per action per job | the job's own token, no API bucket; not counted | the code of the action | immutable |
 
 Notes:
 
@@ -409,7 +440,9 @@ Runs on the platform or in its CI today:
 - The workflows of rows X-201 to X-232; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
-- `scripts/release/runner_update.py` (rows X-193 and X-194): run on a device when a release is rolled out.
+- `scripts/release/runner_update.py` (rows X-193, X-194 and X-233): run on a device when a release is rolled out.
+- `images/provision/install.sh` (rows X-234 and X-235): run when a guest image is built.
+- The action downloads of the workflow jobs (row X-238).
 - `deploy/monitoring/agent_monitoring/actions_queue.py` (row X-200): a timer of the monitoring host, not of a runner device.
 - The guard modules of `src/agent_cli` that the runner imports (below).
 
@@ -419,10 +452,12 @@ Legacy, or only on a developer's machine:
   The README names it the local session-store client and names its `watch assigned` path legacy; CONTRIBUTING.md names `src/agent_cli` and `src/agent_core` the legacy suite.
   Neither the hub nor the runner starts `gh`: `rg -l 'gh (pr|api|workflow|run)' src/agent_runner src/agent_hub` finds no Python file.
 - The guard command line `agent pr-guard` and the composite action `.github/actions/a38-guard`: rows X-001 to X-071 with the guard token.
-  CONTRIBUTING.md says that since phase 3 of ADR-871 this repository has no guard workflow and no `a38 pr event`, and `rg 'a38-guard|a38_guard|pr-guard' .github/workflows` finds one line, in `platform-pr-check.yml`, and no step that runs the guard.
+  CONTRIBUTING.md says that since phase 3 of ADR-871, the decision that makes agent.dfx.swiss the only approval authority and whose third phase removes the guard workflows, this repository has no guard workflow and no `a38 pr event`, and `rg 'a38-guard|a38_guard|pr-guard' .github/workflows` finds one line, in `platform-pr-check.yml`, and no step that runs the guard.
   The action remains for other repositories that still call it; this inventory cannot see their workflows.
 - `scripts/measure_pr_process.py`, `scripts/github_enforcement_inventory.py` and the probes of `scripts/probes/` (rows X-175 to X-190): started by a person.
-- `e2e/platform/live/driver.py` (rows X-195 to X-199): the live test, started by a person against a private test repository; no workflow runs it.
+- `deploy/monitoring/test-stack/archive.sh` (row X-236): the monitoring test stack, started by a person.
+- `deploy/runner/Dockerfile` (row X-237): the image of the legacy runner, which no workflow of this repository builds.
+- `e2e/platform/live/driver.py` (rows X-195 to X-199): the live GitHub test, started by a person against a private test repository; no workflow runs it.
 
 The A38 guard code inside the runner:
 
@@ -550,64 +585,242 @@ Workflows:
 - X-222, X-224, X-226, X-228: content read.
 - X-223, X-225, X-227, X-229: write.
 - X-230 to X-232: content read over Git.
+- X-233 to X-238: content read (a download of an archive or a package).
 
 A workflow cannot read the hub's stored deliveries, so the workflow rows keep their requests unless the platform takes the job over; they spend the workflow token's budget, not the platform's.
 
 ## 7. Verdict per row
 
-Each row has exactly one verdict, and a range holds only rows of the same verdict.
-`legacy` comes before `write` and `content`: a write or a Git fetch of code the platform does not run today is `legacy`.
-`runner` comes before `legacy`: a read the runner can send through its own exit is `runner`, although the guard's command line holds the same call site.
-A read of file content through the REST API by a workflow is `outside`, not `content`; `content` is a Git fetch or checkout only.
+The verdict is the one the ADR's rule "every read gets one of three verdicts" asks for, in the plan's codes.
 
-| IDs | Verdict | Why | What the plan does |
-| --- | --- | --- | --- |
-| X-001 to X-030 | `runner` | live only through the runner's gate, which sends them with its own client | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide them |
-| X-031 to X-071 | `legacy` | publish, lifecycle, approval and drain of the guard's command line, not run by the platform | not planned |
-| X-072 to X-174 | `legacy` | the legacy `agent` command line with a device's `gh` login, not run by the platform | not planned |
-| X-175 to X-181 | `outside` | a measurement a person starts, with a person's token or none | not planned |
-| X-182 to X-184 | `outside` | a settings inventory a person starts, with a person's token or none | not planned |
-| X-185 to X-190 | `outside` | probes a person starts, with a supplied App key or a person's token | not planned |
-| X-191 to X-194 | `content` | Git fetches of code for a check run and for a release update | stays |
-| X-195 to X-199 | `outside` | cleanup of the live test with the test account's token | not planned |
-| X-200 | `outside` | the monitoring host's reads; `workflow_run` carries queued and running runs | stays; a candidate if the platform takes the job over |
-| X-201 to X-202 | `write` | a repository dispatch to another repository | stays |
-| X-203 | `content` | a Git fetch of the commit graph | stays |
-| X-204 | `outside` | workflow token; `pull_request` carries the open release pull request | stays; a candidate if the platform takes the job over |
-| X-205 | `write` | opens the release pull request | stays |
-| X-206 | `outside` | workflow token; `pull_request` carries head, base, draft and labels | stays; a candidate if the platform takes the job over |
-| X-207 to X-208 | `outside` | workflow token; `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
-| X-209 to X-211 | `outside` | workflow token; no event carries a permission, a file list or a file | not planned |
-| X-212 | `outside` | workflow token; `workflow_run` carries the dispatched runs of a head | stays; a candidate if the platform takes the job over |
-| X-213 | `write` | dispatches a light check | stays |
-| X-214 | `outside` | workflow token; `pull_request` carries the open release pull request | stays; a candidate if the platform takes the job over |
-| X-215 to X-217 | `outside` | workflow token; `workflow_run` and `workflow_job` carry runs and jobs | stays; a candidate if the platform takes the job over |
-| X-218 | `outside` | workflow token; `issue_comment` carries the release record comments | stays; a candidate if the platform takes the job over |
-| X-219 | `outside` | workflow token; no event carries the effective permission | not planned |
-| X-220 | `outside` | workflow token; `status` carries the statuses of the head | stays; a candidate if the platform takes the job over |
-| X-221 | `write` | posts a release gate status | stays |
-| X-222 | `outside` | workflow token; a file read through the API that no event carries | not planned |
-| X-223 | `write` | dispatches the release gate | stays |
-| X-224 | `outside` | workflow token; a file read through the API that no event carries | not planned |
-| X-225 | `write` | dispatches the release gate | stays |
-| X-226 | `outside` | workflow token; a file read through the API that no event carries | not planned |
-| X-227 | `write` | dispatches the release gate | stays |
-| X-228 | `outside` | workflow token; a file read through the API that no event carries | not planned |
-| X-229 | `write` | dispatches the release gate | stays |
-| X-230 to X-232 | `content` | Git fetches and checkouts of code in workflow jobs | stays |
+- `a`: replaced completely; a delivery carries the fact, and "Why" names the event.
+- `b`: replaced except for a read on a stated interval or at a stated trigger.
+- `c-key`: cannot be replaced; asked once per immutable key.
+- `c-event`: cannot be replaced; asked once per event that can change it.
+- `c-content`: cannot be replaced; file or Git content, a log or a download.
+- `c-token`: cannot be replaced; a token exchange or the read of the account a token belongs to (`GET /user`).
+- `write`: a write at GitHub.
+
+The scope says where the request runs and whether the plan touches it.
+
+- `runner`: the function is live only through the runner, where its requests leave through the runner's exit and are rows of the runner parts.
+- `legacy`: the legacy `agent` command line, the guard's own command line or the legacy runner image, not run by the platform today; not planned.
+- `outside`: the request spends a workflow token, a person's token, a test account's token or none, and runs where the hub's stored deliveries cannot be read; not planned unless the platform takes the job over.
+
+A row that asks for several facts carries the verdict of the fact that binds it: a pull request read that is sent for the merge state is `c-event` (one read per pair of head and base commit after a `push`), and a probe that reads and writes is `write`.
+A range holds only rows of the same verdict, scope and reason.
+
+| IDs | Verdict | Scope | Why | What the plan does |
+| --- | --- | --- | --- | --- |
+| X-001 | `c-token` | `runner` | no delivery names the account of a token; one read per token | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-002 | `a` | `runner` | `pull_request` carries head, base, draft, state, labels, author and text | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-003 | `b` | `runner` | `push` carries the commits of own branches; a fork's commits need a read | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-004 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-005 | `c-key` | `runner` | no payload carries a comparison; one read per pair of commits | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-006 | `a` | `runner` | `push` carries the new tip of a branch | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-007 to X-011 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-012 | `a` | `runner` | `issue_comment` carries the comments | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-013 | `b` | `runner` | events report direct grants only; the effective permission is read at the delivery that needs it | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-014 | `a` | `runner` | `pull_request` carries ready and draft transitions with sender and time | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-015 | `a` | `runner` | `pull_request_review` and the review thread events carry reviews and threads | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-016 | `b` | `runner` | events report direct grants only; the effective permission is read at the delivery that needs it | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-017 | `c-key` | `runner` | no payload lists the files of a pull request; one read per head and base | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-018 | `a` | `runner` | `pull_request_review` and the review thread events carry reviews and threads | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-019 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-020 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-021 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-022 | `c-key` | `runner` | no payload carries a comparison; one read per pair of commits | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-023 | `a` | `runner` | `pull_request` carries head, base, draft, state, labels, author and text | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-024 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-025 | `c-key` | `runner` | no payload carries a comparison; one read per pair of commits | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-026 to X-027 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-028 | `b` | `runner` | events report direct grants only; the effective permission is read at the delivery that needs it | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-029 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-030 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-031 | `a` | `legacy` | `status` carries the commit statuses | not planned |
+| X-032 to X-038 | `write` | `legacy` | a write at GitHub | not planned |
+| X-039 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
+| X-040 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-041 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
+| X-042 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
+| X-043 | `write` | `legacy` | a write at GitHub | not planned |
+| X-044 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-045 | `a` | `legacy` | `check_run`, `check_suite` and `status` carry the checks of a head | not planned |
+| X-046 | `a` | `legacy` | `workflow_job` carries the jobs of a run | not planned |
+| X-047 | `a` | `legacy` | `status` carries the commit statuses | not planned |
+| X-048 | `write` | `legacy` | a write at GitHub | not planned |
+| X-049 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
+| X-050 to X-052 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-053 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-054 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
+| X-055 to X-057 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-058 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-059 | `write` | `legacy` | a write at GitHub | not planned |
+| X-060 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-061 | `a` | `legacy` | `deployment_review` carries the environments that wait | not planned |
+| X-062 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-063 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-064 | `write` | `legacy` | a write at GitHub | not planned |
+| X-065 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
+| X-066 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-067 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-068 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-069 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-070 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-071 | `write` | `legacy` | a write at GitHub | not planned |
+| X-072 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-073 | `a` | `legacy` | `push` carries the new tip of a branch | not planned |
+| X-074 | `c-content` | `legacy` | file content, trees or blobs, which the hub never stores | not planned |
+| X-075 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-076 to X-077 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-078 | `c-key` | `legacy` | no payload carries a comparison; one read per pair of commits | not planned |
+| X-079 | `c-key` | `legacy` | `push` omits parents and verification of a commit; one read per commit | not planned |
+| X-080 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-081 | `c-key` | `legacy` | `push` omits parents and verification of a commit; one read per commit | not planned |
+| X-082 | `c-key` | `legacy` | no payload carries a comparison; one read per pair of commits | not planned |
+| X-083 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-084 | `write` | `legacy` | a write at GitHub | not planned |
+| X-085 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
+| X-086 | `a` | `legacy` | `check_run`, `check_suite` and `status` carry the checks of a head | not planned |
+| X-087 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
+| X-088 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-089 to X-090 | `write` | `legacy` | a write at GitHub | not planned |
+| X-091 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-092 | `write` | `legacy` | a write at GitHub | not planned |
+| X-093 | `c-token` | `legacy` | no delivery names the account of a token; one read per token | not planned |
+| X-094 | `a` | `legacy` | `pull_request_review` and the review thread events carry reviews and threads | not planned |
+| X-095 | `write` | `legacy` | a write at GitHub | not planned |
+| X-096 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
+| X-097 to X-099 | `write` | `legacy` | a write at GitHub | not planned |
+| X-100 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-101 to X-103 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-104 | `b` | `legacy` | `issue_comment` and `issues` carry mentions only for repositories the hub receives | not planned |
+| X-105 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
+| X-106 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-107 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-108 | `write` | `legacy` | a write at GitHub | not planned |
+| X-109 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-110 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
+| X-111 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-112 | `a` | `legacy` | `pull_request_review` and the review thread events carry reviews and threads | not planned |
+| X-113 to X-114 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-115 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-116 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-117 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-118 to X-120 | `c-token` | `legacy` | no delivery names the account of a token; one read per token | not planned |
+| X-121 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-122 to X-123 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
+| X-124 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
+| X-125 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-126 | `c-event` | `legacy` | events carry rule definitions, not the evaluated protection of a branch | not planned |
+| X-127 | `a` | `legacy` | `push` carries the new tip of a branch | not planned |
+| X-128 | `c-key` | `legacy` | no delivery carries the reactions of a comment; one read per comment | not planned |
+| X-129 to X-130 | `write` | `legacy` | a write at GitHub | not planned |
+| X-131 to X-132 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-133 | `write` | `legacy` | a write at GitHub | not planned |
+| X-134 | `c-token` | `legacy` | no delivery names the account of a token; one read per token | not planned |
+| X-135 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-136 | `c-key` | `legacy` | no delivery names the account or owner behind a login; one read per login | not planned |
+| X-137 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-138 | `b` | `legacy` | events report direct grants only; the effective permission is read at the delivery that needs it | not planned |
+| X-139 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-140 to X-141 | `b` | `legacy` | `fork` carries new forks; a fork older than the stored deliveries needs one read | not planned |
+| X-142 | `write` | `legacy` | a write at GitHub | not planned |
+| X-143 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-144 to X-145 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-146 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
+| X-147 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-148 | `c-content` | `legacy` | the log of a run; payloads carry only a link | not planned |
+| X-149 | `c-key` | `legacy` | no payload carries a comparison; one read per pair of commits | not planned |
+| X-150 | `a` | `legacy` | `pull_request_review` and the review thread events carry reviews and threads | not planned |
+| X-151 | `write` | `legacy` | a write at GitHub | not planned |
+| X-152 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-153 | `write` | `legacy` | a write at GitHub | not planned |
+| X-154 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-155 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
+| X-156 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-157 | `c-key` | `legacy` | no payload lists the files of a pull request; one read per head and base | not planned |
+| X-158 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-159 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-160 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-161 to X-163 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-164 | `a` | `legacy` | `status` carries the commit statuses | not planned |
+| X-165 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
+| X-166 | `write` | `legacy` | a write at GitHub | not planned |
+| X-167 to X-169 | `c-content` | `legacy` | a Git transfer of code | not planned |
+| X-170 to X-171 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-172 | `write` | `legacy` | a write at GitHub | not planned |
+| X-173 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
+| X-174 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
+| X-175 to X-176 | `b` | `outside` | deliveries carry these facts only from the day they were first stored | not planned |
+| X-177 | `c-key` | `outside` | `push` omits parents and verification of a commit; one read per commit | not planned |
+| X-178 | `c-key` | `outside` | no payload carries a comparison; one read per pair of commits | not planned |
+| X-179 to X-181 | `b` | `outside` | deliveries carry these facts only from the day they were first stored | not planned |
+| X-182 to X-184 | `b` | `outside` | rule, member and team events carry changes; the full state needs a reconciliation read | not planned |
+| X-185 to X-188 | `write` | `outside` | a probe that reads and writes to learn GitHub's behaviour; nothing replaces it | not planned |
+| X-189 | `c-key` | `outside` | `push` omits parents and verification of a commit; one read per commit | not planned |
+| X-190 | `write` | `outside` | a probe that reads and writes to learn GitHub's behaviour; nothing replaces it | not planned |
+| X-191 to X-194 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-195 | `a` | `outside` | `repository` and each payload's repository object carry visibility and default branch | not planned |
+| X-196 | `a` | `outside` | `pull_request` carries the set of open pull requests and their heads | not planned |
+| X-197 | `write` | `outside` | a write at GitHub | not planned |
+| X-198 | `a` | `outside` | `create`, `delete` and `push` carry the branches of a repository | not planned |
+| X-199 | `write` | `outside` | a write at GitHub | not planned |
+| X-200 | `a` | `outside` | `workflow_run` carries runs, attempts and conclusions | stays; a candidate if the platform takes the job over |
+| X-201 to X-202 | `write` | `outside` | a write at GitHub | stays |
+| X-203 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-204 | `a` | `outside` | `pull_request` carries the set of open pull requests and their heads | stays; a candidate if the platform takes the job over |
+| X-205 | `write` | `outside` | a write at GitHub | stays |
+| X-206 | `a` | `outside` | `pull_request` carries head, base, draft, state, labels, author and text | stays; a candidate if the platform takes the job over |
+| X-207 to X-208 | `a` | `outside` | `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
+| X-209 | `b` | `outside` | events report direct grants only; the effective permission is read at the delivery that needs it | stays |
+| X-210 | `c-key` | `outside` | no payload lists the files of a pull request; one read per head and base | stays |
+| X-211 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
+| X-212 | `a` | `outside` | `workflow_run` carries runs, attempts and conclusions | stays; a candidate if the platform takes the job over |
+| X-213 | `write` | `outside` | a write at GitHub | stays |
+| X-214 | `a` | `outside` | `pull_request` carries the set of open pull requests and their heads | stays; a candidate if the platform takes the job over |
+| X-215 | `a` | `outside` | `workflow_run` carries runs, attempts and conclusions | stays; a candidate if the platform takes the job over |
+| X-216 | `a` | `outside` | `workflow_job` carries the jobs of a run | stays; a candidate if the platform takes the job over |
+| X-217 | `a` | `outside` | `workflow_run` carries runs, attempts and conclusions | stays; a candidate if the platform takes the job over |
+| X-218 | `a` | `outside` | `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
+| X-219 | `b` | `outside` | events report direct grants only; the effective permission is read at the delivery that needs it | stays |
+| X-220 | `a` | `outside` | `status` carries the commit statuses | stays; a candidate if the platform takes the job over |
+| X-221 | `write` | `outside` | a write at GitHub | stays |
+| X-222 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
+| X-223 | `write` | `outside` | a write at GitHub | stays |
+| X-224 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
+| X-225 | `write` | `outside` | a write at GitHub | stays |
+| X-226 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
+| X-227 | `write` | `outside` | a write at GitHub | stays |
+| X-228 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
+| X-229 | `write` | `outside` | a write at GitHub | stays |
+| X-230 to X-232 | `c-content` | `outside` | a Git transfer of code | stays |
+| X-233 to X-236 | `c-content` | `outside` | a download of an archive or package from a GitHub host | stays |
+| X-237 | `c-content` | `legacy` | a download of an archive or package from a GitHub host | not planned |
+| X-238 | `c-content` | `outside` | a download of an archive or package from a GitHub host | stays |
 
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
-Their verdicts under section 3.3 of the ADR are given there, with section 5 of the ADR for the reads that stay (merge state, file lists, comparisons, contents, effective permission).
+The verdicts those rows get are given there; the verdicts of X-001 to X-030 here say what each guard read asks for, so the two can be compared.
+The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules, and three kinds the ADR does not list: the reactions of a comment, the kind of an owner and the account of a token; the effective permission of a person is `b`, read at the delivery that needs it.
 
-Counts:
+Counts per verdict (238 rows):
 
-- `runner`: 30 rows (X-001 to X-030).
-- `legacy`: 144 rows (X-031 to X-174).
-- `outside`: 41 rows, of which 13 are candidates (X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220).
-- `content`: 8 rows.
-- `write`: 9 rows.
-- Together 232 rows.
+- `a`: 102 rows.
+- `b`: 18 rows.
+- `c-key`: 20 rows.
+- `c-event`: 5 rows.
+- `c-content`: 42 rows.
+- `c-token`: 6 rows.
+- `write`: 45 rows.
+
+Counts per scope:
+
+- `runner`: 30 rows (`a` 7, `b` 4, `c-key` 8, `c-content` 10, `c-token` 1).
+- `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 8, `c-event` 5, `c-content` 14, `c-token` 5, `write` 29).
+- `outside`: 63 rows (`a` 15, `b` 10, `c-key` 4, `c-content` 18, `write` 16).
+
+Of the `outside` rows, 12 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218 and X-220.
 
 Candidates outside the plan:
 
