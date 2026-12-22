@@ -4698,6 +4698,7 @@ until #1938 (WP-29a), the attempt's own re-check of the A38 review rule and the 
 `sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
 `merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
 request that changed is `outdated` and nothing is called.
+Since #2106 (2026-12-22) `checks_rule` is no module of the runner: #1938 (WP-29a) removed its last caller.
 The
 outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
 longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request

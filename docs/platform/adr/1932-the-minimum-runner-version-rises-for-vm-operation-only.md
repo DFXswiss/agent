@@ -62,6 +62,7 @@ The gates leave the runner (section 3) step by step, and a guard keeps them from
    Its merge pre-check, Ready rule and auto-merge re-check take the Review 2 model from its own policy (version 6: `claude-fable-5-2`) or from `review2_models` (version 7 before WP-29c), which is the same model while the pin of section 2 holds, and refuse with `review_rule=<code>` or `checks_rule=<code>`.
    The pre-check of `github.merge` on a runner of this release - also of version 7 - refuses no merge for reviews, a Review 2 model or light checks; the hub's executor refuses with its reason.
    Only the device's auto-merge attempt and the Ready rule still check them until #1938 (WP-29a, RG-04) and #1939 (WP-29b, RG-01) remove them.
+   Amendment of 2026-12-22: #1938 removed the auto-merge attempt, and #2106 removed `agent_runner.github.checks_rule`, which then had no caller.
    `RUNNER_VERSION` stays 7 and no runner version is raised for this, and none needs to be.
 
 ## Amendment of 2026-12-22: the gates are central (pull request #2081)
