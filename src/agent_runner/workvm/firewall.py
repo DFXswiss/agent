@@ -83,6 +83,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from agent_runner import launchd_limits
 from agent_runner.errors import RunnerError
 
 Run = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
@@ -748,8 +749,15 @@ def preflight(run: Run) -> list[str]:
 
 
 def daemon_plist() -> str:
-    """The LaunchDaemon of the egress watcher (pipes, one pf enable reference, egress anchor; kept alive)."""
-    data = {"Label": DAEMON_LABEL, "ProgramArguments": [WATCH_PATH], "RunAtLoad": True, "KeepAlive": True}
+    """The LaunchDaemon of the egress watcher (pipes, one pf enable reference, egress anchor; kept alive), with the root
+    daemons' limits of open files and core files (`launchd_limits.root_daemon_limits`, ADR-2020 L3)."""
+    data = {
+        "Label": DAEMON_LABEL,
+        "ProgramArguments": [WATCH_PATH],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        **launchd_limits.root_daemon_limits(),
+    }
     return plistlib.dumps(data).decode()
 
 

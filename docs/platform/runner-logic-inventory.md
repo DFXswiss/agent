@@ -4275,6 +4275,14 @@ covers that.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
+- ID: MI-44
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/launchd_limits.py` `runner_process_need`, `runner_process_limit`, `runner_limits`, `root_daemon_limits`, `ci_limits`, `PROCESS_FACTOR`; used by `src/agent_runner/service.py` `plist_data`, `src/agent_runner/install/daemons.py` `runner_plist`, `maintenance_plist`, `src/agent_runner/workvm/firewall.py` `daemon_plist`, `src/agent_runner/ci/install.py` `service_plist`
+  - Decides: the hard launchd limits of every LaunchDaemon the platform installs on a device (ADR-2020 L2 and L3, package ML-02): the processes of the runner's account (twice its largest build-out, 1024 to 2048, on an own device up to 4096 with the owner's session) and of the CI controller's account (128), the open files of each process (the runner's HOT-61 limit, 10240 for the others), and no core file; soft and hard alike.
+    A physical necessity of ADR-820 section 3: only the device's kernel can refuse a process or a descriptor of a runaway on the device, so that a failure of the platform ends at its own account or process and never blocks macOS (owner decision of 2026-12-22); nothing is chosen at run time, the values are written into the plists at installation.
+  - Package: -
 - ID: MQ-10
   - Risk: low
   - Verdict: stays
@@ -5584,6 +5592,8 @@ covers that.
   - Items: none - host calls (`RUN_TIMEOUT_S`, `FETCH_TIMEOUT_S` are transport)
 - Module: `src/agent_runner/install/update.py`
   - Items: MI-35
+- Module: `src/agent_runner/launchd_limits.py`
+  - Items: MI-44
 - Module: `src/agent_runner/lifecycle.py`
   - Items: none - own process lifecycle
 - Module: `src/agent_runner/login/__init__.py`

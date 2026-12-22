@@ -129,6 +129,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_runner import launchd_limits
 from agent_runner.ci.repos import (
     REPORT_DEFAULT,
     REPORT_MODES,
@@ -721,6 +722,8 @@ def configuration(existing: Mapping[str, Any] | None, options: Options) -> dict[
 
 
 def service_plist(options: Options, program: Sequence[str], textfile_dir: Path) -> dict[str, Any]:
+    """The controller's LaunchDaemon (module docstring step 6) with the limits of its own account's processes, its open
+    files and core files (`launchd_limits.ci_limits`, ADR-2020 L2 and L3)."""
     log = options.base / "log"
     return {
         "Label": LABEL,
@@ -735,6 +738,7 @@ def service_plist(options: Options, program: Sequence[str], textfile_dir: Path) 
         "GroupName": options.account,
         "RunAtLoad": True,
         "KeepAlive": True,
+        **launchd_limits.ci_limits(),
         "EnvironmentVariables": {"PATH": SERVICE_PATH},
         "StandardOutPath": str(log / "agent-ci.log"),
         "StandardErrorPath": str(log / "agent-ci.log"),

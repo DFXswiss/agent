@@ -491,6 +491,9 @@ def test_daemon_plist_keeps_the_watcher_alive() -> None:
         "ProgramArguments": ["/etc/pf.anchors/agent.workvm.watch"],
         "RunAtLoad": True,
         "KeepAlive": True,
+        # ADR-2020 L3: open files and no core file; root has no process count the kernel would apply
+        "SoftResourceLimits": {"NumberOfFiles": 10240, "Core": 0},
+        "HardResourceLimits": {"NumberOfFiles": 10240, "Core": 0},
     }
 
 

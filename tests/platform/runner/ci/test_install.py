@@ -358,6 +358,9 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
         str(BASE / "metrics"),
     ]
     assert (service["UserName"], service["GroupName"], service["KeepAlive"]) == ("agentci", "agentci", True)
+    # ADR-2020 L2 and L3: the controller's account and process stop at their own limits, soft and hard alike
+    limits = {"NumberOfProcesses": 128, "NumberOfFiles": 10240, "Core": 0}
+    assert (service["SoftResourceLimits"], service["HardResourceLimits"]) == (limits, limits)
     assert host.files[PLIST][1:] == (0o644, 0, 0)
     assert not host.loaded  # loaded with --start, after the setup
     record = host.json(RECORD)

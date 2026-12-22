@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_runner import files
+from agent_runner import files, launchd_limits
 from agent_runner.install import daemons
 from agent_runner.install.layout import MAINTENANCE_LABEL, RUNNER_LABEL
 
@@ -32,7 +32,9 @@ def test_the_runner_plist(kit: Kit) -> None:
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": "Interactive",
-        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},  # HOT-61: not launchd's 256
+        # HOT-61: not launchd's 256 open files; ADR-2020 L2 and L3: soft and hard alike, the account shared with the
+        # owner's own session
+        **launchd_limits.runner_limits(shared=True),
         # the owner's home: a command with exactly this environment (`env -i`) finds `~/.lima` as the daemon does
         "EnvironmentVariables": {"PATH": "/override", "HOME": str(owner.home), "AGENT_RUNNER_HOME": "/h"},
         "StandardOutPath": str(log / "runner.out.log"),
@@ -52,6 +54,24 @@ def test_the_runner_plist(kit: Kit) -> None:
     }
 
 
+def test_the_runner_plist_limits_bind_the_owners_account(kit: Kit) -> None:
+    """ADR-2020 L2 and L3 (2026-12-22, a production runner device's process IDs advanced by about 500 every 20 s): the
+    runner's account stops at its own process count and every process at its own open files, soft and hard alike;
+    the owner's own session shares the account and is counted; a store setting of the environment is counted."""
+    owner = owner_of(kit.layout)
+    data = daemons.runner_plist(kit.system, owner, {"AGENT_RUNNER_STORE_CONNECTIONS": "1000"})
+    memory = files.host_mib()
+    limits = {
+        "NumberOfProcesses": launchd_limits.runner_process_limit(memory, 1000, shared=True),
+        "NumberOfFiles": files.limit_for(files.need(1000, memory)),
+        "Core": 0,
+    }
+    assert (data["SoftResourceLimits"], data["HardResourceLimits"]) == (limits, limits)
+    plain = daemons.runner_plist(kit.system, owner, {})["HardResourceLimits"]
+    assert plain["NumberOfFiles"] == files.plist_limit()
+    assert plain["NumberOfProcesses"] > launchd_limits.runner_limits()["HardResourceLimits"]["NumberOfProcesses"]
+
+
 def test_the_maintenance_plist(kit: Kit) -> None:
     payload = kit.layout.root / "Library/Application Support/DFXAgentRunner"
     assert daemons.maintenance_plist(kit.system) == {
@@ -63,6 +83,9 @@ def test_the_maintenance_plist(kit: Kit) -> None:
         ],
         "RunAtLoad": True,
         "StartInterval": 900,
+        # ADR-2020 L3: open files and no core file; root has no process count the kernel would apply
+        "SoftResourceLimits": {"NumberOfFiles": 10240, "Core": 0},
+        "HardResourceLimits": {"NumberOfFiles": 10240, "Core": 0},
         "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
         "StandardOutPath": str(payload / "log/maintenance.log"),
         "StandardErrorPath": str(payload / "log/maintenance.log"),

@@ -136,6 +136,9 @@
     "agent_runner.inbox.pull": {
       "PERIOD_S": "AR-01"
     },
+    "agent_runner.launchd_limits": {
+      "PROCESS_FACTOR": "MI-44"
+    },
     "agent_runner.mac.restore": {
       "DFU_POLL": "VM-51",
       "RESTORE_TIMEOUT": "VM-51"

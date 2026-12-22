@@ -1,9 +1,10 @@
 """LaunchDaemon of the runner (docs/platform/spec/05-runner.md section 1.1, 00-overview.md section 7).
 
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner user>`, `RunAtLoad`, `KeepAlive`,
-`ProcessType=Interactive` (no launchd throttling, HOT-61), `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`,
-HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH`, the runner account's `HOME` and the other non-default
-runner settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and
+`ProcessType=Interactive` (no launchd throttling, HOT-61), the same `SoftResourceLimits` and `HardResourceLimits` of
+processes, open files (HOT-61) and core files (`launchd_limits.runner_limits`, ADR-2020 L2 and L3),
+`EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH`, the runner account's `HOME` and the other non-default runner
+settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and
 uninstall run `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the
 runner home and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
 
@@ -24,7 +25,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from agent_runner import files
+from agent_runner import files, launchd_limits
 from agent_runner.config import DEFAULT_HOME_RELATIVE, PREFIX, PRIVILEGED_GROUPS, Config, check_home, environment
 from agent_runner.errors import RunnerError
 from agent_runner.host import Account, Host
@@ -71,7 +72,7 @@ def plist_data(config: Config, host: Host, user: str) -> dict[str, Any]:
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": RUNNER_PROCESS_TYPE,
-        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},
+        **launchd_limits.runner_limits(configured=config.store_connections),
         "EnvironmentVariables": env,
         "StandardOutPath": str(config.log_dir / "runner.out.log"),
         "StandardErrorPath": str(config.log_dir / "runner.err.log"),

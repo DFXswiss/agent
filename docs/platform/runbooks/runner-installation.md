@@ -157,8 +157,17 @@ Home: `~/.local/share/agent-runner` (0700).
    (`AGENT_RUNNER_HOME` – without the setting the default below the runner account's home; it must be the home used
    for `enroll`, else the daemon runs unenrolled –, `PATH`, `HOME` (the runner account's home, so `limactl` run with
    exactly this environment finds `~/.lima`) and every runner
-   setting that differs from its default – launchd has no other configuration source; no secret is among them) and
-   runs `launchctl bootout`/`bootstrap system`.
+   setting that differs from its default – launchd has no other configuration source; no secret is among them), the
+   same `SoftResourceLimits` and `HardResourceLimits` of processes, open files and core files
+   (`agent_runner.launchd_limits`, ADR-2020 L2 and L3) and runs `launchctl bootout`/`bootstrap system`.
+   On the first device that gets plists with these limits (this command, `agent-runner workvm install` for the watcher
+   of the packet filter, `agent-ci install` for the CI controller), compare `sysctl kern.maxfiles kern.maxfilesperproc
+   kern.maxproc kern.maxprocperuid` before and after the command: they must not change (launchd.plist(5) says a system
+   daemon's limits set them as well; the platform assumes they do not, `launchd_limits` module docstring).
+   If they changed, stop the rollout, write the plists of the previous release again (the same commands of that
+   release) and reboot the device, so the sysctls return to the system's values, and report it as a defect of
+   ADR-2020 package ML-02.
+   `launchctl procinfo <pid of the daemon>` shows the limits the daemon runs with.
    The `PATH` given here is the daemon's `PATH`: it must contain Lima,
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1).
    The platform profile also installs the `login`
