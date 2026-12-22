@@ -41,6 +41,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
    When GitHub refuses the dispatch, the gate posts `error` (`the gate's dispatch failed`) and fails as before.
    A failed post fails the gate, like every other error of the gate.
    A workflow the gate finds already dispatched gets no status from it.
+   The gate posts both only when the head's copy of the workflow, which it reads anyway for the input `head`, holds a line that is exactly `CONTEXT: <that context>`, so the run resolves the status; it dispatches any other copy without a status and prints so.
 4. Each heavy suite posts one status per suite without a new job.
    `test.yml` (`test (workflow_dispatch)`), `platform-runner.yml` (`platform-runner (workflow_dispatch)`) and `platform-web-e2e.yml` (`platform-web-e2e (workflow_dispatch)`) each have an aggregator that runs unless the run was cancelled and fails when a job before it did not pass (`pytest`, `combine`, `merge`).
    In these suites the jobs without `needs` post `pending` first, every job before the aggregator posts `error` in a last step when the run is cancelled, and the aggregator posts the result last.
@@ -70,3 +71,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - Until now only the release gate held `statuses: write`; now the gate `ci-after-review-1.yml` and every job that posts a status of this decision hold it too, each job with exactly `contents: read` and `statuses: write`, and `tests/platform/test_release_gate.py` allows no other.
 - A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.
 - That adds no actor: every account that can push a branch can already add a workflow with `statuses: write` that runs before any review, the residual the owner accepted with the choice "c" of ADR-1065 section 8.
+- The residual also covers the light checks a task in the working mode `coordinator` dispatches on push before Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md)): there the token runs next to an agent's code that no review has seen yet, which the owner decides knowingly with this ADR.
+- The transition: a branch cut after ADR-902 but before this decision declares the input `head` and posts no status, so the gate dispatches its light checks without a status, and its pull request shows them only once the branch takes `develop`.
+- The result step runs before GitHub's post-job steps (the cache save of `setup-python` and `setup-node`, the cleanup of the checkout).
+  A post step that fails after `success` was posted can fail the job with a green status on the head; this is rare, and a failed cache save only warns.

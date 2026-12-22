@@ -159,6 +159,7 @@ and the pull request through the API, check out no code of it and build or test 
    It runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f head=<sha>` only for a missing workflow (`platform-static.yml` only for the paths the script lists).
    An incomplete dispatch history fails the gate and a failed check requires a manual retry.
    Right before each dispatch the gate posts the commit status `<workflow> / <job> (workflow_dispatch)` `pending` on the head with `statuses: write`, and `error` when GitHub refuses the dispatch ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)); a failed post fails the gate.
+   It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
    A light
    job of a dispatch whose head moved fails in its first step (point 1).
    Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.

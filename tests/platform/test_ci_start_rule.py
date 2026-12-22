@@ -172,12 +172,12 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "82ebcf1a795659c02c6e5472531c92e70af05441acbccee7280106d593356e05",
+    f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
-    f"{WF}{RELEASE_SUITES_FILE}": "387f52ae0ef59f220c8ab8796fb58c1914af8fedc093f10f7994fba23bda7976",
+    f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -188,7 +188,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "12abeed0beea7043e5652fb3a0069d7b06c9bff4cf7caafe8899929c2ed518e5"
+GATE_SCRIPT_SHA256 = "c9aa56f5045d4e77e7387ccf789b35c2fbe286990ffed354fd7bd0de8bf68e18"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -4116,6 +4116,63 @@ def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) ->
     (tmp_path / "b").mkdir()
     run_gate(tmp_path / "b", comments=[review_comment(OLDER)], writes=writes)
     assert writes == []
+
+
+def _without_report(name: str) -> str:
+    """The committed light workflow as a branch from after ADR-902 but before ADR-2111 holds it: it declares the
+    input `head`, and no step posts the status of its dispatch."""
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    kept = [line for line in text.splitlines(keepends=True) if not line.strip().startswith("CONTEXT: ")]
+    assert len(kept) == len(text.splitlines(keepends=True)) - 2
+    return "".join(kept)
+
+
+def test_a_head_without_the_report_step_is_dispatched_without_a_status(tmp_path: Path) -> None:
+    """ADR-2111: the gate runs from the default branch; a head whose light workflow posts no status itself would keep
+    the gate's `pending` for good and hold the head, so the gate posts none there and dispatches as before."""
+    writes: list[list[str]] = []
+    output: list[str] = []
+    files = {name: _without_report(name) for name in LIGHT_FILES}
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    assert writes == calls
+    for name in LIGHT_FILES:
+        assert f"ci after review 1: {name} at {HEAD} posts no commit status" in output[0]
+
+
+def test_a_refused_dispatch_of_a_head_without_the_report_step_posts_no_status(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
+    files = {name: _without_report(name) for name in LIGHT_FILES}
+    run_gate(tmp_path, comments=[review_comment()], workflow_files=files, refuse=refuse, ok=False, writes=writes)
+    assert writes == []
+
+
+def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    files = {"platform-static.yml": _without_report("platform-static.yml")}
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes)
+    by_name = {call[2]: call for call in calls}
+    assert writes == [
+        _status("platform-pr-check.yml", "pending", PENDING),
+        by_name["platform-pr-check.yml"],
+        by_name["platform-static.yml"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "reports"),
+    [
+        ("    CONTEXT: platform-static / static (workflow_dispatch)\n", True),
+        ("CONTEXT: platform-static / static (workflow_dispatch)", True),
+        ("    # CONTEXT: platform-static / static (workflow_dispatch)\n", False),
+        ("    CONTEXT: platform-static / static\n", False),
+        ("    CONTEXT: platform-pr-check / check (workflow_dispatch)\n", False),
+        ("    X: CONTEXT: platform-static / static (workflow_dispatch)\n", False),
+    ],
+)
+def test_the_gate_reads_whether_a_workflow_file_reports_its_status(text: str, reports: bool) -> None:
+    assert _gate_module()["reports"](text, "platform-static.yml") is reports
 
 
 def _dispatched(calls: list[list[str]]) -> list[str]:

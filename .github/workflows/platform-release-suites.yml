@@ -28,8 +28,9 @@
 # release #1805 (main 814752e) starts nothing either.
 #
 # Each call grants `statuses: write` besides `contents: read`, since a called workflow gets no more rights than its
-# calling job: each suite posts its commit status `<suite> (workflow_dispatch)` on the head, because GitHub lists no
-# check run of a dispatched run in a pull request's checks (ADR-2111).
+# calling job: the suites post commit statuses `... (workflow_dispatch)` on the head (one per suite, one per job of
+# platform-web, and the guest tests of platform-runner), because GitHub lists no check run of a dispatched run in a
+# pull request's checks (ADR-2111).
 #
 # No pull request, label, comment or push starts it, so an ordinary pull request gets no run; on any branch other than
 # staging its suites are skipped. No job name is the name of a release gate status or of a required check.
