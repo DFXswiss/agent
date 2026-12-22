@@ -243,7 +243,6 @@ from agent_runner.github import (
     approval_gate,
     approval_policy,
     checks_rule,
-    keeper,
     merge,
     merge_release,
     migration_numbers,
@@ -251,6 +250,7 @@ from agent_runner.github import (
     pull_text,
     pull_update,
     review_rule,
+    stand_in,
 )
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
@@ -1699,7 +1699,7 @@ async def scope_of(env: SessionEnv, target: Target) -> tuple[Any, WorkgroupSetti
         settings = None if session is None else await workgroup_settings.load(conn, env.storage_key, session.wg_id)
     if session is None or owner is None or settings is None or not settings.allows(target.repo):
         return None
-    return keeper.Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id), settings
+    return stand_in.Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id), settings
 
 
 @contextlib.asynccontextmanager

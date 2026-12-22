@@ -2425,6 +2425,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # when it was granted, so the hub counts its disk until the device measures it (#1855, migration
         # 20261219213156_work_start_granted_at)
         ("granted_at", TS),
+        # whether another eligible device had room while the ticket had no grant (ML-18, migration
+        # 20261222190010_work_start_room_elsewhere)
+        ("room_elsewhere", BOOL),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
