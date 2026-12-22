@@ -37,8 +37,11 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
    session's intent read for the account the session acts as, `detail.actor` -, Review 1 and a clean Review 2) - a
    refusal is `stale`; no fresh facts, a hold that did not read yet, no node ID or no writer of the organization leave
    it for the next pass. A `draft_hold` is `stale` when the reader saw a draft change of the pull request at or after
-   the intent was recorded, or when the new head got its own clean reviews (`_reviewed`: a person's or a session's
-   Ready is never undone). Then it is claimed.
+   the intent was recorded, or when the new head got its own clean reviews, and it waits without the facts of exactly
+   the current head; it is written back only when the kept timeline names the coordinator role's App within the
+   readied Ready's own write and no other hub Ready after its claim (`_reviewed`, `_hub_wrote`: a person's, a
+   session's or another hub Ready is never undone, also when GitHub answered the readied Ready with the newer head).
+   Then it is claimed.
 2. Outside every transaction the organization's writer writes it (`Writer.write` of a `live.Write` with the node ID in
    its detail): no call holds a row or a lock a request waits for (ADR-1191 section 3).
 3. A second transaction records the outcome - `done`, `refused:<code>` or `failed` - at the time the write ended, and
@@ -225,7 +228,8 @@ OTHER_READY = (
     " WHERE i.repo_id = %s AND i.number = %s AND i.recorded_at >= %s AND i.kind = 'ready' AND i.mode = 'hub'"
     " AND i.key <> %s AND (i.head_sha <> %s OR r.outcome = 'done'))"
 )
-"""Another hub Ready of the pull request claimed or written after the readied Ready's claim (Review 1 of 0ba7ad6): the
+"""Another hub Ready of the pull request claimed or written after the readied Ready's claim less `CLOCK_SKEW_LIMIT`
+(Review 1 of 0ba7ad6 and of 53ec47b: the evidence window starts there as well): the
 App's `ready_for_review` may be that one's legitimate write, so it is no evidence of the readied Ready's own write. A
 Ready of another head counts once claimed; a retry of the readied head itself (auto-merge's next attempt after
 `readying.failed`, or H3e and auto-merge on the same head) counts only once it ended `done` (Review 1 of 463c859 and
@@ -237,16 +241,18 @@ checked in the index, then the run's key."""
 
 
 def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str | None:
-    """The positive evidence an unclear compensation needs before it writes back (Review 1 of f98a351, ADR-1939 section
-    2): the kept fact of the current head (`hubfacts.READY_HOLD`, its `ready`, from the timeline the fact build already
-    reads - no read of GitHub, E-93) names the coordinator role's App as who took the pull request out of draft last,
-    at or after the readied Ready's claim (to GitHub's whole second, less `CLOCK_SKEW_LIMIT`) and no later than
-    `readying.CLAIM_WINDOW` after its newest run row, while no other hub Ready of another head of the pull request
-    was claimed or written after that claim (`OTHER_READY`: the App's event may be that one's, Review 1 of 0ba7ad6; a
-    retry of the readied head counts only once it ended `done`, Review 1 of 463c859 and c8ead03). `DEFERRED`
-    while the fact does not read (a build before it, a timeline that did not read: the intent waits, at most
-    `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an event outside that window took it out of
-    draft - the hub's Ready never wrote, so it never undoes that Ready; None with the evidence."""
+    """The positive evidence every compensation needs before it writes back (Review 1 of f98a351 for an unclear one, of
+    53ec47b for one GitHub answered with the newer head, which the mutation answers alike on a pull request already out
+    of draft; ADR-1939 section 2): the kept fact of the current head (`hubfacts.READY_HOLD`, its `ready`, from the
+    timeline the fact build already reads - no read of GitHub, E-93) names the coordinator role's App as who took the
+    pull request out of draft last, at or after the readied Ready's claim (to GitHub's whole second, less
+    `CLOCK_SKEW_LIMIT`) and no later than `readying.CLAIM_WINDOW` after its newest run row, while no other hub Ready of
+    another head of the pull request was claimed or written after that claim, from `CLOCK_SKEW_LIMIT` before it
+    (`OTHER_READY`: the App's event may be that one's, Review 1 of 0ba7ad6; a retry of the readied head counts only
+    once it ended `done`, Review 1 of 463c859 and c8ead03). `DEFERRED` while the fact does not read (a build before
+    it, a timeline that did not read: the intent waits, at most `store.LIVE_WINDOW`); `stale` when a person, another
+    bot or app, or an event outside that window took it out of draft - the hub's Ready never wrote, so it never undoes
+    that Ready; None with the evidence."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
     ready = ready_hold.get("ready", "missing") if isinstance(ready_hold, Mapping) else "missing"
@@ -269,7 +275,11 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str |
         return "stale"
     since = claimed - store.LIVE_WINDOW
     readied = (_readied_head(row, "readied_key"), _readied_head(row))
-    other = connection.execute(OTHER_READY, (claimed, row[1], int(row[2]), since, *readied))
+    # another hub Ready that ran from `CLOCK_SKEW_LIMIT` before the claim on: the window above reaches that far back, so
+    # its App event could be read as the readied Ready's (Review 1 of 53ec47b: one that readied the pull request right
+    # before this Ready's claim)
+    after = claimed - CLOCK_SKEW_LIMIT
+    other = connection.execute(OTHER_READY, (after, row[1], int(row[2]), since, *readied))
     found = other.fetchone()
     return "stale" if found is not None and found[0] else None
 
@@ -279,8 +289,15 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
     current head: `stale` when the reader saw a draft change of the pull request at or after the intent was recorded
     other than the race's own (`DRAFT_SINCE`: a person or a session took it back to draft, or marked it ready again,
     while the intent waited up to `store.LIVE_WINDOW`) or when the current head got its own clean reviews
-    (`readying.refusal_of` is None: it may stay ready); `DEFERRED` when the assessor failed; else None (written back to
-    draft). Facts that are missing or not of the head never keep an unreviewed head ready."""
+    (`readying.refusal_of` is None: it may stay ready); `DEFERRED` when the assessor failed.
+
+    Every compensation - also one of a Ready GitHub answered with the newer head (Review 1 of 53ec47b) - writes back
+    only on positive evidence that the readied Ready's own write took the pull request out of draft (`_hub_wrote`): the
+    mutation also succeeds on a pull request that is no draft any more and answers the newer head alike, so an answer
+    with the newer head does not say who made it ready - a person, a session or another hub Ready before the write.
+    `DEFERRED` while the facts of exactly the current head do not read or do not name it yet (at most
+    `store.LIVE_WINDOW`); `stale` for a person, another bot or app, an event outside the readied Ready's own write, or
+    another hub Ready after its claim (`OTHER_READY`); else None (written back to draft)."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
     if _changed(connection, row) or _seen(connection, row, readying.seen_ready):
@@ -291,18 +308,12 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
     except Exception:
         LOG.exception("prflow.ready assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
         return live.DEFERRED
-    current = assessment is not None and assessment.head_sha == pull.view.head_sha
-    if _unsure(row):
-        # an unclear Ready writes back only on positive evidence of the hub's own write (Review 1 of f98a351): the
-        # facts of exactly the current head, built after its change, else it waits (`store.LIVE_WINDOW`)
-        if not current or assessment is None:
-            return live.DEFERRED
-        found = _hub_wrote(connection, row, assessment.ready_hold)
-        if found is not None:
-            return found
-    if current and assessment is not None and readying.refusal_of(assessment) is None:
-        return "stale"
-    return None
+    if assessment is None or assessment.head_sha != pull.view.head_sha:
+        return live.DEFERRED  # the facts of exactly the current head, built after its change: it waits
+    if readying.refusal_of(assessment) is None:
+        return "stale"  # the current head's own clean reviews: it may stay ready
+    # the evidence of the hub's own write, for every compensation (Review 1 of f98a351 and of 53ec47b)
+    return _hub_wrote(connection, row, assessment.ready_hold)
 
 
 def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
@@ -410,7 +421,11 @@ def _reverted(
     answered head, in the outcome's transaction, for every pull request the hub readied - auto-merge's link or not.
     With `unsure` the Ready's outcome does not say whether it wrote (`unclear`, Review 1 of 72ab7f8): the intent names
     the readied head and is written only for a newer head the reader shows out of draft by the race (`_behind`,
-    `_reviewed`). The next pass writes it back to draft after `_reviewed`. Whether it was new."""
+    `_reviewed`). Either is written back to draft by a later pass only after `_reviewed`, and only on the kept
+    timeline's evidence that this Ready's own write took the pull request out of draft (`_hub_wrote`, Review 1 of
+    53ec47b): `markPullRequestReadyForReview` also succeeds on a pull request already out of draft - a person's, a
+    session's or another hub Ready's - and answers the newer head alike, so the answer alone never undoes that Ready.
+    Whether it was new."""
     key, detail = compensation(write.repo, write.number, write.head_sha, str(row[5]), unclear=unsure)
     added = connection.execute(
         store._RECORD,

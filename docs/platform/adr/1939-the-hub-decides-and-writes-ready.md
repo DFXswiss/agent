@@ -97,6 +97,15 @@ compensation.
 `prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`) against the reader's
 current head: any open head out of draft other than the readied one, so a second push after the race (B, then C)
 leaves C no more ready than B; the new head needs its own Review 1 and Review 2.
+An answer with the newer head does not say who took the pull request out of draft:
+`markPullRequestReadyForReview` also succeeds on a pull request that is no draft any more and answers its head alike
+(Review 1 of 53ec47b), so the pull request may have been made ready before the write - by another hub Ready of the
+same head that wrote first, or by a person after a push.
+So this compensation, like the one of an unclear Ready below, writes back only on positive evidence that the readied
+Ready's own write made it ready (`prflow.ready._hub_wrote`, with `prflow.ready.OTHER_READY`); it waits while the
+facts of exactly the current head do not read or do not name it yet (at most `store.LIVE_WINDOW`), and it is `stale`
+for a person, another bot or app, an event outside that Ready's own write, or another hub Ready claimed or done after
+its claim.
 While the reader is behind - its row still shows the readied head, or a newer head still a draft because the push's
 delivery came before the Ready's - the compensation waits (`deferred`, `prflow.ready._behind`), at most
 `store.LIVE_WINDOW`; it is `stale` only for a closed pull request, a draft a person or a session made, or the cases
@@ -168,8 +177,9 @@ person, another bot or app, or an event outside that window, it is `stale`: an u
 undoes a person's or a session's Ready of a newer head, which the reader's change rows alone cannot tell from the
 race read late.
 It is `stale` as well when another hub Ready of another head of the same pull request (mode `hub`) was claimed or done
-after the readied Ready's claim (`prflow.ready.OTHER_READY`): the App's event may then be that Ready's legitimate write
-of a reviewed newer head, which an unclear Ready that never wrote must not undo.
+after the readied Ready's claim, from `prflow.ready.CLOCK_SKEW_LIMIT` before it on as the window starts
+(`prflow.ready.OTHER_READY`): the App's event may then be that Ready's legitimate write of a reviewed newer head,
+which a Ready that never wrote must not undo.
 A retry of the readied head itself - auto-merge's next attempt after `readying.failed`, or H3e and auto-merge on the
 same head - is no such Ready while it has not written: it readies the same head, so the race's newer head stays
 unreviewed and is written back.
