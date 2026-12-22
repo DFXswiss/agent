@@ -73,9 +73,11 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 8
+RUNNER_VERSION = 9
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
-connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
+connection: a release raises it when its runner carries out something an older runner does not (9 since ADR-2054: the
+device state names the scope `run` among the capped scopes, which a runner of version 8 already caps but whose
+sentences still point to `test.run`; 2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
 out; 3 since ADR-1417: the hub lists notices of the kind `coordinator`, which a runner of version 2 drops; 4 since
 ADR-1517: the hub lists notices of the kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists

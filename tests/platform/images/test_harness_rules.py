@@ -213,6 +213,11 @@ MANDATORY = [
     "While the platform's one-core rule for work VMs is on, the context of your session says so",
     "has exactly 1 core, and only that size is offered.",
     "name no size and lower or remove the declaration; `test.run` keeps its sizes",
+    # ADR-2054 (owner decision of 2026-12-22): while the context line names test.run, its test VM has 1 core too
+    "When that line names `test.run` as well (the owner's decision of 2026-12-22, ADR-2054: every work VM has",
+    "the same cap holds for the test VM of `test.run`",
+    "a test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner",
+    "While the line `Work VM size: ...` of your context names `test.run`, its test VM has exactly 1 core",
     "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
@@ -454,6 +459,8 @@ FORBIDDEN = [
     "services, debugging a single test - you run in the work VM",
     "Every script you write that runs in a work VM or a test run",
     '"cpus": 4, "command": "bash scripts/ci.sh"',
+    # ADR-2054: no example sizes a test VM of test.run above the one core every work VM may have
+    '"kind": "unit", "cpus": 4',
 ]
 
 

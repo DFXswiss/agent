@@ -62,6 +62,7 @@ ALL = frozenset(
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
+        "work_vm_one_core_all",
         "merge_requests",
         "merge_executor",
         "hub_pr_orchestration",
@@ -153,6 +154,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
+        "work_vm_one_core_all",
         "merge_requests",
         "merge_executor",
         "hub_pr_orchestration",
@@ -197,6 +199,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ONE_CORE == "work_vm_one_core"
     assert features.WORK_VM_ONE_CORE not in features.KIND_FEATURES.values()
+    assert features.WORK_VM_ONE_CORE_ALL == "work_vm_one_core_all"
+    assert features.WORK_VM_ONE_CORE_ALL not in features.KIND_FEATURES.values()
     assert features.RUN_VM_LIFETIME == "run_vm_lifetime"
     assert features.RUN_VM_LIFETIME not in features.KIND_FEATURES.values()
     assert (features.MERGE_REQUESTS, features.MERGE_EXECUTOR) == ("merge_requests", "merge_executor")
@@ -301,7 +305,8 @@ def test_switches_of_an_environment() -> None:
             " org_subscriptions, pull_supervision,"
             " pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
-            " vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
+            " vm_classes, warm_vm_pool, work_management, work_vm_one_core, work_vm_one_core_all,"
+            " workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
         (changed(("features", "fleet_device_hardware"), drop=True), "features misses keys: fleet_device_hardware"),
@@ -462,6 +467,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pull_supervision",
                 "tests_in_run_vm",
                 "work_vm_one_core",
+                "work_vm_one_core_all",
                 "merge_requests",
                 "merge_executor",
                 "hub_pr_orchestration",

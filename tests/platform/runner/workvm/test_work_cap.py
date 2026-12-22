@@ -15,6 +15,7 @@ import pytest
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, work_cap
 from agent_runner.workvm import session_request as amender
 from agent_runner.workvm.manager import BROWSER_SCOPE, CI_SCOPE, LOGIN_SCOPE, RUN_SCOPE, CallFailed, WorkVms
@@ -22,7 +23,7 @@ from agent_runner.workvm.service import install
 from agent_runner.workvm.session_request import harness_line
 
 from .kit import World, session
-from .test_sizing import guest, live, run
+from .test_sizing import ctx, guest, live, run, runs_for
 
 DECLARED = b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\nset -e\n"
 SCOPES = ["task", "session", "browser"]
@@ -314,6 +315,142 @@ def test_the_exemption_follows_the_hubs_scopes_never_a_callers_input(world: Worl
             vms.size_for(None, 4, scope=RUN_SCOPE)
 
     world.run(body)
+
+
+# -- every work VM, test.run included (ADR-2054) -----------------------------------------------------------------------
+
+ALL = work_cap.Cap(1, frozenset({*SCOPES, RUN_SCOPE}))
+"""The cap while the switch `work_vm_one_core_all` is on: the hub names the scope `run` as well
+(`agent_hub.sessions.work_cap.ALL_WORK_SCOPES`)."""
+RULE = "owner decision of 2026-12-22, KONZEPT E-96, ADR-2054"
+
+
+def test_the_scopes_of_every_work_vm_come_from_the_device_state() -> None:
+    assert work_cap.of({"work_max_cpus": 1, "work_cap_scopes": [*SCOPES, "run"]}) == ALL
+    assert {scope for scope in ("task", "session", "browser", "run", "ci", "login") if ALL.holds(scope)} == {
+        *SCOPES,
+        "run",
+    }
+
+
+def test_the_sentences_name_the_rule_while_test_run_is_capped_too() -> None:
+    """With the scope `run` among the hub's scopes no sentence points to test.run for more cores any more; each names
+    the rule and the open decision instead. Without it they stay as they were."""
+    refused = work_cap.refusal(1, "cpus 4 asks for 4", run=True)
+    drain = work_cap.drain(1, "wvm-0123abcd", 4, run=True)
+    line = harness_line(1, run=True)
+    for text in (refused, drain, line):
+        assert RULE in text
+        assert "keeps its sizes" not in text
+        assert "open decision of the owner" in text
+        assert text.isascii()
+        assert text.isprintable()
+        assert len(text) <= 1024
+    assert "cpus 4 asks for 4" in refused
+    assert "vm_size_invalid there as well" in line
+    assert "cpus=1" in line
+    for text in (work_cap.refusal(1, "x"), work_cap.drain(1, "wvm-0123abcd", 4), harness_line(1)):
+        assert "keeps its sizes" in text
+        assert RULE not in text
+    assert work_cap.tests(1, True) == work_cap.all_tests(1)
+    assert work_cap.tests(1, False) == work_cap.TESTS
+
+
+def test_a_session_learns_that_test_run_is_capped_too(world: World) -> None:
+    async def body(vms: WorkVms) -> str:
+        context = SimpleNamespace()
+        install(context, vms)
+        capped(vms, ALL)
+        request: dict[str, Any] = {"harness": {"context_markdown": "Context.\n"}}
+        await amender.amend(context, session(), request)
+        return str(request["harness"]["context_markdown"])
+
+    assert world.run(body) == "Context.\n" + harness_line(1, run=True)
+
+
+@pytest.mark.parametrize("cpus", [2, 4, 8, 12])
+def test_a_test_run_above_the_cap_is_refused_before_its_vm(world: World, cpus: int) -> None:
+    """The test VM of one test.run asks for more cores by `cpus`: refused with `vm_size_invalid`, the rule named, and
+    no VM starts. A device that gives 12 cores at all shows that the cap refuses, not the device's limit."""
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "max_cpus": 12})
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        capped(vms, ALL)
+        with pytest.raises(OperationFailed) as caught:
+            await runs_for(vms).execute(ctx({"kind": "unit", "command": "jest", "cpus": cpus}))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.code == "vm_size_invalid"
+    assert f"cpus {cpus} asks for {cpus}" in str(failed.message)
+    assert RULE in str(failed.message)
+    assert live(world) == []
+    assert world.started == []
+
+
+@pytest.mark.parametrize(
+    ("declared", "named"),
+    [
+        (b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\n", "ci.sh:2 (cpus=8 memory=16GiB) asks for 8"),
+        (b"#!/bin/bash\n# agent-resources: cpus=2 memory=4GiB disk=30GiB\n", "the resource declaration ci.sh:2"),
+        (b"#!/bin/bash\n# agent-resources: cpus=4\n", "the resource declaration ci.sh:2"),
+    ],
+    ids=["cpus-memory", "cpus-memory-disk", "cpus"],
+)
+def test_a_test_run_whose_script_declares_more_is_refused(world: World, declared: bytes, named: str) -> None:
+    world.workspace = {"ci.sh": declared}
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        capped(vms, ALL)
+        with pytest.raises(OperationFailed) as caught:
+            await runs_for(vms).execute(ctx({"kind": "unit", "command": "bash ci.sh"}))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.code == "vm_size_invalid"
+    assert named in str(failed.message)
+    assert RULE in str(failed.message)
+    assert world.started == []
+
+
+@pytest.mark.parametrize("params", [{}, {"cpus": 1}])
+def test_a_test_run_without_a_size_or_of_one_core_runs_on_one_core(world: World, params: dict[str, Any]) -> None:
+    world.workspace = {}
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        capped(vms, ALL)
+        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "jest", **params}))
+
+    result = world.run(body)
+    assert result["resources"]["cpus"] == 1
+
+
+def test_a_run_vm_obtained_above_the_cap_is_refused(world: World) -> None:
+    """The second check at the start itself (`within_cap`), for a start sized before the cap came."""
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        capped(vms, ALL)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain(session(), scope=RUN_SCOPE, cpus=4)
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.code == "vm_size_invalid"
+    assert RULE in str(failed.message)
+    assert live(world) == []
+
+
+def test_the_ci_vm_and_the_browser_under_the_cap_of_every_work_vm(world: World) -> None:
+    """A CI check keeps its size, a login VM too; the platform browser has the one core."""
+
+    async def body(vms: WorkVms) -> tuple[int, int, int]:
+        capped(vms, ALL)
+        choice = vms.size_for(None, 8, scope=CI_SCOPE)
+        assert choice is not None
+        vm = await vms.obtain(session(), scope=CI_SCOPE, cpus=choice.cpus)
+        return vm.cpus, vms.cores_for(BROWSER_SCOPE, 4), vms.cores_for(LOGIN_SCOPE, 4)
+
+    assert world.run(body) == (8, 1, 4)
 
 
 # -- a larger VM from before the cap -----------------------------------------------------------------------------------

@@ -175,6 +175,10 @@ starting services and containers are allowed there without asking.
    A larger `cpus` or resource declaration is then refused (`params_invalid` of `workvm_exec` and `workvm_browse`,
    `vm_size_invalid` of `workvm.request`): name no size and lower or remove the declaration; `test.run` keeps its sizes
    for tests that need more cores.
+   When that line names `test.run` as well (the owner's decision of 2026-12-22, ADR-2054: every work VM has exactly 1
+   core), the same cap holds for the test VM of `test.run`: a larger `cpus` or resource declaration is refused there
+   with `vm_size_invalid` too, so name no size and lower the declaration to `cpus=1` or remove it; a test that cannot
+   run on 1 core and 2 GiB of RAM is an open decision of the owner, so report it instead of looking for a larger VM.
    A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
    `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
    Request a VM
@@ -420,8 +424,10 @@ Operation types and parameter examples:
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
   90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
-  `lifetime`; split a longer suite into several runs:
-  `{"type": "test.run", "params": {"kind": "unit", "cpus": 4, "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
+  `lifetime`; split a longer suite into several runs.
+  While the line `Work VM size: ...` of your context names `test.run`, its test VM has exactly 1 core like every work
+  VM and a larger size is refused with `vm_size_invalid` (section "Your work VM", point 4):
+  `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`
