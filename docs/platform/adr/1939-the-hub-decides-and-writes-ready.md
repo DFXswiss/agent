@@ -10,12 +10,8 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
   The runner's own version rises to 12 (`RUNNER_VERSION`, `runner_version.RAISES[12]`, ADR-1932 section 1: it
   carries out something an older runner does not); develop took 8 (ADR-1417), and 9 to 11 belong to #1970, #1968 and
   #1965 (the orchestrator's order of the open raises #1970 9, #1968 10, #1965 11, #1939 12, #1966 13).
-  This change merges only after #1970, #1968 and #1965 have merged, a hard prerequisite: a runner that names 12
-  without their runner changes would claim versions it does not carry out (#1970's handling of a moved target, so a
-  session would be answered twice).
-  While this change is in review those versions are reserved (`runner_version.RESERVED`); the final merge of develop
-  takes their `RAISES` entries and empties `RESERVED`, which is empty when this change merges (a test fails while a
-  reserved version has a raise).
+  The one exception to the free order (section 5, "The exception: the merge order of the runner versions"): this
+  change merges only after #1970, #1968 and #1965 have merged, and `runner_version.RESERVED` is empty when it merges.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -300,9 +296,24 @@ The same holds for a head the hub had no writer for (section 3) once the writer 
 a hub of the old bound still keeps whole.
 There is no feature switch for the removal.
 
+#### The exception: the merge order of the runner versions
+
+The release order of the hub and the runners is free; the merge order of this change is not.
+Its runner names version 12 (`RAISES[12]`), and the versions 9 to 11 below it belong to #1970, #1968 and #1965 (the
+orchestrator's order of the open raises: #1970 9, #1968 10, #1965 11, #1939 12, #1966 13; develop took 8 with
+ADR-1417).
+So this change merges only after #1970, #1968 and #1965 have merged, a hard prerequisite: a runner that names 12
+without their runner changes would claim versions it does not carry out (#1970's handling of a moved target, so a
+session would be answered twice).
+While this change is in review those versions are reserved (`runner_version.RESERVED`), never the minimum and never
+beside a `RAISES` entry; the final merge of develop takes their `RAISES` entries and removes their reservations, so
+`RESERVED` is empty when this change merges (`test_runner_minimum_vm_only.py`,
+`test_a_reserved_version_is_never_a_released_one`, fails while a reserved version has a raise).
+
 ## Consequences
 
-- No release order: the hub and the runners may be released in any order; until both carry this change, a session on an older runner keeps the device's old Ready rule, and one on a newer runner towards an older hub cannot take a draft out of draft (`hub_outdated`).
+- No release order: the hub and the runners may be released in any order (the merge order after #1970, #1968 and
+  #1965 is the one exception, section 5); until both carry this change, a session on an older runner keeps the device's old Ready rule, and one on a newer runner towards an older hub cannot take a draft out of draft (`hub_outdated`).
 - The hub marks ready only pull requests of the repositories its reader keeps (`hub.core_repo` coordinated); elsewhere a person marks them ready (`not_coordinated`).
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - Until a writer of the coordinator role is registered for an organization (`prflow.live.WRITER`), the hub writes no
