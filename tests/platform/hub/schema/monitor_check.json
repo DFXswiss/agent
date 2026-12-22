@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["version", "integer"],
+    ["sealed", "bytea"],
+    ["sha256", "text"],
+    ["size", "integer"],
+    ["set_by_session", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["task_id", "version"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "append_only": [
+      "every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration",
+      "20261211141501_monitor)"
+    ],
+    "primary_key": [
+      "ADR-940, migration 20261211141501_monitor"
+    ]
+  }
+}

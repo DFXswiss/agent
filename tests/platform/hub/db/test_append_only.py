@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
+from tests.platform.hub.schema_tables import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64

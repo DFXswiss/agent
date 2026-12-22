@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["event_id", "uuid"],
+    ["passed_verdicts", "integer"],
+    ["verdict_profile", "text"],
+    ["checks_green", "boolean"],
+    ["github_approvals", "integer"],
+    ["separate_duties", "boolean"],
+    ["protected_branches", "ARRAY"],
+    ["published_kind", "text"],
+    ["published_by", "uuid"],
+    ["published_at", "timestamp with time zone"],
+    ["disputed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)"
+    ]
+  }
+}

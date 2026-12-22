@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["session_id", "uuid"],
+    ["org_id", "uuid"],
+    ["cost_micro_usd", "bigint"]
+  ],
+  "primary_key": ["device_id", "session_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}
