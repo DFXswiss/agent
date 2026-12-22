@@ -3848,6 +3848,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ergänzung des Auftraggebers vom 2026-12-19, in seinen Worten: „Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics.“
      Und weiter: „Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits.“
      Solange der Schalter `work_vm_one_core` an ist, hat jede gewöhnliche Arbeits-VM (Task- und Session-VM, die VM eines Subagenten, Browser-VM) genau 1 Kern; die Test-VM eines `test.run` und die VM eines CI-Laufs behalten die Grössen der Tabelle (Pull Request 1836, dort ADR-1836).
+     Geändert durch [E-97](#e-97) (Entscheid des Auftraggebers vom 2026-12-22): Jede Arbeits-VM, auch die Test-VM eines `test.run`, hat genau 1 Kern, und eine grössere wird nirgends angeboten; die Session-VM einer Workgroup und die VM eines CI-Laufs berührt diese Regel nicht, die VM eines CI-Laufs behält ihre Kerne.
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
      Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
@@ -4347,6 +4348,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
 - **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-16, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+
+<a id="e-97"></a>
+
+### E-97 – Jede Arbeits-VM hat genau 1 Kern, auch die Test-VM eines test.run
+
+- **Datum:** 2026-12-22
+- **Regel:** Jede Arbeits-VM hat genau 1 Kern (2 GiB RAM, in der verkauften Klasse M6 15 GiB Festplatte); zur Laufzeit setzt der Hub das durch, solange der Schalter `work_vm_one_core_all` an ist.
+  Arbeits-VM ist jede VM, die das Gerät für eine Session startet: Task- und Session-VM von `workvm.request`, `workvm_exec` und `workvm_browse`, die VM eines Subagenten, die Browser-VM und die Test-VM eines `test.run`.
+  Keine Anforderung, keine Deklaration (`agent-resources`) und keine Einstellung bekommt eine grössere Arbeits-VM; eine grössere Anforderung wird abgelehnt, nie abgerundet ([E-84](#e-84) Punkt 2: keine Rundung, kein Ausweichwert).
+  Eine Anforderung von 1 Kern oder ohne Grösse bleibt, wie sie ist.
+  Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
+  Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
+  Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
+  Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
+  Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
+  Ein Test, der auf 1 Kern und 2 GiB RAM nicht laufen kann, ist ein offener Entscheid des Auftraggebers.
+- **Wortlaut:** „das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein“ (Entscheid des Auftraggebers vom 2026-12-22, auf die Zahlen der Produktion dieses Tages: in 24 Stunden fragten 411 von 2'930 Starts der Art `work` mehr als 1 Kern an).
+  Am selben Tag geschärft, in seinen Worten: „es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden“.
+- **Bezug:** Ändert [E-84](#e-84) Punkt 3 und seine Ergänzung vom 2026-12-19: Die Test-VM eines `test.run` behält ihre Grösse nicht mehr, solange der Schalter an ist.
+  Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
+- **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

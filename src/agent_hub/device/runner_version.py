@@ -104,9 +104,14 @@ RAISES: dict[int, Raise] = {
         " request's state from GitHub",
     ),
     11: Raise(
+        "ADR-2054",
+        RULE,
+        "a runner of version 10 caps the scope run by the hub's list; its texts still offer larger work VMs",
+    ),
+    12: Raise(
         "ADR-1907",
         RULE,
-        "a runner of version 10 ignores subscriptions.admin_private and refuses an order of an admin's private"
+        "a runner of version 11 ignores subscriptions.admin_private and refuses an order of an admin's private"
         " organization on a subscription of an organization its owner is an admin of",
     ),
 }

@@ -233,6 +233,14 @@
         "local": false
       }
     },
+    "work_vm_one_core_all": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "merge_requests": {
       "environments": {
         "dev": true,
@@ -346,6 +354,14 @@
       }
     },
     "e93_agent_db_authority": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pulls_age_filter": {
       "environments": {
         "dev": true,
         "stg": false,
