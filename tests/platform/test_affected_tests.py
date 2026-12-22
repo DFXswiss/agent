@@ -52,7 +52,7 @@ def test_paths_map_to_the_tests_of_their_package(tmp_path: Path) -> None:
     # any file of a package: the package's tests (its registries reach every area), and the tests that read every
     # source file of the package (no `SELECT *` in the hub and runner; the agent tool's third-party imports)
     runner = [IMAGES, MIGRATIONS, "tests/platform/runner", top]
-    assert selects("src/agent_runner/github/keeper.py") == runner
+    assert selects("src/agent_runner/github/watch.py") == runner
     assert selects("src/agent_runner/cli.py", "src/agent_runner/data.json") == runner
     assert selects("src/agent_hub/db/migrations/0001_x.sql") == ["tests/platform/hub", MIGRATIONS, top]
     assert selects("src/agent_doubles/x.py") == ["tests/platform/doubles", top]

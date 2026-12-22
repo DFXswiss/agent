@@ -27,6 +27,13 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 - `admission, refused by the cap of every work VM` (ADR-2054): a new ticket of the kind `work` above one core while the
   switch `work_vm_one_core_all` is on: the session check and the close of the caller's own ticket, with no placement
   lock and no task or session row lock, then the answer `impossible` with the reason `cap`.
+- `admission, no grant, room elsewhere weighed` (ML-18, the record of room elsewhere, `starts._room_elsewhere`): a new
+  ticket of an idle main session whose device has 8 GiB of disk now, while every other device has the disk but books a
+  move that leaves it no room (`_BOOKED_FULL`) and no device announces `capacity.move`: no move is weighed, the start
+  waits for the disk, and the record reads the bookings of `starts.WEIGHED` devices, all in vain.
+- `admission of a subagent, no grant, room elsewhere weighed`: the same for a new ticket of a subagent on the caller
+  (`pinned`): the judgement of its own device, then the workgroup's candidates read for the record alone (without a
+  turn of the scheduler) and the same `starts.WEIGHED` bookings.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
@@ -48,7 +55,7 @@ from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
     _DEVICES,
@@ -72,9 +79,9 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-MAINS = 7 * TRIES + 1
-"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the seven
-admission paths."""
+MAINS = 8 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the eight
+admission paths of main sessions (the subagents of the ninth are children of the eighth's)."""
 _DISK = (
     "UPDATE hub.device SET capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192,"
     " 'workvm_disk_pool_mib', %s, 'workvm_disk_max_mib', CASE WHEN id = %%(caller)s THEN %s ELSE %s END)"
@@ -85,6 +92,20 @@ _DISK_NEVER = _DISK % (0, 61440, 61440)
 """Every device gives one VM at most 60 GiB: no device can ever hold 8 cores."""
 _DISK_YIELD = _DISK % (184320, 192512, 192512)
 """The caller's ready agent pool adds 180 GiB: 8 cores fit with it."""
+_DISK_ELSEWHERE = (
+    "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
+    " jsonb_build_object('workvm_disk_room_mib', CASE WHEN id = %(caller)s THEN 8192 ELSE 1048576 END,"
+    " 'workvm_disk_pool_mib', 0, 'workvm_disk_max_mib', 192512)"
+)
+"""ML-18: the caller has 8 GiB of disk now (it waits for the disk), every other device 1 TiB less what the hub granted
+there since it measured, and no device takes part in moves: only the record of room elsewhere weighs other devices."""
+_DISK_RESTORED = (
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'capacity.move'), 'capacity.move'),"
+    " capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192, 'workvm_disk_pool_mib', 184320,"
+    " 'workvm_disk_max_mib', 192512)"
+)
+"""The disk and the features of the estate before the paths of ML-18 (the pool's disk path, every device with
+`capacity.move`), for the due poll after them."""
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
@@ -270,13 +291,22 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     for ticket in (1, 2):
         post(first, ticket, "close")
 
-    def admissions(name: str, path: int, expected: frozenset[str], before: str | None = None, cpus: int = 2) -> None:
-        """`TRIES` new tickets judged in full, each of its own idle main session, after the unmeasured statement
-        `before`; the previous ticket is closed unmeasured before the next one, as its boot would close it."""
+    def admissions(
+        name: str,
+        path: int,
+        expected: frozenset[str],
+        before: str | None = None,
+        *,
+        cpus: int = 2,
+        sessions: list[str] | None = None,
+    ) -> None:
+        """`TRIES` new tickets judged in full, each of its own idle main session (or of `sessions`), after the
+        unmeasured statement `before`; the previous ticket is closed unmeasured before the next one, as its boot would
+        close it."""
         if before is not None:
             with hub.pool.connection() as connection, connection.transaction():
                 connection.execute(before, {"now": hub.clock(), "caller": scene.device.id})
-        sessions, base = mains[1 + path * TRIES :], 100 * (path + 1)
+        sessions, base = sessions or mains[1 + path * TRIES :], 100 * (path + 1)
         at_hub(
             name,
             lambda index: post(sessions[index], base + index, cpus=cpus),
@@ -320,6 +350,26 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
         admissions("admission, refused by the cap of every work VM", 6, frozenset({"impossible"}))
     finally:
         object.__setattr__(context, "config", original)
+    # ML-18: a start that waits for the disk of its device while the other devices have it records whether one of them
+    # had room; every other device is booked full (`_BOOKED_FULL` still stands), so each record weighs exactly
+    # `WEIGHED` devices in vain - the most it reads - for a main session and for a subagent
+    reads = _counted_bookings(monkeypatch)
+    admissions("admission, no grant, room elsewhere weighed", 7, frozenset({"waiting"}), _DISK_ELSEWHERE)
+    subagents = _subagents(desk, mains[1 + 7 * TRIES : 1 + 8 * TRIES])
+    admissions(
+        "admission of a subagent, no grant, room elsewhere weighed", 8, frozenset({"waiting"}), sessions=subagents
+    )
+    assert len(reads) == 2 * TRIES * starts.WEIGHED, len(reads)
+    monkeypatch.undo()
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_DISK_RESTORED)
+        recorded = connection.execute(
+            "SELECT count(*) FILTER (WHERE room_elsewhere = false), count(*) FROM hub.work_start"
+            " WHERE session_id = ANY(%s::uuid[]) AND caller = %s",
+            (mains[1 + 7 * TRIES : 1 + 8 * TRIES] + subagents, scene.device.id),
+        ).fetchone()
+    assert recorded == (2 * TRIES, 2 * TRIES), recorded  # every judgement recorded, false: all booked full
     with hub.pool.connection() as connection:
         started = time.perf_counter()
         waits = starts.waiting(connection, [scene.device.id], hub.clock())
@@ -363,6 +413,23 @@ def _reservations(hub: Any) -> None:
     assert all(item.work_mib >= RECENT_GRANTS * 30720 for item in found.values()), found
     assert all(item.session_mib == LIVE_VMS * 30 * 1024 for item in found.values()), found
     assert max(seconds) < BOUND, seconds
+
+
+def _subagents(desk: Desk, parents: list[str]) -> list[str]:
+    """A working subagent (depth 1) on the caller for each of `parents`, in its task."""
+    found = []
+    for parent in parents:
+        session = new_id()
+        desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+            " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', %s"
+            " FROM hub.session WHERE id = %s",
+            session,
+            desk.hub.clock(),
+            parent,
+        )
+        found.append(session)
+    return found
 
 
 def _counted_bookings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
