@@ -3,9 +3,9 @@
 
 The scene of `test_run_placement.py` - two certified platform devices that announced `run.placed`, a `test.run` of the
 session - on a hub with the switch off: the device state names no `run_placements` (so every runner keeps its own test
-runs on its own path), a work start of kind `run` is refused as invalid before any row is read or written, the routes
-of the report and the cancel do not exist, and the device socket admits no end of a run's stream. The work starts of
-the other kinds are judged as before: their suites run with the switch on and off alike (`test_work_start.py`).
+runs on its own path), a work start of kind `run` is refused as invalid after the owner read every work start makes
+and before any write or placement read, the routes of the report and the cancel do not exist, and the device socket
+admits no end of a run's stream. The switch is read only on these paths of placed runs.
 """
 
 from __future__ import annotations
