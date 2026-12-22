@@ -28,6 +28,22 @@ read still show each link, and the task row's counts (`pr_links`, `pr_open`) sta
 Nothing here reads a repository or a number: the hub learns only that tags of one workgroup name one pull request.
 Each read is one probe of the partial index `pr_link_same` per open link (ADR-1191, 100 ms): almost every link has no
 other link marked with it, so the probe finds nothing.
+
+Lock order of the writers of a pull request's links (stated here alone):
+
+1. The workgroup's lock of this module (`serialize`, a transaction-level advisory lock keyed by the workgroup). Every
+   writer that marks, re-roots or removes a link takes it before it reads the links of the pull request: a device's
+   link or involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.store.link_pr`,
+   `agent_hub.contexts.involvement.register`), `POST .../pr-links/same` (`record`) and a person's unlink (`hold`,
+   `agent_hub.contexts.store.unlink`). So the set a writer reads cannot change before it commits: a link marked or
+   re-rooted by another writer is committed before the read, never between the read and the delete or the mark.
+2. The link rows, `FOR UPDATE` in one statement, in `wg_id, epoch, tag COLLATE "C"` order (`_MEMBERS`, `_HOLD`);
+   `POST /v1/device/pr-outcomes` locks its page in the same order (`agent_hub.tasks.completion`).
+3. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`).
+
+A writer that changes no mark takes no workgroup lock: a link without `aliases` (`link_pr`, `new_link`), a person's new
+link and the outcome report add an unmarked link or a fact of a link, and never remove a link or change a mark, so
+they cannot leave a mark that points at a missing link or at a marked one.
 """
 
 from __future__ import annotations
@@ -67,6 +83,13 @@ def counted(alias: str) -> str:
 
 COUNTED = counted("pr_link")
 """`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures."""
+
+_SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s, 0))"
+
+
+def serialize(connection: Connection, wg_id: UUID) -> None:
+    """The workgroup's lock of the writers of marks (module docstring, "Lock order", step 1), held to the commit."""
+    connection.execute(_SERIALIZE, (f"pr_link_same:{wg_id}",))
 
 
 @dataclass(frozen=True)
@@ -149,6 +172,7 @@ def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
     named = list(dict.fromkeys((int(epoch), str(tag)) for epoch, tag in places))
     if len(named) < 2:
         return Recorded([], None, frozenset())
+    serialize(connection, wg_id)
     rows = _locked(connection, wg_id, named)
     held = frozenset((int(row[0]), str(row[1])) for row in rows)
     if not rows:
@@ -196,7 +220,9 @@ _HOLD = (
 
 def hold(connection: Connection, wg_id: UUID, root: tuple[int, str]) -> list[tuple[Any, ...]]:
     """Lock the link `root` and every link marked with it in one statement, in the key order `record` locks in, before
-    anything of them changes (`agent_hub.contexts.store.unlink`): the links marked with `root`."""
+    anything of them changes (`agent_hub.contexts.store.unlink`): the links marked with `root`. The workgroup's lock is
+    taken first (`serialize`), so a link marked with `root` by a writer that held `root` is committed and read here."""
+    serialize(connection, wg_id)
     rows = connection.execute(_HOLD, (wg_id, *root, *root)).fetchall()
     return [row for row in rows if (int(row[0]), str(row[1])) != root]
 

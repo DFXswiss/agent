@@ -9,7 +9,11 @@ days before."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -404,6 +408,165 @@ def test_a_replayed_involvement_row_with_aliases_marks_the_links(ops: Ops) -> No
     assert [(row[0], row[2], row[3]) for row in audit_rows(desk, same.SAME)] == [
         ("device", tag(2), {"epoch": 2, "same_epoch": 1, "same_tag": tag(1)})
     ]
+
+
+# --- two writers of one pull request's links at once (`same.serialize`, the lock order of `same`) ---------------------
+
+_PUT = (
+    "INSERT INTO hub.pr_link SELECT (jsonb_populate_record(NULL::hub.pr_link, to_jsonb(l) || %s::jsonb)).*"
+    " FROM hub.pr_link l WHERE l.wg_id = %s AND l.epoch = 1"
+)
+
+
+def put(
+    ops: Ops,
+    connection: Any,
+    epoch: int,
+    seconds: float,
+    *,
+    session: str | None = None,
+    root: int | None = None,
+) -> None:
+    """A link of the pull request under `epoch`, made `seconds` before the hub's time, on `connection` (an open
+    transaction, or the desk): a device's link of `session`, else a person's (the writer's); marked with the link of
+    `root`. Its other columns are those of the link of epoch 1."""
+    fields = {
+        "epoch": epoch,
+        "tag": tag(epoch),
+        "created_at": (ops.hub.clock() - timedelta(seconds=seconds)).isoformat(),
+        "session_id": session,
+        "linked_by": None if session is not None else ops.scene.writer.id,
+        "same_epoch": root,
+        "same_tag": None if root is None else tag(root),
+    }
+    params = (json.dumps(fields), ops.scene.wg)
+    if connection is ops.desk:
+        ops.desk.execute(_PUT, *params)
+    else:
+        connection.execute(_PUT, params)
+
+
+def person_first(ops: Ops) -> None:
+    """The pull request's first link: a person's, under epoch 1, three days old; then epochs 2 and 3."""
+    scene = ops.scene
+    task, _session = ops.session()
+    person = {"epoch": 1, "tag": tag(1), "sealed": body(task, scene.writer.id, scene.wg, 1), "task_id": task}
+    assert error(scene.writer.browser.post(f"/v1/workgroups/{scene.wg}/pr-links", json=person))[0] == 201
+    made(ops, 1, 3 * DAY)
+    rotate(ops, 2)
+    rotate(ops, 3)
+
+
+def contended(ops: Ops, first: Callable[[Any], None], second: Callable[[Any], None]) -> None:
+    """`first` runs on one connection and keeps its transaction open; `second` starts on another connection, and
+    `first` commits as soon as `second` waits for a lock (`pg_locks`), never after a fixed sleep."""
+    hub = ops.hub
+    pid: list[int] = []
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            with hub.pool.connection() as connection, connection.transaction():
+                pid.append(connection.info.backend_pid)
+                second(connection)
+        except BaseException as exc:  # reported by the test's thread
+            failed.append(exc)
+
+    with hub.pool.connection() as connection:
+        with connection.transaction():
+            first(connection)
+            thread = threading.Thread(target=run)
+            thread.start()
+            deadline = time.monotonic() + 10
+            with hub.pool.connection() as probe:
+                while (
+                    not pid
+                    or probe.execute("SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted", pid).fetchone() is None
+                ):
+                    assert time.monotonic() < deadline, "the second writer never waited for the first one"
+                    time.sleep(0.002)
+        thread.join(timeout=10)
+    assert not failed, failed
+
+
+def test_an_unlink_waits_for_a_registration_and_re_roots_its_new_link(ops: Ops) -> None:
+    """Review 2 at ba1376d4: a device registers the pull request under a new epoch with `aliases`, so its link is marked
+    with a person's link, while the person removes that link. The unlink reads the links marked with it only after the
+    registration committed, so the new link becomes the counted one instead of pointing at a removed link."""
+    person_first(ops)
+    _task, session = ops.session()
+    wg, user = UUID(ops.scene.wg), UUID(ops.scene.writer.id)
+
+    def register(connection: Any) -> None:
+        found = same.marked(connection, wg, [(2, tag(2)), (1, tag(1))])
+        put(ops, connection, 2, 0, session=session)
+        same.join(connection, wg, (2, tag(2)), found)
+
+    def unlink(connection: Any) -> None:
+        store.unlink(connection, user, wg, epoch=1, tag=tag(1), now=ops.hub.clock())
+
+    contended(ops, register, unlink)
+    assert stored(ops) == [(2, tag(2), None, None)]
+    assert [row["epoch"] for row in first_page(ops)["items"]] == [2]
+
+
+def test_a_member_naming_tags_waits_for_a_registration_marked_with_a_newer_link(ops: Ops) -> None:
+    """A device registers epoch 3 naming epoch 2 only (its link is marked with link 2) while a member names epochs 1
+    and 2 (link 2 is marked with the older link 1): the member's request reads the links only after the registration
+    committed, so link 3 ends marked with link 1, never with the marked link 2."""
+    person_first(ops)
+    _task, session = ops.session()
+    put(ops, ops.desk, 2, 2 * DAY, session=session)
+    wg = UUID(ops.scene.wg)
+
+    def register(connection: Any) -> None:
+        found = same.marked(connection, wg, [(3, tag(3)), (2, tag(2))])
+        put(ops, connection, 3, 0, session=session)
+        same.join(connection, wg, (3, tag(3)), found)
+
+    def name(connection: Any) -> None:
+        same.record(connection, wg, [(1, tag(1)), (2, tag(2))])
+
+    contended(ops, register, name)
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1)), (3, tag(3), 1, tag(1))]
+
+
+def test_an_unlink_waits_for_a_member_naming_tags_and_re_roots_the_marked_link(ops: Ops) -> None:
+    """A member names epochs 1 and 3 (link 3 is marked with the person's link 1) while the person removes link 1: the
+    unlink reads the links marked with it after the member's request committed, so link 3 becomes the counted one."""
+    person_first(ops)
+    _task, session = ops.session()
+    put(ops, ops.desk, 3, DAY, session=session)
+    wg, user = UUID(ops.scene.wg), UUID(ops.scene.writer.id)
+
+    def name(connection: Any) -> None:
+        assert len(same.record(connection, wg, [(1, tag(1)), (3, tag(3))])) == 1
+
+    def unlink(connection: Any) -> None:
+        store.unlink(connection, user, wg, epoch=1, tag=tag(1), now=ops.hub.clock())
+
+    contended(ops, name, unlink)
+    assert stored(ops) == [(3, tag(3), None, None)]
+
+
+def test_two_unlinks_of_one_pull_request_leave_its_last_link_counted(ops: Ops) -> None:
+    """The person removes link 1, whose heir is the person's link 2 (link 3 is marked with it then), while another
+    unlink removes link 2: the second reads the links marked with link 2 after the first committed, so link 3 becomes
+    the counted one instead of pointing at the removed link 2."""
+    person_first(ops)
+    _task, session = ops.session()
+    put(ops, ops.desk, 2, 2 * DAY, root=1)
+    put(ops, ops.desk, 3, DAY, session=session, root=1)
+    wg, user = UUID(ops.scene.wg), UUID(ops.scene.writer.id)
+
+    def unlink(epoch: int) -> Callable[[Any], None]:
+        def run(connection: Any) -> None:
+            store.unlink(connection, user, wg, epoch=epoch, tag=tag(epoch), now=ops.hub.clock())
+
+        return run
+
+    contended(ops, unlink(1), unlink(2))
+    assert stored(ops) == [(3, tag(3), None, None)]
 
 
 def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:
