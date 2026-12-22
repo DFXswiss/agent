@@ -16,7 +16,6 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 `src/agent_runner/github/client.py` | DW-02
 `src/agent_runner/github/merge.py` | DW-03
 `src/agent_runner/github/watch.py` | DW-04
-`src/agent_runner/github/watch.py` | DW-04
 `src/agent_runner/ci/controller.py` | DW-01
 `src/agent_runner/ci/github.py` | DW-01
 `src/agent_runner/ci/area.py` | MQ-09

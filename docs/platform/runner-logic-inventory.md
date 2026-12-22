@@ -2627,8 +2627,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, schedule, threshold, local-state
-  - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166), `github_waiting` (823)
-  - Decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt), is checked again 30 s after GitHub failed, and that the branch keeper leaves GitHub alone meanwhile.
+  - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166); `github_waiting` (823) was removed by ADR-1316 work package P9a (pull request #1965), its only caller was the branch keeper
+  - Decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt) and is checked again 30 s after GitHub failed; until ADR-1316 P9a also that the branch keeper left GitHub alone meanwhile.
   - Package: WP-08
 - ID: SE-45
   - Risk: medium

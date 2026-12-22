@@ -109,8 +109,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   and a report of it is found for that task (`_WATCHER`). A conflict a session of another task was told of is none of
   the watching task's (`_TOLD`).
 - **Bound** (ADR-608, amendment of 2026-12-12): every item carries `tell`, the hub's order to tell the conflict by the
-  watch itself in every live state of the session - an idle or suspended one too, which the device otherwise leaves to
-  the branch keeper's round, whose failures the hub never sees - once the current conflict key is untold and the
+  watch itself in every live state of the session - an idle or suspended one too, which an older runner leaves to
+  its branch keeper's round, whose failures the hub never sees - once the current conflict key is untold and the
   conflict has been untold for `TELL_AFTER_S` (`conflict_at`: a newer key of a conflict nobody was told of keeps the
   time, `_watch`), or while a notice waits for it (`_tell`). A report says why it did not read the link or did not tell
   its conflict (`Item.reason`, kept as `pr_link_watch.reason`). A link of an open task whose current conflict no session

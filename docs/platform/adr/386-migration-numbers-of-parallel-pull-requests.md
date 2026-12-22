@@ -16,6 +16,8 @@ Amended by [ADR-855](855-the-merge-checks-migration-numbers-itself.md) (2026-12-
 refuses a collision at the merge, against the current tip of the base, also while no CI runs (amendment "2026-12-09,
 ADR-855").
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - the keeper's renumbering merge commit is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): §3 - the branch keeper is gone and no platform commit renumbers a task branch any more; the conflict watch of ADR-608 tells the session, which renames its migrations itself, and the keeper's note is now the refusal text of `github.merge` (`github.migration_note.merge_refusal`);
+the transfer kinds `keeper_export` and `keeper_import` are refused (`header_invalid`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -182,6 +184,9 @@ Until a release cut after the seed is listed in `released.txt`, such a rename st
   devices and clients can be updated in any order.
 
 ### 3. The branch keeper renumbers or names the collision (built)
+
+Superseded in part by ADR-1316 (work package P9a, #1965, decision D-4): the keeper of this section is gone and no platform commit renumbers a task branch; the session renames its migrations itself, told of a conflict by the conflict watch of ADR-608, and the note below lives on as the refusal text of `github.merge` (`github.migration_note.merge_refusal`);
+the transfer kinds `keeper_export` and `keeper_import` are refused.
 
 Amended by ADR-504 §7: the keeper renumbers nothing on a branch that repairs a duplicate of the base (it names a new
 collision instead), its notice never says "undo the change" for such a repair, and the notice's closing sentence on

@@ -47,7 +47,8 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
   began (`hub.prompt_steps_by_time`, migration `0083_prompt_steps_by_time`) are still counted by number, only against
   the prompts received before it, so the routing recorded under the counting rule stays as it was and nothing already
   delivered becomes pending again. A transition into `working` with the
-  reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
+  reason `platform_prompt` was started by a prompt the platform wrote itself (an older runner's keeper notice, a
+  continuation;
   the device reports it so) and is not counted: before, such a notice made the hub take the next instruction of a
   person as delivered, and the device dropped it. Neither is a transition with the reason `typed_prompt` (a turn of
   text typed into the pane, KONZEPT E-52 and the window of E-56): it consumes no prompt of the queue.
@@ -132,9 +133,9 @@ RECOVERY_REASON = "platform_recovery"
 """The reason of the first transition of the hub's attempt after a failure the platform is responsible for
 (`agent_hub.sessions.recovery`, HOT-51)."""
 PLATFORM_TURN = "platform_prompt"
-"""The reason of a `working` transition a prompt of the platform started (a branch keeper notice or a continuation,
-`agent_runner.sessions.journal`): no prompt of a person was delivered with it, so it is not counted (module docstring,
-"Delivery")."""
+"""The reason of a `working` transition a prompt of the platform started (an older runner's keeper notice or a
+continuation, `agent_runner.sessions.journal`): no prompt of a person was delivered with it, so it is not counted
+(module docstring, "Delivery")."""
 TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
 person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""

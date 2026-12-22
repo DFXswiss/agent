@@ -3,8 +3,8 @@
 After release 43 the runner held operations for the GitHub quota as it should, but the agent saw only `pending`
 without text or time and several agents ended their work and reported GitHub as broken; right after the reset 47
 operations were rejected with `upstream_error`. Each test here is red on that state: the answer named no reason, a
-pre-check that met a GitHub failure of the moment was rejected at once, nothing told the hub, and the branch keeper
-asked GitHub at the same moment as the waiting steps.
+pre-check that met a GitHub failure of the moment was rejected at once, and nothing told the hub. (The branch
+keeper, which asked GitHub at the same moment as the waiting steps, left the runner with ADR-1316 P9a.)
 """
 
 from __future__ import annotations
@@ -54,7 +54,6 @@ def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, git
         found = await pipeline.answer(op.id)
         assert found is not None
         assert found["waiting"]["reason"] == "github_quota"
-        assert pipeline.github_waiting()
         # a later scan does not answer again
         await pipeline.process(op.id)
         assert len(r.ok.answers()) == 1
@@ -65,7 +64,6 @@ def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, git
         op = await r.ok.op(op.id)
         assert op.state == "succeeded", op.answer
         assert op.id in r.ok.notified
-        assert not pipeline.github_waiting()
         found = await pipeline.answer(op.id)
         assert found is not None
         assert "waiting" not in found
@@ -229,7 +227,7 @@ def test_a_wait_of_an_operation_whose_session_is_gone_holds_nothing(
     store_dsn: str, github: GitHub, tmp_path: Any
 ) -> None:
     """Review 1 of the merge of develop: an operation held for GitHub whose session the device no longer knows is
-    refused (`not_found`) and waits for GitHub no more, so background work does not wait for it until a restart."""
+    refused (`not_found`) and waits for GitHub no more, so its wait is not kept until a restart."""
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -237,13 +235,13 @@ def test_a_wait_of_an_operation_whose_session_is_gone_holds_nothing(
         github.faults({"route": ROUTE, **LIMITED})
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.held_reason == "github_quota"
-        assert pipeline.github_waiting()
+        assert op.id in pipeline._quota_until
 
         async def unknown(_op: Any) -> None:
             return None
 
         setattr(pipeline, "_session", unknown)  # noqa: B010 - the device no longer knows the session
         await pipeline.process(op.id)
-        assert not pipeline.github_waiting()
+        assert op.id not in pipeline._quota_until
 
     run10(store_dsn, github, tmp_path, body)

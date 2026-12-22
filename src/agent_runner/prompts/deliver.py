@@ -30,7 +30,7 @@
 - **Rounds** (`run_once`, `loop`): every wake-up and every `PERIOD_S` the loop gives each session with an open row a
   delivery task of its own (`running`, at most one per session) and waits for them at most `PERIOD_S`; the idle
   suspension leaves a session whose lock another holder has. A slow session - a resume that starts a VM or restores a
-  checkpoint (up to `guestlink.client.RESTORE_CREATE_TIMEOUT_S`), a lock a wake, a monitor run or the branch keeper
+  checkpoint (up to `guestlink.client.RESTORE_CREATE_TIMEOUT_S`), a lock a wake, a monitor run or the conflict watch
   holds - therefore holds back only its own prompts. Before (2026-12-15) the round waited for every session's
   `advance` and the next round began only after the slowest: prompts to idle sessions of other tasks on the same
   device waited almost five minutes and looked lost (`task prompt` answered, `diagnose` said `task_running`).
@@ -260,8 +260,8 @@ class Deliverer:
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
         """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
-        of waiting calls: the branch keeper gives way to them (review of HOT-43), as every other reader of `wanted`
-        does (the GitHub watch, the moved-target merge, the mode drivers)."""
+        of waiting calls: every reader of `wanted` gives way to them (review of HOT-43; the GitHub watch, the
+        moved-target merge, the mode drivers, and an older runner's branch keeper)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -648,8 +648,9 @@ class Deliverer:
     @contextlib.asynccontextmanager
     async def wanting(self, session_id: str) -> AsyncIterator[None]:
         """Hold the session's lock for a prompt that waits for it (`advance`, the Telegram bridge's resume,
-        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the branch keeper) stops at
-        its next safe point; counted, so a second waiter keeps the session wanted after the first took the lock."""
+        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the moved-target merge)
+        stops at its next safe point; counted, so a second waiter keeps the session wanted after the first took the
+        lock."""
         lock = self.lock(session_id)
         self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
         try:
@@ -955,8 +956,8 @@ class Deliverer:
             if session_id in busy or now - since < self.idle_seconds:
                 continue
             if self.lock(session_id).locked():
-                # another holder works on the session (a delivery, a wake, the branch keeper): the next round decides,
-                # the suspension never waits for the lock (module docstring, "Rounds")
+                # another holder works on the session (a delivery, a wake, the moved-target merge): the next round
+                # decides, the suspension never waits for the lock (module docstring, "Rounds")
                 continue
             await self._suspend(session)
 

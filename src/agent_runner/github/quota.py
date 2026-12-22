@@ -81,7 +81,7 @@ Any write of this daemon to the repository ends that at once (`ResponseCache.wri
 (`github.merge`, an auto-merge attempt) always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
-same token (another session waiting for the same checks, the keeper and a session reading the same pull request)
+same token (another session waiting for the same checks, the conflict watch and a session reading the same pull request)
 waits for its answer instead of asking again; the meter counts it as `coalesced`. A failed read gives nothing to the
 callers that joined it: each asks itself.
 
@@ -123,8 +123,9 @@ DEFAULT_WAIT_S = 60.0
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
-"""Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
-moved-target check, the reads of the pull requests' outcome, and the auto-merge facts of the conflict watch's rounds
+"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch and the
+moved-target check kept from an older runner's branch keeper, the reads of the pull requests' outcome, and the
+auto-merge facts of the conflict watch's rounds
 (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane); a device carries
 out no auto-merge attempt any more (RG-04, WP-29a). Not the CI controller's
 polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -
