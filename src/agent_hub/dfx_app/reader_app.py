@@ -61,6 +61,7 @@ from agent_hub.pulls.github_app import (
     _issues,
     _query_code,
     _rate,
+    carries_code,
     iso,
 )
 
@@ -173,6 +174,7 @@ class ReaderApp(GitHubApp):
         match = _REPO_PATH_RE.fullmatch(path)
         if match is None:
             raise GitHubAppError("forbidden", message="dfx_app path_refused")
+        keep = keep and not carries_code(path)  # no copy of code stays beyond its caller (E-67, `carries_code`)
         # A branch name with `/` reaches the reader percent-encoded (`release%2F1.2`, the central builds' head read
         # and the coordinator's compares); GitHub takes the literal slash there, and the provider refuses every `%`.
         # Only `%2F` after the repository is turned back, so it never names another repository; any other escape

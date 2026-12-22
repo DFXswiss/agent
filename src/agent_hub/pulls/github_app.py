@@ -80,15 +80,16 @@ HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
 ETAGS_MAX = 4096
 """The REST addresses whose ETag and answer `GitHubApp.rest` keeps (ADR-1316 P5), the least recently used dropped."""
-ETAGS_MAX_BYTES = 64 * 1024 * 1024
+ETAGS_MAX_BYTES = 32 * 1024 * 1024
 """The bytes of GitHub's answers (the JSON as it arrived) the ETag cache of one client keeps at most, the least
 recently used dropped first (`KeptAnswers`). The count `ETAGS_MAX` alone bounds no memory: every new head and every
-move of a base names new addresses (a comparison, a commit with its files, the checks of a new merge commit), and such
-an answer of a busy repository runs to megabytes, kept as parsed JSON at two to three times its bytes. The production
-hub's reader filled its cache with them until the container's memory limit ended the process, every 30 minutes at the
-end (2026-12-19 to 2026-12-22). The working set of the open pull requests' current heads fits (measured with 120 open
-pull requests: as many answers came from a 304 as without the bound); the addresses of old heads and bases, which no
-build reads again, are the ones dropped."""
+move of a base names new addresses (the checks and statuses of a new merge commit, and until task 01a29f27 also the
+comparisons and commits with their files, which `carries_code` keeps out since), and such an answer runs to hundreds of
+KiB, kept as parsed JSON at two to four times its bytes. The production hub's reader filled its cache with them until
+the container's memory limit ended the process, every 30 minutes at the end (2026-12-19 to 2026-12-22). Measured with
+200 open pull requests at the production rate: without code-bearing answers the cache held 42.5 MiB at 4096 addresses
+with no byte bound, and 32 MiB gave exactly as many 304 answers (6,764 of 17,945 reads) at 31 MiB less resident memory;
+the addresses of old heads and bases, which no build reads again, are the ones dropped."""
 ETAGS_MAX_ANSWER_BYTES = 1024 * 1024
 """An answer longer than this is not kept at all, so one large answer (a merge commit with hundreds of files) never
 pushes the working set out; its next read is a full one."""
@@ -406,6 +407,22 @@ async def _body(response: httpx.Response) -> bytes:
     return bytes(found)
 
 
+_CODE_PATH_RE = re.compile(
+    r"/repos/[^/]+/[^/]+/(?:compare/.+|git/blobs/[^/]+|pulls/[0-9]+/files|commits/[^/]+)"
+)
+"""The REST answers that carry code: a comparison (its files with patches), a git blob, a pull request's files with
+patches and one commit with its files and patches. Not a commit's check runs or statuses (`commits/{sha}/check-runs`,
+`/status`), which carry none, and not the configuration and text files the rules read at a ref (`contents`): those are
+kept on purpose, so a file costs one counted request per tip of its branch (`automerge.rules.text_read`)."""
+
+
+def carries_code(path: str) -> bool:
+    """Whether the answer of `path` carries code or file content (`_CODE_PATH_RE`): such an answer is never kept in a
+    client's ETag cache, whatever the caller asks (E-67, ADR-1468: no copy of code stays in the process beyond its
+    caller; task 01a29f27, where such answers filled the cache of the production reader)."""
+    return _CODE_PATH_RE.fullmatch(path) is not None
+
+
 EtagKey = tuple[str, tuple[tuple[str, str], ...]]
 """A REST address of the ETag cache: the path and its sorted query."""
 _KEPT: weakref.WeakValueDictionary[int, KeptAnswers] = weakref.WeakValueDictionary()
@@ -670,9 +687,11 @@ class GitHubApp:
         status than `200` and `304` is the `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that
         is no JSON `invalid_answer`.
         `keep` false reads without the ETag and keeps nothing of the answer: an answer that carries code (a comparison's
-        patches, ADR-1468) never stays in the process beyond its caller (E-67)."""
+        patches, ADR-1468) never stays in the process beyond its caller (E-67), so every address of `carries_code`
+        reads as with `keep` false whatever the caller asks."""
         if not path.startswith("/") or "?" in path:
             raise ValueError("a REST path of the reader starts with / and carries no query")
+        keep = keep and not carries_code(path)
         self._scoped(repo_of_path(path))
         self._admitted()
         token = await self.token()

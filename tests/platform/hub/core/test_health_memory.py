@@ -4,6 +4,7 @@ whose threads built and freed large transient data comes back near its base."""
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
 import os
@@ -161,6 +162,7 @@ def test_the_kept_answers_are_those_of_every_client() -> None:
     from agent_hub.pulls import github_app  # noqa: PLC0415
 
     cache = github_app.KeptAnswers()
+    gc.collect()  # the caches of earlier tests' clients that are gone leave the count now, not between the two reads
     before = memory.kept_answers()
     cache.keep(("/repos/o/r", ()), ('"e"', {"a": 1}, ""), 1000, 10, 10_000)
     assert memory.kept_answers() == (before[0] + 1, before[1] + 1000)

@@ -7,14 +7,17 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 
 - **Read** (`AppRead`, `rules.read.GitHubRead`): REST `GET`s of the reader's App client (`GitHubApp.rest`), each a
   conditional request with the ETag of its last answer - a `304` costs no budget -, a paged list read page by page
-  (`per_page` 100), a file of a branch decoded from base64. The one exception is a git blob (`BLOBS`, the baselines
-  of the visual carry, ADR-1525): read without its ETag, so no content stays in the cache (E-67), and so each read
-  costs budget; the carry therefore keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and
-  reads a blob once, not on every build. One `AppRead` serves the builds of one pass and gives an answer it read in
-  the last `MEMO_S` again without a request: the rules of a build read the pull request, its files and the checks of
-  its head several times, and the builds of a repository its branch rules and the files of its base (incident of
-  2026-12-22); only the last read of the pull request, which finds a head that moved, always asks (`AppRead.fresh`),
-  and a git blob is never kept there either.
+  (`per_page` 100), a file of a branch decoded from base64. Every answer that carries code - a comparison, a pull
+  request's files with patches, a commit with its files, a git blob - is read without its ETag and kept in no
+  client's cache (`github_app.carries_code`, E-67; task 01a29f27, where such answers filled the production reader's
+  cache), so each such read costs budget; the configuration files of a branch stay kept, one counted read per tip.
+  A git blob (`BLOBS`, the baselines of the visual carry, ADR-1525) is not kept even for the pass; the carry therefore
+  keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and reads a blob once, not on every
+  build. The other code-bearing answers stay only for the pass that read them (below), which ends with its builds. One
+  `AppRead` serves the builds of one pass and gives an answer it read in the last `MEMO_S` again without a request:
+  the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
+  repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
+  request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -221,7 +224,8 @@ class AppRead:
 
     async def get(self, path: str, params: Params | None = None) -> Any:
         """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
-        `keep` false, so no file content stays in the reader's ETag cache beyond its caller (E-67)."""
+        `keep` false, so no file content stays beyond its caller (E-67); every other answer that carries code is kept
+        by no client's ETag cache either (`github_app.carries_code`), only for this pass."""
         return (await self._rest(path, params, keep=BLOBS not in path)).data
 
     async def fresh(self, path: str, params: Params | None = None) -> Any:
