@@ -135,6 +135,17 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
     return view;
   };
 
+  /** Reads the person's active approval keys again: a key retired meanwhile is offered no more (ADR-849 section 5). */
+  const rekey = async (ready: Extract<Load, { kind: 'ready' }>) => {
+    const request = (method: string, path: string, options?: { body: unknown }) =>
+      app.tasks.client.request(method, path, options);
+    const next = { ...ready, keys: (await loadApprovalKeys(request)).keys };
+    setLoad(next);
+    return next;
+  };
+  const listed = (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) =>
+    ready.keys.some((item) => item.credentialId === key.credentialId);
+
   const deliver = async (ready: Extract<Load, { kind: 'ready' }>, signature: Kept) => {
     try {
       await store(app.tasks, signature);
@@ -166,14 +177,16 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
     setBusy(true);
     setNotice(null);
     try {
-      // the page may be old: the mailbox is read again and signing goes on only while it is still offered
-      const view = await recount(ready);
-      if (!offered(view) || view.fingerprints.includes(key.fingerprint)) return;
+      // the page may be old: the keys and the mailbox are read again and signing goes on only while it is still offered
+      const fresh = await rekey(ready);
+      const view = await recount(fresh);
+      if (!listed(fresh, key) || !offered(view) || view.fingerprints.includes(key.fingerprint)) return;
       const signature = await sign(app.tasks, credentials, view, key, ready.rpId, origin);
       // the ceremony may take minutes: read again and store only while signing is still offered and the key unsigned
-      const after = await recount(ready);
-      if (!offered(after) || after.fingerprints.includes(key.fingerprint)) return;
-      await deliver({ ...ready, view: after }, signature);
+      const later = await rekey(fresh);
+      const after = await recount(later);
+      if (!listed(later, key) || !offered(after) || after.fingerprints.includes(key.fingerprint)) return;
+      await deliver({ ...later, view: after }, signature);
     } catch (caught) {
       const cancelled = caught instanceof CeremonyCancelled;
       setNotice(cancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
@@ -185,8 +198,24 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
   const resend = async (ready: Extract<Load, { kind: 'ready' }>, signature: Kept) => {
     setBusy(true);
     setNotice(null);
-    await deliver(ready, signature);
-    setBusy(false);
+    try {
+      // sent again only on the condition of `give`; a request no longer offered drops the kept signature
+      const fresh = await rekey(ready);
+      const view = await recount(fresh);
+      if (view.fingerprints.includes(signature.key.fingerprint)) {
+        setKept(null);
+        setNotice({ kind: 'signed' });
+      } else if (!listed(fresh, signature.key) || !offered(view)) {
+        setKept(null);
+      } else {
+        await deliver({ ...fresh, view }, signature);
+      }
+    } catch {
+      // nothing could be read: the kept signature waits for the next "Send again"
+      setNotice({ kind: 'unclear' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -458,7 +487,7 @@ function Ready({
             {t('deploy.sign.second')}
           </p>
         )}
-        {kept !== null && (
+        {kept !== null && open && (
           <button
             type="button"
             className={PRIMARY}

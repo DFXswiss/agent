@@ -325,6 +325,76 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.resend')).toBeNull();
   });
 
+  it('offers no approval passkey retired after the page was read', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    const list = made.t.client.routes.get('GET /v1/me/approval-passkeys')!;
+    made.t.client.on('GET /v1/me/approval-passkeys', (body, target) => {
+      const answer = list(body, target) as { approval_passkeys: unknown[] };
+      return { ...answer, approval_passkeys: answer.approval_passkeys.slice(1) };
+    });
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(1));
+    expect(made.auth.state.gestures).toBe(0);
+    expect(made.hub.signatures).toHaveLength(0);
+  });
+
+  it('drops a kept signature instead of sending it again once the request expired', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    made.t.clock.now = Date.UTC(2026, 11, 21);
+    // read again: the request expired, "Send again" is no longer offered
+    fireEvent.click(screen.getByTestId('deploy.reload'));
+    await waitFor(() => expect(refusals()).toEqual(['expired']));
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+    expect(made.t.client.of(made.signatures)).toHaveLength(1);
+  });
+
+  it('drops a kept signature on "Send again" when the request expired meanwhile', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    made.t.clock.now = Date.UTC(2026, 11, 21);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(refusals()).toEqual(['expired']));
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+    expect(made.t.client.of(made.signatures)).toHaveLength(1);
+  });
+
+  it('keeps a signature on "Send again" while nothing can be read', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    made.t.client.on(made.entries, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'unclear'));
+    expect(screen.getByTestId('deploy.resend')).toBeVisible();
+    expect(made.t.client.of(made.signatures)).toHaveLength(1);
+  });
+
   it('keeps a signature whose send is unclear while the readable mailbox does not hold it', async () => {
     const made = await setup();
     const id = await made.propose();
