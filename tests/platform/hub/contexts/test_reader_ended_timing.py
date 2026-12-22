@@ -9,8 +9,10 @@ links of `tests/platform/hub/contexts/test_pr_links_timing.py` with their watch 
 request of the seed (`repo_id`, `number`); the 40 tasks of the links are closed, every link is tied to its task
 (`hub.core_pull_task`) and its pull request is merged, so the 800 links without an outcome are candidates - four passes
 of 200. Measured: `RUNS` passes that each settle `READER_ENDED_MAX` links (the candidates are set back through the
-owner's connection before each, outside the timer) and `RUNS` passes with nothing to settle (the steady state, every
-minute). Each pass's transaction is timed from its begin to the end of its commit. Marked `timing`: CI runs it without
+owner's connection before each, outside the timer), `RUNS` passes with nothing to settle (the steady state, every
+minute) and `RUNS` passes in which all 6,000 watch rows are in the index `pr_link_watch_reader` and none is due (the
+worst steady state: the reader reads every one of them by index and each one's link by primary key). Each pass's
+transaction is timed from its begin to the end of its commit. Marked `timing`: CI runs it without
 coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -55,6 +57,12 @@ RESET = (
     " AND l.tag = w.tag AND l.outcome IS NULL AND w.wg_id = %(wg)s"
 )
 """The candidates back to a state the reader's `merged` differs from (outside the timer)."""
+UNDUE = """
+UPDATE hub.pr_link_watch SET state = 'clean' WHERE wg_id = %(wg)s;
+UPDATE hub.core_pull p SET state = 'open', merged_at = NULL FROM hub.pr_link_watch w
+WHERE w.wg_id = %(wg)s AND p.repo_id = w.repo_id AND p.number = w.number
+"""
+"""Every watch row of the seed back in the index `pr_link_watch_reader`, its pull request open, so none is due."""
 
 
 def timed(hub: Any) -> tuple[float, int]:
@@ -102,8 +110,22 @@ def test_the_reader_ended_step_holds_its_locks_far_below_100_ms(
     with transaction(hub.pool) as connection:
         watch.reader_frames(connection, found, now=hub.clock(), effects=Effects())
     frames = time.perf_counter() - started
+    # the worst steady state: every watch row is in the index `pr_link_watch_reader` and none is due
+    for statement in UNDUE.split(";"):
+        owner.execute(statement, values)
+    [(indexed,)] = desk.rows(
+        "SELECT count(*) FROM hub.pr_link_watch WHERE repo_id IS NOT NULL AND state <> 'merged' AND wg_id = %s", desk.wg
+    )
+    assert indexed == 6000
+    undue: list[float] = []
+    for _ in range(RUNS):
+        took, settled = timed(hub)
+        assert settled == 0
+        undue.append(took)
     print("ms max/p99/median settling 200", [round(value, 1) for value in figures(settling)])
     print("ms max/p99/median nothing to settle", [round(value, 1) for value in figures(steady)])
+    print("ms max/p99/median 6,000 indexed, none due", [round(value, 1) for value in figures(undue)])
     print(f"ms frames of 200 links (no lock) {frames * 1000:.1f}")
     assert max(settling) < BOUND_SECONDS, settling
     assert max(steady) < BOUND_SECONDS, steady
+    assert max(undue) < BOUND_SECONDS, undue

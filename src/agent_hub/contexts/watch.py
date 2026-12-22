@@ -25,8 +25,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links`, the single
   link read and the `link` of the involvement answer (ADR-650, `pr show`) show as `watch`; `checked_at` is the time of
   the newest report that read the pull request (for a link whose first report was `checking`, the time of that report:
-  the row exists from the first report on), `polled_at` (internal) the time of the newest report at all, which orders
-  the assignment.
+  the row exists from the first report on) or of the hub's own write of a closed task's link ("Closed tasks"),
+  whichever came last; `polled_at` (internal) the time of the newest report at all or of that write, whichever came
+  last, which orders the assignment.
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
@@ -1431,20 +1432,22 @@ _READER_TARGET = "CASE WHEN cp.state = 'open' THEN 'checking' ELSE cp.state END"
 """The watch state `reader_ended` stores: the reader's `merged` or `closed`, and `checking` for a pull request the
 reader keeps open again - reopened after a pass stored `closed` - so the link is open again (`OPEN_FILTER`)."""
 _READER_ENDED = (
-    f"WITH ended AS (SELECT w.wg_id, w.epoch, w.tag, {_READER_TARGET} AS state, t.org_id FROM hub.pr_link_watch w"
-    " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag"
+    "WITH ended AS (SELECT w.ctid AS row_id, c.state, c.org_id FROM hub.pr_link_watch w"
+    f" CROSS JOIN LATERAL (SELECT {_READER_TARGET} AS state, t.org_id FROM hub.pr_link l"
     " JOIN hub.task t ON t.id = l.task_id"
     " JOIN hub.core_repo cr ON cr.id = w.repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
     " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
     " JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
-    " WHERE w.repo_id IS NOT NULL AND t.state = 'closed' AND l.outcome IS NULL AND w.state <> 'merged'"
+    " WHERE l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.outcome IS NULL AND t.state = 'closed'"
     " AND ((cp.state IN ('merged', 'closed') AND w.state <> cp.state) OR (cp.state = 'open' AND w.state = 'closed'))"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
-    " AND x.task_id = l.task_id)"
+    " AND x.task_id = l.task_id) OFFSET 0) c"
+    " WHERE w.repo_id IS NOT NULL AND w.state <> 'merged'"
     ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %s FOR UPDATE OF w SKIP LOCKED)'
     " UPDATE hub.pr_link_watch w SET state = e.state, conflict_key = NULL, conflict_since = NULL,"
     " conflict_at = NULL, reason = NULL, checked_at = %s, polled_at = %s FROM ended e"
-    " WHERE w.wg_id = e.wg_id AND w.epoch = e.epoch AND w.tag = e.tag RETURNING w.wg_id, w.epoch, w.tag, e.org_id"
+    " WHERE w.ctid = ANY(ARRAY(SELECT row_id FROM ended)) AND w.ctid = e.row_id"
+    " RETURNING w.wg_id, w.epoch, w.tag, e.org_id"
 )
 """The links `reader_ended` settles (module docstring, "Closed tasks"): of a closed task, without an outcome, whose
 watch row names a pull request (`repo_id`, `number`) the hub's own records tie to the link's own task
@@ -1452,7 +1455,11 @@ watch row names a pull request (`repo_id`, `number`) the hub's own records tie t
 state, never a device's word), and whose kept state is not `merged` and differs from the reader's: ended (`merged`,
 `closed`), or open again after a stored `closed` (reopened). It sets `state`, `checked_at` and
 `polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
-(`SKIP LOCKED`)."""
+(`SKIP LOCKED`). The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
+watch rows that name a pull request and are not `merged` in the order of their keys from the partial index
+`pr_link_watch_reader` (migration `20261222225014_pr_link_watch_reader`), each one's link, task, repository, pull
+request and tie by primary or unique key in a lateral subquery the planner keeps per row (`OFFSET 0`), and the update
+finds the rows it locked by their row address (`ctid`, stable while the transaction holds the row lock)."""
 Settled = list[tuple[UUID, str, int, str]]
 """`(org, wg, epoch, tag)` of each link `reader_ended` settled."""
 
@@ -1468,9 +1475,16 @@ def reader_ended(connection: Connection, *, now: datetime) -> Settled:
 
 
 def reader_frames(connection: Connection, settled: Settled, *, now: datetime, effects: Effects) -> None:
-    """The `pr_watch` frame of every link `reader_ended` settled, read after its commit (a read, no lock)."""
+    """The `pr_watch` frame of every link `reader_ended` settled, read after its commit (a read, no lock): the `watch`
+    of a workgroup's links in one read (`watches`), so one statement per workgroup, never one per link; each frame with
+    `untold` null (a closed task's link is never past the bound)."""
+    by_wg: dict[str, list[tuple[UUID, int, str]]] = {}
     for org_id, wg_id, epoch, tag in settled:
-        link_frame(connection, effects, org_id, (wg_id, epoch, tag), now=now, shown=None)
+        by_wg.setdefault(wg_id, []).append((org_id, epoch, tag))
+    for wg_id, links in by_wg.items():
+        kept = watches(connection, UUID(wg_id), [(epoch, tag) for _org, epoch, tag in links], now=now)
+        for org_id, epoch, tag in links:
+            _send(effects, org_id, (wg_id, epoch, tag), kept.get((epoch, tag)), None)
 
 
 def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:
@@ -1611,8 +1625,9 @@ def report(
 
 
 CURRENT_S = 900
-"""A stored state other than `merged` (always current) and `checking` (never) counts as current while the report that
-read it is at most this old (the watch reads every two minutes); a state that is not current: see `watches`."""
+"""A stored state other than `merged` (always current) and `checking` (never) counts as current while its `checked_at` -
+the report that read it, or the hub's own write of a closed task's link (`reader_ended`) - is at most this old (the
+watch reads every two minutes); a state that is not current: see `watches`."""
 
 
 def watches(

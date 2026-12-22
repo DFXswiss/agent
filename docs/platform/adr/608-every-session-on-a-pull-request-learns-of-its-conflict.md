@@ -263,6 +263,9 @@ the reader keeps current, and only while the stored state is not `merged` and di
 `merged` or `closed`, or `checking` (open again) when the stored state is `closed` and the reader keeps the pull
 request open again (reopened); the conflict columns and the reason are cleared.
 A stored `merged` is final; any other such link keeps its last state and stays open, never dropped as finished.
+The write reads its candidates by the partial index `pr_link_watch_reader` of the watch rows that name a pull request
+and are not `merged` (hub migration `20261222225014_pr_link_watch_reader`) and the rest of each by key, never by a
+scan of a whole table (ADR-1191).
 
 ### 5. Visibility
 
