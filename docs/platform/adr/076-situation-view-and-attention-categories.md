@@ -277,8 +277,9 @@ Nothing of it is open when its newest turn was not cut off, no prompt of it is u
 Nothing of it is open also means that no work below it was open when its rest began, the transition after its newest `working` (`agent_hub.sessions.recovery.open_below`).
 Open work below it is a subagent of its tree whose newest turn had not ended by then (it worked, had not taken its first instruction, or the platform cut its turn), unless that subagent had ended before the rest began.
 Open work below it is also an operation of its tree that was not final by then (`received`, `accepted`, `executing`, or final only later).
-Such work keeps the task `failed` as before: the runner stops the subagents of a failed session and their end pings no ended parent, and the runner finishes an operation of a failed session but its `operation.finished` wakes only a live main session, so nothing would wake the task.
-Such a task is a failed task like any other: its record is `blocked/session_failed`, or the open question first (section 10, rule 3a), and `task.failed` is sent in both cases.
+Such work does not let the session rest: the runner stops the subagents of a failed session and their end pings no ended parent, and the runner finishes an operation of a failed session but its `operation.finished` wakes only a live main session, so nothing would wake the task.
+Until task 01a29fc0 such a task stayed `failed`; since the ADR-371 addendum of 2026-12-22 on an agent that exits while its session rests, the hub starts the session again with its last instruction (`agent_hub.sessions.recovery._repeats_open`), and the task is `scheduling` with the reason `recovering`.
+A task whose session failed so after a credit, budget, model-quota or model-switch pause after its turn is a failed task like any other: its record is `blocked/session_failed`, or the open question first (section 10, rule 3a), and `task.failed` is sent in both cases.
 A session a person stopped is `stopping` before it fails (`agent_hub.tasks.service.control`), so its turn never counts as ended this way.
 The continuation is the one the hub knew when the session ended: the hub keeps `session.retry_wait_until` of an ended session (`agent_hub.models.outbox.LIVE_ONLY`), because the runner reports null when it drops the continuation of a failed session.
 Such a task shows `failed` and stays `failed`; its continuation is lost with the session and a person's next prompt goes on.
@@ -294,8 +295,8 @@ A stop sent to a session that had already failed moves nothing: the task stays `
 Its audit row `session.control` makes the pull request watch read the session as stopped by a person (`agent_hub.sessions.failover.held`), so a conflict notice then waits for a person instead of starting one.
 A live session is told of new things by three ping kinds (`agent_guest.pings.KINDS`); for a resting task each goes as follows:
 
-- `subagent.finished`: a subagent turn that had ended before the rest was seen by the main session before its turn ended, so its answer is in the conversation the next session restores; a turn that had not ended keeps the task `failed` (above).
-- `operation.finished`: an operation that was final before the rest was answered in the turn, and its result is in the restored conversation; one that was not keeps the task `failed` (above).
+- `subagent.finished`: a subagent turn that had ended before the rest was seen by the main session before its turn ended, so its answer is in the conversation the next session restores; for a turn that had not ended the hub starts the session again (above).
+- `operation.finished`: an operation that was final before the rest was answered in the turn, and its result is in the restored conversation; for one that was not the hub starts the session again (above).
 - `whiteboard.entry`: it never wakes an idle session, a live one sees it with its next prompt; for a resting task an entry is not handed over, neither one pinged before the failure nor one written later (the hub pings no failed session), and the next session sees it only when it reads the whiteboard.
 
 No wake-up other than the prompt, the conflict notice and the monitor's run starts a session for a resting task yet; these kinds are open:
@@ -309,7 +310,7 @@ No wake-up other than the prompt, the conflict notice and the monitor's run star
 - a whiteboard entry for the task (`whiteboard.entry`, above): it is not handed over to the next session.
 
 Unchanged: ADR-371 (a session cut off mid-turn gets the hub's attempt, and an idle session with nothing to take gets none - "a session without an instruction would only wait"), a subagent's own failure (a child has no checkpoint and fails at once, which tells a parent that has not ended), every other failure reason and a session a person stopped.
-A main session that failed while a subagent or an operation below it was at work keeps the task `failed`, as before this addendum.
+A main session that failed while a subagent or an operation below it was at work kept the task `failed` until the ADR-371 addendum of 2026-12-22 (task 01a29fc0); since then the hub starts it again with its last instruction (above).
 
 ## Consequences
 - The organization's home is the situation view; a compact prompt field with the workgroup selector stays at its top
