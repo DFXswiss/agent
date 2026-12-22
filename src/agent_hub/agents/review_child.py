@@ -12,7 +12,8 @@ keep the task's pin.
 
 - None - not such a request: the profile is not `review`, it names no model or a model that is no base's preferred
   Review 2 model, that model is not in effect - the release does not accept its program, or a device the hub gives
-  work does not take the decision (ADR-1932 section 2, `agent_hub.automerge.rules.policy.in_effect`; then the hub
+  gate work does not take the decision (ADR-1932 section 2 as amended on 2026-12-22,
+  `agent_hub.automerge.rules.policy.in_effect`; then the hub
   decides the base's `review2_model` for Review 2, `policy.decide`, and the request takes the ordinary path, which
   refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task is pinned to another program
   than the first one (whose own subagents need no exception);

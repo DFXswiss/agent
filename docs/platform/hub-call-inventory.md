@@ -753,6 +753,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   with `tests/platform/hub/contexts/test_pr_watch_pull_timing.py` (core organization set, every link joined to a pull request of the seed) `GET` 22.0 / 20.5 / 4.9, the report of one item naming its pull request 9.3 / 9.0 / 5.9, of 50 such items 19.8 / 19.1 / 10.9.
 - The same machine, develop ae85d97 against the head, without a core organization: `GET` of `test_read_reasons_watch_timing.py` develop 12.1 / 6.2 / 4.5 and 36.9 / 32.1 / 5.1, head 14.3 / 12.8 / 5.6 and 21.8 / 12.1 / 8.4; the 50-candidate report of `test_read_reasons_candidates_timing.py` develop 20.1 / 20.0 / 10.8, head 21.7 / 18.1 / 9.2;
   none of these requests over 100 ms. V17 itself (the stall of the report's `COMMIT` on GitHub's runners, #1959) is not changed by #1968.
+- #2084 (the follow-up of #1968, no `unbound`, the hub's reason `untied`) changes the assignment's one statement of `GET /v1/device/pr-watch` (`watch._ASSIGNED` with `PULL_COLUMNS`);
+  measured by Review 2 of #2084 at fb126e2 on one 1-core work VM, PostgreSQL 16, with `tests/platform/hub/contexts/test_pr_watch_pull_timing.py`, 50 requests, slowest / p99 / median 12.9 / 10.5 / 5.0 ms; none over 100 ms.
 - Review 2 of #1938 measured `POST /v1/device/pr-watch` over 100 ms in 1 of 11,400 reports (107.8 ms) of the 50-candidate report with 24 finished links decided anew at every report, each time with the report's own `COMMIT` as the slow statement (130.1 ms, `agent_hub/contexts/routes.py` `_device_work`).
 - #1959 holds that scene in `tests/platform/hub/automerge/test_decided_report_timing.py`: 24 states removed before each call, so every report writes 24 state rows and 24 audit rows, about 84 KB of WAL.
 - Measured by #1959 on develop 97075b4, one 1-core work VM, PostgreSQL 16 with its defaults on the VM's device-mapper disk, 10,000 reports per run after 20, slowest / p99 / median in ms: 139.1 / 32.1 / 16.6, 84.1 / 34.3 / 17.4, 75.8 / 32.9 / 17.7 and 137.3 / 32.2 / 16.7; 2 of 40,000 over 100 ms, both by their `COMMIT` (122.4 and 120.6 ms).
@@ -858,7 +860,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ### V23
 
-- Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on five paths: the renewal of a live grant, the poll of a waiting ticket, and a new ticket judged in full that ends in a grant on the caller's device, that asks a move where every device announced `capacity.move`, or whose targets are all booked full.
+- Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on fifteen paths: the renewal of a live grant, the poll of a waiting ticket, its due poll, its `close`, and a new ticket judged in full that ends in a grant on the caller's device, asks a move, has its targets booked full, waits for the disk, is impossible, takes the pool's disk or meets the cap.
+  Since #2097 also: a main session, a subagent (pinned) and a session in its cooldown that wait for the caller's disk while other devices have it, and a disk wait the backstop ends.
 - Cells over 100 ms: warm, on the x86_64 release runners in the job `timing` (the test named below): release suites run 50292134000 (staging a0be4251), the admissions with move 64 to 77 ms and one of them 149.4 ms; run 50208265573 up to about 121 ms.
 - Until #1732 this entry was M44 (held) on the figures of work VMs below; the job `timing` runs about 1.5 times slower on the release runners than on those work VMs.
 - On the move path the first two tries asked a release; the rest met the bound of releases per source and round and got the grant.
@@ -911,6 +914,21 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The same runs: admission with grant 51.3, 67.9 and 70.0, 53.6 ms; with move 66.3, 67.5 and 66.9, 71.5 ms; booked full 56.9, 59.9 and 55.9, 62.4 ms; the three disk paths 22.9 to 28.3 and 24.4 to 29.7 ms; medians within 4 ms of each other; 0 of 720 over 100 ms.
 - The VM's speed drifted between runs by up to three times (earlier runs of both sides had admissions over 100 ms); only runs back to back are compared.
 - Measured: 2026-12-22 by #1850; the call stays a violation until a run of CI measures it within the bound.
+- #2097 (ML-18, first part) records `room_elsewhere` at every judgement without a grant (`starts._room_elsewhere`): a grant and every unjudged path (renewal, waiting poll, held poll, `close`, the cap) add no statement; the update of a judged ticket and the close of an ended one set one more column (no index, no trigger watches it).
+- A judgement without a grant that already ranked the candidates (the main session's paths) reads at most the bookings the move has not read, within the same `starts.WEIGHED` (4) per judgement.
+- A pinned start (a subagent, a CI check) and one in its cooldown or after a `busy` read the workgroup's candidates once more without a turn of the scheduler (`load.refreshed(locked=False)`), and the same at most four bookings.
+- Its test adds two paths, both waiting for the caller's disk while every other device is booked full (asserted: 160 reads for 40 requests): a main session without `capacity.move` anywhere, and a subagent.
+- Measured by #2097 on 2026-12-22: a plain script (no test runner) on a work VM with 1 core and 2 GiB, PostgreSQL 16, the estate of `test_work_start_timing.py` (300 devices, 100,000 tasks, 520,000 sessions, 1,000,000 closed tickets, 500,000 VMs), the merge base 17d7b1eb and the head c7e357c6 alternating, three runs each, 1 cold and 20 warm requests per path.
+- Each request at the hub (from the request handed to the app to its last body byte), its statements from the hub's own recording (`agent_hub.http.timing`, the owner of the route), the unmeasured preparation of a request left out.
+- Slowest warm request per run, base then head, in ms: renewal 5.1, 4.7, 4.3 and 4.7, 5.0, 4.0; waiting poll 3.6, 3.5, 3.7 and 3.1, 5.4, 3.7; close 3.6, 4.0, 3.8 and 3.6, 3.7, 4.0; cap 2.6, 5.4, 2.4 and 2.5, 2.7, 2.9; due poll 68.0, 29.3, 19.7 and 20.2, 20.1, 70.3.
+- Admission with grant 50.7, 49.9, 47.5 and 45.1, 48.9, 43.2; with move 111.2, 92.6, 89.0 and 89.6, 102.5, 111.3; booked full 105.8, 90.5, 89.2 and 91.8, 86.8, 98.5; disk later 23.6, 23.5, 20.3 and 21.6, 23.3, 33.1; disk impossible 22.0, 22.2, 37.5 and 72.0, 20.8, 41.2; the pool's disk 61.1, 30.8, 30.5 and 21.1, 22.1, 21.3.
+- The paths this pull request changes: main session waiting for the disk 60.4, 44.2, 40.4 and 89.5, 92.1, 94.6 (median at most 43.3 and 43.1; statements per request 54 and 78); subagent 4.5, 5.1, 4.8 and 70.6, 33.4, 80.6 (median 4.4 and 31.9; statements 21 and 56); cooldown 5.1, 4.7, 4.7 and 29.6, 79.4, 35.9 (median 4.5 and 33.7; statements 21 and 56).
+- Backstop ending a disk wait 106.0, 90.8, 83.1 and 86.7, 44.8, 94.8 (statements 54 and 78); cold requests at most 97.9 ms (base, main session waiting) and 58.1 ms (head).
+- Requests over 100 ms: base 3 of 945 (move 111.2, booked full 105.8, backstop 106.0), head 2 of 945 (move 102.5 and 111.3).
+- The head's two overruns are on the move path, whose statements this change does not alter (65.1 per request on both); the booked-full path is unaltered as well (79 on both).
+- The backstop path is altered (54 statements per request on base, 78 on head); its slowest warm request is 106.0 ms on base and 94.8 ms on head.
+- Slowest statement 11.5 ms base and 53.0 ms head (a `COMMIT` of the impossible path), no statement over 100 ms.
+- The cost of the record: on a pinned or cooling start about 27 ms more median (the workgroup's candidates read once more, 35 more statements); on a main session's wait 24 more statements (four bookings read in vain, the worst case) and no change of the median; no path over 100 ms because of it on these runs.
 
 ### V24
 
@@ -1387,6 +1405,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On a work VM with 1 core (2026-12-21, three runs, the third with the count of `untold` moved out of `watch.py`): 60 pages of 3 persons (the opener, the assignee, a user without a task), slowest 24.5, 28.1 and 20.5 ms; 20 pages without `person`, slowest 25.8, 27.6 and 22.5 ms; 840 statements each run, the longest 9.4, 16.2 and 9.4 ms (the list's read of the links).
 - The same runs' `state=open&person`: 140 first pages, slowest 27.2, 28.2 and 27.7 ms; 28 pages of 25, slowest 19.3, 19.6 and 19.6 ms; without `person` slowest 12.8, 15.9 and 13.7 ms; 2401 statements each run, the longest 8.3, 10.2 and 8.3 ms.
 - These are no figures of a CI run, so the call stays a violation until a run of CI records it within the bound.
+- #1968 (ADR-1316 P3) changed `contexts.watch._UNTOLD`, which this call reads for `untold` (`watch.untold`), the job's scan reads over every link (`watch.untold_scan`) and the attention reads for its tasks (`watch.tasks_untold_sent`, scope `watch.TASKS_SCOPE`).
+- It joins each link's kept core pull request to `hub.core_pull_task` and `hub.core_repo` (`_COVERED`, one probe of each per link that names one).
+- The post-merge Review 1 of #1968 measured `_UNTOLD` at 167fc934, 16 executions each: a page 1.1 to 5.1 ms, the scan 4.1 to 17.7 ms, the scope of `tasks_untold` 10.1 to 27.1 ms.
+- The follow-up #2084 adds the column `UNTIED_COLUMN` (the reason `untied`) and probes `hub.core_repo` also for an untied link; `test_pr_watch_pull_timing.py` measures every scope with about half of the links untied and a third in a conflict nobody was told of (6,000 links, 609 past the bound).
+- #2084 on a work VM with 1 core (PostgreSQL 16, 2026-12-22), 16 executions each, with the hub's defaults and under `force_generic_plan`: a page of 200 links 1.0 to 13.7 and 1.5 to 4.4 ms, the scan 3.7 to 7.7 and 3.6 to 6.9 ms, `tasks_untold` over the 41 tasks of the workgroup's links 3.2 to 6.6 and 3.1 to 6.3 ms.
+- The same run, slowest / p99 / median per request: `GET .../pr-links` 10.3 / 10.2 / 5.7 ms, `?state=open&limit=200` 31.2 / 28.6 / 20.0 ms, the single read 6.1 / 4.8 / 3.5 ms; these are work VM figures, so the call stays a violation as above.
+- #2085 adds an `off` of any link of the pull request to the condition `waiting` of the open counts (`agent_hub.automerge.store.WAITING_SQL`, `PULL_OFF`).
+- Per open link: its newest involvement row with a task link among its 50 newest rows (`merging.requests.NEWEST_ROW`), then one probe of the partial index `pr_link_auto_merge_off` for the setting rows `off` that keep that pull request (`merging.requests.off_at`, migration `20261222193551_pr_link_auto_merge_pull`).
+- #2085 measures that statement on its own in `tests/platform/hub/automerge/test_opt_out_timing.py`: 6,000 links, 400 open, 120 involvement rows per link, every third link without task links, 20,000 ended links set `off` (2,000 `closed` and so still held), 5,000 open links of other workgroups set `off` without task links.
+- On a work VM with 1 core (PostgreSQL 16, 2026-12-22): 200 calls, max 5.6 ms, p99 5.4 ms.
+- On that volume of involvement rows the whole first open page takes about 222 ms per read on develop already and about 235 ms with #2085 (median of 200 reads, the same work VM), its slowest statement `watch.watches` (up to 149 ms); no CI figure, so the call stays a violation.
 
 ### V37
 
@@ -2535,6 +2564,9 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - `DELETE /v1/tasks/{task}/modes/{mode}`, the mode `test`: person 6.1, 8.5 (19) before and 6.0, 8.1 (19) after; the orchestrator 4.6, 6.5 (21) before and 6.2, 6.9 (21) after.
 - `PUT /v1/tasks/{task}/monitor`, a pause and a resume: person 8.3, 43.8 (36; its statements 40.8 ms) before and 7.9, 11.2 (36) after; the orchestrator 9.5, 12.0 (38) before and 8.4, 9.0 (38) after.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`, the setting `on` and `off`: person 6.5, 13.2 (19) before and 6.3, 46.1 (19; its statements 9.1 ms) after; the orchestrator 403 2.0, 3.6 before and 6.6, 8.2 (21) after.
+- #2085 changes the statements behind it: a person's `on` or `inherit` also takes back the `off` of the other links of the pull request in the workgroup (`agent_hub.automerge.store._TAKE_BACK`), and the answer reads the link with `PULL_OFF` (`_LINKS`).
+- #2085 measures them in `tests/platform/hub/automerge/test_opt_out_timing.py` on a work VM with 1 core (2026-12-22), 200 calls each: the take-back max 1.1 ms, the links of a report of 50 max 24.2 ms; the request as a whole is not measured there.
+- #2085 adds the trigger `core_pull_task_link_pull` to every task link the hub writes (`hub.pr_link_auto_merge_pull()`: the setting row of the link, if any, takes the link's pull request anew); the same test measures a new involvement row with its task link of a link with a setting row, max 1.4 ms per pair of statements.
 - `POST /v1/orgs/{org}/log`, a workgroup's creation by the admin: person 9.8, 54.6 (276) before and 9.5, 12.0 (23) after; the orchestrator 403 3.0, 3.5 before and 12.9, 22.7 (50) after.
 - `POST /v1/orgs/{org}/log`, the paired agent's batch with a `trust` entry: 403 3.1, 3.8 before and 403 4.6, 5.3 after (`orgs.append.trust_entry`, a check of the posted entries without a statement).
 - The org log's extra statements are not the route's own: every accepted append revokes the organization's session orchestrators whose session no longer fits (`agents.orchestrator.revoke_unfit` from `orgs/append.py`), and the scene's paired session fits none (`not_private`), so each accepted batch also revoked the agents the measurement had paired, 42 at once in the person's first batch before.

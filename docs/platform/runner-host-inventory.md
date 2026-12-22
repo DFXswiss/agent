@@ -26,7 +26,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 16 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
-| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_branch_keeper` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
+| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_pr_watch` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
 | Maintenance daemon | `install/daemons.py` `maintenance_plist`, `install/root.py` `maintain` | LaunchDaemon `swiss.dfx.agent-runner.maintenance`, root, every 15 minutes | removed; updates by the release (ADR-2020 section 5) |
 | Updates of an own device | `install/update.py` | root downloads, `installer -pkg`, store clone, way back | removed; owner for own devices (O-2020-4) |
@@ -108,7 +108,8 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
-The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included: a candidate contributor to the stall of 2026-12-22, not proven.
+The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included.
+On the device of the stall of 2026-12-21 (UTC) it did not after the reboot: with the key still in the plist, `kern.maxfiles` was 245760, so the candidate is not supported for that stall, though not refuted ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), Context, "What the device data prove").
 Pull request #2031 (ML-02) removes every launchd limit key of the platform's plists and lets each daemon lower its own limits with `setrlimit` at its start; no plist of the launcher carries one either (ADR-2020 D-2020-12).
 
 ## Periodic jobs
@@ -275,7 +276,7 @@ Texts and code comments that still state the binding as a rule; each is correcte
 
 - [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`) and [16-ci-runners.md](spec/16-ci-runners.md) (note at its head: sections 6.6, 17.3, 18.1 and 18.6, "no check is handed to another device"): marked in this pull request as today's state, an open deviation.
 - ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21, "the reviewer never starts on its parent's device"): marked the same way by a line of their status.
-- The docstring of `agent_hub.capacity.starts` ("a session that cannot leave its device (a CI check, a subagent ...)", lines 19 to 32) and its comment in `_admit` (line 154): ML-18 rewrites them with the code.
+- The docstring of `agent_hub.capacity.starts` and its comment of `pinned` in `_admit`: rewritten by #2097 (the first part of ML-18) as today's state, not a rule ("Room elsewhere").
 - `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
 - `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
 - The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent), [03-api.md](spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](spec/05-runner.md) section 13 and [device-certification.md](runbooks/device-certification.md) ("What does not change").
@@ -316,7 +317,7 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Release first: no, the hub only
   - Owner: no
 - Package: ML-04
-  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), built and signed by the release, installed nowhere
+  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), the watchdog's snapshot of a stall included (D-2020-17), built and signed by the release, installed nowhere
   - Depends on: ML-03
   - Release first: no
   - Owner: no; the language is D-2020-1
@@ -393,6 +394,10 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Title: A work VM and a browser VM start on any eligible device with room: the hub grants the start on the best device by the occupancy order, the caller's own device only as one candidate among the others, and the session's calls and changed files reach the VM through the stream of ML-19 (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13)
   - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `pinned`, `_move`, `dispatch`, the answer with the placement), `agent_hub/runplace/` of #1776 (a placement of kind `work`), `agent_hub/scheduler/load.py`, the desired state of the target
   - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), `agent_runner/runplace/` of #1776, a new `agent_runner/workvm/remote.py`; the brief follows the packages
+  - Covered by, first part: pull request #2097 (open): the record `hub.work_start.room_elsewhere` at every judgement without a grant (migration `20261222190010_work_start_room_elsewhere`, `agent_hub/capacity/starts.py` `_room_elsewhere`), so the figure of the acceptance has its value before the placement; the bookings it reads share the bound `WEIGHED` with the move
+  - Left, second part: the placement elsewhere itself (the order in `_admit` without `stay()` and `stays`, `pinned` without `depth`, the placement of kind `work`, the answer `placed`, the call frames, `RemoteShell` and `RemoteServer`, the end-to-end test on two devices)
+  - It builds on the placement store and the stream of #1776, which is open and waits for a person's decision on its acceptance run, so it is not repeated here
+  - Until then the docstring of `agent_hub.capacity.starts` and the comment of `_admit` name the binding as today's state; `agent_hub/capacity/stuck.py` line 58 stays with the second part
   - Depends on: ML-01 and ML-19 (its placement store and stream); takes up #1894 (the device state's children)
   - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
   - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
@@ -489,6 +494,7 @@ Tests:
 - An end-to-end test like the one of #1776, each device a process on the real hub over the device socket: a session on A whose disk is held by two work VMs of 50 GiB gets its work VM on B.
 - In it `workvm_exec`, `workvm_output` and `workvm_sync` both ways give the same outputs, the same workspace with its uncommitted changes and modes and the same records as the same scenario forced onto A; a B that refuses hands the start to C, and every command runs once.
 - After the release: the tickets of kind `work` of `hub.work_start` that waited more than 60 seconds or got no grant while `room_elsewhere` was true are zero.
+- Measured with `SELECT count(*) FROM hub.work_start WHERE kind = 'work' AND room_elsewhere AND created_at >= <release> AND (granted_at IS NULL OR granted_at - created_at > interval '60 seconds')` on the hub's database (`FIGURE_SQL` of `tests/platform/hub/capacity/test_work_start_room_elsewhere.py`); the same statement over the time before the release gives the figure to compare.
 
 ## Work in progress elsewhere
 

@@ -228,5 +228,7 @@ This follows the owner's decision of 2026-12-21 that Review 2 of pull requests i
 - `GATE_WORK_MINIMUM` is 6 until the change that adds the hub's refusals of gate work to a runner below 7 (check H3e and the `ready` order of auto-merge) raises it to 7 in the same change; until then the hub decides `claude-fable-5-2` as before.
 - The hub's minimum runner version stays 6: a runner of version 6 keeps the base's own model in its code, but from then on the hub gives it no Ready and no merge to judge.
 - Open pull requests whose counted Review 2 names `claude-fable-5-2` are brought to a new Review 2 of `gpt-6.3-astra` by the path of decision 8 (amendment "the platform brings such a head to a new Review 2"), once per pull request and head after the release.
-- It takes effect only after the Ready rule has left the runner (#1939) and the refusals are wired into their real paths; `tests/platform/hub/automerge/rules/test_review2_gates_central.py`, a test of the light check `platform-pr-check`, fails until both hold.
+- It takes effect only after the Ready rule has left the runner (#1939) and the refusals are wired into their real paths.
+  `tests/platform/hub/automerge/rules/test_review2_gates_central.py`, a test of the light check `platform-pr-check`, pins the base's model while `GATE_WORK_MINIMUM` is below 7 and holds the strict half as soon as a change raises it to 7.
+  The strict half turns the light check `check` red on that change until #1939 and its refusals are in; the hub's own merges need the light checks, and a person who merges it by hand keeps the order that pull request states.
 - The test of the path tested end to end still forces `policy.gates_take_decision` True, the release's own value from then on, so the path does not depend on it.
