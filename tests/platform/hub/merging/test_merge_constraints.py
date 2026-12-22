@@ -172,7 +172,7 @@ def test_only_a_writer_publishes_never_a_session(checkpoints: Checkpoints) -> No
 
 def test_no_device_publishes_them(checkpoints: Checkpoints) -> None:
     """KONZEPT E-88, ADR-1316: a device coordinates nothing, so the hub has no device route for the constraints; a
-    workgroup no person published has no kept row, and its merges keep the device's way."""
+    workgroup no person published has no kept row, and its finished links wait `constraints_unjudged` (WP-29a)."""
     desk = checkpoints.outbox.desk
     pull(checkpoints, 59)
     pinned = request(checkpoints, 59)
@@ -340,7 +340,8 @@ def test_no_current_constraints_refuse_every_merge(checkpoints: Checkpoints) -> 
 def test_a_protected_base_passed_verdicts_and_separate_duties_are_never_met(checkpoints: Checkpoints) -> None:
     """Passed verdicts and separate duties are never counted as met: the hub reads no verdict, and it merges as the
     same App that authors and pushes the agents' commits without keeping who made or pushed a head's commits (the
-    owner's decision of 2026-12-19), so such a workgroup's merges stay with its devices."""
+    owner's decision of 2026-12-19), so such a workgroup's finished links wait `constraints_unjudged` and a person
+    merges them (no device merges since WP-29a)."""
     pull(checkpoints, 41, base="Release/2026")
     keep(checkpoints, protected_branches=["release/*"])
     assert check(checkpoints, request(checkpoints, 41, base="Release/2026")) == constraints.PROTECTED  # without case
