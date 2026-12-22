@@ -933,7 +933,8 @@ Where the branch starts:
     `github.rebase`: in each conflict take the base side for the lower pull request's content and your side only for
     your own changes, then check that the diff against the base shows only your own change before you commit with
     `"merge": true` and push.
-  In the working mode `coordinator`, report the stack in your job's answer, or ask with `human.question`.
+  In the working mode `coordinator`, do not carry out a job that would post a review comment, set Ready or merge such a
+  pull request; answer it by reporting the stack and what it waits for, or ask with `human.question`.
 - Read `mergeable` with `github.get_pull_request` right after you opened the pull request and after every push.
   Only `true` passes: an unknown value (null) is no pass, so read it again; a conflict is resolved before any further
   work.
@@ -1246,7 +1247,8 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
    parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
    task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
-   Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
+   Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
+   repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.
