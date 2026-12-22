@@ -326,7 +326,11 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
   });
 
   it('reads again after a failure, and a follow-up after a failed flight still reads', async () => {
-    const answers: Answer[] = [{ status: 503, body: { error: 'unavailable' } }, { body: { ok: 1 } }, { body: { ok: 2 } }];
+    const answers: Answer[] = [
+      { status: 503, body: { error: 'unavailable' } },
+      { body: { ok: 1 } },
+      { body: { ok: 2 } },
+    ];
     let index = 0;
     const { client, hub } = await setup(() => answers[index++]!);
     const failed = client.request('GET', '/v1/x');

@@ -144,7 +144,10 @@ export class SignedClient {
 
   /** The answer of a plain read of `target`, shared as `#flights` says; each caller gets a copy of its own. */
   #read(target: string): Promise<unknown> {
-    const key = `${this.checkSession().keyId} ${target}`;
+    // the key only: the request itself checks the session (`checkSession`), so a notice is reported once per call
+    const session = this.#options.session();
+    if (session === null) return this.#exchange('GET', target, {});
+    const key = `${session.keyId} ${target}`;
     const flight = this.#flights.get(key);
     if (flight === undefined) {
       const started: Flight = { current: this.#once(key, target), next: null };
