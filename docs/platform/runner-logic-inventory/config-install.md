@@ -34,11 +34,11 @@
 - `src/agent_runner/orchestrator/__init__.py` | none - docstring only
 - `src/agent_runner/orchestrator/env.py` | none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout)
 - `src/agent_runner/orchestrator/hints.py` | none - wakes reconcile only
-- `src/agent_runner/orchestrator/moves.py` | MI-22, MI-44
+- `src/agent_runner/orchestrator/moves.py` | MI-22, MI-45
 - `src/agent_runner/orchestrator/journal.py` | MI-23
 - `src/agent_runner/orchestrator/reconcile.py` | none - runs hub's items in order
 - `src/agent_runner/orchestrator/store.py` | MI-24
-- `src/agent_runner/orchestrator/work.py` | MI-20, MI-24, MI-44
+- `src/agent_runner/orchestrator/work.py` | MI-20, MI-24, MI-45
 - `src/agent_runner/orchestrator/vm_retire.py` | MI-22
 - `src/agent_runner/modes/__init__.py` | none - docstring only
 - `src/agent_runner/modes/executors.py` | none - forwards outcome to hub (maps the hub's refusals)
@@ -414,7 +414,7 @@
 - adr538: P4 (the state leaves the runner; the suspend and checkpoint exemption is not named there)
 - risk: medium
 
-### MI-44  How long a parked orchestrator and its kept state wait for the next main session
+### MI-45  How long a parked orchestrator and its kept state wait for the next main session
 - where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d
 - names: `agent_runner.orchestrator.work:TAKEOVER_SECONDS` (listed in `tests/platform/runner_decisions/WP-13.json`, `ceiling` 4)
 - kind: threshold, schedule, local-state

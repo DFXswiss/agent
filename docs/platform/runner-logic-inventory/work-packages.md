@@ -162,12 +162,12 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-12.json` and its `ceiling` is lowered by the same count
 
 ### WP-13  Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions
-- items: MI-22, MI-24, MI-44, RV-03, RV-07, EC-02, EC-04
+- items: MI-22, MI-24, MI-45, RV-03, RV-07, EC-02, EC-04
 - files: `src/agent_runner/orchestrator/journal.py`, `src/agent_runner/orchestrator/moves.py`, `src/agent_runner/orchestrator/store.py`, `src/agent_runner/orchestrator/vm_retire.py`, `src/agent_runner/orchestrator/work.py`, `src/agent_hub/agents/orchestrator.py`, `src/agent_hub/agents/device_state.py`, `src/agent_hub/agents/scope.py`,
   `src/agent_hub/agents/hosted.py`, `src/agent_runner/orgs/book.py`, `src/agent_guest/orchestrator.py`, `src/agent_guest/transcribe.py`
 - hub decides: the device forwards every signed request of an orchestrator unchanged and the hub alone refuses (ADR-1528);
   the entry of `orchestrators` carries `never_suspend` and `never_checkpoint` as properties of the session and the order to move the state (`move_to` with the VM), the state itself travelling sealed through the central executor (ADR-538 P4);
-  the takeover bound of a parked orchestrator and the time its row and kept state are forgotten are the hub's (`TAKEOVER_BOUND_SECONDS`, `expire_restores`): it orders the takeover and the forgetting, and the device's copy `TAKEOVER_SECONDS` is removed (MI-44)
+  the takeover bound of a parked orchestrator and the time its row and kept state are forgotten are the hub's (`TAKEOVER_BOUND_SECONDS`, `expire_restores`): it orders the takeover and the forgetting, and the device's copy `TAKEOVER_SECONDS` is removed (MI-45)
 - depends on: WP-00, ADR-538 P4 (MI-22, MI-24)
 - acceptance: a session that continues on another device keeps its orchestrator without a new approval; the exemption from idle suspend and checkpoints follows the hub's pairing, not a local row; an `orchestrators` entry without the two properties is refused with `decision_missing`;
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-13.json` and its `ceiling` is lowered by the same count
@@ -291,11 +291,13 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-25.json` and its `ceiling` is lowered by the same count
 
 ### WP-26  GitHub identity and connection: one resolution, made centrally
-- items: GA-04, GA-05, GA-23, GA-24, GA-25, GA-26, GA-27, GA-28, GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36, GA-46, GB-09, GB-10, GB-11, GB-13, GB-14, GB-15, GB-16, GB-18, GB-19, GB-20, GB-31, GB-34, GB-35, CR-08, CR-10
-- files: `src/agent_runner/credentials/identities.py`, `src/agent_runner/github/app.py`, `src/agent_runner/github/connect_store.py`, `src/agent_runner/github/connection.py`, `src/agent_runner/github/device_flow.py`, `src/agent_runner/github/identity.py`, `src/agent_runner/github/listing.py`, `src/agent_runner/github/operator.py`, `src/agent_runner/github/ops.py`,
-  `src/agent_runner/github/people.py`, `src/agent_runner/github/precheck.py`, `src/agent_runner/github/reach.py`, `src/agent_runner/github/reconcile.py`, `src/agent_runner/github/revoke.py`, `src/agent_runner/github/selection.py`, `src/agent_hub/github/identities.py`, `src/agent_hub/github/device_state.py`, `src/agent_hub/github/routes.py`, `src/agent_hub/credentials/eligibility.py`
+- items: GA-04, GA-05, GA-23, GA-24, GA-25, GA-26, GA-27, GA-28, GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36, GA-46, GA-55, GB-09, GB-10, GB-11, GB-13, GB-14, GB-15, GB-16, GB-18, GB-19, GB-20, GB-31, GB-34, GB-35, CR-08, CR-10
+- files: `src/agent_runner/credentials/identities.py`, `src/agent_runner/github/app.py`, `src/agent_runner/github/connect_store.py`, `src/agent_runner/github/connection.py`, `src/agent_runner/github/device_flow.py`, `src/agent_runner/github/identity.py`, `src/agent_runner/github/labeller.py`, `src/agent_runner/github/listing.py`,
+  `src/agent_runner/github/operator.py`, `src/agent_runner/github/ops.py`, `src/agent_runner/github/people.py`, `src/agent_runner/github/precheck.py`, `src/agent_runner/github/reach.py`,
+  `src/agent_runner/github/reconcile.py`, `src/agent_runner/github/revoke.py`, `src/agent_runner/github/selection.py`, `src/agent_hub/github/identities.py`, `src/agent_hub/github/device_state.py`, `src/agent_hub/github/routes.py`, `src/agent_hub/credentials/eligibility.py`
 - hub decides: the central executor of ADR-538 P4 opens the records; E-76 adds that the resolution is one rule held by the hub and applied once:
   the order in which an identity is tried, whether a person may use a record, the preference for signing identities with write access, whether the operator's account is the last fallback and for whom, the permissions and installation of an App token per operation type, the connect way and its scopes, the next step of an access refusal, and the stored identity choices;
+  which account writes a label and the gate's dispatch (GA-55);
   the operation's registration answer names the result (`operation.github_identity`, or `hold`/`fail` with the reason)
 - depends on: WP-00, ADR-538 P4, ADR-538 P5 (GA-34), ADR-538 P6 (GA-26, GA-33, GB-09, GB-10, GB-11)
 - acceptance: no device resolves an identity, holds a token cache or an operator token file; the same operation acts with the same account whichever device the session runs on; an operation without `github_identity` is held or failed by the hub's word, and a device that gets one without it refuses with `decision_missing operation.github_identity`;

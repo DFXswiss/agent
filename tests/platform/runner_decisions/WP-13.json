@@ -9,7 +9,7 @@
       "TIMEOUT_SECONDS": "EC-02"
     },
     "agent_runner.orchestrator.work": {
-      "TAKEOVER_SECONDS": "MI-44"
+      "TAKEOVER_SECONDS": "MI-45"
     }
   },
   "settings": {}
