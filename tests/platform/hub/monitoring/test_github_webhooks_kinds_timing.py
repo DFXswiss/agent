@@ -17,6 +17,7 @@ and statement, and both accepted paths make the same number of statements per re
 from __future__ import annotations
 
 import gc
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -115,7 +116,7 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         deliver(app_push("dfx-org", None), owner_hook, 200)
     relayed(watch)
     gc.collect()
-    paths = {
+    paths: dict[str, tuple[Callable[[], dict[str, Any]], dict[str, Any], int, int]] = {
         "owner hook, its owner": (lambda: app_push("dfx-org", None), owner_hook, 200, DELIVERIES),
         "app hook, a bound installation": (lambda: app_push("unhooked-org", BOUND), app_hook, 200, DELIVERIES),
         "app hook, an unbound installation": (lambda: app_push("unhooked-org", 1), app_hook, 403, REFUSED),
@@ -138,5 +139,7 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         for name, durations in measured.items()
     }
     assert not any(over.values()), over
-    slow = [(item.shape.text[:80], round(item.largest * 1000, 1)) for item in statements if item.largest >= BOUND_SECONDS]
+    slow = [
+        (item.shape.text[:80], round(item.largest * 1000, 1)) for item in statements if item.largest >= BOUND_SECONDS
+    ]
     assert slow == []
