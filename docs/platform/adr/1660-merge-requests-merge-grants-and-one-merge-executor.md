@@ -257,4 +257,4 @@ The executor puts the request back to `queued` without an attempt, with the reas
 It then only moves its `looked_at` every 5 seconds (`FACTS_RECHECK_SECONDS`) until the kept facts of its head are fresh as the assessor judges them (`hubfacts.fresh`), and claims and assesses it again then.
 It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
 After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
-The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-22).
+The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).
