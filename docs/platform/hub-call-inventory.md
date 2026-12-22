@@ -2481,10 +2481,11 @@ A search of the routes the app is built from found no other route with a body li
 
 ### C4
 
-- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 104 now as `test_static_headers.py` asserts after #1828, two of the snapshot's gone).
+- Calls: the pages `index.html` of the 21 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 109 now as `test_static_headers.py` asserts after #2052, two of the snapshot's gone).
 - The two pages of the deep link of a pull request entered after them as well and hold as [M40](#m40); so do the two pages `/o/{org}/pulls/repos` and `/o/{org}/pulls/repos/{owner}/{name}` of #1828, which hold as [M62](#m62).
 - Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
 - Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
+- Since #2052, also under `/o/{org}`: `GET /t/{task}/watchers` and `/t/{task}/worklogs` of WM-17 (#1838), and `GET /topics`, `/topics/all` and `/topics/{topic}` of WM-18, screens of the web client the hub had answered with 404 on a direct load.
 - Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
 
 ## Routes
@@ -2568,8 +2569,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/t/{task}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/t/{task}/children` | anon | plain | holds [M48](#m48) |
 | GET | `/o/{org}/t/{task}/pulls` | anon | plain | not measured |
+| GET | `/o/{org}/t/{task}/watchers` | anon | plain | not measured |
+| GET | `/o/{org}/t/{task}/worklogs` | anon | plain | not measured |
 | GET | `/o/{org}/tasks` | anon | plain | open, section 5 |
 | GET | `/o/{org}/tasks/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/topics` | anon | plain | not measured |
+| GET | `/o/{org}/topics/all` | anon | plain | not measured |
+| GET | `/o/{org}/topics/{topic}` | anon | plain | not measured |
 | GET | `/o/{org}/w/{wg}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/pulls` | anon | plain | open, section 5 |
