@@ -105,9 +105,10 @@ HAND_BACK_REASON = {
     "read_failed": "the hub's reader cannot read it",
     "read_throttled": "the hub's reader holds every read of its repository for now",
     "not_read_yet": "the hub's reader has not read it yet",
+    "not_named": "the hub cannot name this pull request",
 }
 """Why the hub gives no job for a pull request (`store.hand_backs`), by auto-merge's reasons of a link without facts
-(`agent_hub.automerge.reads.READ_REASONS`)."""
+(`agent_hub.automerge.reads.READ_REASONS`) and `not_named` (`store.HAND_BACK_REASONS`)."""
 HAND_BACK_HEAD = "Platform job hand_back of the working mode coordinator for {what} (job {id}):"
 HAND_BACK_STEPS = (
     "1. The hub gives no job for this pull request ({reason}: {why}), so it hands the pull request back to you.",

@@ -485,10 +485,17 @@ def wait_of(
 
 NOT_TIED, NOT_CORE = "not_tied", "not_core"
 """Two of auto-merge's reasons of a link without facts (`reads.reason_of`)."""
-LASTING = (NOT_TIED, NOT_CORE)
-"""The reasons that hold until a person changes something (`not_tied`, `not_core`): their hand-back comes at once. Every
-other reason is the reader's - it has not read the pull request yet, or cannot read it now - while the task's own link
-of a coordinated repository names the pull request, which the machine drives once it is read (`hand_backs`)."""
+NOT_NAMED = "not_named"
+"""The reason of a hand-back of a place no row names in the clear: the hub cannot name its pull request
+(`hand_backs`)."""
+HAND_BACK_REASONS = (*reads.READ_REASONS, NOT_NAMED)
+"""Every reason a hand-back names: auto-merge's reasons of a link without facts (the machine's start reasons) and
+`not_named`."""
+LASTING = (NOT_TIED, NOT_CORE, NOT_NAMED)
+"""The reasons that hold until a person or a row changes something (`not_tied`, `not_core`, `not_named`): their
+hand-back comes at once. Every other reason is the reader's - it has not read the pull request yet, or cannot read it
+now - while the task's own link of a coordinated repository names the pull request, which the machine drives once it is
+read (`hand_backs`)."""
 HAND_BACK_AFTER = READ_BOUND
 """How long after the task's newest involvement row of such a pull request the hand-back waits for the machine: the
 supervision's bound of a pull request the hub has not read (`supervision.rules.READ_BOUND`), reused."""
@@ -510,8 +517,10 @@ _INVOLVED = (
 """The open pull requests the task takes part in (`involved`): its involvement rows in a working role by the index
 `pr_involvement_task`, one place `(epoch, tag)` each, whose link (if any) has no outcome and whose pull request, where
 the hub keeps it, is open."""
-_DRIVEN = "SELECT p.repo_id, p.number" + _PULLS[_PULLS.index(" FROM hub.core_pull_task") :].format(open="")
-"""The pull requests the machine drives for the task: every one of `_PULLS`, by repository and number."""
+_DRIVEN = "SELECT p.repo_id, p.number" + _PULLS[_PULLS.index(" FROM hub.core_pull_task") :].format(
+    open=" AND p.state = 'open'"
+)
+"""The open pull requests the machine drives for the task: every one of `_OPEN`, by repository and number."""
 
 
 def hand_key(epoch: int, tag: str) -> str:
@@ -557,9 +566,12 @@ def hand_backs(
     """The hand-back (the addendum "The hand-back" of ADR-1417): once the task's newest main session has ended its turn
     (`TURN_ENDED`) or is `gone`, every open pull request the task takes part in (`involved`) that the machine does not
     drive for it (`_DRIVEN`) gets exactly one job `hand_back` naming why: the machine's start reason of that pull
-    request (`start_reason_of`) where a row of it names it in the clear, else `not_core` - the hub does not coordinate
-    its repository. A reason of the reader (not one of `LASTING`) counts only `HAND_BACK_AFTER` after the task's newest
-    working row of it, so a pull request the machine is about to drive is not handed back. A hand-back is kept under its
+    request (`start_reason_of`) where a row of it names it in the clear, else `not_named` - the hub cannot name it. A
+    place no row names waits while the machine drives an open pull request of the task that no place of the task names
+    (its title link has no involvement row, so the place may be that pull request), until a row names the place or no
+    such pull request is left. A reason of the reader (not one of `LASTING`) counts only `HAND_BACK_AFTER` after the
+    task's newest working row of it, so a pull request the machine is about to drive is not handed back. A hand-back is
+    kept under its
     key (`hand_key`) and never given again; it stays handed back while its pull request is open - the machine gives it
     no job (`_UNHANDED`), also once the reader reads it or a title link names it - and drops out once its link has an
     outcome or the hub keeps it closed (`_held_backs` keeps one whose job may still run). A pull request a row names
@@ -569,6 +581,8 @@ def hand_backs(
         return []
     ended = main is None or main[1] in TURN_ENDED or gone(main, now)
     driven = {(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_DRIVEN, (task_id,)).fetchall()}
+    # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
+    unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
     found: list[Decision] = []
     for place in places:
         number = None if place.pull is None else place.pull[1]
@@ -580,9 +594,9 @@ def hand_backs(
                 Decision(place.key, extra, was, was if named else replace(was, repo=place.repo, number=number))
             )
             continue
-        if not ended or (place.pull is not None and place.pull in driven):
+        if not ended or (place.pull in driven if place.pull is not None else unnamed):
             continue
-        why = (NOT_CORE, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
+        why = (NOT_NAMED, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
         if why[0] not in LASTING and now - place.at < HAND_BACK_AFTER:
             continue  # the reader has not read it yet, or cannot read it now: the machine may still drive it
         found.append(Decision(place.key, extra, machine.State(), _handed(place, why, now)))

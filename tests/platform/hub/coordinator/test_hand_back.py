@@ -31,7 +31,17 @@ from agent_hub.supervision import rules
 from agent_hub.supervision.facts import HEAD_ROLES
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, ask, done, involve
-from tests.platform.hub.coordinator.test_coordinator import _driver, _jobs, _now, _on, _post, _session, _sweep
+from tests.platform.hub.coordinator.test_coordinator import (
+    _driver,
+    _jobs,
+    _now,
+    _on,
+    _post,
+    _session,
+    _sweep,
+    _turn,
+)
+from tests.platform.hub.openpulls.test_openpulls import _notices as _pull_notices
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -111,11 +121,25 @@ class Case:
 
     setup: Callable[[Ops, str, str, str], str | None]
     read: bool = False
+    named: bool = True
+    """A row names the pull request in the clear: the hand-back names its repository and number."""
+
+
+def _not_named(ops: Ops, task: str, session: str, role: str) -> str | None:
+    # a repository the hub does not list: the device's row writes no task link, so no row names the pull request, and
+    # the task has no pull request the machine drives that the place could be
+    _take_part(ops, task, session, role, ELSEWHERE)
+    return None
 
 
 def _not_core(ops: Ops, task: str, session: str, role: str) -> str | None:
-    _take_part(ops, task, session, role, ELSEWHERE)
-    return None
+    # the task opened the pull request while its repository was coordinated; the hub no longer coordinates it
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL)
+    if role != "created":
+        _take_part(ops, task, session, role, PULL)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
+    return repo
 
 
 def _not_tied(ops: Ops, task: str, session: str, role: str) -> str | None:
@@ -144,6 +168,7 @@ def _reader(**columns: Any) -> Callable[[Ops, str, str, str], str | None]:
 
 
 CASES: dict[str, Case] = {
+    "not_named": Case(_not_named, named=False),
     "not_core": Case(_not_core),
     "not_tied": Case(_not_tied, read=True),
     "read_failed": Case(_reader(reader="not_configured", reconcile_seconds=None)),
@@ -152,17 +177,19 @@ CASES: dict[str, Case] = {
     ),
     "not_read_yet": Case(_reader()),
 }
-"""Every start reason of the machine (`reads.READ_REASONS`) with how it comes about."""
+"""Every reason of a hand-back (`store.HAND_BACK_REASONS`: the machine's start reasons and `not_named`) with how it
+comes about."""
 IMPOSSIBLE = {("not_tied", "created")}
 """A `created` row of the task ties the pull request to it (`store._PULLS`): it is never `not_tied`."""
 
 
 def test_the_table_names_every_reason_and_every_role() -> None:
     """A new reason or working role fails here until the table has its entry."""
-    assert set(CASES) == set(reads.READ_REASONS)
+    assert set(store.HAND_BACK_REASONS) == {*reads.READ_REASONS, store.NOT_NAMED}
+    assert set(CASES) == set(store.HAND_BACK_REASONS)
     assert set(OPERATIONS) == set(WORKING_ROLES)
-    assert set(texts.HAND_BACK_REASON) == set(reads.READ_REASONS)
-    assert set(store.LASTING) <= set(reads.READ_REASONS)
+    assert set(texts.HAND_BACK_REASON) == set(store.HAND_BACK_REASONS)
+    assert set(store.LASTING) <= set(store.HAND_BACK_REASONS)
 
 
 def _hand_backs(ops: Ops) -> list[dict[str, Any]]:
@@ -190,7 +217,7 @@ def _supervised(ops: Ops, task: str, now: datetime) -> list[tuple[int, bool]]:
 
 @pytest.mark.parametrize(
     ("reason", "role"),
-    [pair for pair in itertools.product(reads.READ_REASONS, WORKING_ROLES) if pair not in IMPOSSIBLE],
+    [pair for pair in itertools.product(store.HAND_BACK_REASONS, WORKING_ROLES) if pair not in IMPOSSIBLE],
 )
 def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
     ops: Ops, core_org: CoreOrg, reason: str, role: str
@@ -218,11 +245,11 @@ def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
     kept = _driver(ops, task)[store.OTHERS][KEY]
     assert (kept["step"], kept["order"]["kind"], kept["order"]["reason"]) == ("handed_back", "hand_back", reason)
     assert role in [entry[1] for entry in kept["order"]["involved"]]
-    if case.read:
+    if case.named:
         assert job["text"].startswith(
-            f"Platform job hand_back of the working mode coordinator for pull request {CORE}#"
+            f"Platform job hand_back of the working mode coordinator for pull request {CORE}#{NUMBER}"
         )
-    elif reason == "not_core":
+    else:
         assert "the pull request this task took part in through " in job["text"]
     # a repeat gives no second job, also once the first one was delivered
     _sweep(ops, now + LATER + timedelta(minutes=1))
@@ -236,7 +263,7 @@ def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
         for row in audit_rows(ops.desk, "task.mode_driver")
         if row[0] == "hub" and row[3]["step"] == "handed_back"
     ]
-    number = {} if reason == "not_core" else {"number": NUMBER}
+    number = {"number": NUMBER} if case.named else {}
     first = {"mode": "coordinator", "step": "handed_back"}
     assert handed[0] == {**first, "job": "hand_back", **({"head": HEAD} if case.read else {}), **number}
     assert len(handed) == 2
@@ -245,6 +272,8 @@ def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
     if case.read and role != "asked":
         # from now on a normal task for this pull request: the guard tells its session, the supervision decides it
         assert _guard(ops, str(repo), now + LATER + timedelta(minutes=3)).kind == "notice"
+        # and its notice listing hands the guard's notice to the session (`notices.pull._OPEN`)
+        assert [item["session_id"] for item in _pull_notices(ops)] == [session]
         if role in HEAD_ROLES:
             assert _supervised(ops, task, now + LATER + timedelta(minutes=3)) == [(NUMBER, True)]
 
@@ -254,6 +283,7 @@ def test_a_pull_request_the_machine_drives_is_not_handed_back(ops: Ops, core_org
     machine's jobs and no hand-back; the guard and the supervision leave it to the mode."""
     core_org(ops.scene.org)
     task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200  # a person's input: the supervision reads it
     repo = _repo(ops)
     _take_part(ops, task, session, "created", PULL)
     _take_part(ops, task, session, "pushed", PULL)
@@ -277,7 +307,7 @@ def test_a_hand_back_drops_out_once_its_pull_request_has_an_outcome(ops: Ops, co
     _session(ops, session, "idle")
     now = _now(ops)
     _sweep(ops, now)
-    assert _driver(ops, task)[store.OTHERS][KEY]["order"]["reason"] == "not_core"
+    assert _driver(ops, task)[store.OTHERS][KEY]["order"]["reason"] == "not_named"
     ops.desk.execute(
         "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
     )
@@ -358,7 +388,7 @@ def test_a_pull_request_handed_back_as_not_tied_stays_handed_back_once_a_title_n
 def test_a_row_that_names_a_handed_back_pull_request_later_names_it_on_the_kept_state(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """Defect B of #2144: a person's row names no pull request, so the hand-back is `not_core` and unnamed; a later row
+    """Defect B of #2144: a person's row names no pull request, so the hand-back is `not_named`; a later row
     of the task names the read core pull request in the clear: the kept state takes its repository and number, without
     a second job or an audit row, and the guard and the supervision decide it as a normal task's."""
     core_org(ops.scene.org)
@@ -372,7 +402,7 @@ def test_a_row_that_names_a_handed_back_pull_request_later_names_it_on_the_kept_
     _sweep(ops, now)
     [job] = _hand_backs(ops)
     unnamed = _driver(ops, task)[store.OTHERS][KEY]
-    assert (unnamed["repo"], unnamed["number"], unnamed["order"]["reason"]) == (None, None, "not_core")
+    assert (unnamed["repo"], unnamed["number"], unnamed["order"]["reason"]) == (None, None, "not_named")
     audited = len(audit_rows(ops.desk, "task.mode_driver"))
     _take_part(ops, task, session, "pushed", PULL)
     _sweep(ops, now + timedelta(minutes=1))
@@ -383,6 +413,80 @@ def test_a_row_that_names_a_handed_back_pull_request_later_names_it_on_the_kept_
     assert _handed_back(ops, task, repo)
     assert _guard(ops, repo, now + LATER).kind == "notice"
     assert _supervised(ops, task, now + LATER) == [(NUMBER, True)]
+
+
+def _title(ops: Ops, task: str, repo: str) -> None:
+    """The task's title link to the pull request, written as the reader's writer writes it
+    (`pulls.tasks.link_title`)."""
+    with transaction(ops.hub.pool) as connection:
+        linked = tasks.link_title(
+            connection,
+            org_id=UUID(ops.desk.org),
+            pull=(UUID(repo), NUMBER),
+            title=f"{task[:8]} - Change",
+            now=_now(ops),
+        )
+    assert linked == UUID(task)
+
+
+def test_an_unnamed_place_waits_while_the_machine_drives_a_pull_request_no_place_names(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Round 3 of #2144 (R1-2): the task names a read pull request of a coordinated repository in its title, which has
+    no involvement row, and takes part in a place only through a person's row (no row names it in the clear): the place
+    may be that pull request, so it gets no hand-back while the machine drives it; once no such pull request is left,
+    it gets one with the reason `not_named`."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    repo = _repo(ops)
+    _read(ops, repo)
+    _title(ops, task, repo)
+    _take_part(ops, task, session, "asked", PULL)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert job["text"].startswith(f"Platform job review_1 of the working mode coordinator for pull request {CORE}#")
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=1))
+    assert _hand_backs(ops) == []
+    assert store.HANDED not in str(_driver(ops, task))
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
+    _sweep(ops, now + timedelta(minutes=2))
+    [back] = _hand_backs(ops)
+    assert f"(not_named: {texts.HAND_BACK_REASON['not_named']})" in back["text"]
+
+
+def test_a_row_that_names_an_unnamed_hand_back_keeps_its_pull_request_from_the_machine_at_once(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Round 3 of #2144 (R2-3): after a `not_named` hand-back, a device's row names a read pull request of a coordinated
+    repository; before the next pass names it on the kept state, its place alone makes it handed back
+    (`store.handed_back`), so the pass that reads `_PULL` first gives it no job, also once a title link of the task
+    names it."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    repo = _repo(ops)
+    _read(ops, repo)
+    _take_part(ops, task, session, "asked", PULL)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _hand_backs(ops)
+    assert "(not_named: " in job["text"]
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _take_part(ops, task, session, "pushed", PULL)
+    assert _driver(ops, task)[store.OTHERS][KEY]["repo"] is None
+    assert _handed_back(ops, task, repo)  # by its place alone
+    _title(ops, task, repo)
+    _sweep(ops, now + timedelta(minutes=1))
+    assert _jobs(ops) == []
+    state = _driver(ops, task)
+    assert state["order"] is None
+    kept = state[store.OTHERS][KEY]
+    assert (kept["repo"], kept["number"]) == (CORE, NUMBER)
 
 
 def test_a_hand_back_whose_delivered_turn_may_still_run_holds_after_its_pull_request_drops_out(
