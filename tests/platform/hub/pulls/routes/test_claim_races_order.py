@@ -15,8 +15,11 @@ from tests.platform.hub.pulls.routes.test_claim_races import (
     close_task,
     hold_audit,
     link_row,
+    new_task,
+    pull_row,
     race,
     restoring,
+    stored,
     touch_task,
 )
 
@@ -56,3 +59,25 @@ def test_a_restore_takes_no_lock_per_task(desk: Desk, seed: Seed) -> None:
     repo, task = seed.repo("dfxswiss/races"), seed.task(scene.wg, scene.writer.id)
     seed.pull(repo, 1)
     assert not race(desk, restoring(link_row(seed, repo, 1, task, "pushed")), close_task(task))
+
+
+def test_a_restore_takes_no_lock_per_task_prefix(desk: Desk, seed: Seed) -> None:
+    """Migration `20261222190503_core_pull_responsible_task`: a restore inserts the tasks, then the pull requests whose
+    titles name their prefixes, in one transaction (`agent_hub.backup.restore`, tasks before `core_pull`) and takes no
+    lock of an organization and prefix, neither for a task nor for a title - only the audit lock and the repository's,
+    whatever the number of prefixes (with one lock per prefix a large restore ran out of shared memory). The stored
+    responsible task of each pull request is its task's after the restore."""
+    repo, count = seed.repo("dfxswiss/restored"), 24
+    created = [f"cafe{index:04x}-0000-7000-8000-000000000001" for index in range(count)]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        for task in created:
+            new_task(desk, seed, task)(connection)
+        for number, task in enumerate(created, start=1):
+            pull_row(seed, repo, number, f"{task[:8]} - restored")(connection)
+        row = connection.execute(
+            "SELECT count(*) FROM pg_catalog.pg_locks WHERE pid = pg_catalog.pg_backend_pid() AND locktype = 'advisory'"
+        ).fetchone()
+    assert row is not None
+    assert row[0] <= 2  # the audit lock and the repository's lock, never one per prefix
+    assert [stored(desk, repo, number) for number in range(1, count + 1)] == created

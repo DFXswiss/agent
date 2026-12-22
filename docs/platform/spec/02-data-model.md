@@ -1268,6 +1268,7 @@ board).
     a link of role `created` takes its task's lock shared, as a working link does;
     between the task and the repositories comes the advisory lock of an organization and a task prefix (`core_pull_title:<org_id>:<prefix>`): a task's insert takes it exclusive after the audit lock and before it looks for the pull requests of its prefix,
     a writer of a title with a prefix shared before the repository's lock (`agent_hub.pulls.tasks.lock_claims` with the title; the trigger again), so the order is the audit lock, the task, the prefix, the repositories, the rows;
+    a backup restore (setting `agent_hub.restoring`, alone on the database) takes no prefix lock, neither for a task nor for a title, as it takes no task lock: one lock per organization and prefix in its one transaction would exhaust `max_locks_per_transaction`;
     the sync of the list takes the repository locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`agent_hub.pulls.sync.write_list`).
     `changed_at` is kept by the database for every writer (`hub.core_pull_changed()` before an insert or update of the row: the written `read_at` when a column but the bump columns changed; `hub.core_pull_changed_by()` after an insert of a `core_check` row of the head or a `core_review` row of the pull request, or an update that changes its state, result or head; none during a restore);
     the hub's own commit status `agent/hub` never moves it (hub migration `20261218195431_core_pull_changed_own_status`, ADR-1661 step 5);

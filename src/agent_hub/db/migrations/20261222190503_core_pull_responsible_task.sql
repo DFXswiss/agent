@@ -48,6 +48,10 @@
 --     holder of a repository's lock waits for) takes the locks of every repository whose `coordinated` it changes, in
 --     the order of their keys, before its first change (`agent_hub.pulls.sync.write_list`; the trigger again,
 --     reentrant), so it never holds one while it waits for another that a close holds.
+-- A backup restore (`agent_hub.backup.restore`, alone on the database under its `ACCESS EXCLUSIVE` locks and the setting
+-- `agent_hub.restoring`) takes no prefix lock, neither for a task nor for a title, as it takes no task lock (lines 30-31
+-- of `20261214231556_core_pull_claimed`): it inserts every row in one transaction, so one lock per organization and
+-- prefix would exhaust the lock table (`max_locks_per_transaction`); it never calls `tasks.lock_claims`.
 --
 -- The previous hub code writes the same rows; the column is nullable and the triggers set it, so it runs unchanged.
 
@@ -93,8 +97,9 @@ BEGIN
   IF TG_TABLE_NAME = 'core_pull' THEN
     -- 1: a new pull request (its claim and its task) or a changed title (its task); a title with a task prefix first
     -- takes the lock of the organization and prefix shared, so a task of that prefix created meanwhile waits for this
-    -- transaction and this one for it (branch 4; the hub's writers took it already, `tasks.lock_claims`)
-    IF NEW.title ~ '^[0-9a-f]{8} - ' THEN
+    -- transaction and this one for it (branch 4; the hub's writers took it already, `tasks.lock_claims`); none during a
+    -- restore (the header)
+    IF NEW.title ~ '^[0-9a-f]{8} - ' AND current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on' THEN
       PERFORM pg_advisory_xact_lock_shared(
         hashtextextended('core_pull_title:' || NEW.org_id || ':' || substr(NEW.title, 1, 8), 0));
     END IF;
@@ -138,10 +143,12 @@ BEGIN
     -- one that comes later waits for this transaction (branch 1), as does a second task of the prefix; then the not
     -- claimed pull requests of its organization whose title has its prefix (one probe of the index
     -- `core_pull_title_prefix`; none for almost every task, which then takes no other lock), their repositories' locks
-    -- in the order of their keys, then their values
+    -- in the order of their keys, then their values; a restore takes no prefix lock (the header)
     PERFORM pg_advisory_xact_lock(742180101);
-    PERFORM pg_advisory_xact_lock(
-      hashtextextended('core_pull_title:' || NEW.org_id || ':' || substr(NEW.id::text, 1, 8), 0));
+    IF current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on' THEN
+      PERFORM pg_advisory_xact_lock(
+        hashtextextended('core_pull_title:' || NEW.org_id || ':' || substr(NEW.id::text, 1, 8), 0));
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM hub.core_pull p
         WHERE p.org_id = NEW.org_id AND left(p.title, 11) = substr(NEW.id::text, 1, 8) || ' - ' AND NOT p.claimed) THEN
       RETURN NULL;
