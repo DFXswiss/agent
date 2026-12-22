@@ -19,9 +19,13 @@ release. So the hub raises `MINIMUM` only when a device that ignores a new order
 (ADR-1932). The incident that set the rule: ADR-1882 raised the
 minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
-went back to 6: while the release's acceptance artifact accepts no preferred program, the hub's decision of every base
-is the base's `review2_model`, which a runner of version 6 takes itself, so its gates decide the same (the same test
-pins this until the gates leave the runner).
+went back to 6: while it is below 7, the hub's decision of every base is the base's `review2_model`, also when the
+release's acceptance artifact accepts the preferred program (`agent_hub.automerge.rules.policy.gates_take_decision`),
+and a runner of version 6 takes that model itself, so its gates decide the same (the same test pins this until the
+gates leave the runner). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner
+of this release judges no reviews, no Review 2 model and no light checks (the device's auto-merge attempt still does
+until #1938, WP-29a, and the Ready rule until #1939, WP-29b), and the same test also fails when a runner module reads
+the Review 2 model outside its shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -48,6 +52,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -82,6 +87,11 @@ RAISES: dict[int, Raise] = {
     5: Raise("ADR-1490", RULE, "a runner of version 4 drops the notices of the kind supervision"),
     6: Raise("ADR-1836", VM, "a runner of version 5 ignores work_max_cpus and starts a work VM above the cap"),
     7: Raise("ADR-1882", RULE, "a runner of version 6 ignores review2_models; its GitHub gates take the base's model"),
+    8: Raise(
+        "ADR-1417",
+        RULE,
+        "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
+    ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
@@ -140,12 +150,22 @@ def device_below(connection: Connection, device_id: object) -> bool:
     return row is None or not row[0]
 
 
-def record(connection: Connection, device_id: object, reported: Reported) -> None:
+def record(connection: Connection, device_id: object, reported: Reported, now: datetime | None = None) -> None:
     """Store the version the device's runner reported on this connection (also None: an older runner replaced a newer
-    one); no write when it did not change."""
+    one), and since when it is below `MINIMUM` (`runner_below_since`, migration
+    `20261221172355_device_runner_below_since`): the hub time `now` of the first connection judged below, kept across
+    reconnects while the runner stays below - also after an update to another version still below -, cleared once it
+    meets the minimum (`agent_hub.failover.outdated.GRACE` counts from it). The live channel always names `now`; a
+    caller without a clock (the test doubles, which report the minimum) may leave it out. No write when nothing
+    changed."""
+    below_since = (now or datetime.now(UTC)) if below(reported.version) else None
     connection.execute(
-        "UPDATE hub.device SET runner_version = %s WHERE id = %s AND runner_version IS DISTINCT FROM %s",
-        (reported.version, device_id, reported.version),
+        "UPDATE hub.device SET runner_version = %s,"
+        " runner_below_since = CASE WHEN %s::timestamptz IS NULL THEN NULL"
+        " ELSE COALESCE(runner_below_since, %s::timestamptz) END"
+        " WHERE id = %s AND (runner_version IS DISTINCT FROM %s"
+        " OR (runner_below_since IS NULL) IS DISTINCT FROM (%s::timestamptz IS NULL))",
+        (reported.version, below_since, below_since, device_id, reported.version, below_since),
     )
 
 

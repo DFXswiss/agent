@@ -649,6 +649,21 @@ describe('sessions tab', () => {
     expect(screen.queryByTestId('sessions.device-failed')).toBeNull();
   });
 
+  it('says that the hub moved a session after a release because its device was not updated in time', async () => {
+    const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'runner_not_updated' } });
+    fireEvent.click(screen.getByTestId('task.tabs.sessions'));
+    await screen.findByTestId('sessions.tree');
+    sessionSheet(screen.getByTestId('sessions.node'));
+    expect(screen.getByTestId('sessions.runner-not-updated')).toHaveTextContent(
+      'Moved after a release: the device was not updated in time; it did not fail',
+    );
+    // no device failure line for it, and no such line for another reason
+    expect(screen.queryByTestId('sessions.device-failed')).toBeNull();
+    act(() => putSession(t.store, sessionRow(t, { state: 'stopped', state_reason: 'device_failed' }) as never, [], 0));
+    expect(screen.queryByTestId('sessions.runner-not-updated')).toBeNull();
+    expect(screen.getByTestId('sessions.device-failed')).toBeInTheDocument();
+  });
+
   it('shows the tree with state, device and model, and an empty tab', async () => {
     const { t } = await taskPage({ session: { model_id: 'claude-x' }, locale: 'de' });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));

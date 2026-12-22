@@ -1,7 +1,8 @@
 """The records and the decisions of auto-merge (ADR-695 section 10; 02-data-model.md section 2.4, 03-api.md sections
 4.5, 4.6 and 6.1).
 
-The hub decides, the watching device carries out (ADR-820): nothing here reads GitHub.
+The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching device carries out only the answer's
+`ready` and `dispatch` and merges nothing (WP-29a, RG-04): nothing here reads GitHub.
 
 - **Records.** `hub.auto_merge_release` is the workgroup switch with the merge account (`set_release`, an admin of the
   organization; without a row the switch is on and names no merge account - owner decision of 2026-12-14, below - so
@@ -26,9 +27,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `no_class`, or why a declared class does not hold; for kept facts without a class `unread` for a link left `inherit`
   and `not_asked` for a link set `on` or of a task with the mode), stored with the state (`State.class_reason`), shown
   on the link only while it waits so (`view`) and audited, so everybody sees why it does not merge; a person merges
-  it. The order of a link left `inherit` names the class `markdown` or `tests` (`change_class`), the classes a device
-  words in its merge comment; `bugfix` and `feature_off` are audited only (`change_class` of the rows decided on the
-  head), since a new word in the order would need a new runner version (ADR-1299). `classed` records that the row was
+  it. The class is audited (`change_class` of the rows decided on the head); since WP-29a no order to a device names
+  it, as no device merges. `classed` records that the row was
   decided for a link whose setting is `inherit` while its task's mode is off. Since ADR-1316 P5 a link set `on` or of
   a task with the mode is decided by its class as well (ADR-1276 addendum of 2026-12-16).
 - **Merge orders** (ADR-1433, `agent_hub.automerge.orders`): a person's central order covers a link (`Link.merge_order`,
@@ -58,7 +58,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   or waits for them). An outcome names the head of its attempt, a waiting reason the head of the report's facts. The
   device hands the notice to the link's live session; the hub never sees its text. A closed task is told nothing.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
-  it has not taken. The device merges right after the report that ordered it, and `POST /v1/device/pr-outcomes`, the
+  it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
+  out right after the report that ordered it. For the latter `POST /v1/device/pr-outcomes`, the
   closing of the task (ADR-387), a person's setting of the link (below), a session's `off`, a change of the task's mode
   or of the workgroup's switch or merge account may come before its next report: such a link stays assigned
   (`agent_hub.contexts.watch`) - also with an outcome, a merged watch state, a closed task, nothing that wants it, the
@@ -70,9 +71,9 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   taken when reported - `merged` ends auto-merge of the link (audit and metric); a refusal or an outdated attempt is
   audited and then the link starts afresh as the person's setting asks (`waiting`, no refusals, no facts of an
   attempt), and a candidate is decided on the same report's facts, with a new attempt ID.
-- **Carried out** (`Link.may_carry_out`): the assignment hands the attempt to the device as an order (`attempt`) only
-  while the link is a candidate (above, with the merge account as `candidate` decides it) and no person's setting
-  restarted it; for every other link whose outcome is pending `attempt` is null and `pending_attempt` names only the
+- **Carried out** (WP-29a, RG-04, the owner's rule of 2026-12-21, ADR-1932): the hub orders no device to merge; the
+  assignment's and the answer's `attempt` are always null (the field stays for runners before WP-29a). For a link
+  whose outcome is pending on a device - an attempt a hub before WP-29a ordered - `pending_attempt` names only the
   attempt's ID, for the report: the device never carries it out, reports the outcome it stored for it, and records an
   attempt it has no row for as `outdated` (it never began it, so it never will), which ends the pending state like any
   `outdated`, and a later candidate gets a new attempt. `identity_id` names the merge account only while the workgroup
@@ -88,7 +89,13 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   DFX Agent's one App, an attempt ordered for a pull request of a repository in its organization's authorized scope
   (`hubfacts.Kept.in_scope`, the scope `merging.requests` admits) goes
   into the executor's queue (`merging.requests.enqueue_automatic`, origin `auto_merge`, or `merge_order` under a
-  person's order, keyed `auto-<attempt>`) instead of to the device: the answer names no attempt, and the link's
+  person's order, keyed `auto-<attempt>`); it is the only way an attempt goes (WP-29a, RG-04). An attempt the hub
+  cannot hand over is taken back and the link waits with the reason (`_not_handed`, `conditions.HAND_OVER`):
+  `executor_unavailable` while the hub does not hand over at all or its merge writer cannot write for the link's
+  organization now, `out_of_scope` for a repository outside the organization's authorized scope, and
+  `constraints_unjudged` for a workgroup whose own merge constraints the executor cannot pass; the event `waiting` is
+  audited when the head or the reason is new, and the link is decided again at its next report. The answer names no
+  attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
   its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
@@ -98,18 +105,16 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `HAND_OVER_LOCK_TIMEOUT` (the report holds the audit lock; once per report, the report's later hand-overs then
   wait for nothing), as does every ordered link beyond the report's first `HAND_OVERS_PER_REPORT` hand-overs, order
   nothing that round and count nothing: the link is decided again at its next report. Any
-  other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
-  instead, and a repository outside the organization's authorized scope keeps the device's way. So does a link whose
-  workgroup's own merge constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none
-  kept for the newest settings event, disputed ones, passed verdicts or separate duties asked for), decided per link
-  and read once per report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would
-  refuse every request of it, so such a link is never handed over and the device carries it out. A link handed over
-  before its workgroup stopped being judged (a new settings event not yet published, a dispute, passed verdicts or
-  separate duties) is stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the
-  head, and the device gets the order again. The same holds for a link whose organization the hub's merge writer
-  cannot write for now (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is
-  ready, read from memory once per report): the executor would never claim its request, so it is not handed over,
-  and a handed one is stopped. Such a stop gives the device the order at once only for a request never written
+  other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to a device
+  instead. Whether the workgroup's own merge constraints are ones the executor can pass (ADR-1316 D-7,
+  `mergepolicy.constraints.judged`: none kept for the newest settings event, disputed ones, passed verdicts or
+  separate duties asked for) is decided per link and read once per report for every workgroup of its links
+  (`_judged`, `Prefetched.judged`); whether the hub's merge writer can write for the link's organization now
+  (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is ready) is read from
+  memory once per report. A link handed over before its workgroup stopped being judged (a new settings event not yet
+  published, a dispute, passed verdicts or separate duties) or before its organization's writer went is stopped like
+  one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the head, and the link is decided again
+  and waits with its reason (`_not_handed`). Such a stop ends at once only a request never written
   (`_STOP_QUEUED`: `queued`, not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its
   link stays `merging` until the executor lets it go or GitHub reports the merge from its queue - for an organization
   the writer cannot write for, only once the provider is ready for it again, since the executor claims nothing of it
@@ -130,11 +135,12 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   the first missing condition (`conditions.first_missing`) -> `waiting` with
   it, audited as the event `waiting` whenever the head or that condition is new (the task learns why the merge waits;
   a report in between that could not be read repeats it); none missing and the facts differ from those of the last
-  ordered attempt -> a new attempt (`merging`), which the answer hands to the device at once. A link the workgroup
+  ordered attempt -> a new attempt (`merging`), which goes to the hub's merge executor at once, or the link waits with
+  the reason it cannot (`_not_handed`); it never goes to a device (WP-29a). A link the workgroup
   holds (`workgroup_off`, `no_merge_account`) is no candidate, is not reported by the device and gets no event: its
   reason is only shown (`views`). A new head resets the refusals. While an attempt is open, a report without its
-  outcome changes nothing: the assignment carries the attempt (while the link may carry it out, else its ID only)
-  until the device reports it.
+  outcome changes nothing: the executor's attempt settles from its request (`_executed`), and an attempt a device
+  holds from a hub before WP-29a is named by its ID only (`pending_attempt`) until the device reports it.
 - **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
   word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.reason_of`
   names from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`,
@@ -179,6 +185,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_withi
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubfacts, orders, reads
 from agent_hub.automerge.conditions import (
+    HAND_OVER,
     Conditions,
     Facts,
     class_reason,
@@ -432,7 +439,7 @@ class Link:
     def by_class(self) -> bool:
         """Neither the setting nor the task's mode wants the link, and the setting does not refuse it (`inherit` with
         the mode off): the default, a candidate by the owner's decision of 2026-12-14 (module docstring, "Candidate");
-        its order names its head's class for the device's merge comment ("Classes")."""
+        the assignment says so (`by_class`) and its rows record `classed` ("Classes")."""
         return self.setting == INHERIT and not self.mode_on
 
     @property
@@ -446,12 +453,6 @@ class Link:
         attempt): the link stays assigned so the device can report it (module docstring, "Outcome pending";
         `OUTCOME_PENDING` in SQL)."""
         return self.state is not None and self.state.state == MERGING
-
-    @property
-    def may_carry_out(self) -> bool:
-        """The assignment hands the pending attempt to the device as an order: only a candidate's, and never one a
-        person's setting restarted since (module docstring, "Carried out")."""
-        return self.candidate and self.outcome_pending and not cast(State, self.state).restarted and not self.handed
 
 
 _LINKS = (
@@ -560,18 +561,6 @@ def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
     return found
 
 
-def _order(state: State) -> dict[str, Any]:
-    """The attempt as the device carries it out, with its merge method: an attempt a hub before the owner decision of
-    2026-12-14 ordered holds none and was ordered as a merge commit (`merge`)."""
-    return {
-        "id": str(state.attempt),
-        "head_key": state.head_key,
-        "facts_key": state.facts_key,
-        "merge_method": state.method or "merge",
-        "head_sha": state.head_sha,
-    }
-
-
 def view(link: Link) -> dict[str, Any]:
     """The `auto_merge` of a link answer (`api/objects.json#/$defs/pr_link_auto_merge`, module docstring)."""
     state = link.state
@@ -647,9 +636,9 @@ nor its merge account nor the task's mode changes whether it shows `waiting`, on
 
 def assignment(link: Link) -> dict[str, Any] | None:
     """The `auto_merge` of an assignment item, None for a link that is no candidate and whose outcome is not pending;
-    the attempt only for a candidate no person's setting restarted since (`may_carry_out`), else the pending attempt's
-    ID only (`pending_attempt`), the
-    merge account only while the workgroup holds nothing (module docstring, "Carried out")."""
+    never an attempt (WP-29a, RG-04: the hub orders no device to merge), only the ID of a pending attempt a device was
+    ordered before (`pending_attempt`), the merge account only while the workgroup holds nothing (module docstring,
+    "Carried out")."""
     if not (link.candidate or link.outcome_pending):
         return None
     found: dict[str, Any] = {
@@ -657,13 +646,14 @@ def assignment(link: Link) -> dict[str, Any] | None:
         "protected_paths": list(PROTECTED_PATHS),
         "release_bases": list(RELEASE_BASES),
         "checks": list(link.conditions.checks),
-        "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
+        "attempt": None,  # kept for runners before WP-29a, which read the field; a device merges nothing
         "finished": True,  # the hub merges by the owner's rule of 2026-12-14 (module docstring, "Finished")
     }
-    if link.outcome_pending and not link.may_carry_out and not link.handed:
+    if link.outcome_pending and not link.handed:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
     if link.by_class:
-        found["by_class"] = True  # the order of the link names its class (module docstring, "Classes")
+        # the link is decided by its class alone (module docstring, "Classes"); no order to a device names it any more
+        found["by_class"] = True
     return found
 
 
@@ -949,12 +939,15 @@ def _tell(decision: Decision, attempted: tuple[str | None, str | None]) -> dict[
     return told
 
 
-def _write(connection: Connection, key: Key, before: State | None, after: State | None, now: datetime) -> None:
+def _write(
+    connection: Connection, key: Key, before: State | None, after: State | None, now: datetime
+) -> datetime | None:
+    """Store the decided state; the row's `updated_at` afterwards: `now` when it was written, else as it was."""
     if after is not None and after.reason != NOT_ELIGIBLE and after.class_reason is not None:
         # the column is set only while the row waits `not_eligible` (ADR-1276), also after an outcome moved it on
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
-        return
+        return None if before is None else before.updated_at
     *values, detail, why, handed = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
@@ -970,6 +963,7 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         " handed = EXCLUDED.handed, updated_at = EXCLUDED.updated_at",
         (*key, *values, None if detail is None else Jsonb(detail), why, handed, now),
     )
+    return now
 
 
 def _audit(
@@ -1269,8 +1263,9 @@ def _judged(connection: Connection, link: Link, memo: Prefetched) -> bool:
 def _writable(link: Link, memo: Prefetched) -> bool:
     """Whether the hub's merge writer can write for the link's organization now (`merging_policy.hand_over_orgs`, the
     organizations of the shared provider while it is ready): the executor claims only their requests
-    (`executor._BASES`), so a link of any other organization, or every link while the set is empty, keeps the device's
-    way. Read once per report from memory (`Prefetched.writable`), no statement (ADR-1191)."""
+    (`executor._BASES`), so a link of any other organization, or every link while the set is empty, waits
+    `executor_unavailable` (`_not_handed`, WP-29a). Read once per report from memory (`Prefetched.writable`), no
+    statement (ADR-1191)."""
     if not memo.writable:
         memo.writable.append(merging_policy.hand_over_orgs())
     orgs = memo.writable[0]
@@ -1337,6 +1332,46 @@ def _not_ordered(decision: Decision, before: State | None, ordered: State, attem
     )
 
 
+EXECUTOR_UNAVAILABLE, OUT_OF_SCOPE, CONSTRAINTS_UNJUDGED = HAND_OVER
+"""The reasons of a candidate whose attempt the hub cannot hand to its merge executor (`_not_handed`, WP-29a)."""
+
+
+def _not_handed(decision: Decision, before: State | None, ordered: State, reason: str) -> None:
+    """The attempt ordered now cannot go to the hub's merge executor for a reason that holds until something outside
+    the link changes (`HAND_OVER`, WP-29a, RG-04): it is never handed to a device. The link waits with the reason, no
+    attempt and no facts of one, so it is decided again at its next report; the attempt's own event goes, and the
+    event `waiting` is audited only when the head or the reason is new, so a link that keeps waiting writes nothing
+    (`_write` compares the row). The attempt the hub last ordered (`State.ordered`) stays as it was."""
+    attempt = ordered.attempt
+    decision.ordered = None
+    decision.events = [event for event in decision.events if event[1] != attempt]
+    decision.state = replace(
+        ordered,
+        state=WAITING,
+        reason=reason,
+        attempt=None,
+        method=None,
+        facts_key=None,
+        ordered=None if before is None else before.ordered,
+    )
+    if before is None or (before.state, before.reason, before.head_key) != (WAITING, reason, ordered.head_key):
+        decision.events.append((WAITING_EVENT, None, reason, None))
+
+
+def _unhandable(connection: Connection, link: Link, found: hubfacts.Kept, memo: Prefetched) -> str | None:
+    """Why the hub's merge executor would never take the link's attempt now (`HAND_OVER`), None when it may: a
+    repository outside the organization's authorized scope (it comes with the kept facts, `hubfacts.Kept`), an
+    organization the executor's writer cannot write for now (from memory, before any statement), or a workgroup whose
+    own constraints the executor would refuse every request of (ADR-1316 D-7, one statement per report)."""
+    if not found.in_scope:
+        return OUT_OF_SCOPE
+    if not _writable(link, memo):
+        return EXECUTOR_UNAVAILABLE
+    if not _judged(connection, link, memo):
+        return CONSTRAINTS_UNJUDGED
+    return None
+
+
 def _hand_over(
     connection: Connection,
     link: Link,
@@ -1346,19 +1381,17 @@ def _hand_over(
     *,
     memo: Prefetched,
 ) -> None:
-    """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
-    the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
-    keyed by the attempt. A repository outside its organization's authorized scope keeps the device's way. A freeze,
-    any other live request on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any
-    other refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
-    instead. `memo`: what the report keeps across its links (`Prefetched`)."""
+    """Give the attempt ordered now to the hub's merge executor (module docstring, "Executed by the hub"): a request of
+    the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head, keyed by the attempt. A
+    repository outside its organization's authorized scope, an organization the merge writer cannot write for now and
+    a workgroup whose own constraints the executor cannot pass wait with their reason (`_not_handed`). A freeze, any
+    other live request on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any
+    other refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to a device
+    (WP-29a, RG-04). `memo`: what the report keeps across its links (`Prefetched`)."""
     ordered = cast(State, decision.ordered)
-    if not found.in_scope:  # the organization's authorized scope comes with the kept facts (`hubfacts.Kept`)
-        return
-    if not (_writable(link, memo) and _judged(connection, link, memo)):
-        # the executor would never claim a request of the organization (its writer cannot write for it now, decided
-        # from memory before any statement) or would refuse every request of the workgroup (its own constraints,
-        # ADR-1316 D-7): the device's way
+    held = _unhandable(connection, link, found, memo)
+    if held is not None:
+        _not_handed(decision, link.state, ordered, held)
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
@@ -1415,7 +1448,7 @@ def _hand_over(
         _against_head(decision, ordered, Outcome(attempt, "outdated", UNCLEAR))
         return
     holders.add((link.wg_id, key))  # the request now holds the pull request for the report's later links
-    decision.ordered = None  # the device carries nothing out: the answer names no attempt
+    decision.ordered = None  # the executor carries it out: the answer names no attempt
     decision.state = replace(ordered, handed=attempt)  # kept with the state: `Link.handed` at every later report
 
 
@@ -1475,6 +1508,58 @@ def _stopped(
     return None
 
 
+SETTLED: dict[Key, tuple[Any, ...]] = {}
+"""The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
+on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order and
+whether the link is decided by its class. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+SETTLED_MAX = 20_000
+"""The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
+`rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
+their next report (a miss only costs the full decision, never a wrong one)."""
+
+
+def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
+    """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
+    head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
+    return (found.built_at, head, link.merge_order, link.by_class)
+
+
+def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
+    """Remember a decision that ended in a wait of `HAND_OVER` on facts of a known build (`SETTLED`), forget any
+    other; `stamp`: the state row's `updated_at` after the decision (`_write`)."""
+    if state is None or state.state != WAITING or state.reason not in HAND_OVER or stamp is None:
+        SETTLED.pop(key, None)
+        return
+    if found is None or found.built_at is None:
+        SETTLED.pop(key, None)
+        return
+    if len(SETTLED) >= SETTLED_MAX and key not in SETTLED:
+        SETTLED.clear()
+    SETTLED[key] = (stamp, state.reason, *_mark(link, found))
+
+
+def _settled(
+    connection: Connection, key: Key, link: Link, state: State | None, found: hubfacts.Kept, *, memo: Prefetched
+) -> bool:
+    """Whether the link still waits for the hand-over with nothing new to decide (WP-29a): its last decision was that
+    wait (`SETTLED`), its state row, the build of its kept facts, its head, its merge order and its class mode are the
+    same, it names no conditions of its own (approvals, named checks, a quiet time: their facts are not in the build),
+    and the same obstacle still holds (`_unhandable`, or the hand-over off), so deciding its facts again would decide
+    the same wait. Any change, a new build of the facts above all, decides the link in full, so a shown reason is never
+    older than the build it was decided on."""
+    cached = SETTLED.get(key)
+    if cached is None or state is None or state.state != WAITING or state.reason not in HAND_OVER:
+        return False
+    if cached != (state.updated_at, state.reason, *_mark(link, found)):
+        return False
+    conditions = link.conditions
+    if conditions.github_approvals or conditions.checks or conditions.quiet_minutes:
+        return False
+    if not merging_policy.hands_over():
+        return state.reason == EXECUTOR_UNAVAILABLE
+    return _unhandable(connection, link, found, memo) == state.reason
+
+
 def _decided(
     connection: Connection,
     key: Key,
@@ -1500,14 +1585,23 @@ def _decided(
         # the hub took the order of this head back and the organization's merges are still frozen: the link stays as
         # it is, without deciding its facts again at every report (ADR-1191, the report route); a new head is decided
         return None
+    if found is not None and _settled(connection, key, link, decision.state, found, memo=memo):
+        # the link waits for the hand-over on the same build of its facts and the same obstacle holds: the same wait
+        # again, without deciding its facts at every report (ADR-1191, the report route)
+        return None
     # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
     facts = None if found is None else hubfacts.facts_of(found, link.conditions)
     unread = None
     if facts is None:
         unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
     _facts(decision, link, facts, now, unread)
-    if decision.ordered is not None and found is not None and merging_policy.hands_over():
-        _hand_over(connection, link, decision, found, now, memo=memo)
+    if decision.ordered is not None:
+        # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on
+        # facts, so `found` is there
+        if merging_policy.hands_over():
+            _hand_over(connection, link, decision, cast(hubfacts.Kept, found), now, memo=memo)
+        else:
+            _not_handed(decision, link.state, decision.ordered, EXECUTOR_UNAVAILABLE)
     return facts
 
 
@@ -1572,21 +1666,20 @@ def decide(
         # facts is told once per change of the reason instead (`_facts`)
         decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
         link = replace(link, state=decision.state)
-    _write(connection, key, before, decision.state, now)
+    stamp = _write(connection, key, before, decision.state, now)
+    # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
+    # rolls back matches no row read later, so it only costs a full decision
+    _settle(key, decision.state, stamp, link, prefetched.kept.get(key))
     detail = None if decision.state is None else decision.state.detail
     for event in decision.events:
         _audit(connection, link, scope, event, facts=facts, now=now, read=detail)
     shown = view(link)
     head_sha = None if decision.state is None else decision.state.head_sha
-    ordered = None if decision.ordered is None else _order(decision.ordered)
-    if ordered is not None and link.by_class and facts is not None and facts.change_class in ("markdown", "tests"):
-        # the class the hub decided a classed link on, which the merge comment names (module docstring, "Classes");
-        # only in this answer, which the device carries out first - a repeated order of the assignment has none
-        ordered["change_class"] = facts.change_class
     answer = {
         "state": shown["state"] or WAITING,
         "reason": shown["reason"] if link.wanted or link.by_class else None,
-        "attempt": ordered,
+        # never an order to a device (WP-29a, RG-04): an attempt goes only to the hub's merge executor (`_decided`)
+        "attempt": None,
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},
