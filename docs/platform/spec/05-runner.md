@@ -15,6 +15,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 ## 1. Host daemon `agent-runner`
 
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): this section describes the runner as it runs on the macOS of a runner device today.
+The target is the launcher of ADR-2020 section 3 as the only program of the platform on macOS; every other function of this host daemon moves to the hub or into a Lima VM by the work packages of [runner-host-inventory.md](../runner-host-inventory.md).
+Nothing of this section is extended on macOS; fixes until its package are allowed.
+
 ### 1.1 Process and platform
 
 - Python 3.12, one asyncio process, dependencies: `httpx`, `websockets`, `psycopg[binary]` 3, `cryptography` ≥ 50;
@@ -61,10 +65,13 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   Need = 256 + the daemon's store connections
   (`store_size`) + 16 per VM the host's memory could ever carry (`MEMORY_OVERCOMMIT` × memory in VMs of 2 GiB with
   their host share); limit = 4 × need, at least 10 240, in steps of 1 024.
-  Both plist writers set
-  `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`: this host's memory and an upper bound of the default pool,
-  64 tasks + one connection per GiB + 32; the hard limit stays unlimited), and the daemon raises its soft limit itself at start, before PostgreSQL starts
+  Neither plist writer sets a resource limit key: launchd.plist(5) documents that `NumberOfFiles` and
+  `NumberOfProcesses` of a system-wide daemon also set the machine's `kern.max*` (until ADR-2020 ML-02 both wrote
+  `SoftResourceLimits.NumberOfFiles`).
+  The daemon raises its soft limit itself at start, before PostgreSQL starts
   (`files.start`; a refused value falls back to `OPEN_MAX` 10 240).
+  Right after that it makes the reached soft limit its hard limit as well and bounds its account's processes and its
+  core files (`rlimits.bound_runner`, ADR-2020 L2 and L3).
   The cluster inherits that limit; its
   `max_files_per_process` is set to 256 (`store.cluster.ensure_files`, one restart), so 500+ backends cannot fill the
   system's file table (PostgreSQL's default is 1000 per backend).
@@ -113,9 +120,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
   limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
-  `EAGAIN` of its `posix_spawn`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  `EAGAIN` of its `posix_spawn`, or the spawner's full process bound, `spawner.SpawnRefused` `process_limit`) counts
+  `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
   after three passing rounds in a row).
+  The process bound (`agent_runner.spawner.RUNNING`, inventory item VM-58) lets at most 256 helper processes of the runner run at once; a start beyond waits at most 10 s for a place (on the thread of a running event loop not at all) and is then refused with `spawn_refused process_limit` and the log line `runner.spawn refused reason=process_limit running=<n> limit=<n> program=<name>`.
+  For the self-check that refusal is `processes`, a limit outside the process: the alarm, never a restart.
   Every round first reads the memory the process costs now
   (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
   `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
@@ -158,8 +168,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 - Command: `agent-runner enroll --hub URL (--code CODE | --code-file PATH) [--platform]`
   - Purpose: §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16)
-- Command: `agent-runner run`
-  - Purpose: foreground daemon (development, tests, launchd target)
+- Command: `agent-runner run [--account-shared]`
+  - Purpose: foreground daemon (development, tests, launchd target); `--account-shared` (written by an own device's plist) says the account is the Mac owner's, so the owner's own session counts in the daemon's process limit (`rlimits.bound_runner`)
 - Command: `agent-runner status [--json]`
   - Purpose: identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity;
     per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9)
@@ -182,7 +192,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   - Purpose: pool VMs and refill state
   - Since ADR-1824: also the state of the hub's switch `warm_vm_pool` the daemon applied last (`warm=on|off|unknown|unreadable`; `refill=off` while it is off or unreadable, `held` while it is unknown)
 - Command: `agent-runner vm replace VM_ID`
-  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, delete) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+    paused sessions get a fresh VM of the newest golden, left stopped until a resume; a VM without them gets none (`vm.golden_retired`), and the workgroup's next session start makes its VM;
     from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon`
 - Command: `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID`
   - Purpose: close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced;
@@ -455,6 +466,8 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 
 ### 1.4 Files and store
 
+Today's state that ADR-2020 removes: the runner's own PostgreSQL cluster on macOS goes with the runner (D-2020-3), and what a VM needs while the hub is unreachable it keeps inside itself (D-2020-4).
+
 - `$AGENT_RUNNER_HOME/device.json` and `keys/device.key` (0600, `O_EXCL`, refuse symlinks; pattern of
   `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `127.0.0.1` only, own
   port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation scratch, wiped at start).
@@ -499,6 +512,7 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   A probe whose start the runner refuses (`spawner.SpawnRefused`) is no
   answer: that round restarts nothing and logs `runner.store probe_refused reason=...` once per reason until the probe
   answers again.
+  `pg_ctl status` ends after 10 s (`store.cluster.STATUS_TIMEOUT`, `StatusTimeout`); such a probe is no answer either and logs `runner.store probe_refused reason=timeout`, and at the daemon's start it is `store_unavailable`.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.
@@ -1314,7 +1328,9 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   observed or immediately when removed from the org.
 - Golden upgrade (ADR-093, §3.6): a workgroup VM keeps its golden version for its lifetime and is replaced by a VM
   of the newest ready golden once it may move – by itself (§3.6) or at the next start of the stopped VM (§3.3 step 4).
-  The new VM is assigned and running before the old one is deleted.
+  The new VM is assigned before the old one is deleted.
+  The switch of §3.6 leaves it stopped until a paused session resumes there, and a VM without paused sessions gets no
+  new VM at all.
   A later main session of the task, and a
   `suspended` session whose VM is gone, continues the original conversation from the task's newest context
   checkpoint (§6.6, ADR-072); only when no checkpoint can be restored does its harness say to read the history with
@@ -1330,6 +1346,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
   of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, pool or clone, never by
   stopping another workgroup's VM; recorded in `runner.golden_switch`).
+  A lost VM on which no session waits to continue gets no new VM either (`vm.rebuild_unneeded`).
   A choice that met the missing instance (a
   start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
   (§6.6).
@@ -1406,7 +1423,7 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
    resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
    waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is
-   not started for it; `vm.golden_released`), judges again and then makes the new VM (step 4).
+   not started for it; `vm.golden_released`), judges again and then goes on with step 4 (the new VM, or none).
    The parent learns it
    at its next prompt: a `subagent.finished` notice of its own for this end (a ping ID distinct from those of the
    child's turns), `get_subagent_result` answers `stopped` with the last turn's `final_text` and `instruction_id`,
@@ -1440,9 +1457,12 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    answer the read (at most 3 passes in a row, then the store decides, `vm.golden_stop_unread`), leaves the VM
    running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an ended session holds
    nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
-4. a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned and
-   running; then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and `runner.golden_switch` records
-   it.
+4. a VM without a paused session to carry over is deleted without a successor (`vm_state` `deleted` without
+   `replaced_by`, `vm.golden_retired`); the workgroup's next session start makes a VM of the newest golden (§3.3 step 5).
+   Otherwise a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned,
+   `runner.golden_switch` records it, and it is stopped again unless a session lives on it; then the old VM is deleted
+   (`vm_state` `deleted` with `replaced_by`).
+   So a switch never leaves more running VMs, or more disk and memory promised to running VMs, than it found.
    A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
@@ -1451,6 +1471,7 @@ while the session was paused); your workspace starts empty, because the platform
 it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
 a checkpoint that still carried the workspace: "… your files were carried over"), and the audit
 `session.context_restored` carries `moved: golden`.
+The resume restarts the stopped successor (§3.3 step 4).
 The status goes to the hub with
 `vm_state` (`upgrade`, `null` once current) whenever it changes, only to a hub whose desired state names `vm_switch`
 (an older hub refuses unknown fields).
@@ -1466,6 +1487,8 @@ Without a request such a VM
 stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
+
+Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
 
 Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home and pinned SSH port each (13 §6.1).
 The slot assignment of `agent_runner/workvm/manager.py` is the only mechanism that hands out and frees slots; a slot
@@ -1512,8 +1535,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`).
   Run and browser VMs are not yielding.
-  A work VM never runs
-  on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
+  Today a work VM never runs
+  on another device than its session (ADR-059 decision 11): an open deviation, never a rule, since the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22, ended by ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md); a request that does not fit waits; the hub places new
   sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
   whether a device has room for the session at all.
 
@@ -4552,6 +4575,26 @@ is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to th
 the open task where ADR-608 §3 allows it.
 The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
 device are handed over the same way.
+**The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the
+assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
+Its report names the pull request in the
+clear (`pull {repo, number}`); once the hub's own records tie that pull request to the link's task
+(`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while
+GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head
+and base tip, derived by the hub from its reader's row -, which the watch reports as it is, with no read of the pull
+request for its state, no base tip read and no batch query.
+The device then reads GitHub with the task's identity only where the hub asks for it: for a `conflict`, the pull
+request once for its head repository (the reader keeps no fork, so a fork's conflict is told as a fork's and
+`keeper.moved` is asked, as for a link read at GitHub), and the keeper's merge on exactly the head and base tip the
+hub names, the conflict's key and row, reading only their merge base (the conflicting files), and the migration note
+of the notice on the same tip and head;
+while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last
+judgement), the pull request for its title and text, the base tip, the rule on a new tip and the changed files when
+the text changed; that judgement goes back with the hub's `text_mark`.
+A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316
+section 5, no device fallback).
+A link the reader does not cover (another organization, a repository it does not read,
+an older hub without `core_repos`, or an item marked `unbound`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
 A pull request
 a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main
@@ -4943,6 +4986,9 @@ Pipeline for every `request_operation`:
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
+   the labels the company App writes for an author on a pull request (`labeller.LABEL_TYPE`, `github.label`)
+   `pull_requests` write (`app.ON_PULL`), with the gate's dispatch of a newly added `ci` also `actions` write
+   (`app.GATE`);
    `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
    it closes or reopens a pull request's number with `state` alone); `github.list_issues` `issues` read;
    `github.get_issue` `issues` read and `pull_requests` read (a pull request's number);
@@ -5091,7 +5137,10 @@ Pipeline for every `request_operation`:
     for every body with the local CI report marker anywhere, also inside code, or the name `DFX-LOCAL-CI` (`text_rules.kind` `report`, the guard's `looks_like_report`;
     KONZEPT E-80, `github.a38_report`) first the posting account as above and, in a worker thread, the A38 guard's own report gate: `fetch_pull`, the poster must be the pull request's author, `_active_policy` (the trusted `.github/a38.json` of the base;
     none: the guard's `not_configured` sentence), `readme_only.list_pull_files`, `_report_body_outcome` and, in enforce mode, the order to the defect-free Review 1 of the head (`review_rules_bound`, `_head_committed_at`, `first_review_on_head_at` with the comments, `report_review_order_reason`): posted only when it passes, else `params_invalid` with the guard's reasons;
-    every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed
+    every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed;
+    a defect-free Review 1 of the current head on an open draft without `ci` gets `POST /repos/{r}/issues/{n}/labels {labels: [ci]}` first,
+    written by the company App (`labeller.labeller`, ADR-1145 as amended 2026-12-22: an App whose installation names the owner and whose record the operation may act with by the identity rules,
+    `labeller.may_act` with `identity.usable_in` and `identity.opens`, never another organization's: `not_this_organization`), then the comment with the author's account; a failed comment takes the label back with the App; no company App for the owner on the device, or a refused label, fails `upstream_error` naming the step, the writer and GitHub's status, and nothing is posted
 - Type: `github.create_pull_request`
   - Steps: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
@@ -5108,7 +5157,14 @@ Pipeline for every `request_operation`:
 - Type: `github.update_issue`
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
-  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all)
+  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) with the session's account when the pre-check found that it may label (`may_label`: triage, push, maintain or admin in the `permissions` of `GET /repos/{r}`);
+    else the company App (`labeller.labeller`) writes exactly the requested difference to the labels of the first `GET` (no further read), label by label:
+    `POST /repos/{r}/issues/{n}/labels {labels: [<name>]}` for each added label, `DELETE /repos/{r}/issues/{n}/labels/{name}` for each removed one, never a replacement of the whole set,
+    plus the gate's dispatch when `ci` is newly added (`app.GATE` only then; the hub's `label_forbidden` of `ci`, ADR-983, holds as before);
+    no difference writes nothing; no company App for the owner on the device fails `upstream_error` naming the step and the reason;
+    an added `ci` is written last, after every other write succeeded;
+    a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked),
+    followed by `; already written: <+a, -b or nothing>; not written: <the refused write and the rest>.` (the earlier writes stay)
     → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
@@ -5763,6 +5819,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
+  The preference for the parent's device, the fallback to it and a child that stays with its parent are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
   Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
@@ -5779,9 +5836,10 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
-  A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`), except under the rights profile `review`, whose model outside the
-  catalog the hub decides alone (ADR-1882 amendment of 2026-12-21); the runner sends it with the registration (`child_model`, only
+  The runner judges a given `model_id` by its form only (the formal check, `params_invalid`); whether the model may
+  run the hub decides alone at the registration - outside the task's pin `params_invalid`, without a pin outside the
+  catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,
+  rule E-76); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.

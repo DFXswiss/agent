@@ -9,6 +9,11 @@ client on 2026-11-27 (§13); **D-2 and D-4 changed on 2026-11-30: CI runs entire
 Actions (§13, plan in §18)**; stage 0 documented ([ci/stage0-inventory.md](../ci/stage0-inventory.md)); the stage 1 of
 §17 was built for the replaced GitHub Actions trigger and is re-aligned by §18; the other decisions of §13 stay open.
 
+> Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-14): where this
+> document says that a CI check waits on its own device and is never handed to another device (§6.6 point 4, §17.3,
+> §18.1, §18.6), it describes today's state, an open deviation, never a rule; package ML-20 of
+> [runner-host-inventory.md](../runner-host-inventory.md) ends it, with ML-18 and ML-19.
+
 This document is the complete concept for running the self-hosted GitHub Actions jobs of the DFX organisations
 through agent.dfx.swiss, on the same devices as its work VMs ([E-35](../KONZEPT.md#e-35) and
 [E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)).
@@ -2706,7 +2711,8 @@ still name a creator until the hub is updated - nothing is lost, the runner goes
 **D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request` is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
 The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller.
-The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link (`outbox/handlers_metrics.session_of_workvm`;
+The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link
+(`outbox/handlers_metrics.workvm_session_allowed`, over the row `session_of_workvm` reads for a `job_memory` item and the rows `owners` reads for all samples of a `metrics` item;
 the hub finds such a link by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
 No log is uploaded any more (ADR-080, addendum of 2026-12-12), and no check is handed to another device (ADR-631, addendum of 2026-12-12).
 

@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-21).
 Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (2026-12-21): the raise of the hub's minimum runner version to 7 is withdrawn; while the minimum is below 7, the preferred model takes effect only once the GitHub gates that read it no longer run on a runner.
 Amended again by ADR-1932 (2026-12-21, WP-29c): the merge pre-check no longer reads it, and a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), fails closed.
+Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions); builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
+Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): the amendment of 2026-12-21 below ("the reviewer never starts on its parent's device") is today's state, an open deviation, never a rule.
+The parent's device is a candidate like any other once its runner starts a hub-placed child with its own program; package ML-17 of [runner-host-inventory.md](../runner-host-inventory.md) ends it (its open point d).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
@@ -98,6 +101,15 @@ The parent's runner starts a child it keeps before any device state lists it, fr
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.
 
+## Amendment of 2026-12-22: the runner judges no subagent's model
+
+The runner's check of `subagent.request` (step 7) refused a model outside its packaged catalog for every profile but `review`, and any model of a session without a recorded access: a decision of the device that the hub already takes (rule E-76, [ADR-820](820-a-device-decides-nothing.md)).
+The step is removed with what only it read (`CheckRequest.session` and `CheckRequest.catalog`); the runner checks the form of a `model_id` only, under every profile.
+Check H4b refuses, for a task without a pin (or with `multi_agent` off), a model no access kind of the hub's catalog offers under every profile, `rejected` `model_not_allowed`, the code the runner gave before; a pinned task's refusals (`params_invalid`, `combination_unavailable`) and the reviewer of decision 4 are unchanged.
+The refusal for a session without a recorded access has no counterpart: a session that registers operations runs on an access, and the child's access is the hub's order for the child's model ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5), never the parent's.
+The runner version does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the runner carries out nothing new, and the hub decides every registration the same way, whichever runner sent it.
+An older runner keeps its own check and refuses before the hub, which fails closed; a newer runner beside a hub before this amendment would accept an ordinary child of a task without a pin with a model outside the catalog, whose start then fails because no access serves the model: release the hub first or together with the runners.
+
 ## Amendment of 2026-12-21: the platform brings such a head to a new Review 2 (decision 8)
 
 Decision 8 left the head of a finished task to the refusal at the merge, which only a session that asks for the merge sees.
@@ -115,3 +127,15 @@ A task that had finished its reviews was idle or ended, so its pull request stoo
 - The guard's job runs every minute and decides from stored rows, so the first pass after a release that changes the decision finds every pull request already in that state, and so does every later pass; no operator step and no command is needed.
 - Its limits: a task in the working mode `coordinator` stays its hub's, a pull request that waits for a named person stays alone, and a record whose model (or, with defects, whose flag) the reader has not written yet is no ground.
 - Further limits, because the hub keeps no commits or changed files of a pull request: a Review 2 of an earlier head that the gate still counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request (decision 1, stored as `invalid`), are no ground; such a head is refused at the merge without this notice, and the guard's hourly notice still reaches its task.
+
+## Amendment of 2026-12-21: the path tested end to end
+
+This builds on the amendments "the runner passes the reviewer request on to the hub" and "the reviewer never starts on its parent's device".
+
+- Found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
+- The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request to the merge gates.
+  It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner's parser reads it.
+  It goes on with the hub's record of the model, the A38 record check and the decision of both merge gates; a second test denies the reviewer of a task that holds a dedicated Mac.
+- It runs under the simulated released state of [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: it forces `policy.gates_take_decision` True, which is False on develop while the minimum runner version is below the one that takes the decision, so the preferred model is not in effect today.
+- The test sets the registration fields `child_model` and `child_profile` itself (the runner's `register.build` does not run), and it builds the order of the runner's model choice from the hub's row; `ordered.model_of` returns the program's model without reading that order, so the step proves that the program and the model reach the runner's parser, not a check of the ordered access.
+- The device's start of the child (`agent_runner.subagents.remote`), the opening of the owner's record on the device (`agent_runner.model.ordered`) and the guest's start of the second program are not part of it.

@@ -5,7 +5,10 @@ so every call of the one App client (`github_app.GitHubApp`, its token and its r
 pass at a time. A pass:
 
 1. writes the reader's state on every listed repository (`not_configured` without the App variables; `throttled`
-   with `reader_reset_at` while the guard holds the reader; `ok` with `reconcile_seconds`, 60 or 300);
+   with `reader_reset_at` while the guard holds the reader; `ok` with `reconcile_seconds`, 60 or 300), and builds the
+   facts of auto-merge of at most `hubfacts.URGENT_PER_PASS` pull requests that may be finished or a live merge request
+   names (`hubfacts.build_due` with `urgent`; incident of 2026-12-22: behind the reconciliation and the queued reads
+   of a pass, the builds came about twice a minute for 360 open pull requests);
 2. while not throttled, reconciles every repository whose time has come: the repositories of a period are spread
    evenly over it (the first one at once), and after a throttled time every repository is due at once and read
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
@@ -152,7 +155,12 @@ class Reader:
             self.was_held = self.app is not None
             return changed
         readable = [repo for repo in repos if self._permitted(repo)]
+        from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
+
         try:
+            # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,
+            # which take most of a pass while the pull requests change (incident of 2026-12-22, `hubfacts._RANK`)
+            await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable}, urgent=True)
             await self._reconcile_due(context, readable, now.timestamp(), changed)
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
@@ -160,8 +168,6 @@ class Reader:
                 readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
-            from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
-
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})
             # the carry-over of reviews in the working mode coordinator, on the same loop and budget (ADR-1468)
             from agent_hub.coordinator import carry, scope  # noqa: PLC0415 - the coordinator imports the pulls area

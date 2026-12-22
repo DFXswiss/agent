@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_runner import rlimits
 from agent_runner.errors import RunnerError
 from agent_runner.workvm import firewall
 from agent_runner.workvm.firewall import InstallStep, Slot
@@ -491,7 +492,29 @@ def test_daemon_plist_keeps_the_watcher_alive() -> None:
         "ProgramArguments": ["/etc/pf.anchors/agent.workvm.watch"],
         "RunAtLoad": True,
         "KeepAlive": True,
-    }
+    }  # ADR-2020 ML-02: no resource limit key (it would also set the machine's `kern.max*`); the script bounds itself
+
+
+def test_the_watcher_bounds_itself_first(tmp_path: Path) -> None:
+    """ADR-2020 L3: the watcher's first lines leave no core file and `rlimits.DAEMON_FILES` open files, soft and hard,
+    for itself and every `pfctl`, `warp-cli` and `route` it starts; a system that refuses that keeps the current soft
+    limit as both."""
+    script = firewall.watch_script(SLOTS)
+    head = script.split("PATH=", 1)[0]
+    assert head.endswith(rlimits.shell_limits())
+    probe = tmp_path / "probe"
+    probe.write_text(head + 'echo "$(ulimit -c) $(ulimit -S -n) $(ulimit -H -n)"\n')
+    done = subprocess.run(["/bin/sh", str(probe)], capture_output=True, text=True, timeout=30, check=False)
+    core, soft, hard = done.stdout.split()
+    assert core == "0"
+    assert soft == hard
+    assert int(soft) <= rlimits.DAEMON_FILES
+    # a hard limit below the wanted value, which only root may raise: an unprivileged shell keeps its soft limit as both
+    refused = tmp_path / "refused"
+    refused.write_text("ulimit -n 64\n" + rlimits.shell_limits() + 'echo "$(ulimit -S -n) $(ulimit -H -n)"\n')
+    done = subprocess.run(["/bin/sh", str(refused)], capture_output=True, text=True, timeout=30, check=False)
+    expected = str(rlimits.DAEMON_FILES) if os.geteuid() == 0 else "64"
+    assert done.stdout.split() == [expected, expected]
 
 
 def test_install_plan_loads_only_the_anchor_never_the_main_ruleset() -> None:
