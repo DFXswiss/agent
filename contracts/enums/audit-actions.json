@@ -66,6 +66,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.takeover",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -1102,6 +1106,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },
@@ -1283,6 +1291,10 @@
     },
     {
       "action": "github.installation",
+      "group": "credential"
+    },
+    {
+      "action": "github.head_read_installation",
       "group": "credential"
     },
     {

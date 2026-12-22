@@ -350,7 +350,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `event`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
-  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
+  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
+  and sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they ever worked
+  whose access decision on the device excluded a subscription as `runner_refused` for a reason of the device (`missing`, `unreadable`, `record_invalid`) and held none eligible
+  (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
   - Labels: `device`
@@ -423,6 +426,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497)
   - Type: counter
   - Labels: –
+  - Unanswered: a case whose task has a mode with the hub's turn rule `answer_turn_end` false (the coordinator mode, ADR-1417 addendum of 2026-12-21) is counted and reported the same way, logged as `runner.github moved_target unanswered`, and not answered.
 - Metric: `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628)
   - Type: counter
   - Labels: –
@@ -1059,6 +1063,9 @@ read in the audit, `read.platform.fleet`):
   the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
   memory used / present and disk with their shares, network with its rates, uptime), `stale`, and its listed VMs per
   group (`group_counts`);
+- no central executor's host: a VM on the hub host whose runner announced `host.central_executor`, or that a central
+  certificate names, is in no list and no total (the owner's words of 2026-12-21: "in der geräteliste hat eine vm
+  nichts verloren");
 - per device the work it carries now (`active`): the occupying sessions of its active agent VMs and its active VMs, where a VM is active only with a fresh sample, neither set aside nor stopping or stopped, and an occupying session (agent VM) or the state `running` (work or CI VM);
   a pool, stopped, set-aside or stale VM is inventory only, and the `summary` counts the same over the whole platform (`active_vms`, `active_sessions`) beside the paused devices (`paused`);
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with

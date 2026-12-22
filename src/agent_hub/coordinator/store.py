@@ -21,6 +21,16 @@
   auto-merge's reasons of a link without facts, with `read_failed` and `read_throttled` GitHub's error and the account's
   quota, E-88), and a new reason or code is audited `task.mode_driver {mode, step, reason, read_*?}`, so a task that
   stays in `start` says why (second live test of the mode, 2026-12-21); a changed time or count alone is no new row.
+  Every new job is audited with its kind and head (`job`, `head`), also when it keeps the step (a new head that
+  restarts `review_1`), and a job that stays unconfirmed for `supervision.rules.DELIVERY_BOUND` gets one row
+  `undelivered` and is told to the device again (second live test of the mode, 2026-12-21).
+- `wake`: a job no session can take - not delivered, while the task's newest main session ended at least ADR-1517's
+  `GUARD_AFTER` ago or it has none (`gone`, read under the task's locks; never for a closed task) - starts
+  one main session per job with ADR-1517's start (`agent_hub.openpulls.store.start_main`), audited `session_ended`;
+  this closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
+- A step that waits without a job names why (`machine.State.wait_reason`; in `checks` from `wait_of`, auto-merge's read
+  reasons of facts the hub may not decide on), audited once per new reason or code as the reason of `start` is (item
+  6b of the second live test, 2026-12-21).
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
   (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
@@ -52,7 +62,8 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
-from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 
 from . import basemerge, light, machine
 
@@ -131,10 +142,27 @@ _REVIEWS = (
     "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
 )
-_SESSION = (
-    "SELECT state, device_id FROM hub.session WHERE task_id = %s AND depth = 0"
-    " ORDER BY created_at DESC, id DESC LIMIT 1"
-)
+Newest = tuple[Any, ...] | None
+"""The task's newest main session as ADR-1517's guard reads it (`openpulls.store._NEWEST`): its ID, state, device and
+the time of its newest transition; None without one."""
+
+
+def newest_main(connection: Connection, task_id: UUID) -> Newest:
+    """The task's newest main session (`Newest`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - the contexts area imports the pull request areas
+
+    return cast(Newest, connection.execute(openpulls._NEWEST, (task_id,)).fetchone())
+
+
+def gone(newest: Newest, now: datetime) -> bool:
+    """No session can take a job (`wake`): the task has no main session, or its newest one ended (`stopped`, `failed`;
+    not `stopping`) at least ADR-1517's `GUARD_AFTER` ago - so HOT-51 and the conflict watch start their own attempts
+    first, and a person who just stopped the session can still act."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    if newest is None:
+        return True
+    return newest[1] in openpulls.ENDED and (newest[3] is None or newest[3] <= now - openpulls.GUARD_AFTER)
 
 
 @dataclass(frozen=True)
@@ -193,7 +221,8 @@ def facts(
         found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
-    session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
+    newest = newest_main(connection, task_id)
+    session, device = (None, None) if newest is None else (newest[1], newest[2])
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
@@ -208,7 +237,9 @@ def facts(
         ci=ci,
         review1=reviews.get(1),
         review2=reviews.get(2),
-        turn_ended=session in TURN_ENDED,
+        # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
+        # session for (the addendum of 2026-12-21)
+        turn_ended=session in TURN_ENDED or gone(newest, now),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,
@@ -223,6 +254,7 @@ def facts(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        wait=wait_of(connection, task_id, kept, triage) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
 
@@ -263,13 +295,92 @@ def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
     return reason, None if code is None else str(code), read
 
 
+def wait_of(connection: Connection, task_id: UUID, kept: dict[str, Any] | None, triage: bool = False) -> machine.Why:
+    """Why the checks of the head are `pending` (`Facts.wait`, item 6b of the second live test): without facts the hub
+    may decide on (`kept` None), auto-merge's read reason of the task's pull request with its code and failed read
+    (`start_reason_of`, the same reasons, read in the sweep only and only while the checks are pending); else
+    `light_missing` while a light workflow of the lifecycle has no run on the head; else `checks_held` when the checks
+    of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
+    verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
+    goes (`going`, ADR-1467); else `checks_pending`."""
+    if kept is None:
+        return start_reason_of(connection, task_id)
+    if kept.get("light_missing") is not False:
+        return machine.LIGHT_MISSING, None, ()
+    judged = kept.get("triage") if triage else None
+    if isinstance(judged, dict):
+        state, going = judged.get("checks"), judged.get("going") is True
+    else:
+        state, going = kept.get("checks"), False
+    if state == "failure" and not going:
+        return machine.CHECKS_HELD, None, ()
+    return machine.CHECKS_PENDING, None, ()
+
+
 def in_ms(now: datetime) -> datetime:
     """The time as the driver state keeps it (milliseconds, `format_time`)."""
     return now.replace(microsecond=now.microsecond // 1000 * 1000)
 
 
-def step(connection: Connection, task_id: UUID, now: datetime, switches: Switches | None) -> Stepped | None:
-    """One decision of the task (module docstring); None when nothing changed or another transaction holds the row."""
+UNDELIVERED, SESSION_ENDED = "undelivered", "session_ended"
+"""The reasons of a job's own audit row (`step`): it stayed unconfirmed for `supervision.rules.DELIVERY_BOUND`, or the
+hub started a main session for it (`wake`)."""
+
+
+def _job(order: machine.Order) -> dict[str, str]:
+    """What an audit row names of a job: its kind and the head it is for (gap 2 of the second live test)."""
+    return {"job": order.kind, "head": order.head}
+
+
+def _new(before: machine.Order | None, after: machine.Order | None) -> bool:
+    """`after` is another job than `before`."""
+    return after is not None and (before is None or after.id != before.id)
+
+
+def wake(
+    connection: Connection,
+    task: TaskRow,
+    state: machine.State,
+    now: datetime,
+    *,
+    online_seconds: int,
+    effects: Effects,
+) -> machine.State:
+    """Start a main session for a job no session can take (module docstring, `wake`): the job is not delivered, the hub
+    started none for it yet, and the task's main session is `gone`, read under the task's prompt lock and row; a task
+    closed in the meantime gets no start (a closed task is a person's decision, which ADR-1517's start would reopen and
+    the sweep never takes). The start is ADR-1517's
+    (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
+    this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
+    the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else unchanged."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
+
+    order = state.order
+    if order is None or order.delivered_at is not None or order.woken is not None:
+        return state
+    # the locks first, the session read under them (as `contexts.watch._wake` and ADR-1517's guard): a person's prompt
+    # that started a session in the meantime holds the prompt lock or has committed it, so no second session follows
+    if not openpulls.prompt_lock(connection, task.id) or not watch._task_free(connection, task.id, write=True):
+        return state
+    locked = cast(TaskRow, lock_task(connection, task.id))  # the hub deletes no task (E-66), and the row is free
+    if locked.state == "closed" or not gone(newest_main(connection, task.id), now):
+        return state  # a closed task is a person's decision: the sweep never takes one, and a start never reopens it
+    session = openpulls.start_main(connection, locked, now, online_seconds, effects)
+    return replace(state, order=replace(order, woken=session))
+
+
+def step(
+    connection: Connection,
+    task_id: UUID,
+    now: datetime,
+    switches: Switches | None,
+    *,
+    online_seconds: int | None = None,
+    effects: Effects | None = None,
+) -> Stepped | None:
+    """One decision of the task (module docstring); None when nothing changed or another transaction holds the row.
+    With `online_seconds` and `effects` a job no session can take starts a main session (`wake`)."""
     row = connection.execute(ROW, (task_id, MODE)).fetchone()
     if row is None:
         return None
@@ -278,18 +389,42 @@ def step(connection: Connection, task_id: UUID, now: datetime, switches: Switche
     read = facts(connection, task_id, switches, now)
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
+    task = TaskRow(*row[1:])
+    if online_seconds is not None and effects is not None and read is not None:
+        after = wake(connection, task, after, now, online_seconds=online_seconds, effects=effects)
     if after == before:
         return None
-    task = TaskRow(*row[1:])
+    old, order = before.order, after.order
+    # the job became overdue: it stays undelivered after the decision (a result that counted as its delivery is none)
+    overdue = old is not None and order is not None and order.id == old.id and order.overdue and not old.overdue
+    if overdue:
+        detail = {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED}
+        audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # audited once per new reason or code: a moving time or count of the same failed read is kept, never audited again
-    new_reason = (after.start_reason, after.start_code) != (before.start_reason, before.start_code)
-    audited = after.step != before.step or (after.start_reason is not None and new_reason)
-    reason: dict[str, str | int] = {"reason": after.start_reason} if after.start_reason is not None else {}
-    if after.start_code is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
-        reason["read_code"] = after.start_code
-    reason.update(after.start_read)
-    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=audited, why=reason)
-    told = after.order is not None and after.order != before.order
+    # the reason of `start`, else the reason of a silent wait in another step (item 6b): never both at once
+    named = (after.start_reason, after.start_code, after.start_read)
+    if after.start_reason is None:
+        named = (after.wait_reason, after.wait_code, after.wait_read)
+    earlier = (before.start_reason, before.start_code) if after.start_reason is not None else None
+    if earlier is None:
+        earlier = (before.wait_reason, before.wait_code)
+    new_step = after.step != before.step
+    new_job = _new(old, order)
+    # the row of a step or a job never carries a reason; a reason is a row of its own after it, so the measurement
+    # counts every entry into a step as that step (`scripts/measure_pr_process.py` `audit_steps`)
+    job = _job(cast(machine.Order, order)) if new_job else {}
+    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=new_step or new_job, why=job)
+    if named[0] is not None and (named[:2] != earlier or new_step):
+        reason: dict[str, str | int] = {"mode": MODE, "step": after.step, "reason": named[0]}
+        if named[1] is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
+            reason["read_code"] = named[1]
+        reason.update(named[2])
+        audit(connection, HUB, "task.mode_driver", task, now, detail=reason)
+    if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
+        detail = {"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED}
+        audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
+    # a new job, or one offered again once it became overdue, is told to the device of the newest main session
+    told = new_job or overdue
     return Stepped(after.step, read[1] if read is not None and told else None)
 
 

@@ -1,10 +1,17 @@
-"""What a GitHub webhook delivery is to the platform (ADR-798 A1.1): its signature and the few fields it is routed
-by. Pure functions, no database.
+"""What a GitHub webhook delivery is to the platform (ADR-798 A1.1, ADR-1937 W1): its signature, what the hub stores of
+every delivery and the few fields the feed routes by. Pure functions, no database.
 
 **Signature** (`signature_valid`): GitHub signs the raw body with the hook's secret, HMAC SHA-256, and sends
 `X-Hub-Signature-256: sha256=<64 hex>`; the key is the text pasted into GitHub's form, the secret's hex (`pasted_key`).
 The comparison is constant-time (`hmac.compare_digest`) against the digest of each active secret's key; a missing,
 malformed or wrong header verifies against none.
+
+**Every event** (ADR-1937 section 4.2): the hub accepts a delivery of any event name GitHub sends (`EVENT_RE`: lower
+case letters, digits and `_`, as `projects_v2_item`, at most 64 characters), also one the code has never seen, and
+stores it whole (`agent_hub.webhooks.store.store_raw`): the body as received, GitHub's delivery headers (`headers_of`:
+`X-GitHub-*`, the signatures `X-Hub-Signature*`, `Content-Type` and `User-Agent`, names in lower case), the action
+(`action_of`), the owner (`owner_of`) and the repository (`repo_of`). `EVENTS` no longer decides what is stored: it is
+only the list of the events the readers of today route (the feed of the platform devices and the pull reader).
 
 **Fields** (`extract`): of the events in `EVENTS` only what routes the delivery - the action, the repository
 (`owner/name` in lower case, GitHub's names ignore case), the head commit, the pull request number and a state - and
@@ -53,9 +60,17 @@ EVENTS = frozenset(
         "ping",
     }
 )
-"""The events the platform subscribes to (the owner's checklist, ADR-798 A1.7; `issues` for the count of open issues of
+"""The events the readers of today route (the owner's checklist, ADR-798 A1.7; `issues` for the count of open issues of
 the repository overview, ADR-1137 section 3; `pull_request_review_comment` for the hub's pull reader, ADR-1137
-section 3); any other is acknowledged and dropped."""
+section 3): only these reach the feed `hub.github_delivery` and the pull reader. Every other event is stored all the
+same (ADR-1937 section 4.2) and handed to no reader of today."""
+EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+"""An event name GitHub sends (`X-GitHub-Event`; GitHub's 78 documented events of 2026-12-21 are 4 to 31 characters of
+lower-case letters, digits and `_`, `agent_doubles.github.webhooks.EVENTS`); also the pattern of a stored action."""
+HEADER_PREFIXES = ("x-github-", "x-hub-signature")
+HEADER_NAMES = frozenset({"content-type", "user-agent"})
+MAX_HEADERS = 32
+MAX_HEADER_VALUE = 1024
 PREFIX = "sha256="
 _HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
@@ -163,6 +178,30 @@ def repo_of(payload: Mapping[str, Any]) -> str | None:
     if not isinstance(name, str) or _REPO_RE.fullmatch(name.lower()) is None:
         return None
     return name.lower()
+
+
+def action_of(payload: Mapping[str, Any]) -> str | None:
+    """The payload's `action` when it is a word of `EVENT_RE`, else None (the body keeps whatever GitHub sent)."""
+    found = payload.get("action")
+    return found if isinstance(found, str) and EVENT_RE.fullmatch(found) else None
+
+
+def headers_of(items: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """GitHub's delivery headers of a request, names in lower case: every `X-GitHub-*` (event, delivery, hook and its
+    target), the signatures `X-Hub-Signature*`, `Content-Type` and `User-Agent`; at most `MAX_HEADERS`, each value at
+    most `MAX_HEADER_VALUE` characters. A value PostgreSQL cannot keep in `jsonb` (a NUL) or a longer one is left out;
+    every other header of the request (the proxy's, the connection's) is no part of GitHub's delivery."""
+    found: dict[str, str] = {}
+    for name, value in items:
+        lowered = name.lower()
+        if not (lowered in HEADER_NAMES or lowered.startswith(HEADER_PREFIXES)):
+            continue
+        if len(value) > MAX_HEADER_VALUE or "\x00" in value:
+            continue
+        if lowered not in found and len(found) >= MAX_HEADERS:
+            continue
+        found[lowered] = value
+    return found
 
 
 def _run(event: str, payload: Mapping[str, Any], time_keys: tuple[str, ...]) -> Delivery:

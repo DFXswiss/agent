@@ -51,6 +51,7 @@ Why it passed:
    Every fact that does not read refuses.
 2. **The guard owns Ready where it says so.**
    On a repository whose trusted `.github/pr-guard.json` on the default branch's tip has `lifecycle.enabled` and `lifecycle.auto_ready` true (read as auto-merge and the light-check rule read it), the platform never marks a pull request ready, also with both reviews: the A38 guard does, or a person.
+   Withdrawn by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (the owner's decision of 2026-12-21): who asks is no condition; the reviews of the head below are the rule, and `guard_owns_ready` and `guard_unreadable` are gone.
    A trusted file out of the guard's form refuses as `guard_unreadable`.
 3. **Refusals: `rights_denied` with `ready_rule=<code>`, no new error code.**
    The codes, the first that holds: `guard_owns_ready`, `guard_unreadable`, `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`; and `new_pull_not_draft` (point 4) and `ready_not_permitted` (point 6).
@@ -114,5 +115,6 @@ Why it passed:
 
 - A session that asks for Ready without both reviews of the head gets the code and the missing review, and stays a draft.
 - On this repository, whose trusted `.github/pr-guard.json` sets `lifecycle.auto_ready`, the platform never marks a pull request ready; a person does, as `docs/a38.md` point 1 says.
+  Superseded by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): the authoring session marks it ready once both reviews name its head.
 - A pull request opened as ready by a person on GitHub passes no check of the platform; the merge rules of ADR-1153 still hold for it.
 - The head can still move in the moment between the executor's check and the mutation: GitHub's mutation takes no expected head, so that window of a few milliseconds stays open.
