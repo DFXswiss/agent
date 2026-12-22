@@ -1,0 +1,77 @@
+// Every open deploy request of the user on the sub-page `/o/:org/deploys` (ADR-849 section 7, `DeploysScreen.tsx`):
+// the full list in the shared shell and windowed list, each row with its workgroup and the link to its approval page;
+// the empty sentence while none waits, and a neutral workgroup name while the organization is not read yet. A list a
+// deploy request leads counts it as an entry (`onCount` of `DeployApprovalList`).
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { createStore } from '../../src/core/store';
+import type { Store } from '../../src/core/store/store';
+import { I18nProvider } from '../../src/ui/i18n';
+import { DeployApprovalList } from '../../src/ui/screens/home/DeployApprovals';
+import { DeploysScreen } from '../../src/ui/screens/home/DeploysScreen';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
+
+afterEach(() => cleanup());
+
+const WG = '0190f000-0000-7000-8000-0000000000ab';
+const T1 = '0190f000-0000-7000-8000-0000000000d1';
+const R1 = 'ab'.repeat(32);
+const ITEM = {
+  target: T1,
+  request: R1,
+  wg: WG,
+  category: 'needs_decision',
+  reason: 'approval',
+  ref: `deploy:${T1}:${R1}`,
+  link: `/deploy/${T1}/${R1}`,
+  since: '2026-12-21T09:00:00.000Z',
+  not_after: '2026-12-22T09:00:00.000Z',
+};
+
+function mount(store: Store, org: string, items: readonly unknown[], element: ReactNode, path: string) {
+  const client = { request: () => Promise.resolve({ items, next_before: null }) };
+  const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
+  const router = createMemoryRouter([{ path, element }], { initialEntries: [path.replace(':org', org)] });
+  render(
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+}
+
+describe('the sub-page of the open deploy requests', () => {
+  it('lists every request with its workgroup and approval page', async () => {
+    const t = await taskWorld();
+    mount(t.store, t.org, [ITEM], <DeploysScreen />, '/o/:org/deploys');
+    await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
+    expect(screen.getByTestId('home.deploys.page')).toBeVisible();
+  });
+
+  it('says so while none waits, and names a workgroup neutrally before the organization is read', async () => {
+    mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys');
+    await waitFor(() => expect(screen.getByText('No production deploy waits for your approval.')).toBeVisible());
+    cleanup();
+    mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [ITEM], <DeploysScreen />, '/o/:org/deploys');
+    await waitFor(() => expect(screen.getByText('Workgroup “a workgroup”')).toBeVisible());
+  });
+
+  it('tells a list it leads how many requests it read', async () => {
+    const counted = vi.fn();
+    mount(
+      createStore(),
+      '0190f000-0000-7000-8000-00000000000a',
+      [ITEM],
+      <DeployApprovalList org="0190f000-0000-7000-8000-00000000000a" wgName={() => 'Ops'} onCount={counted} />,
+      '/o/:org',
+    );
+    await waitFor(() => expect(counted).toHaveBeenLastCalledWith(1));
+    expect(counted).toHaveBeenCalledWith(0);
+  });
+});

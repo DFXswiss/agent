@@ -328,6 +328,8 @@ export function HomeSituationScreen() {
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
+  // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
+  const [deploys, setDeploys] = useState(0);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
@@ -401,12 +403,14 @@ export function HomeSituationScreen() {
                 <DeployApprovalList
                   org={org}
                   wgName={(id) => workgroupLabel(t, directory, state, id)}
+                  onCount={setDeploys}
                   testId="home.situation.deploys"
                 />
                 <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} asking={named} now={now} />
               </>
             ),
-            leading: requests,
+            // both lead the list: it says nothing waits only while neither waits
+            leading: requests + deploys,
           })}
         />
       )}

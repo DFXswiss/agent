@@ -133,6 +133,13 @@ def test_a_person_who_does_not_read_the_workgroup_gets_no_record(bench: Bench) -
     assert [recipient for recipient, _ref in _told(bench)] == [scene.reader.id]
 
 
+def test_a_target_that_asks_nobody_opens_no_record(bench: Bench) -> None:
+    target, device = bench.created(ask=[])
+    _propose(bench, target, device)
+    assert _records(bench, target) == []
+    assert _told(bench) == []
+
+
 def test_a_newer_proposal_supersedes_the_older_request(bench: Bench) -> None:
     scene = bench.desk.scene
     target, device = bench.created()

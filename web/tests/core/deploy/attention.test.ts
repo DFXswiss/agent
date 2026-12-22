@@ -60,6 +60,8 @@ describe('the records of open deploy requests', () => {
       item(T1, 'x'),
       item('x', R1),
       item(T1, R1, { since: 'x' }),
+      item(T1, R1, { since: 1 }),
+      item(T1, R1, { not_after: null }),
       null,
       'x',
     ]) {

@@ -29,7 +29,9 @@ export const deployKey = (entry: DeployEntry): string => `${entry.record.target}
 
 /** The number of `deploy.attention` rows the store holds: a new one reads the records again. */
 function deployNotices(rows: Readonly<Record<string, { readonly kind: string }>>): number {
-  return Object.values(rows).filter((row) => row.kind === DEPLOY_ATTENTION_KIND).length;
+  let count = 0;
+  for (const row of Object.values(rows)) if (row.kind === DEPLOY_ATTENTION_KIND) count += 1;
+  return count;
 }
 
 /** The signed-in person's records of the organization with their workgroup names; null until the first read. */
@@ -79,12 +81,16 @@ export interface DeployApprovalListProps {
   readonly org: string;
   /** The name of a workgroup as the page shows it. */
   readonly wgName: (wg: string) => string;
+  /** Told how many requests it read (0 until the first read): a list it leads counts them as its entries. */
+  readonly onCount?: (count: number) => void;
   readonly testId?: string;
 }
 
-export function DeployApprovalList({ org, wgName, testId = 'home.deploys' }: DeployApprovalListProps) {
+export function DeployApprovalList({ org, wgName, onCount, testId = 'home.deploys' }: DeployApprovalListProps) {
   const { t } = useI18n();
   const entries = useDeployEntries(org, wgName);
+  const count = entries?.length ?? 0;
+  useEffect(() => onCount?.(count), [onCount, count]);
   if (entries === null || entries.length === 0) return null;
   const titleId = `${testId.replace(/\./g, '-')}-title`;
   return (

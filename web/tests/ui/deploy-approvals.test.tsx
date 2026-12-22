@@ -6,9 +6,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
+import { putPage } from '../../src/core/store/slices/notifications';
 import { I18nProvider } from '../../src/ui/i18n';
 import { DeployApprovalList } from '../../src/ui/screens/home/DeployApprovals';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { notification } from '../core/notifications/rows';
 import { appStandIn } from './app-stand-in';
 
 afterEach(() => cleanup());
@@ -32,10 +34,12 @@ const item = (index: number) => {
   };
 };
 
-function show(count: number) {
+function show(count: number, answer?: () => Promise<unknown>) {
   const items = Array.from({ length: count }, (_, index) => item(index));
-  const client = { request: () => Promise.resolve({ items, next_before: null }) };
+  const client = { request: answer ?? (() => Promise.resolve({ items, next_before: null })) };
   const store = createStore();
+  // a notice of a deploy request among other notices: the list reads its requests again on each new one
+  putPage(store, [notification('n1'), notification('n2', { kind: 'deploy.attention' })], null);
   const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
   return render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
@@ -64,6 +68,25 @@ describe('the open deploy requests of the user', () => {
     show(3);
     await waitFor(() => expect(screen.getAllByTestId('home.deploys.list.item')).toHaveLength(3));
     expect(screen.queryByTestId('home.deploys.show-all')).toBeNull();
+  });
+
+  it('shows nothing when the read fails, and keeps nothing of an answer after it is gone', async () => {
+    let failed = false;
+    const { container } = show(0, () => {
+      failed = true;
+      return Promise.reject(new Error('offline'));
+    });
+    await waitFor(() => expect(failed).toBe(true));
+    expect(container).toBeEmptyDOMElement();
+    cleanup();
+    let answer: (value: unknown) => void = () => undefined;
+    const { unmount } = show(0, () => new Promise((resolve) => (answer = resolve)));
+    unmount();
+    answer({ items: [item(0)], next_before: null });
+    let late: (value: unknown) => void = () => undefined;
+    const second = show(0, () => new Promise((_resolve, reject) => (late = reject)));
+    second.unmount();
+    late(new Error('late'));
   });
 
   it('shows nothing while no request waits', async () => {
