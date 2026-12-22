@@ -2732,6 +2732,7 @@ Deltas of different subscriptions are not merged.
   meaning no agent ran (`capacity_exhausted`, `model_outdated`, `device_failed`;
   `agent_hub.sessions.derive.ran_no_agent_sql`, as for `resume_from`), so a start that failed otherwise before its
   restore may let the hub offer the checkpoint once more - two failures from it still retire it for good.
+  A session the hub ended `runner_not_updated` before it worked is skipped the same way (`derive.NO_AGENT_REASONS`).
   The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
@@ -3751,7 +3752,8 @@ Log: `runner.central channel_reported`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
-and are candidates of the election as before (D-538-1).
+and are candidates of the election only for an owner no central executor is eligible for (D-538-1, amended by
+the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes").
 
 ### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
 
@@ -6319,6 +6321,19 @@ The state is kept again whenever the read differs from the kept one
 (another VM, another pairing, other bytes: `state_sha256`, migration `20261212103501_orchestrator_claim`), so a move
 never restores the state of the claim's time.
 The row never leaves the device.
+**Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
+`orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
+`work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
+A hub `restore` for a new main session that has no row here is `moves.adopt`.
+The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
+one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new
+session.
+The state then opens under the ended session's AAD only, the new VM imports it, and the row and a state sealed anew
+under the new session's AAD belong to the new session; `claimed` is reported.
+A new session that does not run reports nothing, and the hub's next order retries.
+A failure of the guest reports `missing` with the state kept, and the hub's restore bound ends one that keeps failing.
+A refusal by the device's own rows, or a state it cannot open, reports `missing` with nothing kept, and the hub revokes
+the agent.
 The retire hook vouches for a paused
 orchestrator session whose state is kept for the pairing it holds, so the golden switch moves it although it has no
 context checkpoint; every other session with a handed-over orchestrator it holds with `checkpoint_missing`, a hold that

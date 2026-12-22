@@ -188,6 +188,27 @@ describe('parseFleet', () => {
     });
   });
 
+  it('reads the start failures the hub judged (rule E-78 point 6) and drops none or a malformed value', () => {
+    const judged = (start_failures: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ start_failures })] }).devices[0]!;
+    const failing = { count: 17, failing: true, threshold: 3, window_seconds: 1800 };
+    const calm = { count: 0, failing: false, threshold: 3, window_seconds: 1800 };
+    expect(judged(failing).start_failures).toEqual(failing);
+    expect(judged(calm).start_failures).toEqual(calm);
+    for (const bad of [
+      undefined,
+      null,
+      { count: 17, failing: 'yes', threshold: 3, window_seconds: 1800 },
+      { count: -1, failing: true, threshold: 3, window_seconds: 1800 },
+      { count: 17, failing: true, threshold: 0, window_seconds: 1800 },
+      { count: 17, failing: true, threshold: 3 },
+    ]) {
+      const device = judged(bad);
+      expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
+      expect(device.start_failures, JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('reads the runner version the hub judged (KONZEPT E-89) and "not known" for none or a malformed one', () => {
     const judged = (runner_version: unknown) =>
       parseFleet({ ...body(), devices: [deviceJson({ runner_version })] }).devices[0]!;
