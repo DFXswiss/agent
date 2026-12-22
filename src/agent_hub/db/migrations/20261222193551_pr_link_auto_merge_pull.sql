@@ -16,7 +16,8 @@
 -- organization) - as `hub.pr_link_watch` keeps them (20261221213001_pr_watch_pull, ADR-1137 section 8).
 --
 -- `hub.pr_link_auto_merge_pull()` keeps them current for every writer, also the previous hub code, which writes the
--- same rows without the two columns: before the insert of a setting row it sets them from the link's newest task link,
+-- same rows without the two columns: before the insert of a setting row that names no pull request (a restore names
+-- the exported one and keeps it) it sets them from the link's newest task link,
 -- and after the insert of a task link (`hub.core_pull_task`) of an involvement row it sets them anew for that row's link
 -- when the link has a setting row and its newest task link names another pull request. The previous hub code runs on
 -- this schema unchanged. The row history of the table watches every column, so a changed pull request is kept like a
@@ -38,6 +39,11 @@ DECLARE
   found_number integer;
 BEGIN
   IF TG_TABLE_NAME = 'pr_link_auto_merge' THEN
+    -- an insert that names the pull request keeps it: a restore inserts the setting rows before the involvement rows
+    -- of their links (`agent_hub.backup.tables.RULES`), so nothing could be found yet (Review 2 of #2085 at 2884b2d9)
+    IF NEW.repo_id IS NOT NULL THEN
+      RETURN NEW;
+    END IF;
     link_wg := NEW.wg_id;
     link_epoch := NEW.epoch;
     link_tag := NEW.tag;
@@ -68,6 +74,7 @@ BEGIN
   RETURN NULL;
 END
 $$;
+REVOKE ALL ON FUNCTION hub.pr_link_auto_merge_pull() FROM PUBLIC;
 
 CREATE TRIGGER pr_link_auto_merge_pull BEFORE INSERT ON hub.pr_link_auto_merge
   FOR EACH ROW EXECUTE FUNCTION hub.pr_link_auto_merge_pull();

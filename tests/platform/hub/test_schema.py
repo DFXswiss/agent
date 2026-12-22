@@ -4781,6 +4781,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_claimed_now",
         "core_pull_changed",
         "core_pull_changed_by",
+        "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
