@@ -1986,6 +1986,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
   the failed session, as §4.6.5).
   It takes that prompt again as well for a turn that ended (`idle`) to wait for a subagent or an operation at work below it, after which the watchdog ended the session's resume, unless a credit, budget, model-quota or model-switch pause came after the turn (task 01a29cae of 2026-12-22).
+  The same holds for such a turn after which the session's agent exited while it rested (`agent_exited` from `idle` or from a `suspended` after the turn, task 01a29fc0 of 2026-12-22, ADR-371 addendum).
   The attempt after a resume the watchdog ended avoids that device while another one is eligible (like a failed
   start, §4.6.2 point 8, without counting as a start failure).
   Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a

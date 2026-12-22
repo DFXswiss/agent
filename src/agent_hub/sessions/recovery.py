@@ -29,7 +29,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   until a person wrote again; the failure then comes from its resume, the guest's report of its ended agent or the
   watchdog; or a turn that ended to wait for a subagent or an operation at work below it, after which the session's
   resume stalled and the watchdog ended it - on 2026-12-22 (task 01a29cae) the subagent's end woke nobody and the task
-  stood `failed`, `_repeats_open`), unless a prompt reached the hub after the break, which replaces it - stored once as
+  stood `failed`, `_repeats_open` - or after which its agent exited while it rested, task 01a29fc0 of 2026-12-22),
+  unless a prompt reached the hub after the break, which replaces it - stored once as
   `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
   checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
   for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
@@ -229,6 +230,10 @@ def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Route
 
 
 RESUMING = "resuming"
+AGENT_EXITED = "agent_exited"
+RESTING = frozenset({"idle", "suspended"})
+"""States a main session rests in after its turn ended (`_repeats_open`): `idle`, or `suspended` by the idle rule or
+because its VM stopped or vanished; a pause for a reason after the turn is excluded by `paused_since`."""
 TURN_ENDED_SQL = (
     "SELECT n.received_at FROM hub.session_transition w JOIN hub.session_transition n"
     " ON n.session_id = w.session_id AND n.seq = w.seq + 1"
@@ -258,8 +263,15 @@ def _repeats_open(
     device, its device resumed it 2 minutes later and that resume never ended; the subagent's end woke nobody). Its
     instruction is unanswered like that of a cut turn: the attempt takes it again. A later prompt replaces it, as for a
     cut (`_repeats_cut`). A session paused for a reason after its turn (`paused_since`) is left as before: its device
-    resumed it for a continuation the hub cannot see, so nothing is taken and the task stays `failed`."""
-    if cause != STALLED or was != RESUMING:
+    resumed it for a continuation the hub cannot see, so nothing is taken and the task stays `failed`.
+
+    The same holds for a main session whose agent exited while it rested (`agent_exited` from `idle`, or from a
+    `suspended` the runner wrote when its VM stopped or vanished, `RESTING`) with work below it (task 01a29fc0,
+    2026-12-22: four main sessions waited `idle` for their subagents when their agent ended; the runner stopped the
+    subagents with their parent, nothing woke the task, and it stood `failed` until a person wrote). Without work below
+    it such a session only rests (`rests`), as before."""
+    resting = (cause == STALLED and was == RESUMING) or (cause == AGENT_EXITED and was in RESTING)
+    if not resting:
         return False
     rested_at = turn_ended(connection, session_id)
     if rested_at is None or paused_since(connection, session_id, rested_at) or not open_below(connection, session_id):

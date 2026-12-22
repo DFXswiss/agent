@@ -92,16 +92,6 @@ def fails_from_rest(desk: Desk, first: str) -> None:
     desk.transition(first, "failed", "agent_exited")
 
 
-def assert_failed(desk: Desk, task: str, first: str) -> None:
-    """The task is `failed` as before the rest rule (attention `blocked`), it never turned `idle` after the failure,
-    and no attempt was made."""
-    assert desk.task(task)["state"] == "failed"
-    assert attention(desk, task)[0] == "blocked"
-    assert task_states(desk, task)[-1] == "failed"
-    assert rests(desk, task, first) is False
-    assert mains(desk, task) == [first]
-
-
 @pytest.mark.parametrize(
     ("before", "pause"),
     [
@@ -150,12 +140,33 @@ def test_the_idle_subagent_that_fails_with_it_keeps_the_task_waiting(desk: Desk)
     assert mains(desk, task) == [first]
 
 
+def assert_started_again(desk: Desk, task: str, first: str) -> str:
+    """The platform started the main session again (ADR-371, `recovery._repeats_open`): one attempt that takes the
+    failed session's last instruction again (`redeliver_event_id`), the task `scheduling` (not `failed`), and the audit
+    row `session.recovered` with the cause; the attempt's ID. While a subagent still works the task reads `working`."""
+    assert rests(desk, task, first) is False
+    lost, attempt = mains(desk, task)
+    assert lost == first
+    # the stored state: the task's answer would list a child `idle` with the cut's reason, which its contract does not
+    # name yet (a gap of its own, outside this change)
+    [state] = desk.rows("SELECT state FROM hub.task WHERE id = %s", task)
+    assert state[0] in ("scheduling", "working")
+    assert "failed" not in task_states(desk, task)
+    [recovered] = audit_rows(desk, "session.recovered")
+    assert recovered[2] == attempt
+    found = desk.rows("SELECT recovery_cause, redeliver_event_id FROM hub.session WHERE id = %s", first)
+    assert found[0][1] is not None
+    [cause] = desk.rows("SELECT recovery_cause FROM hub.session WHERE id = %s", attempt)
+    assert cause[0] == "agent_exited"
+    return attempt
+
+
 @pytest.mark.parametrize("case", ["working", "starting", "cut", "finished_later", "grandchild"])
-def test_a_subagent_at_work_keeps_the_task_failed(desk: Desk, case: str) -> None:
+def test_a_subagent_at_work_starts_the_main_session_again(desk: Desk, case: str) -> None:
     """Review 2 of #1198, defect 1: the main session ended its turn to wait for a subagent that still works. The
     restart cuts the child's turn too, the runner stops a child whose parent ended and its end pings no ended parent,
-    so nothing would ever wake the task. While a child works the task reads `working` (any working session); once the
-    child ended (here the guest's report of its agent, as in the case) the task is `failed` as before, never `idle`.
+    so nothing would ever wake the task. Before task 01a29fc0 the task then stood `failed` until a person wrote; now
+    the platform starts the main session again with its last instruction, once, as for a stalled resume (#1996).
     Each case: a child `working`, one whose first instruction was not taken yet, one whose turn the platform cut
     (`device_restart`), one whose turn ended only after the main session's rest began (its `subagent.finished` woke
     nobody), and an idle child whose own subagent works."""
@@ -173,10 +184,35 @@ def test_a_subagent_at_work_keeps_the_task_failed(desk: Desk, case: str) -> None
     else:
         below = child_of(desk, child_of(desk, first), "prompt_delivering", "working")
     fails_from_rest(desk, first)
-    assert rests(desk, task, first) is False
+    assert_started_again(desk, task, first)
     desk.hub.clock.advance(1)
     desk.transition(below, "failed", "agent_exited")
-    assert_failed(desk, task, first)
+    assert desk.task(task)["state"] == "scheduling"  # the child's end changes nothing: the attempt waits its time
+    assert len(audit_rows(desk, "session.recovered")) == 1
+
+
+def test_an_idle_main_session_whose_agent_exited_with_a_subagent_at_work_is_started_again(desk: Desk) -> None:
+    """The four cases of 2026-12-22 (task 01a29fc0): the main session waited `idle` for its subagents and its agent
+    ended (there the unit's `RuntimeMaxSec`); the guest reported `agent_exited` straight from `idle`."""
+    task, first = idle(desk)
+    child_of(desk, first, "prompt_delivering", "working")
+    desk.hub.clock.advance(1)
+    desk.transition(first, "failed", "agent_exited")
+    assert_started_again(desk, task, first)
+
+
+def test_a_prompt_after_the_rest_replaces_the_instruction(desk: Desk) -> None:
+    """A prompt that reached the hub after the rest began replaces the instruction, as for a cut (`_repeats_cut`): the
+    attempt takes that prompt, not the old one again."""
+    task, first = idle(desk)
+    child_of(desk, first, "prompt_delivering", "working")
+    desk.hub.clock.advance(1)
+    assert desk.prompt(desk.scene.writer, task).status_code < 300  # undelivered when the agent exits
+    desk.transition(first, "failed", "agent_exited")
+    lost, _attempt = mains(desk, task)
+    assert lost == first
+    [found] = desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first)
+    assert found[0] is None  # the old instruction is not taken again: the attempt takes the new prompt
 
 
 def test_a_subagent_that_ended_before_the_rest_does_not_hold_the_task(desk: Desk) -> None:
@@ -194,11 +230,12 @@ def test_a_subagent_that_ended_before_the_rest_does_not_hold_the_task(desk: Desk
 
 
 @pytest.mark.parametrize("case", ["executing", "accepted", "child", "finished_later"])
-def test_an_operation_at_work_keeps_the_task_failed(desk: Desk, case: str) -> None:
+def test_an_operation_at_work_starts_the_main_session_again(desk: Desk, case: str) -> None:
     """Review 2 of #1198, defect 1: the main session ended its turn to wait for an operation. The runner goes on with
     it after the failure, but its `operation.finished` wakes only a live session, so its result would reach nobody:
-    the task stays `failed`. Each case: the main session's operation `executing` or `accepted`, one of an idle child,
-    and one that became final only after the rest began (the same answer before and after it ended)."""
+    the platform starts the main session again with its last instruction (task 01a29fc0). Each case: the main
+    session's operation `executing` or `accepted`, one of an idle child, and one that became final only after the rest
+    began (the same answer before and after it ended)."""
     task, first = idle(desk)
     if case == "child":
         operation_of(desk, child_of(desk, first), "executing")
@@ -208,7 +245,7 @@ def test_an_operation_at_work_keeps_the_task_failed(desk: Desk, case: str) -> No
     else:
         operation_of(desk, first, case)
     fails_from_rest(desk, first)
-    assert_failed(desk, task, first)
+    assert_started_again(desk, task, first)
 
 
 def test_an_operation_that_ended_in_the_turn_does_not_hold_the_task(desk: Desk) -> None:
