@@ -311,7 +311,7 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
             polled = worker.submit(_post, scene, request(session, 2))
             _wait_for_audit_waiter(scene)
             judged = f"UPDATE hub.work_start SET {change} WHERE session_id = %(session)s"
-            writer.execute(judged, {**values, "session": session})  # type: ignore[arg-type]
+            writer.execute(judged, {**values, "session": session})
         assert polled.result(timeout=10).json() == {"state": answer}
 
 
