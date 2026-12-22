@@ -684,7 +684,16 @@ function VmTotal({ device, groups = true }: { readonly device: FleetDevice; read
   const held = groups ? GROUPS.filter((group) => device.group_counts[group] > 0) : [];
   return (
     <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.vms" data-total={vmCount(device)}>
-      <span className="font-mono tabular-nums">{units.number(vmCount(device))}</span>
+      <span>
+        <span className="font-mono tabular-nums">{units.number(vmCount(device))}</span>
+        {/* a phone's row has no head: the word says what the number counts (the device page names it as its label) */}
+        {groups && (
+          <span className="md:hidden" data-testid="platform-fleet.device.vms.word">
+            {' '}
+            {t('platform-fleet.inventory.word')}
+          </span>
+        )}
+      </span>
       {held.length > 0 && (
         <span className="text-xs text-gray-600" data-testid="platform-fleet.device.vms.groups">
           {held
@@ -800,6 +809,8 @@ const HARDWARE_HEADERS = {
   ram: 'platform-fleet.col.ram',
   disk: 'platform-fleet.col.disk',
 } as const;
+/** The hardware columns in their order, each also a choice of the landing page's sort select. */
+const HARDWARE_SORTS = ['type', 'model', 'chip', 'variant', 'cores', 'ram', 'disk'] as const;
 
 /** The hardware of a device in one line of the full list: each known part and figure with its column's name; nothing
  *  for a device that reported none. */
@@ -894,19 +905,22 @@ function Tile(props: {
   return (
     <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
       <span className="min-w-0 text-xs leading-4 text-gray-600">{props.label}</span>
-      <span className="flex min-w-0 flex-col items-end md:items-start md:self-end">
-        <span
-          className={`text-xl font-bold tabular-nums tracking-tight md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
-          data-tone={tone}
-        >
-          {props.value === null ? '–' : units.number(props.value)}
-        </span>
-        {props.hint !== undefined && (
-          <span className="text-xs text-gray-600 md:mt-1" data-testid={`platform-fleet.tile.${props.id}.hint`}>
-            {props.hint}
-          </span>
-        )}
+      <span
+        className={`justify-self-end text-xl font-bold tabular-nums tracking-tight md:justify-self-start md:self-end md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
+        data-tone={tone}
+      >
+        {props.value === null ? '–' : units.number(props.value)}
       </span>
+      {/* the quiet second figure on a line of its own across the tile below `md`, so a long hint never squeezes the
+          label's track to nothing; below the figure from `md` on */}
+      {props.hint !== undefined && (
+        <span
+          className="col-span-2 min-w-0 text-right text-xs text-gray-600 md:col-span-1 md:-mt-1 md:text-left"
+          data-testid={`platform-fleet.tile.${props.id}.hint`}
+        >
+          {props.hint}
+        </span>
+      )}
     </div>
   );
 }
@@ -1267,6 +1281,12 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               {hardware && <option value="disk_use">{t('platform-fleet.landing.sort.disk_use')}</option>}
               <option value="active">{t('platform-fleet.landing.sort.active')}</option>
               <option value="vms">{t('platform-fleet.landing.sort.vms')}</option>
+              {/* every sortable head of the table has its option, so the select always names the order shown */}
+              {HARDWARE_SORTS.map((column) => (
+                <option key={column} value={column}>
+                  {t(HARDWARE_HEADERS[column])}
+                </option>
+              ))}
             </select>
           </label>
           <label htmlFor={ids.presence} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>

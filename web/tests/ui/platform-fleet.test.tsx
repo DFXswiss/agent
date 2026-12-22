@@ -251,6 +251,12 @@ describe('platform overview: the landing page', () => {
     expect(tile('active')).toHaveTextContent(/^Active sessions32 active VMs$/);
     expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(/^2 active VMs$/);
     expect(tile('vms')).toHaveTextContent(/^VMs in total5with reserve, stopped and set aside$/);
+    // a tile's hint takes a line of its own across the tile below `md`, so the label keeps its track (label, figure and
+    // hint are the tile's three grid items); below the figure from `md` on
+    const hint = screen.getByTestId('platform-fleet.tile.vms.hint');
+    expect(hint.parentElement).toBe(tile('vms'));
+    expect(tile('vms').children).toHaveLength(3);
+    expect(hint).toHaveClass('col-span-2', 'md:col-span-1');
     expect(tile('low')).toHaveTextContent(/^Devices with low capacity1$/);
     expect(within(tile('low')).getByText('1')).toHaveAttribute('data-tone', 'warn');
     // the figures of the hub (and the listed devices it flags as low on capacity); no tile of a paused count apart
@@ -414,7 +420,22 @@ describe('platform overview: the landing page', () => {
       within(screen.getByTestId('platform-fleet.filter.sort'))
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['Newest first', 'Name', 'State', 'CPU', 'Active work', 'Most VMs']);
+    ).toEqual([
+      'Newest first',
+      'Name',
+      'State',
+      'CPU',
+      'Active work',
+      'Most VMs',
+      // every sortable head has its option (Review 2 of 0ec109e)
+      'Type',
+      'Model',
+      'Chip',
+      'Variant',
+      'CPU cores (logical)',
+      'Total memory',
+      'Total disk',
+    ]);
     // "most VMs": the inventory decides, the most first
     fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'vms' } });
     expect(order()).toEqual([OTHER_DEVICE, DEVICE]);
@@ -571,7 +592,9 @@ describe('platform overview: the landing page', () => {
     expect(devices()[0]).toHaveAttribute('data-online', 'false');
     // a row is what a row of the landing page shows
     const row = devices()[1]!;
-    expect(within(row).getByTestId('platform-fleet.device.vms')).toHaveTextContent(/^0$/);
+    // the number with its word, which a phone's row needs without a head
+    expect(within(row).getByTestId('platform-fleet.device.vms')).toHaveTextContent(/^0 VMs$/);
+    expect(within(row).getByTestId('platform-fleet.device.vms.word')).toHaveClass('md:hidden');
     expect(within(row).getByTestId('platform-fleet.device.online')).toHaveTextContent('Online');
   });
 
@@ -1899,6 +1922,15 @@ describe('platform overview: the hardware of every device', () => {
     // a figure with the most first, a device without it last
     sortBy('cores');
     expect(header('cores')).toHaveAttribute('aria-sort', 'descending');
+    // the sort select names the order a head chose, and its first option leads back to the hub's order
+    const select = screen.getByTestId('platform-fleet.filter.sort');
+    expect(select).toHaveValue('cores');
+    sortBy('chip');
+    expect(select).toHaveValue('chip');
+    fireEvent.change(select, { target: { value: '' } });
+    expect(select).toHaveValue('');
+    expect(order()).toEqual([DEVICE, OTHER_DEVICE, THIRD, FOURTH, FIFTH]);
+    sortBy('cores');
     expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FIFTH, FOURTH]);
     sortBy('ram');
     expect(order().slice(0, 2)).toEqual([DEVICE, OTHER_DEVICE]);
