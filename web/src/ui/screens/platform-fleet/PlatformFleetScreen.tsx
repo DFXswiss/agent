@@ -678,7 +678,16 @@ function CpuUse({ item }: { readonly item: DeviceItem }) {
 /** The device's VMs as the hub lists them – the whole inventory (`vmCount`, the number of the hub's listed VMs over its
  *  groups) – with its groups that hold any, in words; without them (`groups` false) on the device page, whose group
  *  disclosures carry the same counts (06-web.md §12.3b). */
-function VmTotal({ device, groups = true }: { readonly device: FleetDevice; readonly groups?: boolean }) {
+function VmTotal({
+  device,
+  groups = true,
+  word = false,
+}: {
+  readonly device: FleetDevice;
+  readonly groups?: boolean;
+  /** The word "VMs" after the number below `md`: only where no label names the number (the landing table's row). */
+  readonly word?: boolean;
+}) {
   const { t } = useI18n();
   const units = useUnits();
   const held = groups ? GROUPS.filter((group) => device.group_counts[group] > 0) : [];
@@ -686,8 +695,9 @@ function VmTotal({ device, groups = true }: { readonly device: FleetDevice; read
     <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.vms" data-total={vmCount(device)}>
       <span>
         <span className="font-mono tabular-nums">{units.number(vmCount(device))}</span>
-        {/* a phone's row has no head: the word says what the number counts (the device page names it as its label) */}
-        {groups && (
+        {/* a phone's row of the landing table has no head: the word says what the number counts (the full list and
+            the device page name it with their own label) */}
+        {word && (
           <span className="md:hidden" data-testid="platform-fleet.device.vms.word">
             {' '}
             {t('platform-fleet.inventory.word')}
@@ -1154,7 +1164,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     {
       id: 'vms',
       header: t('platform-fleet.col.vms'),
-      cell: (item) => <VmTotal device={item.device} />,
+      cell: (item) => <VmTotal device={item.device} word />,
       align: 'end',
       sortable: true,
     },

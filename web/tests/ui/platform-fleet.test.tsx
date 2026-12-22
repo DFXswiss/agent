@@ -322,6 +322,10 @@ describe('platform overview: the landing page', () => {
     // its active work apart from its inventory, which keeps every group the hub counts
     expect(within(studio).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^3 sessions2 active VMs$/);
     expect(within(studio).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '5');
+    // a phone's row has no head: the number says what it counts below `md`
+    const vmsWord = within(studio).getByTestId('platform-fleet.device.vms.word');
+    expect(vmsWord).toHaveTextContent(/^VMs$/);
+    expect(vmsWord).toHaveClass('md:hidden');
     expect(within(studio).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^2 agent VMs · 1 reserve VM · 1 work VM · 1 set aside$/,
     );
@@ -592,9 +596,10 @@ describe('platform overview: the landing page', () => {
     expect(devices()[0]).toHaveAttribute('data-online', 'false');
     // a row is what a row of the landing page shows
     const row = devices()[1]!;
-    // the number with its word, which a phone's row needs without a head
-    expect(within(row).getByTestId('platform-fleet.device.vms')).toHaveTextContent(/^0 VMs$/);
-    expect(within(row).getByTestId('platform-fleet.device.vms.word')).toHaveClass('md:hidden');
+    // the number alone: the row names it with its own label "All VMs", so no second word
+    expect(row).toHaveTextContent('All VMs: 0');
+    expect(within(row).getByTestId('platform-fleet.device.vms')).toHaveTextContent(/^0$/);
+    expect(within(row).queryByTestId('platform-fleet.device.vms.word')).toBeNull();
     expect(within(row).getByTestId('platform-fleet.device.online')).toHaveTextContent('Online');
   });
 
