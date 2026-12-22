@@ -1521,8 +1521,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_at", TS),
         ("installation_id", BI),
         ("account_id", BI),
-        # ADR-1778 section 9 (migration 20261221090532_github_app_head_read_installation): one more installation of the
-        # same App the organization authorizes for the central builds' head read, both set or neither
+        # the second installation of the same App for the central build head read (migration
+        # 20261221090532_github_app_head_read_installation, #1890): numbers of GitHub, no personal data
         ("head_read_installation_id", BI),
         ("head_read_account_id", BI),
     ],
@@ -1766,6 +1766,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claimed", BOOL),
         # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
         ("changed_at", TS),
+        # the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)
+        ("review2_model", T),
     ],
     "core_check": [
         ("id", U),
@@ -1797,6 +1799,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("author", T),
         ("at", TS),
         ("read_at", TS),
+        # the model of a Review 2 and whether it was read (migration 20261221172108_core_review_model): a model number
+        # and a flag, no personal data
+        ("model", T),
+        ("model_read", BOOL),
     ],
     "core_pull_change": [
         ("id", U),
