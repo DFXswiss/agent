@@ -13,6 +13,7 @@ Its counts were written by hand and are stale where its own lines say so.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](M64.md); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #1957: the new route `GET /v1/tasks/{task}/follow` holds as [M69](M69.md) (one row more than the counts above, held); `PUT /v1/tasks/{task}/fields` is repaired for its sub-tasks with #1957's figures in [V39](V39.md); its state stays `violation V39` only for the CI cells of a status change of a supervised task, which #1957 does not change, until a run of CI measures them within the bound.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](M68.md); the counts above leave it out.
+- Since #2109: the three new routes of the minimal VM launcher (behind the switch `vm_launcher`) hold as [M72](M72.md), also with another transaction holding the global audit lock; the counts above leave them out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](F3.md), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](V59.md), measured with a held audit lock; the counts above leave it out.
