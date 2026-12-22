@@ -16,7 +16,14 @@ import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { selectCountsSignature } from '../../../core/tasks/counts';
 import { FIGURE_ORDERS, hubDecides, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
-import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
+import {
+  clientFiltered,
+  loadOverview,
+  loadOverviewMore,
+  type OverviewQueryPart,
+  selectOverview,
+} from '../../../core/tasks/overview';
+import { QueryLocked } from './QueryBar';
 import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
 import { useNotUnique } from './fieldkit';
 import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
@@ -103,6 +110,8 @@ export interface TaskTableProps {
   readonly githubRepo?: string;
   /** Filters of sealed columns in the browser (the dashboard's label filter, ADR-455; empty: none). */
   readonly columns?: readonly ColumnFilter[];
+  /** The browser's part of a query of the query language (ADR-906 section 6, WM-11; null: none). */
+  readonly query?: OverviewQueryPart | null;
   /** "Only not unique" of the dashboard: just the tasks the agent tool counts as not unique (`useNotUnique`). */
   readonly notUnique?: boolean;
   /** Show the workgroup of each row (lists of several workgroups). */
@@ -417,6 +426,7 @@ export function TaskTable({
   githubOrg = '',
   githubRepo = '',
   columns = NO_COLUMNS,
+  query: queryPart = null,
   notUnique = false,
   showWorkgroup = false,
   group = null,
@@ -440,8 +450,8 @@ export function TaskTable({
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
-    () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns }),
-    [org, lists, state, search, githubOrg, githubRepo, columns],
+    () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns, query: queryPart }),
+    [org, lists, state, search, githubOrg, githubRepo, columns, queryPart],
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
@@ -460,9 +470,13 @@ export function TaskTable({
   // person groups by the row itself and reads none)
   useTitles(view.merged);
   const groupedBySealed = group !== null && sealedColumn(group.by);
+  // a query evaluated in the browser reads the labels and custom field values of the rows as well (WM-11)
+  const readsFields = queryPart !== null && queryPart.where !== null;
   useEffect(() => {
-    if ((columns.length > 0 || groupedBySealed) && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
-  }, [app, columns, groupedBySealed, view.merged]);
+    if ((columns.length > 0 || groupedBySealed || readsFields) && view.merged.length > 0) {
+      void loadTaskFields(app.tasks, view.merged);
+    }
+  }, [app, columns, groupedBySealed, readsFields, view.merged]);
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);
@@ -577,6 +591,7 @@ export function TaskTable({
           </button>
         </div>
       )}
+      <QueryLocked count={view.locked ?? 0} />
       {notUnique && scannedAll === false && (
         <p role="status" className="text-amber-800" data-testid="tasks.not-unique-unknown">
           {t('tasks.not-unique-unknown')}

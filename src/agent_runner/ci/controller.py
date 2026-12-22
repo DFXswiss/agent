@@ -13,13 +13,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`AppGitHub.first_review`) gets the gate `.github/workflows/ci-after-review-1.yml` started once per pull request
    and head (`AppGitHub.dispatch_gate`, kept in the ledger as `gated`) - also when a person set the label on GitHub
    after the comment, which no workflow trigger sees, and for a comment whose spaced JSON the gate's job condition
-   skipped. It is not started when a light workflow has a run on the head already (`AppGitHub.gate_started`: the
+   skipped. It is not started when each light workflow has a run on the head already (`AppGitHub.gate_started`: the
    gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
    label `ci` came after the Review 1 comment and no dispatched run of the gate since it, named `gate pr <n>
    dispatch`, is still queued or running, or the gate's own run of that comment, named `gate pr <n> comment <id>`, has
-   ended without a dispatch; while that run is not listed within `GATE_RUN_CREATED_S` (600 s) of the comment, or
-   still runs, nothing is started, and a run not listed once that window has passed never comes, so the gate is
-   dispatched once for the head; only a block of the first review run counts as the Review 1 comment),
+   ended without dispatching every light workflow; while that run is not listed within `GATE_RUN_CREATED_S` (600 s) of
+   the comment, or still runs, nothing is started, and a run not listed once that window has passed never comes, so the
+   gate is dispatched once for the head; only a block of the first review run counts as the Review 1 comment),
    so never in the window between the comment and the dispatch of its gate - also not for the platform's own Review 1,
    whose label comes right before the comment, nor while the platform's own start of the gate after it added the
    label (`pull_update.start_gate`) has not dispatched yet. A repository without the gate answers `404` (`absent`);
@@ -1250,13 +1250,13 @@ class Controller:
         """Step 1b of the module docstring (ADR-1145): the gate of the light checks of GitHub Actions for a pull request
         whose light checks may start (`light_allowed`: no draft, or a draft that carries the label `ci`) and whose
         current head has the defect-free Review 1 comment the A38 guard counts (`first_review`), once per pull request
-        and head (`gated`, kept in the ledger). It is not started when a light workflow has a run on the head already
+        and head (`gated`, kept in the ledger). It is not started when each light workflow has a run on the head already
         (`gate_started`: the gate dispatched them), and only when the comment's own gate cannot have started them
         (`gate_due`: the label `ci` came after the Review 1 comment and no dispatched run of the gate since it is
-        still queued or running, or the gate's own run of that comment ended without a dispatch) - never in the window
-        between the comment, or the platform's own start after the label, and the dispatch of its gate. For a head the
-        controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`); GitHub is read at most
-        once per `poll_seconds` per head while the gate is not due."""
+        still queued or running, or the gate's own run of that comment ended without dispatching every light workflow) -
+        never in the window between the comment, or the platform's own start after the label, and the dispatch of its
+        gate. For a head the controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`);
+        GitHub is read at most once per `poll_seconds` per head while the gate is not due."""
         key = (repository.key, pull.number, pull.head_sha)
         if not light_allowed(pull) or key in self.gated:  # the label compared as the gate compares it
             return
@@ -1281,7 +1281,7 @@ class Controller:
         self.log(f"ci.gate number={pull.number} sha={pull.head_sha[:12]} outcome={outcome}")
 
     async def _gate_outcome(self, repository: Repository, pull: Pull, known: bool) -> str | None:
-        """The reads and the start of `_gate` at GitHub: `ran` (a light workflow has a run on the head), `dispatched`
+        """The reads and the start of `_gate` at GitHub: `ran` (each light workflow has a run on the head), `dispatched`
         or `absent` (`dispatch_gate`); None when nothing is to be started now - no Review 1 comment of the head (read
         here for a head the controller does not follow), the comment's gate may still dispatch (`gate_due`), or GitHub
         did not answer (logged). A repository whose trusted `.github/pr-guard.json` names `lifecycle.light_workflows`

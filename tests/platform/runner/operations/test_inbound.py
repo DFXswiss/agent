@@ -834,6 +834,76 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
     run(rig, body)
 
 
+def verdict_result(head: str, outcome: str = "passed", *, number: int = 1) -> dict[str, Any]:
+    """A `review.verdict` result of the contract's shape (`result_review_verdict`)."""
+    return {
+        "verdict_id": uuid7(),
+        "repo": "Example-Org/Example-Repo",
+        "number": number,
+        "head_sha": head,
+        "outcome": outcome,
+        "profile": "review",
+    }
+
+
+def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second live test of the coordinator mode (2026-12-21): `github.list_reviews` listed no verdict of head `bf04fbf`
+    although two were recorded - by review subagents on another device. The task's verdicts of any device come from
+    the hub's registration and the kept signed results, with the session and time of their headers; a result of
+    another shape, of another task or a failed one counts for nothing and makes the list incomplete, as a hub that
+    cannot be read does (Review 1 of #1947 on 429f29c: never a silent gap); a hub that registered none is complete."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        first = remote_result(kit_, 1, succeeded(verdict_result("a" * 40)))
+        second = remote_result(kit_, 2, succeeded(verdict_result("a" * 40, "rejected", number=2)))
+        other = remote_result(kit_, 3, succeeded(verdict_result("b" * 40)), task=OTHER_TASK)
+        relabelled = remote_result(kit_, 4, succeeded(commit_result("c" * 40)))
+        failed = remote_result(kit_, 5, {"status": "failed", "error": {"code": "timeout"}})
+        await pull(env)
+        attested = [
+            records.Attested(op, "review.verdict", await event_of(env, op))
+            for op in (second, first, other, relabelled, failed)
+        ]
+        asked: list[tuple[str, tuple[str, ...]]] = []
+        answer: list[list[records.Attested] | None] = [attested]
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested] | None:
+            asked.append((task_id, tuple(types)))
+            return answer[0]
+
+        monkeypatch.setattr(device_api, "task_operations", hub)
+        key = env.sync.storage_key
+        verdicts = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        found = verdicts.found
+        assert asked == [(TASK, ("review.verdict",))]
+        assert sorted(item.operation_id for item in found) == sorted([first, second])
+        assert [(item.at, item.operation_id) for item in found] == sorted(
+            (item.at, item.operation_id) for item in found
+        )
+        outcomes = {item.operation_id: (item.result["head_sha"], item.result["outcome"]) for item in found}
+        assert outcomes == {first: ("a" * 40, "passed"), second: ("a" * 40, "rejected")}
+        assert all(item.type == "review.verdict" and item.at for item in found)
+        assert not verdicts.complete  # three registered verdicts did not open as the task's verdicts
+        answer[0] = attested[:2]  # only the two that open: complete
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == results.TaskVerdicts(
+            found, complete=True
+        )
+        # more registered verdicts than are read (Review 1 of #1947 on 0482dd2): the newest are read, never silently
+        monkeypatch.setattr(results, "VERDICTS_READ", 1)
+        cut = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert ([item.operation_id for item in cut.found], cut.complete) == ([first], False)
+        monkeypatch.setattr(results, "VERDICTS_READ", 1000)
+        answer[0] = []  # the hub registered none: complete and empty
+        empty = results.TaskVerdicts([], complete=True)
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == empty
+        answer[0] = None  # the hub cannot be read (unreachable, refused): empty and incomplete, never silent
+        unread = results.TaskVerdicts([], complete=False)
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == unread
+
+    run(rig, body)
+
+
 def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_tag(rig: Rig) -> None:
     """#592 for `task_pulls`: a duplicate's original names the task's pull request only when it carries the dedupe
     tag of the duplicate (local row or stored result event, in the duplicate's workgroup), as in the pipeline."""
@@ -916,6 +986,41 @@ def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatc
     assert first == filtered_first == [commit]
     assert rest == [[]] * 5
     assert newest_kept == [commit] * device_api.MAX_OPERATIONS  # the oldest commit is the one cut
+
+
+def test_the_task_s_operations_tell_an_unread_hub_from_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1947 on ea74672f: `task_operations` answers None for every hub it could not read (so
+    `github.list_reviews` says `truncated`), `[]` for a task without matching operations, and the whole list, never cut
+    (`results.task_verdicts` cuts it and says so)."""
+    event = "01930009-0000-7000-8000-0000000000e1"
+    verdict = {"id": OTHER_TASK, "type": "review.verdict", "state": "succeeded", "result_event_id": event}
+    other = {"id": OTHER_TASK, "type": "github.commit", "state": "succeeded", "result_event_id": event}
+    many = device_api.MAX_OPERATIONS + 5
+    answers: list[Any] = [
+        None,  # 403/404
+        {"task": {"task_id": OTHER_TASK}, "operations": [verdict]},  # another task than asked for
+        {"task": "x", "operations": [verdict]},  # a malformed task
+        {"task": {"task_id": TASK}, "operations": "x"},  # malformed operations
+        device_api.HUB_UNAVAILABLE,
+        {"task": {"task_id": TASK}, "operations": [other]},  # none of the type
+        {"task": {"task_id": TASK}, "operations": [verdict] * many},  # more than the maximum: every one
+    ]
+
+    async def get(_context: Any, target: str) -> Any:
+        assert target == f"/v1/device/tasks/{TASK}"
+        found = answers.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def main() -> list[list[records.Attested] | None]:
+        return [await device_api.task_operations(None, TASK, ("review.verdict",)) for _ in range(7)]
+
+    monkeypatch.setattr(device_api, "_get", get)
+    *unread, none, every = asyncio.run(main())
+    assert unread == [None] * 5
+    assert none == []
+    assert every == [records.Attested(OTHER_TASK, "review.verdict", event)] * many
 
 
 def test_without_an_enrolled_device_the_hub_names_no_operation() -> None:

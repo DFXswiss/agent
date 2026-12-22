@@ -30,6 +30,7 @@
     "access_order_missing",
     "context_overflow",
     "model_outdated",
-    "combination_unavailable"
+    "combination_unavailable",
+    "runner_not_updated"
   ]
 }

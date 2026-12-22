@@ -46,7 +46,14 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
    (`model_not_allowed`); which access serves it - possibly another one than the parent's - and whether the owner's
    preference, settings and the task's consent allow that access, the subagent area decides at the start
-   (`subagents.controller`, HOT-31). Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
+   (`subagents.controller`, HOT-31). One exception (ADR-1882 decision 4, amendment of 2026-12-21): a request with the
+   rights profile `review` (`REVIEW_PROFILE`) whose model the packaged catalog - the first program's - does not list
+   passes on to the hub with only its syntax checked. Whether such a model is the reviewer of an accepted further
+   program, a model of the task's pin, or neither, only the hub knows: it decides the request in its check H4b
+   (`agent_hub.operations.register._combination_refusal`) and refuses every model outside the task's pin that is not
+   the reviewer it decided (`params_invalid` for a pinned task, `model_not_allowed` for one without a pin). The device
+   names and reads no Review 2 model (E-76, ADR-820). Every other profile, and a session without a recorded access,
+   keeps the catalog check. Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
    running child of the session is the subagent area's pre-check (`subagents/target_checks.py`).
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
@@ -120,6 +127,9 @@ MAX_INPUTS = 10
 MAX_INPUT_LENGTH = 1000
 """`inputs` of `github.workflow_dispatch`: at most `MAX_INPUTS` names, each with a text of at most `MAX_INPUT_LENGTH`
 characters (`contracts/ops/objects.json#/$defs/params_github_workflow_dispatch`)."""
+REVIEW_PROFILE = "review"
+"""The rights profile under which a `subagent.request` with a model outside the packaged catalog passes on to the hub
+(step 7, ADR-1882 decision 4 as amended 2026-12-21; `agent_hub.agents.review_child.PROFILE`)."""
 UPDATE_FIELDS = ("state", "title", "body", "labels")
 PULL_UPDATE_FIELDS = ("title", "body", "draft", "labels")
 
@@ -1093,8 +1103,10 @@ def check(request: CheckRequest) -> dict[str, Any]:
         raise CheckFailed("not_found", message="The expected head was not created by this task.")
     if op_type == "subagent.request" and "model_id" in out:
         catalog = request.catalog
-        if request.session.model_access is None or not any(
-            out["model_id"] in catalog.policy(kind).allowed for kind in ACCESS_KINDS
-        ):
+        listed = any(out["model_id"] in catalog.policy(kind).allowed for kind in ACCESS_KINDS)
+        # ADR-1882 decision 4 (amendment of 2026-12-21): a reviewer request outside the packaged catalog is the hub's
+        # to decide (H4b) - the device knows neither the further programs' models nor the hub's decision (E-76)
+        handed_on = out.get("profile") == REVIEW_PROFILE
+        if request.session.model_access is None or not (listed or handed_on):
             raise CheckFailed("model_not_allowed", message="The model is not in the model catalog of any model access.")
     return out

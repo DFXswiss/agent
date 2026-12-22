@@ -31,6 +31,7 @@ describe('deviceFailure', () => {
       failoverOf: null,
       cut: false,
       modelOutdated: false,
+      runnerNotUpdated: false,
     });
     expect(deviceFailure(entry({ state: 'agent_starting', interrupted_at: SINCE }))?.interruptedAt).toBe(
       Date.parse(SINCE),
@@ -54,18 +55,21 @@ describe('deviceFailure', () => {
       failoverOf: LOST,
       cut: false,
       modelOutdated: false,
+      runnerNotUpdated: false,
     });
     expect(deviceFailure(entry({ state: 'stopped', interrupted_at: null, failover_of: LOST }))).toEqual({
       interruptedAt: null,
       failoverOf: LOST,
       cut: false,
       modelOutdated: false,
+      runnerNotUpdated: false,
     });
     expect(deviceFailure(entry({ interrupted_at: SINCE, failover_of: LOST }))).toEqual({
       interruptedAt: Date.parse(SINCE),
       failoverOf: LOST,
       cut: false,
       modelOutdated: false,
+      runnerNotUpdated: false,
     });
   });
 
@@ -75,12 +79,14 @@ describe('deviceFailure', () => {
       failoverOf: LOST,
       cut: true,
       modelOutdated: false,
+      runnerNotUpdated: false,
     });
     expect(deviceFailure(entry({ interrupted_at: SINCE, failover_of: LOST, cut: true }))).toEqual({
       interruptedAt: Date.parse(SINCE),
       failoverOf: LOST,
       cut: true,
       modelOutdated: false,
+      runnerNotUpdated: false,
     });
     // only true counts, and only next to a continued session (an older hub sends no cut)
     for (const value of [false, 'true', 1, null])
@@ -96,11 +102,27 @@ describe('deviceFailure', () => {
       failoverOf: LOST,
       cut: false,
       modelOutdated: true,
+      runnerNotUpdated: false,
     });
     // only true counts, and only next to a continued session (an older hub sends no model_outdated)
     for (const value of [false, 'true', 1, null])
       expect(deviceFailure(entry({ failover_of: LOST, model_outdated: value }))?.modelOutdated).toBe(false);
     expect(deviceFailure(entry({ model_outdated: true }))).toBeNull();
     expect(deviceFailure(entry({ interrupted_at: SINCE, model_outdated: true }))?.modelOutdated).toBe(false);
+  });
+
+  it('reports a session that continues one moved off a device not updated after a release, not a device failure', () => {
+    expect(deviceFailure(entry({ failover_of: LOST, runner_not_updated: true }))).toEqual({
+      interruptedAt: null,
+      failoverOf: LOST,
+      cut: false,
+      modelOutdated: false,
+      runnerNotUpdated: true,
+    });
+    // only true counts, and only next to a continued session (an older hub sends no runner_not_updated)
+    for (const value of [false, 'true', 1, null])
+      expect(deviceFailure(entry({ failover_of: LOST, runner_not_updated: value }))?.runnerNotUpdated).toBe(false);
+    expect(deviceFailure(entry({ runner_not_updated: true }))).toBeNull();
+    expect(deviceFailure(entry({ interrupted_at: SINCE, runner_not_updated: true }))?.runnerNotUpdated).toBe(false);
   });
 });

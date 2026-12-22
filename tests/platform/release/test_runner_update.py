@@ -26,6 +26,8 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | an unexpected fault | exit 3 during a switch, 4 after a green switch of `all`, else 1 |
 | a switch that neither ended green nor went back | recorded; every later switch exit 3 `switch_unfinished` |
 | images before the switch | `not_switched`, nothing built |
+| a plan without a decision | `release.plan.output <cause>`, then `plan_failed`; 1 |
+| the caller's working directory | every command runs in `/` |
 | usage | exit 64 |
 """
 
@@ -43,6 +45,7 @@ import runpy
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tarfile
 import time
@@ -79,6 +82,16 @@ ru = load()
 
 def document(ok: bool, *items: dict[str, Any]) -> str:
     return json.dumps({"ok": ok, "facts": list(items)}) + "\n"
+
+
+WORK_TAG = "0123456789ab"
+WORK_IMAGE = f"agent-wimg-20261221-{WORK_TAG}"
+
+
+def work_image_source(state: str, ready: str = WORK_IMAGE, tag: str = WORK_TAG) -> dict[str, Any]:
+    """The fact `workvm.image.source` of `agent-runner workvm image list` (`agent_runner/workvm/cli.py`)."""
+    shown = "-" if state == "missing" else ready
+    return {"fact": "runner.workvm.image.source", "tag": tag, "ready": shown, "state": state, "enabled": True}
 
 
 PROGRAM_VERSION = "0.166.0"
@@ -149,6 +162,13 @@ class FakeDevice:
         """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
         self.image_side: dict[str, Callable[[], None]] = {}
         """An image command (`image`, `workvm`) -> what else happens on the device while it builds."""
+        self.work_images: list[dict[str, Any]] = [work_image_source("missing")]
+        """The facts `workvm image list --json` prints (`work_image_source`), with its return code `work_images_rc`."""
+        self.work_images_rc = 0
+        self.work_images_text: str | None = None
+        """What `workvm image list --json` prints instead of the document of `work_images` (None: the document)."""
+        self.work_image_lists: list[list[str]] = []
+        """Every `workvm image list` command."""
         self.mounts: set[Path] = set()
         """The paths where a file system is mounted (`System.mounted`)."""
         self.diff_rc = 1
@@ -174,6 +194,8 @@ class FakeDevice:
         """What `components.py` of the release decides (`plan`)."""
         self.plan_text: str | None = None
         self.plan_rc = 1
+        self.plan_stderr = ""
+        """What `components.py` writes to stderr along with `plan_text`."""
         self.plans: list[list[str]] = []
         """The arguments of every `components.py` run."""
         self.known = {OLD}
@@ -441,7 +463,7 @@ class FakeDevice:
         assert sha in self.known  # fetched before
         self.plans.append(rest)
         if self.plan_text is not None:
-            return ru.Done(self.plan_rc, self.plan_text)
+            return ru.Done(self.plan_rc, self.plan_text, self.plan_stderr)
         bases = dict(rest[i + 1].split("=") for i, arg in enumerate(rest) if arg == "--base")
         bases["runner_migrations"] = bases["runner"]  # it follows the runner's base (`FOLLOWS`)
         change = {
@@ -522,6 +544,11 @@ class FakeDevice:
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
+        if args[:3] == ["workvm", "image", "list"]:
+            self.work_image_lists.append(argv)
+            if self.work_images_text is not None:
+                return ru.Done(self.work_images_rc, self.work_images_text)
+            return ru.Done(self.work_images_rc, document(self.work_images_rc == 0, *self.work_images))
         if args[0] in self.image_side:
             self.image_side[args[0]]()
         return ru.Done(self.image_rc[args[0]], *self.image_output.get(args[0], ("", "")))
@@ -915,6 +942,74 @@ def test_a_failed_image_build_stays_the_red_line_and_the_host_part_installs(devi
     assert main(device, "images", "--commit", NEW) == 4
     assert "release.host workvm=installed claude=current program=current" in stripped(device)
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
+
+
+def test_a_work_image_already_built_from_the_release_sources_counts_as_built(device: FakeDevice) -> None:
+    """Production, 2026-12-21: the plan built the work image because builder modules changed, but its source tag was
+    unchanged and an image of that tag had been built the same day, so the runner refused the build with
+    `workvm_image_exists`. The ready image is the release's: the phase is green, `BUILT` records the release, cleanup
+    runs, and the next release plans no build of it again."""
+    device.image_rc["workvm"] = 1
+    device.image_output["workvm"] = ("", "runner.error code=workvm_image_exists\n")
+    device.work_images = [work_image_source("current")]
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.images.workvm state=current build=exists image={WORK_IMAGE}" in stripped(device)
+    assert f"release.images commit={NEW[:12]} state=built" in stripped(device)
+    assert not any(found.startswith("release.images.workvm.output") for found in device.lines)
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
+    assert line(device, "release.cleanup")
+    assert stripped(device)[-1] == "release.green phase=all"
+    # asked with the release's own command and templates: the tag is the one of the release's `images/`
+    (listed,) = device.work_image_lists
+    tree = device.base / "releases" / NEW
+    assert str(tree / ".venv/bin/python") in listed
+    assert f"AGENT_RUNNER_WORKVM_TEMPLATE={tree / 'images' / 'workvm.yaml'}" in listed
+    assert listed[-4:] == ["workvm", "image", "list", "--json"]
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=keep" in stripped(device)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "images", "rc"),
+    [
+        # another refusal of the build: the list is not even read
+        ("runner.error code=workvm_image_failed name=smoke\n", [work_image_source("current")], 0),
+        # the image of the name exists, but the ready one is of other sources (the existing one is not ready)
+        (
+            "runner.error code=workvm_image_exists\n",
+            [work_image_source("outdated", ready="agent-wimg-20261220-ffffffffffff")],
+            0,
+        ),
+        # the image of the name exists, but no image is ready (a build that failed or never registered)
+        ("runner.error code=workvm_image_exists\n", [work_image_source("missing")], 0),
+        # `current` that names an image of another tag is no proof either
+        ("runner.error code=workvm_image_exists\n", [work_image_source("current", ready="agent-wimg-x")], 0),
+        # the list cannot be read
+        ("runner.error code=workvm_image_exists\n", [], 1),
+        ("runner.error code=workvm_image_exists\n", [], 0),
+        # the list printed no JSON document, or nothing at all
+        ("runner.error code=workvm_image_exists\n", "not json\n", 0),
+        ("runner.error code=workvm_image_exists\n", "", 0),
+    ],
+)
+def test_a_failed_work_image_build_stays_red_unless_the_ready_image_is_of_the_release(
+    device: FakeDevice, stderr: str, images: list[dict[str, Any]] | str, rc: int
+) -> None:
+    device.image_rc["workvm"] = 1
+    device.image_output["workvm"] = ("", stderr)
+    if isinstance(images, str):  # the raw output of the list instead of a document
+        device.work_images_text = images
+    else:
+        device.work_images = images
+    device.work_images_rc = rc
+    assert main(device, "all", "--commit", NEW) == 4
+    assert "release.images.workvm state=failed" in stripped(device)
+    assert f"release.images.workvm.output {stderr.strip()}" in device.lines
+    assert device.lines[-1] == "release.red phase=all reason=image_workvm_failed exit=4"
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": OLD}
+    assert not any(found.startswith("release.cleanup") for found in device.lines)
+    assert len(device.work_image_lists) == (0 if "workvm_image_exists" not in stderr else 1)
 
 
 def test_a_host_part_red_after_a_failed_image_build_is_named_on_its_own_line(device: FakeDevice) -> None:
@@ -1790,15 +1885,85 @@ def test_a_plan_that_gives_no_answer_is_red(device: FakeDevice) -> None:
     assert device.lines[-1] == "release.red phase=all reason=plan_failed exit=1"
     assert current(device) == OLD
     assert not any("bootout" in call for call in device.calls)
-    for text in ("not json\n", '{"runner": {"change": true}}\n', '{"runner": 1}\n'):  # an answer that is not one
+    answers = {
+        "not json\n": "JSONDecodeError",
+        '{"runner": {"change": true}}\n': "KeyError",
+        '{"runner": 1}\n': "TypeError",
+    }
+    for text, cause in answers.items():  # an answer that is not one
         device.plan_text, device.plan_rc = text, 0
         assert main(device, "plan", "--commit", NEW) == 1
-        assert device.lines[-1] == "release.red phase=plan reason=plan_failed exit=1"
+        assert device.lines[-2:] == [
+            f"release.plan.output answer_unreadable {cause}",
+            "release.red phase=plan reason=plan_failed exit=1",
+        ]
     device.plan_text = None
     device.known = {OLD}  # the release commit not yet in the device's clone
     device.fail["fetch"] = 1
     assert main(device, "plan", "--commit", NEW) == 1
     assert device.lines[-1] == "release.red phase=plan reason=fetch exit=1"
+
+
+def test_a_failed_plan_names_its_cause_before_the_red_line(device: FakeDevice) -> None:
+    # the plan of 2026-12-21 on dfx256: Python as the runner account in a directory it cannot read
+    device.plan_text = "\n"
+    device.plan_stderr = (
+        "Traceback (most recent call last):\n"
+        '  File "<frozen importlib._bootstrap_external>", line 1, in _path_importer_cache\n'
+        "PermissionError: [Errno 13] Permission denied\n\n"
+    )
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-2:] == [
+        "release.plan.output PermissionError: [Errno 13] Permission denied",
+        "release.red phase=plan reason=plan_failed exit=1",
+    ]
+    # one line of printable ASCII, cut to a fixed width, without the credentials of a URL
+    device.plan_stderr = "fatal: https://user:token@example.com/x.git: café " + "x" * 600 + "\n"
+    assert main(device, "plan", "--commit", NEW) == 1
+    cause = device.lines[-2]
+    assert cause.startswith("release.plan.output fatal: https://***@example.com/x.git: caf? xxx")
+    assert len(cause) == len("release.plan.output ") + ru.OUTPUT_WIDTH
+    assert "token" not in cause
+    # a plan that wrote nothing names its exit code; one without stderr its last line of stdout
+    device.plan_text, device.plan_stderr, device.plan_rc = "", "", 2
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-2] == "release.plan.output exit=2"
+    device.plan_text = "Traceback\nModuleNotFoundError: No module named 'x'\n"
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-2] == "release.plan.output ModuleNotFoundError: No module named 'x'"
+
+
+def test_no_command_runs_in_the_callers_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the release command starts the script in the administrator's home, which the runner account cannot read
+    caller = tmp_path / "admin-home"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    where = [sys.executable, "-c", "import os; print(os.getcwd())"]
+    system = ru.System()
+    assert system.run(where).stdout == "/\n"
+    assert system.probe(where, 5).stdout == "/\n"
+
+
+def test_every_runner_account_step_runs_in_the_root_directory(
+    device: FakeDevice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    seen: list[tuple[list[str], object]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((argv, kwargs.get("cwd")))
+        done = device.run(argv)
+        return subprocess.CompletedProcess(argv, done.returncode, done.stdout, done.stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    system = dataclasses.replace(device.system(), run=ru._run)  # the script's own runner of commands
+    given = [part for setting in settings(device) for part in ("--set", setting)]
+    assert ru.main(["all", "--commit", NEW, *given, "--plist", str(device.base / "plist")], system) == 0
+    steps = [cwd for argv, cwd in seen if argv[:3] == ["sudo", "-u", "runner"]]
+    assert any(argv[6:8] == ["-c", ru.PLAN_BOOT] for argv, _ in seen)  # the plan step among them
+    assert steps
+    assert set(steps) == {"/"}
+    assert {cwd for _, cwd in seen} == {"/"}  # the steps as root as well
 
 
 def test_a_step_after_a_green_switch_never_says_nothing_changed(

@@ -38,7 +38,10 @@ const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are 
  * and `/settings/connections` (WP-5), the converted task pages `/o/:org`, `/o/:org/tasks` and `/o/:org/w/:wg`
  * (WP-1; their sub-pages are full lists), the converted pull-request page of a workgroup `/o/:org/w/:wg/pulls`
  * (WP-6; its sub-pages are full lists), and the organization's overview `/o/:org/pulls` of ADR-1516 (a calm page
- * without exception; its sub-pages are full lists).
+ * without exception; its sub-pages are full lists). While the feature `pulls_one_page` is on (the owner's order of
+ * 2026-12-21, ADR-1516 section 9, and so in the volume suite, whose hub has every feature on) `/o/:org/pulls` is the one
+ * complete page of the pull requests instead: it says so itself (`data-calm-page="full-list"` of `Page` with
+ * `fullList`), its long lists stay windowed, and `/o/:org/w/:wg/pulls` with every sub-page leads there - no entry here.
  */
 export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/t/:task': TASK,
