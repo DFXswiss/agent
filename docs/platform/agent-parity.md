@@ -245,6 +245,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/subscriptions, the page "Refusals and limits" of one own subscription (`/subscriptions/limits/:subscription`, from its third level on the full list): every limit the hub made of it, newest first, with kind, time, status, model, record version, reason, until, what ended it and when, session, task and device (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS)
   - Command: `subscriptions limits --id --cursor`
   - State: done
+- Action: subscriptions-org
+  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -1462,6 +1466,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-summary, subscriptions-history, subscriptions-preview, subscriptions-list
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
+- Route: `GET /v1/orgs/{org}/subscriptions`
+  - Actions: subscriptions-org
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`

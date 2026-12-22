@@ -6,7 +6,8 @@
 // the provider's check for humans is shown here and the admin's click goes to the device, `SubscriptionLogin` with
 // `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox` with `org`). A key that waits for
 // its rotation says so with the command that rotates it; the logins go on meanwhile. Nobody but an active admin sees
-// anything of it. On the landing page at most `limit` rows, then "Show all" to the full list of the waiting ones.
+// anything of it. On the landing page at most `limit` rows, then "Show all" to the full list of the waiting ones, where
+// every row stands in a windowed list with the page's search and order and its count line (calm pages C4).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
@@ -20,9 +21,11 @@ import {
 } from '../../core/subscriptions/orgs';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
+import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
@@ -41,6 +44,11 @@ type OrgState =
 type Open = { readonly key: string; readonly what: 'login' | 'mailbox'; readonly round: number } | null;
 
 const LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline';
+/** The list of the full list of an organization's waiting subscriptions (`core/lists/ids.ts`). */
+const LIST_ID = 'subscriptions.org-waiting';
+/** The rows a move of the window adds, and the most it renders (as the page's own waiting list). */
+const FULL_PAGE = 25;
+const FULL_MAX_ROWS = 200;
 
 /** The organizations' subscriptions, read when shown and again on `reload` (one read per organization). */
 function useOrgSubscriptions(orgs: readonly string[]): {
@@ -67,27 +75,31 @@ function useOrgSubscriptions(orgs: readonly string[]): {
   return { states, reload };
 }
 
-function Row({
-  row,
-  now,
-  open,
-  onOpen,
-  onChanged,
-}: {
+/** One row with what it needs to show its actions (the item of the full list, `WindowedList`). */
+interface Entry {
   readonly row: OrgSubscriptionRow;
   readonly now: number;
   readonly open: Open;
-  readonly onOpen: (what: 'login' | 'mailbox') => void;
+  readonly onOpen: (key: string, what: 'login' | 'mailbox') => void;
   readonly onChanged: () => void;
-}) {
+}
+
+const entryKey = (entry: Entry): string => entry.row.key;
+
+/** A row of the full list (`WindowedList`). */
+function EntryRow({ item }: RowProps<Entry>) {
+  return <Row {...item} />;
+}
+
+function Row({ row, now, open, onOpen, onChanged }: Entry) {
   const { t } = useI18n();
   const reason = useReason();
   const running = open !== null && open.key === row.key ? open : null;
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
-  const closeLogin = () => onOpen('login');
-  const closeMailbox = () => onOpen('mailbox');
+  const toggleLogin = () => onOpen(row.key, 'login');
+  const toggleMailbox = () => onOpen(row.key, 'mailbox');
   return (
-    <li className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
+    <div className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium" data-testid="orgsubs.row.name">
           {row.name ?? t('subscriptions.unnamed')}
@@ -110,10 +122,10 @@ function Row({
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={BUTTON} onClick={() => onOpen('login')} data-testid="orgsubs.row.login">
+          <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
             {t('subscription-login.login-now')}
           </button>
-          <button type="button" className={BUTTON} onClick={() => onOpen('mailbox')} data-testid="orgsubs.row.mailbox">
+          <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
             {t('subscription-login.org.mailbox')}
           </button>
         </div>
@@ -129,10 +141,10 @@ function Row({
             ...(row.mailbox !== null && { ownMailbox: true }),
           }}
           onDone={() => {
-            closeLogin();
+            toggleLogin();
             onChanged();
           }}
-          onClose={closeLogin}
+          onClose={toggleLogin}
         />
       )}
       {running?.what === 'mailbox' && (
@@ -141,10 +153,74 @@ function Row({
           email={row.mailbox}
           org={row.org}
           onChanged={onChanged}
-          onClose={closeMailbox}
+          onClose={toggleMailbox}
         />
       )}
-    </li>
+    </div>
+  );
+}
+
+/** The search and the order of the full list of the waiting ones (`/subscriptions/all?waiting=1`). */
+export interface OrgView {
+  readonly query: string;
+  /** `name`: by name; anything else: the longest waiting first (the order the hub's set is shown in). */
+  readonly order: string;
+}
+
+/** The rows of the full list the search and the order of the page leave, in that order. */
+function viewed(waiting: readonly OrgSubscriptionRow[], view: OrgView, locale: string): OrgSubscriptionRow[] {
+  const needle = view.query.trim().toLocaleLowerCase(locale);
+  const shown = waiting.filter(
+    (row) =>
+      needle === '' ||
+      [row.name, row.email].some((text) => text !== null && text.toLocaleLowerCase(locale).includes(needle)),
+  );
+  if (view.order === 'name') shown.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', locale));
+  return shown;
+}
+
+/** The full list of one organization's waiting subscriptions (calm pages C4): its count line ("x of y entries" while
+ *  the page's search narrows it) and the rows the search and the order leave, windowed. */
+function FullList({
+  org,
+  waiting,
+  view,
+  entry,
+}: {
+  readonly org: string;
+  readonly waiting: readonly OrgSubscriptionRow[];
+  readonly view: OrgView;
+  readonly entry: (row: OrgSubscriptionRow) => Entry;
+}) {
+  const { t, locale } = useI18n();
+  const items = viewed(waiting, view, locale).map(entry);
+  const count = (value: number) => formatNumber(value, locale);
+  return (
+    <>
+      <p className="px-4 text-sm text-gray-600" role="status" data-testid="orgsubs.count">
+        {view.query.trim() !== ''
+          ? t('calm.list.count.filtered', { shown: count(items.length), total: count(waiting.length) })
+          : waiting.length === 1
+            ? t('calm.list.count.one')
+            : t('calm.list.count', { count: count(waiting.length) })}
+      </p>
+      <WindowedList
+        listId={LIST_ID}
+        items={items}
+        getKey={entryKey}
+        Row={EntryRow}
+        newest="start"
+        page={FULL_PAGE}
+        maxRows={FULL_MAX_ROWS}
+        testId={`orgsubs.list.${org}`}
+        className="flex flex-col divide-y divide-gray-100"
+        empty={
+          <p className="px-4 pb-2 text-sm text-gray-600" data-testid="orgsubs.none">
+            {t('calm.list.none')}
+          </p>
+        }
+      />
+    </>
   );
 }
 
@@ -153,6 +229,7 @@ function OrgSection({
   org,
   now,
   limit,
+  view,
   open,
   onOpen,
   onChanged,
@@ -160,7 +237,8 @@ function OrgSection({
   readonly state: OrgState | undefined;
   readonly org: string;
   readonly now: number;
-  readonly limit: number | null;
+  readonly limit: number;
+  readonly view: OrgView | null;
   readonly open: Open;
   readonly onOpen: (key: string, what: 'login' | 'mailbox') => void;
   readonly onChanged: () => void;
@@ -176,7 +254,8 @@ function OrgSection({
     );
   const waiting = orgWaiting(state.found);
   if (waiting.length === 0 && !state.found.rotationDue) return null;
-  const shown = limit === null ? waiting : waiting.slice(0, limit);
+  const shown = waiting.slice(0, limit);
+  const entry = (row: OrgSubscriptionRow): Entry => ({ row, now, open, onOpen, onChanged });
   return (
     <section
       className="flex flex-col gap-2 rounded-lg border border-red-200 bg-white"
@@ -200,21 +279,17 @@ function OrgSection({
           />
         </div>
       )}
-      {shown.length > 0 && (
+      {view !== null && waiting.length > 0 && <FullList org={org} waiting={waiting} view={view} entry={entry} />}
+      {view === null && shown.length > 0 && (
         <ul className="flex flex-col divide-y divide-gray-100" data-testid="orgsubs.list">
           {shown.map((row) => (
-            <Row
-              key={row.key}
-              row={row}
-              now={now}
-              open={open}
-              onOpen={(what) => onOpen(row.key, what)}
-              onChanged={onChanged}
-            />
+            <li key={row.key}>
+              <Row {...entry(row)} />
+            </li>
           ))}
         </ul>
       )}
-      {shown.length < waiting.length && (
+      {view === null && shown.length < waiting.length && (
         <Link className={`${LINK} px-4 pb-2`} to="/subscriptions/all?waiting=1" data-testid="orgsubs.show-all">
           {t('calm.overview.show-all', { count: formatNumber(waiting.length, locale) })}
         </Link>
@@ -223,9 +298,18 @@ function OrgSection({
   );
 }
 
-/** The waiting subscriptions of every organization the user is an active admin of (module comment); `limit` rows per
- *  organization at most (null: all of them, the full list of the waiting ones). */
-export function OrgSubscriptions({ now, limit }: { readonly now: number; readonly limit: number | null }) {
+/** The waiting subscriptions of every organization the user is an active admin of (module comment): on the landing page
+ *  `limit` rows per organization at most with "Show all"; with `view` the full list of the waiting ones with the
+ *  page's search and order (`FullList`). */
+export function OrgSubscriptions({
+  now,
+  limit = OVERVIEW_LIMIT,
+  view = null,
+}: {
+  readonly now: number;
+  readonly limit?: number;
+  readonly view?: OrgView | null;
+}) {
   const { app } = useAppEnv();
   // the joined IDs: a new list of the same organizations is no new value (no read again)
   const joined = useStore((state) => adminOrgIds(state).join(','), app.store);
@@ -251,6 +335,7 @@ export function OrgSubscriptions({ now, limit }: { readonly now: number; readonl
           org={org}
           now={now}
           limit={limit}
+          view={view}
           open={open}
           onOpen={onOpen}
           onChanged={reload}

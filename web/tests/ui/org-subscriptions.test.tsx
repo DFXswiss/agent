@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Sealed } from '../../src/core/crypto/signed';
 import { HubError } from '../../src/core/net/signedFetch';
-import { OrgSubscriptions } from '../../src/ui/subscriptions/OrgSubscriptions';
+import { OrgSubscriptions, type OrgView } from '../../src/ui/subscriptions/OrgSubscriptions';
 import { ORG_MAILBOX, orgDevices, orgWorld } from '../core/credentials/org-hub';
 import { A, B, C } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
@@ -17,9 +17,20 @@ import { mount } from './chat-world';
 import { device } from './device-requests';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
-const page = (limit: number | null) => [
-  { path: '/subscriptions', element: <OrgSubscriptions now={Date.parse(TS)} limit={limit} /> },
+/** The landing page (`limit` rows, its default without one) or, with `view`, the full list of the waiting ones. */
+const page = (limit?: number, view?: OrgView) => [
+  {
+    path: '/subscriptions',
+    element: (
+      <OrgSubscriptions
+        now={Date.parse(TS)}
+        {...(limit !== undefined && { limit })}
+        {...(view !== undefined && { view })}
+      />
+    ),
+  },
 ];
+const ALL: OrgView = { query: '', order: 'least-free' };
 const row = (key: string) => screen.getAllByTestId('orgsubs.row').find((item) => item.dataset.key === key)!;
 const list = (t: { org: string }) => `GET /v1/orgs/${t.org}/subscriptions`;
 
@@ -30,7 +41,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     const { t } = await orgWorld();
     const d = device(t);
     orgDevices(t, t.device.id);
-    mount(t, page(10), '/subscriptions');
+    mount(t, page(), '/subscriptions');
     await screen.findAllByTestId('orgsubs.row');
     // the hub's set, the longest waiting first; nothing of the measured one
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
@@ -74,7 +85,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     const { t } = await orgWorld();
     const d = device(t);
     orgDevices(t, t.device.id);
-    mount(t, page(10), '/subscriptions');
+    mount(t, page(), '/subscriptions');
     await screen.findAllByTestId('orgsubs.row');
     fireEvent.click(within(row(B)).getByTestId('orgsubs.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
@@ -89,7 +100,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
   it("sets the own mailbox under the organization's key and checks it on the device of the key", async () => {
     const { t, hub } = await orgWorld();
     const d = device(t);
-    mount(t, page(10), '/subscriptions');
+    mount(t, page(), '/subscriptions');
     await screen.findAllByTestId('orgsubs.row');
     // the check of A's own mailbox: without a device of the key, it says so
     fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
@@ -134,12 +145,45 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(all).toHaveAttribute('href', '/subscriptions/all?waiting=1');
   });
 
+  it('lists every waiting one on the full list with the search, the order and the count of the page', async () => {
+    const { t } = await orgWorld();
+    mount(t, page(undefined, ALL), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    // every one in the windowed list, the longest waiting first, counted
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
+    expect(screen.getByTestId(`orgsubs.list.${t.org}`)).toBeVisible();
+    expect(screen.getByTestId('orgsubs.count')).toHaveTextContent('3');
+    expect(screen.queryByTestId('orgsubs.show-all')).toBeNull();
+    cleanup();
+    // the search narrows them by name or address, "x of y"; the order "name" orders them by name
+    mount(t, page(undefined, { query: 'TESSA', order: 'name' }), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A]);
+    expect(screen.getByTestId('orgsubs.count')).toHaveTextContent(/1\D+3/);
+    cleanup();
+    mount(t, page(undefined, { query: '', order: 'name' }), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, C, A]);
+    cleanup();
+    mount(t, page(undefined, { query: 'nobody', order: 'least-free' }), '/subscriptions');
+    expect(await screen.findByTestId('orgsubs.none')).toBeVisible();
+    expect(screen.queryByTestId('orgsubs.row')).toBeNull();
+  });
+
+  it('counts one waiting subscription as one entry', async () => {
+    const { t, answer } = await orgWorld();
+    t.client.on(list(t), () => ({ ...answer, owner_requests: { count: 1, subscriptions: [A] } }));
+    mount(t, page(undefined, ALL), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(screen.getByTestId('orgsubs.count')).toHaveTextContent(/^1\D/);
+  });
+
   it('says when the list cannot be read, and shows nothing when nothing waits', async () => {
     const failing = await orgWorld();
     failing.t.client.on(list(failing.t), () => {
       throw new HubError('unavailable', 503);
     });
-    mount(failing.t, page(null), '/subscriptions');
+    mount(failing.t, page(undefined, ALL), '/subscriptions');
     expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'unavailable');
     cleanup();
     const quiet = await orgWorld();
@@ -148,7 +192,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
       rotation_due: false,
       owner_requests: { count: 0, subscriptions: [] },
     }));
-    mount(quiet.t, page(null), '/subscriptions');
+    mount(quiet.t, page(undefined, ALL), '/subscriptions');
     await waitFor(() => expect(quiet.t.client.of(list(quiet.t))).toHaveLength(1));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(screen.queryByTestId('orgsubs.org')).toBeNull();
@@ -160,7 +204,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
       rotation_due: true,
       owner_requests: { count: 0, subscriptions: [] },
     }));
-    mount(due.t, page(null), '/subscriptions');
+    mount(due.t, page(undefined, ALL), '/subscriptions');
     expect(await screen.findByTestId('orgsubs.rotation')).toBeVisible();
     expect(screen.queryByTestId('orgsubs.list')).toBeNull();
   });
@@ -175,7 +219,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
         if (fails) throw new HubError('unavailable', 503);
         return answer;
       });
-      mount(t, page(null), '/subscriptions');
+      mount(t, page(undefined, ALL), '/subscriptions');
       await waitFor(() => expect(t.client.of(list(t))).toHaveLength(1));
       cleanup();
       release();
@@ -186,7 +230,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
 
   it('shows a plain member nothing of it', async () => {
     const { t } = await orgWorld({ member: true });
-    mount(t, page(10), '/subscriptions');
+    mount(t, page(), '/subscriptions');
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(screen.queryByTestId('orgsubs')).toBeNull();
     expect(t.client.of(list(t))).toHaveLength(0);

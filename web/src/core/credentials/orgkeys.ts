@@ -11,10 +11,13 @@
 //   log (an active admin, an admin's agent that is not revoked, a device that holds it), else null.
 // - `orgDeviceKeys`: the keys of a device that reads the organization's key in its verified log (the device of a
 //   login, mailbox check or screen of the organization's subscription), else null - never from the hub.
+// While the organization's log holds a platform device and no platform log is verified, none of them names a reader:
+// a decertified device would count as one (`excludedFor`, the rule `deviceKeys` keeps for the user's own key).
 import { b64uDecode } from '../encoding/b64u';
 import { unwrapKey } from '../crypto/wrap';
 import type { Secret } from '../crypto/secret';
-import { DEVICE, type OrgState } from '../log/state';
+import { excludedFor } from '../log/platform';
+import { DEVICE } from '../log/state';
 import { checkCredWrap, CRED, credReaders, WRAP_KEYS } from '../log/wraps';
 import type { VerifiedLog } from '../log/verify';
 import { isRecord } from '../registry';
@@ -39,16 +42,22 @@ export function adminLog(state: StoreState, org: string): VerifiedLog | null {
 /** `adminLog` of the store's state now. */
 export const adminOrg = (store: Store, org: string): VerifiedLog | null => adminLog(store.getState(), org);
 
-/** The decertified platform devices of the organization's log (none without a platform log). */
-function excluded(store: Store, state: OrgState): readonly string[] {
-  const platform = store.getState().orgs.platform?.state ?? null;
-  return platform === null ? [] : platform.excluded(state);
+/** The organization's verified log of an admin with the decertified platform devices it holds (`excludedFor`): null
+ *  for a non-admin, and - failing closed, as `deviceKeys` does - while the log holds a platform device and no platform
+ *  log is verified, since a decertified device would then count as a reader of the organization's key. */
+function trusted(store: Store, org: string): { readonly log: VerifiedLog; readonly excluded: readonly string[] } | null {
+  const log = adminOrg(store, org);
+  if (log === null) return null;
+  try {
+    return { log, excluded: excludedFor(store.getState().orgs.platform?.state ?? null, log.state) };
+  } catch {
+    return null;
+  }
 }
 
 /** The readers of the organization's key by its verified log (`credReaders` of the organization). */
-function readers(store: Store, log: VerifiedLog): Set<string> {
-  return credReaders([log.state], log.state.org, excluded(store, log.state));
-}
+const readers = (found: { readonly log: VerifiedLog; readonly excluded: readonly string[] }): Set<string> =>
+  credReaders([found.log.state], found.log.state.org, found.excluded);
 
 /** The keys of a device that reads the organization's key (module comment), else null. */
 export function orgDeviceKeys(
@@ -56,25 +65,27 @@ export function orgDeviceKeys(
   org: string,
   device: string,
 ): { readonly device: string; readonly kem: string; readonly sig: string } | null {
-  const log = adminOrg(store, org);
-  const found = log?.state.member(device) ?? null;
-  if (log === null || found === null || found.kind !== DEVICE || !readers(store, log).has(device)) return null;
-  return { device, kem: found.kem, sig: found.sig };
+  const found = trusted(store, org);
+  const member = found?.log.state.member(device) ?? null;
+  if (found === null || member === null || member.kind !== DEVICE || !readers(found).has(device)) return null;
+  return { device, kem: member.kem, sig: member.sig };
 }
 
 /** The signing key of the author of one of the organization's records (module comment), else null. */
 export function orgAuthorKey(store: Store, org: string, author: unknown): Uint8Array | null {
-  const log = adminOrg(store, org);
-  if (log === null || typeof author !== 'string') return null;
-  const found = log.state.principals.get(author);
-  return found !== undefined && readers(store, log).has(author) ? b64uDecode(found.sig) : null;
+  const found = trusted(store, org);
+  if (found === null || typeof author !== 'string') return null;
+  const principal = found.log.state.principals.get(author);
+  return principal !== undefined && readers(found).has(author) ? b64uDecode(principal.sig) : null;
 }
 
-/** Every epoch of the organization's key the user opens (module comment), newest first; none for a non-admin. */
+/** Every epoch of the organization's key the user opens (module comment), newest first; none for a non-admin and
+ *  none while the readers cannot be told (`trusted`). */
 export async function orgKeys(context: RequestsContext, org: string): Promise<OrgKey[]> {
   const { userId, identity } = context.store.getState().me;
-  const log = adminOrg(context.store, org);
-  if (userId === null || identity === null || log === null) return [];
+  const verified = trusted(context.store, org);
+  if (userId === null || identity === null || verified === null) return [];
+  const { log } = verified;
   const body = await context.client.request('GET', `/v1/wraps?scope=${CRED}&scope_id=${encodeURIComponent(org)}`);
   const wraps = isRecord(body) && Array.isArray(body.wraps) ? body.wraps.filter(isRecord) : [];
   const found = new Map<number, OrgKey>();
@@ -84,13 +95,7 @@ export async function orgKeys(context: RequestsContext, org: string): Promise<Or
     if (!Number.isSafeInteger(epoch) || (epoch as number) < 1 || found.has(epoch as number)) continue;
     const record = Object.fromEntries(WRAP_KEYS.map((key) => [key, item[key]]));
     try {
-      const slot = await checkCredWrap(
-        record,
-        String(item.wrapped_by),
-        [log],
-        epoch as number,
-        excluded(context.store, log.state),
-      );
+      const slot = await checkCredWrap(record, String(item.wrapped_by), [log], epoch as number, verified.excluded);
       found.set(slot.epoch, { epoch: slot.epoch, key: await unwrapKey(identity.kem, slot, item.wrap as string) });
     } catch {
       // a wrap that does not verify or open is ignored (another one of the epoch may)

@@ -15,8 +15,11 @@ import { sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/cr
 import { adminLog, orgAuthorKey, orgDeviceKeys, orgKeys } from '../../../src/core/credentials/orgkeys';
 import { Secret } from '../../../src/core/crypto/secret';
 import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
+import { formatTime } from '../../../src/core/encoding/time';
+import { buildBatch } from '../../../src/core/log/rotation';
+import { epochKey } from '../../../src/core/log/state';
 import { setLog } from '../../../src/core/store/slices/orgs';
-import { actor } from '../log/world';
+import { actor, T0 } from '../log/world';
 import {
   orgLoginDevices,
   setSubscriptionMailbox,
@@ -122,7 +125,39 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect(await orgKeys(t.context, t.org)).toEqual([]);
   });
 
-  it('opens the key without a platform log and names the readers of the log only', async () => {
+  it('names no reader of the organization key while its platform device cannot be checked', async () => {
+    const { t } = await orgWorld();
+    const [dev1] = t.devices;
+    const keys = t.world.held.get(t.me.id)!;
+    const built = await buildBatch({
+      log: t.world.log!,
+      author: { id: t.me.id, identity: t.me.identity },
+      entries: [{ type: 'device_assign', device: dev1!.id, wg: t.wg, platform_seq: t.platform.seqs.get(dev1!.id)! }],
+      keys: (scope, scopeId, epoch) => keys.get(epochKey(scope, scopeId, epoch)) ?? null,
+      platform: t.platform.state,
+      ts: formatTime(T0),
+    });
+    setLog(t.store, t.org, built.log);
+    // with the verified platform log the certified platform device reads the key like the others
+    expect(orgDeviceKeys(t.store, t.org, dev1!.id)).toMatchObject({ device: dev1!.id });
+    expect((await orgKeys(t.context, t.org)).map((item) => item.epoch)).toEqual([1]);
+    // without it (a decertified device would count as a reader): no device, no author, no key - closed
+    t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
+    expect(orgDeviceKeys(t.store, t.org, dev1!.id)).toBeNull();
+    expect(orgDeviceKeys(t.store, t.org, t.device.id)).toBeNull();
+    expect(orgAuthorKey(t.store, t.org, t.me.id)).toBeNull();
+    expect(await orgKeys(t.context, t.org)).toEqual([]);
+    await expect(
+      prepareRequest(t.context, {
+        device: t.device.id,
+        kind: 'claude.login',
+        body: { mode: 'manual', subscription_id: A },
+        org: t.org,
+      }),
+    ).rejects.toMatchObject({ code: 'device_not_assigned' });
+  });
+
+  it('opens the key without a platform log while the organization log holds no platform device', async () => {
     const { t } = await orgWorld({ noPlatform: true });
     expect((await orgKeys(t.context, t.org)).map((item) => item.epoch)).toEqual([1]);
     expect(orgDeviceKeys(t.store, t.org, t.device.id)).toMatchObject({ device: t.device.id });

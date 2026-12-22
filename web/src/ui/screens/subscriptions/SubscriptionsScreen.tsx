@@ -600,7 +600,7 @@ export function SubscriptionsScreen() {
       {state.listed && <LoginSection state={state} />}
       {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): the first
           ten, then the way to the full list of the waiting ones */}
-      <OrgSubscriptions now={state.now} limit={OVERVIEW_LIMIT} />
+      <OrgSubscriptions now={state.now} />
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
@@ -695,13 +695,15 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
     [page, order, view.query, named, rowTitle, locale, now, onLogin],
   );
   const owners = useOwnerNames(useMemo(() => items.map((item) => item.entry.row), [items]));
+  const orgView = useMemo(() => ({ query: view.query, order }), [view.query, order]);
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
       <SubscriptionsLoadState {...state.load} />
       {state.listed && <LoginSection state={state} />}
-      {/* every subscription of the user's organizations that waits for an admin's login or check (ADR-1892) */}
-      <OrgSubscriptions now={now} limit={null} />
+      {/* every subscription of the user's organizations that waits for an admin's login or check (ADR-1892), with
+          the search and the order of this page */}
+      <OrgSubscriptions now={now} view={orgView} />
       {page !== null && (
         <OwnerNames.Provider value={owners}>
           <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.waiting.count">
