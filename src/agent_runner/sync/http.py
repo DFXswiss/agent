@@ -624,12 +624,12 @@ class HubClient:
         try:
             try:
                 signed, status, headers, answer = await self._send(method, target, raw, body is not None)
-            except _StaleConnection as stale:
+            except _StaleConnection:
                 try:
                     signed, status, headers, answer = await self._send(method, target, raw, body is not None)
                 except HubTransportError as repeated:
-                    if stale.sent:  # the first attempt went out: the hub may have carried it out
-                        repeated.sent = True
+                    # a stale attempt always went out (`reused` needs its headers started): the hub may have it
+                    repeated.sent = True
                     raise
         except HubTransportError as failed:
             await self._failed(lane, failed)
