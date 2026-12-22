@@ -163,7 +163,8 @@ Home: `~/.local/share/agent-runner` (0700).
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1).
    The platform profile also installs the `login`
    extra and Chromium for the runner account and sets `LOGIN_AUTOMATION=on` (legacy path, removed with the strip of
-   ADR-538); the org profile sets it `off`. Operator root in the guest VMs is the hub's decision per device (§3a).
+   ADR-538); the org profile sets it `off`.
+   Operator root in the guest VMs is the hub's decision per device (§3a).
    Logs: `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
 
    As root, the platform profile also installs what an operator's runner profile needs (ADR-465,
@@ -231,29 +232,38 @@ PUT /v1/orgs/<org>/devices/<device>/operator-root
 {"guest_operator_root": true}
 ```
 
-`null` withdraws the override, and the default of the kind applies again. A platform operator sets the same for any
+`null` withdraws the override, and the default of the kind applies again.
+A platform operator sets the same for any
 device, or a default per kind, with `PUT /v1/platform/decisions` (`{"field": "guest_operator_root", "value": false,
-"scope": "device", "device_id": "<device>"}`). Every change is an audit row `device.decision`, and the device takes it
+"scope": "device", "device_id": "<device>"}`).
+Every change is an audit row `device.decision`, and the device takes it
 with its next device state (a `reconcile` hint is sent at once).
 
 A device updated from an older release whose environment still sets `AGENT_RUNNER_GUEST_OPERATOR_ROOT` keeps
 starting: the value is not read, the daemon names it once at its start (`runner.config_moved
-name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub. An explicit former value
+name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub.
+An explicit former value
 is kept where it differs from the device kind's default: the runner also reports `runner.alert guest_operator_root_on`
 (`on`) or `guest_operator_root_off` (`off`) once per start, and the hub writes the device's override once, while the
 device has no override of its own yet - `true` for an organisation's device that had `on`, `false` for a platform
 device that had `off` (so such a platform device does not get root in its guests from the kind default `true` after
 the update, ADR-465 section 6) - with an audit row `device.decision` with the device as actor (in the organisation's
-audit for an organisation's device). The hub's job `device.decision_carry` writes it within about 30 s of the
+audit for an organisation's device).
+The hub's job `device.decision_carry` writes it within about 30 s of the
 runner's first start on version 8, and the device takes it at once; until then the kind default applies, so a platform
 device that must stay without root should have no session VM started in those seconds (drain it before the update,
-platform-release.md section 2.2). A value equal to the kind default (`off` on an organisation's device, `on` on a
-platform device) writes nothing. The hub takes a decision of one device only from a
+platform-release.md section 2.2).
+A value equal to the kind default (`off` on an organisation's device, `on` on a
+platform device) writes nothing.
+The hub takes a decision of one device only from a
 runner of version 8 or later: for an older runner, which keeps its own former settings, both routes answer
-`409 decision_ignored` until the device is updated. Until every device runs 8 (the hub's minimum runner version
+`409 decision_ignored` until the device is updated.
+Until every device runs 8 (the hub's minimum runner version
 then rises to 8), an operator sets a platform or kind default only to the former runner default; any other value is
-`409 decision_ignored`, since the older runners would keep their former one. From then on only the hub decides:
-the admin switches it off with the route above, and a later report changes nothing. Remove the variable from the
+`409 decision_ignored`, since the older runners would keep their former one.
+From then on only the hub decides:
+the admin switches it off with the route above, and a later report changes nothing.
+Remove the variable from the
 device's service environment at the next `service install`; the installation no longer writes it.
 
 Know what it means before switching it on: whoever controls the runner account then has live root in every session VM

@@ -801,7 +801,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     runner account gets root in the guest VMs of that one device (ADR-465 section 6; the device state's
     `decisions.guest_operator_root`, `hub.device_decision`); null lets the default of organisation devices (off) apply.
     The same value again writes nothing (`changed: false`); a change writes the audit row `device.decision` and sends
-    the device a `reconcile` hint. `403 forbidden` for anyone but an admin of the organisation, `404 not_found` for a
+    the device a `reconcile` hint.
+    `403 forbidden` for anyone but an admin of the organisation, `404 not_found` for a
     device that is no active device of the organisation (a platform device too), `409 decision_ignored` (pointer
     `/device`) while the device's runner is below version 8, which ignores
     `decisions` and keeps its own former setting, `400 request_invalid` for another value.
@@ -3368,7 +3369,8 @@ row a reader does not see.
     The runner takes the VMs of `order` first, passes the `withheld` ones over and keeps its room check for every VM - no limit, no refusal, no VM started for the count alone (ADR-1872, 05-runner.md §3.3.3).
     It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
-    It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`); a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
+    It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
+    a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
@@ -3380,11 +3382,14 @@ row a reader does not see.
     `idle.session_s` or `guest_operator_root`) as the platform default (`scope: "platform"`), the default of one device
     kind (`"kind"` with `kind` `platform` or `org`) or the override of one device (`"device"` with `device_id`);
     `value` null withdraws a kind default or a device override, never the platform default nor the kind default of a
-    field that has no platform default (`guest_operator_root`). The value has the form of its leaf
+    field that has no platform default (`guest_operator_root`).
+    The value has the form of its leaf
     (`agent_hub.device.decisions.LEAVES`); `vm_size.memory_mib` and `vm_size.disk_gib` follow from the cores and the
-    class and are never stored. The same value again writes nothing (`changed: false`); a change writes the audit row
+    class and are never stored.
+    The same value again writes nothing (`changed: false`); a change writes the audit row
     `device.decision {field,scope,kind,value,value_sha256}` (a text by its SHA-256) and, for a device, sends it a
-    `reconcile` hint. A size leaf (`vm_size.cpus`, `workvm.max_size`) takes only a size of the class table (rule E-84):
+    `reconcile` hint.
+    A size leaf (`vm_size.cpus`, `workvm.max_size`) takes only a size of the class table (rule E-84):
     for a device override one its class offers (a device without a class: one every class offers), for a platform or
     kind default one every class offers; any other number is `400 vm_size_invalid` with the pointer `/value`.
     A device override is `409 decision_ignored` (pointer `/device_id`; the device lists show its running version)

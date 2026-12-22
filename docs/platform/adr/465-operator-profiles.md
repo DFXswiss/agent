@@ -3,7 +3,8 @@
 Status: Accepted (2026-12-02) · Decision of the client · Specification: `docs/platform/spec/05-runner.md` §5.6 ·
 Decision 6 amended by the addendum of 2026-12-02 (the operator's root only on platform devices)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the platform profile no longer installs the `login` extra and Chromium.
-Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): decision 6 and its addendum: whether the runner account gets root in the guest VMs is the hub's `guest_operator_root` per device (on for platform devices, off for an organisation's), no setting and no install profile - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): decision 6 and its addendum: whether the runner account gets root in the guest VMs is the hub's `guest_operator_root` per device (on for platform devices, off for an organisation's), no setting and no install profile - the device state's `decisions`, which the hub stores per device;
+the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

@@ -12,25 +12,30 @@ Additive.
   workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
   `guest_operator_root`.
 - The hub stores them per field as the platform default, a default per device kind and an override per device
-  (`hub.device_decision`, migration `20261221211500_device_decision`); the most specific value wins. The seeded defaults are
+  (`hub.device_decision`, migration `20261221211500_device_decision`); the most specific value wins.
+  The seeded defaults are
   the defaults the runner held in its code, so no device changes its behaviour with the change.
 - A leaf without a value is left out; the runner then refuses the work that needs it (`decision_missing <field>`) and applies
-  no default of its own. A device state without `decisions` (an older hub) leaves running work alone and refuses new work
+  no default of its own.
+  A device state without `decisions` (an older hub) leaves running work alone and refuses new work
   (`decision_missing decisions`).
 - The fields later work packages send are declared optional now, without their form: `decisions.image` (WP-02),
   `decisions.vm_health` (WP-16) - `decisions` is a closed object, so a later package declares a further field here
   with its provider -; in `sessions[]` `vm` (WP-01), `profile`
-  (WP-09), `restore` (WP-11), `credit` (WP-14), `model` (WP-21), `turn_retry` (WP-22). Each package sets the form of its
+  (WP-09), `restore` (WP-11), `credit` (WP-14), `model` (WP-21), `turn_retry` (WP-22).
+  Each package sets the form of its
   fields.
 - A runner that does not know the field reads past it and keeps its own former defaults, which the seeded platform and
-  kind defaults equal; the hub's minimum runner version stays 6 (ADR-1932), the hub is released first. A later release
+  kind defaults equal; the hub's minimum runner version stays 6 (ADR-1932), the hub is released first.
+  A later release
   raises it to 8 (`runner_version.RAISES[8]`, kind `vm`) once every device runs 8; until then a guard test keeps the
   platform and kind defaults at the former runner defaults.
 
 ## The registration answer of an operation
 
 - `api/device-operations.response.json`: the fields later work packages send with the decision of an operation are declared
-  optional, without their form: `hold`, `wait`, `workvm`, `acting`, `github_identity`, `merge`, `pages`, `mail`. The hub sends
+  optional, without their form: `hold`, `wait`, `workvm`, `acting`, `github_identity`, `merge`, `pages`, `mail`.
+  The hub sends
   none of them yet.
 
 ## Error code `decision_missing`
@@ -56,7 +61,8 @@ Additive.
   table with `400 vm_size_invalid` (pointer `/value`): for a device override a size of the device's class, for a
   platform or kind default a size every class offers.
 - `enums/error-codes.json`: `decision_ignored` (409, new; with its web text): a decision runners below version 8 would
-  ignore. A device override of `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root`
+  ignore.
+  A device override of `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root`
   for a device whose runner is below 8, with the pointer of the device (`/device_id`, `/device`); and, while the
   minimum runner version is below 8, a platform or kind default of `PUT /v1/platform/decisions` other than the former
   runner default (pointer `/value`) - setting the former default stays allowed.

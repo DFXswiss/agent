@@ -228,7 +228,8 @@
 - two devices differ: Operator root in the guests is a rights difference between devices that only the device's own file decides.
 - verdict: moves
 - why: The hub should state per device whether guests get operator root (it knows the kind); the two login settings `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` are removed with the strip instead of moved.
-- since WP-00 (2026-12-21, #1966): the hub sends `decisions.guest_operator_root` per device (on for platform devices, off for an organisation's, an override per device); no install profile writes it. `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` stay for ADR-538 P6.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.guest_operator_root` per device (on for platform devices, off for an organisation's, an override per device); no install profile writes it.
+  `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` stay for ADR-538 P6.
 - adr538: P6 for `LOGIN_AUTOMATION` and `LOGIN_SANDBOX`; none for `GUEST_OPERATOR_ROOT` (ADR-538 keeps it on the device)
 - risk: high
 

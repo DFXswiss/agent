@@ -232,8 +232,10 @@ CPU and disk.
 > `MAC_LOST_SECONDS`), `queue` (`WORKVM_QUEUE_SECONDS`, `MAC_QUEUE_SECONDS`), `pool` (`POOL_SIZE`,
 > `WORKVM_POOL_SIZE`, `TEST_POOL_EMPTY`), `workvm.max_size` (`WORKVM_MAX_CPUS`), `context` (`CONTEXT_INTERVAL_SECONDS`,
 > `CONTEXT_WORKSPACE_MIB`, `CONTEXT_TRANSCRIPT_MIB`, `CONTEXT_WAIT_SECONDS`), `log_max_mib`, `browser`
-> (`BROWSER_LIVE_MAX_KBPS`, `BROWSER_SEARCH_URL`) and `guest_operator_root` (`GUEST_OPERATOR_ROOT`). The hub stores
-> them per device (platform default, default per device kind, override per device; `hub.device_decision`). The runner
+> (`BROWSER_LIVE_MAX_KBPS`, `BROWSER_SEARCH_URL`) and `guest_operator_root` (`GUEST_OPERATOR_ROOT`).
+> The hub stores
+> them per device (platform default, default per device kind, override per device; `hub.device_decision`).
+> The runner
 > reads none of these variables any more and holds no default: a set one changes nothing and is named once at the
 > start (`runner.config_moved name=<NAME>`, `config.MOVED_TO_HUB`); a value the hub has not sent refuses the work
 > that needs it (`decision_missing <field>`), and running work is left alone.
