@@ -60,7 +60,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -215,14 +215,34 @@ def _seen(connection: Any, row: Sequence[Any], seen_ready: Callable[..., bool]) 
     return seen_ready(connection, row[1], int(row[2]), times[0], times[1], bounded=False)
 
 
+CLOCK_SKEW_LIMIT = timedelta(seconds=5)
+"""The allowance between the hub's clock (the claim, with microseconds) and GitHub's (the timeline's `created_at`, in
+whole seconds): a write in the claim's own second, or on a clock a little behind, still counts as after the claim
+(Review 1 of 0ba7ad6)."""
+OTHER_READY = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
+    " AND r.key = i.key AND r.outcome IN ('claimed', 'done') AND r.ran_at > %s"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.recorded_at >= %s AND i.kind = 'ready' AND i.mode = 'hub'"
+    " AND i.key <> %s)"
+)
+"""Another hub Ready of the pull request claimed or written after the readied Ready's claim (Review 1 of 0ba7ad6): the
+App's `ready_for_review` may be that one's, so it is no evidence of the readied Ready's own write. Bounded by
+`store.LIVE_WINDOW` before the claim (an intent is claimed at most that long after its record; `core_pull_intent_pull`,
+the run's key)."""
+
+
 def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str | None:
     """The positive evidence an unclear compensation needs before it writes back (Review 1 of f98a351, ADR-1939 section
     2): the kept fact of the current head (`hubfacts.READY_HOLD`, its `ready`, from the timeline the fact build already
     reads - no read of GitHub, E-93) names the coordinator role's App as who took the pull request out of draft last,
-    at or after the readied Ready's claim. `DEFERRED` while the fact does not read (a build before it, a timeline that
-    did not read: the intent waits, at most `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an
-    event before the claim took it out of draft - the hub's Ready never wrote, so it never undoes that Ready; None with
-    the evidence."""
+    at or after the readied Ready's claim (to GitHub's whole second, less `CLOCK_SKEW_LIMIT`) and no later than
+    `readying.CLAIM_WINDOW` after its newest run row, while no other hub Ready of the pull request was claimed or
+    written after that claim (`OTHER_READY`: the App's event may be that one's, Review 1 of 0ba7ad6). `DEFERRED`
+    while the fact does not read (a build before it, a timeline that did not read: the intent waits, at most
+    `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an event outside that window took it out of
+    draft - the hub's Ready never wrote, so it never undoes that Ready; None with the evidence."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
+
     ready = ready_hold.get("ready", "missing") if isinstance(ready_hold, Mapping) else "missing"
     if ready == "missing" or ready is None:
         return live.DEFERRED
@@ -233,7 +253,17 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str |
         at = datetime.fromisoformat(str(ready["at"]).replace("Z", "+00:00"))
     except ValueError:
         return "stale"
-    return None if times is not None and at.tzinfo is not None and at >= times[0] else "stale"
+    if times is None or at.tzinfo is None:
+        return "stale"
+    claimed, last = times
+    # the readied Ready's own write: from its claim (GitHub's whole seconds, `CLOCK_SKEW_LIMIT`) up to `CLAIM_WINDOW`
+    # after its newest run row, and no other hub Ready of the pull request claimed or written meanwhile
+    if not claimed.replace(microsecond=0) - CLOCK_SKEW_LIMIT <= at <= last + readying.CLAIM_WINDOW:
+        return "stale"
+    since = claimed - store.LIVE_WINDOW
+    other = connection.execute(OTHER_READY, (claimed, row[1], int(row[2]), since, _readied_head(row, "readied_key")))
+    found = other.fetchone()
+    return "stale" if found is not None and found[0] else None
 
 
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:

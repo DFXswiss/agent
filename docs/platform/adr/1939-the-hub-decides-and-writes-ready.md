@@ -132,11 +132,16 @@ there and the push came later) or a change back to draft after it (`readying.see
 It writes a newer head back to draft only on positive evidence that the hub's own write made it ready: the kept fact
 of exactly the current head (`hubfacts.READY_HOLD`, its `ready`, from the timeline the fact build already reads - no
 read of GitHub of its own, E-93) names the coordinator role's App (`draft_hold.HUB_WRITERS`) as who took the pull
-request out of draft last, at or after the readied Ready's claim (`prflow.ready._hub_wrote`).
+request out of draft last, within the readied Ready's own write (`prflow.ready._hub_wrote`): from its claim cut to
+whole seconds - GitHub's `created_at` has no fraction - less the allowance `prflow.ready.CLOCK_SKEW_LIMIT` between
+the hub's clock and GitHub's, up to its newest run row plus `readying.CLAIM_WINDOW` (`prflow.ready.RUN_TIMES`).
 While the facts of the current head do not name it yet it waits (at most `store.LIVE_WINDOW`); when they name a
-person, another bot or app, or an event before the claim, it is `stale`: an unclear Ready that never wrote never
+person, another bot or app, or an event outside that window, it is `stale`: an unclear Ready that never wrote never
 undoes a person's or a session's Ready of a newer head, which the reader's change rows alone cannot tell from the
 race read late.
+It is `stale` as well when another hub Ready of the same pull request (another key, mode `hub`) was claimed or done
+after the readied Ready's claim (`prflow.ready.OTHER_READY`): the App's event may then be that Ready's legitimate write
+of a reviewed newer head, which an unclear Ready that never wrote must not undo.
 The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
 session-level on a connection idle outside every transaction, with the server's TCP keepalives so a backend whose
 client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an error of the unlock is logged and never

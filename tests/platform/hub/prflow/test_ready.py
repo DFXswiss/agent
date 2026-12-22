@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -444,6 +444,7 @@ def _head_change(owner: psycopg.Connection[Any], repo: UUID, old: str, new: str,
         (None, "race_read_late"),  # the reader records the race's own change 300 s after the write
         (RuntimeError("timeout before the POST"), "persons_ready"),  # never wrote; a person marks the newer head
         (None, "race_without_evidence"),  # the facts of the newer head do not name who readied it yet
+        (None, "race_in_claims_second"),  # GitHub's created_at in the claim's own whole second (Review 1 of 0ba7ad6)
     ],
 )
 def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_the_job(
@@ -471,25 +472,59 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_t
     assert reverts == [(HEAD, "hub", expected, detail, ended)]
     # no clean reviews of the newer head; the kept timeline fact names who took it out of draft (Review 1 of f98a351)
     by = {"persons_ready": "person", "race_without_evidence": None}.get(later, "hub")
-    Fixed.found = _readied_by(by, ended + timedelta(seconds=30 if later == "persons_ready" else 0))
+    seen_at = {"persons_ready": ended + timedelta(seconds=30), "race_in_claims_second": clock()}.get(later, ended)
+    Fixed.found = _readied_by(by, seen_at)
     again, lifecycle = writers()
     after = ended + timedelta(seconds=10)
     assert ready.run_pass(hub_pool, after, again) == {"deferred": 1}  # the reader shows the readied head
     if later == "ready_then_push":
         _change(owner, repo, "false", ended + timedelta(seconds=1))  # the Ready wrote at the readied head
     _head_change(owner, repo, HEAD, NEXT, ended + timedelta(seconds=2))
-    raced = later in ("race", "race_read_late", "race_without_evidence")
+    raced = later in ("race", "race_read_late", "race_without_evidence", "race_in_claims_second")
     if raced:  # the race's own, read at once or 300 s late (no lag ends the job's compensation)
         _change(owner, repo, "false", ended + timedelta(seconds=300 if later == "race_read_late" else 3))
     if later == "persons_ready":  # the Ready never wrote; a person marks the newer head ready
         _change(owner, repo, "false", ended + timedelta(seconds=30))
     owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
-    found = {"race": "done", "race_read_late": "done", "race_without_evidence": "deferred"}.get(str(later), "stale")
+    outcomes = {"race": "done", "race_read_late": "done", "race_in_claims_second": "done"}
+    found = {**outcomes, "race_without_evidence": "deferred"}.get(str(later), "stale")
     assert ready.run_pass(hub_pool, after, again) == {found: 1}
     if found != "deferred":
         assert _runs(owner)[expected] == found
     written = [("draft_hold", NEXT)] if found == "done" else []
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == written
+
+
+def test_the_hubs_later_ready_of_a_reviewed_head_is_no_evidence_for_an_unclear_one(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 1 of 0ba7ad6: the hub's Ready of `HEAD` ends `failed` and never wrote; the session pushes `NEXT`, which
+    gets clean reviews, and the hub readies it legitimately (another hub Ready, claimed and written after the first
+    one's claim); then the session pushes a third head before its facts are rebuilt. The third head's facts name the
+    App as who took the pull request out of draft - its event is the later Ready's, not the readied one's - so the
+    compensation ends `stale` and nothing is written (`ready.OTHER_READY`)."""
+    third = "c" * 40
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    ended = clock() + timedelta(seconds=3)
+    failing, _ = writers(Lifecycle(RuntimeError("timeout before the POST")))
+    assert ready.run_pass(hub_pool, clock(), failing, lambda: ended) == {"failed": 1}
+    expected, _ = ready.compensation(REPO, 7, HEAD, key, unclear=True)
+    later = _intent(owner, repo, "ready", ended + timedelta(seconds=5), head=NEXT, mode="hub")
+    for outcome, seconds in ((live.CLAIMED, 6), ("done", 7)):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            (uuid4(), ORG, later, outcome, ended + timedelta(seconds=seconds)),
+        )
+    _head_change(owner, repo, HEAD, NEXT, ended + timedelta(seconds=2))
+    _change(owner, repo, "false", ended + timedelta(seconds=7))  # the hub's legitimate Ready of NEXT
+    _head_change(owner, repo, NEXT, third, ended + timedelta(seconds=20))
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (third, repo))
+    Fixed.found = _readied_by("hub", ended + timedelta(seconds=7))  # the App's event, within the first's window
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, ended + timedelta(seconds=30), orgs) == {"stale": 1}
+    assert _runs(owner)[expected] == "stale"
+    assert lifecycle.written == []
 
 
 def test_the_evidence_of_the_hubs_own_write(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
@@ -502,27 +537,41 @@ def test_the_evidence_of_the_hubs_own_write(hub_pool: Pool, owner: psycopg.Conne
     readied = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'ready'").fetchone()
     assert readied is not None
     row = (ORG, repo, 7, NEXT, "draft_hold", "k", {"readied_key": readied[0], "unclear": True}, clock(), uuid4())
-    after, before = clock().isoformat(), (clock() - timedelta(seconds=1)).isoformat()
+    # the claim is `clock()` (with milliseconds), the readied Ready's newest run row three seconds later (`_race`)
+    in_its_second = _github_time(clock())  # GitHub's whole second of the claim: before it by milliseconds
+    skewed = _github_time(clock() - ready.CLOCK_SKEW_LIMIT)
+    too_early = _github_time(clock() - ready.CLOCK_SKEW_LIMIT - timedelta(seconds=2))
+    in_window = _github_time(clock() + timedelta(seconds=3) + readying.CLAIM_WINDOW)
+    too_late = _github_time(clock() + timedelta(seconds=4) + readying.CLAIM_WINDOW)
     cases: list[tuple[object, str | None]] = [
         ("unread", live.DEFERRED),
         ({"state": "none"}, live.DEFERRED),  # built before the fact names it
         ({"state": "none", "ready": None}, live.DEFERRED),  # the timeline names no Ready, or did not read
-        ({"ready": {"by": "hub", "at": after}}, None),
-        ({"ready": {"by": "hub", "at": before}}, "stale"),
-        ({"ready": {"by": "person", "at": after}}, "stale"),
-        ({"ready": {"by": "other", "at": after}}, "stale"),
+        ({"ready": {"by": "hub", "at": in_its_second}}, None),
+        ({"ready": {"by": "hub", "at": skewed}}, None),
+        ({"ready": {"by": "hub", "at": in_window}}, None),
+        ({"ready": {"by": "hub", "at": too_early}}, "stale"),
+        ({"ready": {"by": "hub", "at": too_late}}, "stale"),  # a later write, not the readied Ready's own
+        ({"ready": {"by": "person", "at": in_its_second}}, "stale"),
+        ({"ready": {"by": "other", "at": in_its_second}}, "stale"),
         ({"ready": {"by": "hub", "at": "not a time"}}, "stale"),
+        ({"ready": {"by": "hub", "at": "2026-12-21T10:00:00"}}, "stale"),  # no zone
         ({"ready": "hub"}, "stale"),
     ]
     with hub_pool.connection() as connection:
         assert [ready._hub_wrote(connection, row, fact) for fact, _ in cases] == [found for _, found in cases]
 
 
+def _github_time(at: datetime) -> str:
+    """A time as GitHub's REST timeline writes `created_at`: whole seconds, UTC, `Z`."""
+    return at.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _readied_by(by: str | None, at: datetime) -> Assessment:
     """Facts of the current head without clean reviews whose kept timeline fact names who took the pull request out of
     draft last (`draft_hold.ready_hold`'s `ready`): `hub` (the coordinator role's App), `person`, or None (a fact built
     before the change, which does not name it yet)."""
-    ready = None if by is None else {"by": by, "at": at.isoformat()}
+    ready = None if by is None else {"by": by, "at": _github_time(at)}
     hold = {"state": "none", "holder": None, "else": "none", "ready": ready}
     return dataclasses.replace(CLEAN, review2="missing", ready_hold=hold)
 

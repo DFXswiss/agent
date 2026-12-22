@@ -26,7 +26,8 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   `readying.SEEN_READY` (`revert`);
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), its read of stuck claims
   (`prflow.ready.STUCK`), the node ID it hands the writer
-  (`prflow.ready.NODE`) and the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`);
+  (`prflow.ready.NODE`), the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`), and the
+  evidence reads of an unclear compensation (`prflow.ready.RUN_TIMES`, `prflow.ready.OTHER_READY`);
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
   and the assessor as a whole (`FactsAssessor.assess`).
 
@@ -365,6 +366,11 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 {"repo": repo, "number": 7, "org": UUID(ops.desk.org), "readied_key": READIED_KEY, "since": since},
             ),
             "NODE": (ready_job.NODE, (repo, 7)),
+            "RUN_TIMES": (ready_job.RUN_TIMES, (UUID(ops.desk.org), READIED_KEY)),
+            "OTHER_READY": (
+                ready_job.OTHER_READY,
+                (since, repo, 7, since - pull_store.LIVE_WINDOW, READIED_KEY),
+            ),
             "STUCK": (
                 ready_job.STUCK,
                 (
