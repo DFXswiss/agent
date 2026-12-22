@@ -337,6 +337,26 @@ describe('audit view', () => {
     }
   });
 
+  it('names the date of a kept row once the local day changed, as of a new row (rows are memoized)', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    const rows = Array.from({ length: 250 }, (_, i) =>
+      auditRow(250 - i, T0 + 250 - i, { action: 'event.append', wg_id: wg, task_id: TASK }),
+    );
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows, next_before: null }));
+    mountScreen(w);
+    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS));
+    const time = (seq: number) => within(row(seq)).getByTestId('audit.row.time').textContent;
+    // today: the time alone
+    expect(time(200)).not.toContain('/');
+    // two days later the window moves: the row it keeps and the row that came in both name their date
+    w.hub.now = T0 + 2 * 86_400_000;
+    fireEvent.click(screen.getByTestId('audit.rows.below'));
+    await waitFor(() => expect(row(1)).toBeInTheDocument());
+    expect(time(1)).toContain('/');
+    expect(time(200)).toContain('/');
+  });
+
   it('marks rows written by an agent: the name of an own agent, else "by agent" (11-agent-access.md section 7)', async () => {
     const { w } = await world();
     const own = '01a1ee56-5e00-7242-9e24-f87629ad2977';
