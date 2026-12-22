@@ -665,7 +665,7 @@ def test_the_hold_outlasts_two_fetches_of_the_device_and_a_margin() -> None:
     """`DELIVERY_HOLD_MAX` waits for the device's repeated `delivered`, which comes with its next fetch of the notices
     (`agent_runner.notices.delivery.run`, every `keeper.TICK_S`): at least two such ticks and a minute's margin, so
     one missed fetch still reports within the hold."""
-    assert store.DELIVERY_HOLD_MAX >= timedelta(seconds=2 * keeper.TICK_S + 60)
+    assert timedelta(seconds=2 * keeper.TICK_S + 60) <= store.DELIVERY_HOLD_MAX
 
 
 def test_a_previous_answer_another_turn_follows_counts_for_nothing_without_the_hold(ops: Ops) -> None:
