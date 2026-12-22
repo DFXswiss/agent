@@ -686,10 +686,22 @@ def test_a_course_the_hub_has_not_prepared_yet(tool: Tool, hub: HubFake, account
     """The hub prepares the course in the background (ADR-1191 section 4): until its first pass the course is null,
     which the tool names, with no line; a prepared course names the time of its figures."""
     seed(hub, account)
-    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": None}}
+    # the hub's answer before the job's first pass: the steps of the span, every value null, no `prepared_at`
+    course = ANSWER["general"]["history"]
+    unprepared = {
+        **{key: value for key, value in course.items() if key != "prepared_at"},
+        "lines": [{**line, "values": [None] * len(line["values"])} for line in course["lines"]],
+    }
+    for answered in (unprepared, None):
+        state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": answered}}
+        code, found = tool.run("subscriptions", "history", "--range", "1h")
+        assert code == 0, found
+        assert (found["lines"], found["course"], "prepared_at" in found) == ([], "not_prepared", False)
+    # a prepared course whose steps hold no value is a course, not a missing one
+    empty = {**unprepared, "prepared_at": "2026-11-21T12:00:00.123Z"}
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": empty}}
     code, found = tool.run("subscriptions", "history", "--range", "1h")
-    assert code == 0, found
-    assert (found["lines"], found["course"], "prepared_at" in found) == ([], "not_prepared", False)
+    assert (code, "course" in found, found["prepared_at"]) == (0, False, "2026-11-21T12:00:00.123Z")
     prepared = {**ANSWER["general"]["history"], "prepared_at": "2026-11-21T12:00:00.123Z"}
     state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": prepared}}
     code, found = tool.run("subscriptions", "history", "--range", "1h")

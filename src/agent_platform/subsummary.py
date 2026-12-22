@@ -504,6 +504,17 @@ def _line(line: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _not_prepared(course: object) -> bool:
+    """A course the hub has not prepared yet: its answer before the job's first pass for the account's subscriptions
+    (ADR-1191 section 4) has its steps but no `prepared_at` and no value in any line."""
+    if not isinstance(course, dict) or "prepared_at" in course or not isinstance(course.get("lines"), list):
+        return False
+    return all(
+        isinstance(line, dict) and isinstance(line.get("values"), list) and all(v is None for v in line["values"])
+        for line in course["lines"]
+    )
+
+
 def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
@@ -517,7 +528,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     variant = _variant(read(account, entries, span), fable)
     course = variant.get("history")
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable}
-    if course is None:
+    if course is None or _not_prepared(course):
         # the hub prepares the course in the background (ADR-1191 section 4): none yet for this account, e.g. right
         # after the hub's release; every other figure stays
         result.update(lines=[], course="not_prepared")

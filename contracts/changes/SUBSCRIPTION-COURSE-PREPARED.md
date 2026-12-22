@@ -7,14 +7,15 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
 
 - `api/subscriptions-summary.response.json`, `history` of `general` and `fable`: the optional `prepared_at` (a time), the oldest preparation of the parts the course used.
   The course's figures are those of then: a step after it has no value yet.
-  Absent from older hubs, and absent while no part of the caller's course is prepared yet (right after the release): then every value is null.
+  Absent from older hubs, and absent while no part of the caller's course is prepared yet (right after the release): the course is then still an object with its steps, and every value is null; it is never null for a request with a span.
+- The course equals the one the request computed before from every sample at the time of its preparation; `subscriptions.prune_history` may since have removed samples it was computed from.
 - The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
 - A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.
   The web and the agent tool ask only these.
 
 ## Agent tool
 
-- `agent-platform subscriptions history` names `prepared_at` of the course, and `course: not_prepared` with no line where an older or a fresh hub answers the course null; before, that was the refusal `response_invalid`.
+- `agent-platform subscriptions history` names `prepared_at` of the course, and `course: not_prepared` with no line for a course without `prepared_at` whose every value is null (the hub's answer before the first pass) or for a null course; before, a null course was the refusal `response_invalid`.
 
 ## Data
 
