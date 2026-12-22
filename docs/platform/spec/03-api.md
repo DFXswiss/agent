@@ -1911,7 +1911,10 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   A main session that fails with a reason the platform is responsible for
   (`vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`, `agent_exited`, `delivery_failed`,
   `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, `context_overflow` (ADR-064
-  section 1a: the attempt starts a new conversation, `context_refused`), and `model_access_unavailable` while the owner holds a model credential) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
+  section 1a: the attempt starts a new conversation, `context_refused`), `model_access_unavailable` while the owner holds a model credential,
+  and - whatever the owner holds - `model_access_unavailable` or `combination_unavailable` of a start without a model access because of its device
+  (its access decision on the device excluded a subscription as `not_eligible` or `runner_refused` and held none eligible,
+  `agent_hub.scheduler.health.device_access`, task 01a29cae; the attempt avoids that device, §4.6.2)) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
   the task is closed or nothing is to be continued: first transition `requested` with
   `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, and while the attempt waits for
   its time unplaced `session_row.recovery_not_before` (when it continues by itself), audit `session.recovered`.

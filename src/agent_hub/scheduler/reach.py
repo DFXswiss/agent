@@ -21,8 +21,10 @@ The placement now asks the same facts the access decision reads, per candidate d
 - **Which device opens one** (`lacking`): the device holds the key of the record's owner - the rule the access
   decision applies (`agent_hub.credentials.eligibility.eligible_owners`: a user's `CK` by the eligibility rule, an
   organization's credential key by a wrap of its current epoch) - and its runner has not refused it there. An own
-  record counts as refused while the hub keeps the runner's refusal of an order of it (`runner_refused`,
-  `agent_hub.models.limits`). A released record counts as refused since the device's current connection
+  record (the owner's primary subscription or API key) counts as refused since the device's current connection and
+  since the record was stored: an order of it (`runner_refused` under the own key, no time ends it) or a fetch of it
+  within `REJECTED_SECONDS` (`runner.inbound_rejected` with the target `<owner>:<kind>`; `_OWN_REFUSED`, Review 1 of
+  #1992 at b07cbe5d). A released record counts as refused since the device's current connection
   (`hub.device_presence.connected_at`: an updated runner connects anew and is judged anew) and while its current
   version is the one refused: the device's runner refused an order of it (`runner_refused` with that version as its
   `identity`, `_ORDERED`) - with no time that ends it, since a device taken out gets no order again and a refusal that
@@ -97,6 +99,25 @@ within `REJECTED_SECONDS` and since the device's current connection (the runner'
 source `credential`, written by `agent_runner.credentials.subscriptions.fetch`, e.g. `wrap_unauthorized` of a record
 whose author its reader rule does not accept). A row of a device without an organization is read through the index
 `audit_actor_at`."""
+_OWN_REFUSED = (
+    "SELECT DISTINCT l.device_id::text, o.key FROM unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
+    " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
+    " JOIN hub.access_limit l ON l.access_key = o.key AND l.kind = 'runner_refused'"
+    " AND l.device_id = ANY(%(devices)s::uuid[]) AND l.at >= c.updated_at"
+    " JOIN hub.device_presence p ON p.device_id = l.device_id AND l.at >= p.connected_at"
+    " UNION SELECT DISTINCT a.actor_id::text, o.key FROM unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
+    " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
+    " JOIN hub.audit a ON a.actor_id = ANY(%(devices)s::uuid[]) AND a.org_id IS NULL AND a.at >= %(since)s"
+    " AND a.action = 'runner.inbound_rejected' AND a.detail->>'source' = 'credential'"
+    " AND a.target_id = %(owner)s || ':' || o.kind AND a.at >= c.updated_at"
+    " JOIN hub.device_presence p ON p.device_id = a.actor_id AND a.at >= p.connected_at"
+)
+"""`(device, key)` for every own access of the session's owner (`key` its limit key, `kinds` its credential kind) whose
+current primary record the device's runner refused since the record was stored and since the device's current
+connection: an order of it (`runner_refused`, kept under the own key without a version, so compared with the record's
+`updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of it within `REJECTED_SECONDS`
+(`runner.inbound_rejected` with the source `credential` and the target `<owner>:<kind>`, written by
+`agent_runner.credentials.cache.fetch`). Read through `access_limit_key` and `audit_actor_at`."""
 _FILES = (
     "SELECT q.device_id::text FROM hub.operator_quota q"
     " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
@@ -144,13 +165,15 @@ class Subscriptions:
         found = {owner for _record, owner in self.released}
         return found | {owner for owner in (self.own, self.api_key) if owner is not None}
 
-    def own_keys(self) -> list[tuple[str, str]]:
-        """`(key, owner)` of the owner's own accesses, under the keys their limits are kept
-        (`agent_hub.models.limits.own_key`, `own_api_key`)."""
+    def own_keys(self) -> list[tuple[str, str, str]]:
+        """`(key, owner, kind)` of the owner's own accesses: the key their limits are kept under
+        (`agent_hub.models.limits.own_key`, `own_api_key`) and the credential kind of the record."""
         from agent_hub.models import limits  # noqa: PLC0415 - the models area imports the scheduler
 
-        found = [] if self.own is None else [(limits.own_key(self.own), self.own)]
-        return found + ([] if self.api_key is None else [(limits.own_api_key(self.api_key), self.api_key)])
+        found = [] if self.own is None else [(limits.own_key(self.own), self.own, OWN_SUBSCRIPTION)]
+        if self.api_key is not None:
+            found.append((limits.own_api_key(self.api_key), self.api_key, OWN_API_KEY))
+        return found
 
 
 def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *, auto: bool) -> Subscriptions:
@@ -171,22 +194,29 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     """The devices among `devices` that open none of `found` (module docstring); empty when there is nothing to
     open."""
     from agent_hub.credentials.eligibility import owners_by_device  # noqa: PLC0415 - eligibility reaches the scheduler
-    from agent_hub.models import limits  # noqa: PLC0415 - the models area imports the scheduler
 
     wanted = sorted(set(devices))
     own = found.own_keys()
     if not wanted or (not found.released and not own):
         return set()
     opens = owners_by_device(connection, wanted, found.owners())
-    held = limits.active(connection, [key for key, _owner in own], now)
     files = {str(row[0]) for row in connection.execute(_FILES, (wanted,)).fetchall()}
     records = [record for record, _owner in found.released]
+    since = now - timedelta(seconds=REJECTED_SECONDS)
     refused: set[tuple[str, str]] = set()
     if records:
-        since = now - timedelta(seconds=REJECTED_SECONDS)
         params = {"devices": wanted, "records": records, "since": since}
         for statement in (_ORDERED, _REJECTED):
             refused |= {(str(row[0]), str(row[1])) for row in connection.execute(statement, params).fetchall()}
+    if own:
+        mine = {
+            "devices": wanted,
+            "since": since,
+            "owner": own[0][1],
+            "keys": [key for key, _owner, _kind in own],
+            "kinds": [kind for _key, _owner, kind in own],
+        }
+        refused |= {(str(row[0]), str(row[1])) for row in connection.execute(_OWN_REFUSED, mine).fetchall()}
 
     def opened(device: str, owner: str) -> bool:
         return owner in opens.get(device, set())
@@ -196,9 +226,6 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
             return True
         if any(opened(device, owner) and (device, record) not in refused for record, owner in found.released):
             return True
-        return any(
-            opened(device, owner) and limits.refused_by(held.get(key, []), UUID(device), now) is None
-            for key, owner in own
-        )
+        return any(opened(device, owner) and (device, key) not in refused for key, owner, _kind in own)
 
     return {device for device in wanted if not reaches(device)}
