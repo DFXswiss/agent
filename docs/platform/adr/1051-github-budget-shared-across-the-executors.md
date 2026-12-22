@@ -288,7 +288,9 @@ The hub's floors hold for `view.VALID_FOR_S` only, are decided anew every `view.
 The held reads then all went at once at the reset, into the floors of the following window.
 Decision: a request held below a floor of the hub waits at most until the hub's view that named the floor runs out (`quota.Budget.recheck`; the pipeline's own margin before it checks again keeps a short hold from a busy loop); then the scheduler admits it under the next view or holds it again.
 The floors are the hub's under the condition of `quota.Budget.floors`: a view that has not run out, and either its window has not ended or it names the floors of the following window.
-A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still holds to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window; GitHub's own 0 (the rate gate) still holds to the reset.
+A floor of the daemon's own (no view of the hub, or a view whose window ended without following floors) still held to the reset, since such a floor is a fixed share of the limit while the remaining only falls within a window;
+superseded by the addendum of 2026-12-22 below (Review 2 of #1906): such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S`, since the next report may bring a view.
+GitHub's own 0 (the rate gate) still holds to the reset.
 No floor, lane, rate or write rule changes: the hub decides the floors as before, and the daemon only stops holding a request past the decision that held it (E-76).
 The replay of section 4, run once with every floor hold to the reset and once with this addendum, gives for the read operations of the measured hour (reads that waited, mean, median of those that waited, longest):
 
