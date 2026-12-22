@@ -931,6 +931,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - the whole decision, written, with its audit rows last: 3.7, 2.1;
   - a decision in which a kept pull request is closed (`_ONE`, its facts and its `closed`) and another kept one's link is gone (`_ONE` alone): 3.4, 1.4;
   - a decision whose wake starts a main session (every read before the start, only the write and the rows after it): 15.0, 7.2.
+
+  #2055 takes at most one job of a task whose turn may still run per decision (`store._one_job`); for a job delivered within `DELIVERY_BOUND` it reads the session's row by its key and its newest `working` transition through the partial index `session_transition_working` on `(session_id, received_at)` (`store._ENTERED`).
+  A decision that drops or replaces a delivered job that holds waits, and a kept pull request that is closed or whose link is gone stays as it was while its delivered job holds.
+  The same test on another 1-core work VM, beside 1,000,000 transitions of 20,000 other sessions in `hub.session_transition` (every fifth `working`) and 2,000 earlier ones of the task's session, quieted before the timed calls; max and median in ms:
+  - `_OPEN`: 3.3, 0.7;
+  - `_WHY` of one pull request: 2.0, 0.2;
+  - the whole decision, written: 8.2, 2.1;
+  - a kept one closed and one whose link is gone while every kept job holds (the `working` read for each kept one): 5.2, 2.4;
+  - the same once the session's `working` came (the read for each, then the closed one's `closed`): 7.4, 3.2;
+  - a decision whose wake starts a main session: 39.7, 10.7.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.

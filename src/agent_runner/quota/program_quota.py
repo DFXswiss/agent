@@ -6,6 +6,13 @@ its credentials are handled exactly like the first program's, so its quota is re
 of the same logins, `program_renewal.ProgramRenewer`) reads the usage endpoint `config.PROGRAM_USAGE_URL` for every
 owner that is due:
 
+- **where**: only on a central executor (`agent_runner.central.role.acting` by the desired state; ADR-538 section 1:
+  the central executor runs on the hub host). On any other device - every device that provides VMs - the poller reads
+  nothing: it never opens the login, never fetches its record for a read and never asks the endpoint (rule E-62;
+  decision of 2026-12-22, variant B, ADR-1027: decision A of KONZEPT E-78 allows no further extension). The hub
+  refuses such a reading from any other device as well (`agent_hub.usage.binding.family_refused`). Without a central
+  executor nothing reads that quota and the hub keeps no quota limit of it; limits come from the provider's `429`
+  answers;
 - **who**: the owners named in `quota_poll_owners` of the last desired state (the hub's one election of the device that
   measures and renews an owner's subscriptions, `agent_hub.usage.polling`) whose `openai_subscription` record this
   device holds; an owner whose record is not cached here is fetched from the hub at most once per `POLL_S`;
@@ -35,13 +42,14 @@ owner that is due:
 from __future__ import annotations
 
 import platform
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from agent_runner.central import role
 from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
 from agent_runner.credentials import cache
 from agent_runner.model import provision
@@ -189,14 +197,18 @@ class ProgramQuotaPoller:
     owners: dict[str, OwnerState] = field(default_factory=dict)
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
+    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
+    """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
+    only then does the poller read (module docstring, "where")."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
         self.context.log.flush()
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
-        if not accepted(desired):
-            self.owners.clear()
+        if not accepted(desired) or not self.central(self.context, desired):
+            self.owners.clear()  # no read here: neither the login is opened nor the endpoint asked (module docstring)
+            self.fetched.clear()
             return
         named = owners(desired)
         for owner in [name for name in self.fetched if name not in named]:
