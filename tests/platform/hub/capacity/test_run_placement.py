@@ -1075,6 +1075,13 @@ def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(
     assert poll(scene, other, other_op).status_code == 200  # placed or waiting: the close below ends it either way
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=run(other, other_op, action="close")).json()["state"] == "closed"
+    # past the retry time of the placing poll, well within the attempt's lease: the live attempt alone keeps the poll
+    # off the judged path (`RUN_PEEK`), as in production, where it is polled long after its retry time
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    ((due,),) = scene.desk.rows(
+        "SELECT retry_at <= %s FROM hub.work_start WHERE session_id = %s AND kind = 'run'", scene.now(), session
+    )
+    assert due
 
     def under_the_lock(body: dict[str, Any]) -> dict[str, Any]:
         found: list[dict[str, Any]] = []
