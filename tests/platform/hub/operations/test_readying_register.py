@@ -753,6 +753,72 @@ def _readied_outcome(ops: Ops, outcome: str, at: Any) -> None:
     )
 
 
+@pytest.mark.parametrize("later", ["stale", "failed"])
+@pytest.mark.parametrize("path", ["fallback", "job"])
+def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
+    ops: Ops, facts: Any, later: str, path: str
+) -> None:
+    """Review 1 of f6fa9fe: auto-merge's Ready of `HEAD` wrote (the race reached the newer head), and a session's Ready
+    of the same head, accepted meanwhile, ended `stale` or `failed` later. `READIED_BEFORE` takes the newest readied
+    head and of it the Ready that wrote, so the fallback records the compensation with that Ready's key (`OPEN` until
+    it is written) and a compensation the job recorded from GitHub's answer is told once written (`REVERTED`) - never
+    `SETTLED` for the second Ready's outcome."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    org, wrote = _readied(ops, repo, now, "claimed")
+    _readied_outcome(ops, "done", now + timedelta(seconds=2))
+    second = "f" * 64
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'ready', %s, 'hub', '{}'::jsonb, %s)",
+        new_id(),
+        org,
+        repo,
+        HEAD,
+        second,
+        now + timedelta(seconds=1),
+    )
+    for outcome, seconds in (("claimed", 8), (later, 10)):
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            org,
+            second,
+            outcome,
+            now + timedelta(seconds=seconds),
+        )
+    key, detail = ready_job.compensation(REPO, 7, HEAD, str(wrote))
+    if path == "job":
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
+            new_id(),
+            org,
+            repo,
+            newer,
+            key,
+            json.dumps(detail),
+            now + timedelta(seconds=2),
+        )
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+            new_id(),
+            org,
+            key,
+            now + timedelta(seconds=20),
+        )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = %s", newer, path == "job")
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
+    with ops.hub.pool.connection() as connection:
+        found = readying.revert(connection, repo, 7, newer, now=now + timedelta(seconds=30))
+    assert found == (readying.REVERTED if path == "job" else readying.OPEN)
+    reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
+    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(wrote))]
+
+
 def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -> None:
     task, session = ops.session()
     repo = seed(ops, task, session)

@@ -242,18 +242,24 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
 
 
 READIED_BEFORE = (
-    "SELECT i.head_sha, min(r.ran_at), max(r.ran_at), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed'),"
-    " i.key"
+    "WITH runs AS MATERIALIZED (SELECT i.head_sha, i.key, min(r.ran_at) AS start, max(r.ran_at) AS ran,"
+    " bool_or(r.outcome = 'done') AS done, bool_or(r.outcome <> 'claimed') AS ended"
     " FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = %s AND i.number = %s AND i.kind = 'ready' AND i.mode = 'hub' AND i.head_sha <> %s"
-    " AND i.recorded_at >= %s GROUP BY i.key, i.head_sha ORDER BY max(r.ran_at) DESC LIMIT 1"
+    " AND i.recorded_at >= %s GROUP BY i.key, i.head_sha)"
+    " SELECT runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key FROM runs"
+    " WHERE runs.head_sha = (SELECT newest.head_sha FROM runs newest ORDER BY newest.ran DESC LIMIT 1)"
+    " ORDER BY runs.done DESC, runs.ran DESC LIMIT 1"
 )
-"""The newest hub Ready run for another head of the pull request than `head_sha`, recorded within twice
+"""The hub Ready of the newest readied head of the pull request other than `head_sha`, recorded within twice
 `store.LIVE_WINDOW` (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a
 generic plan never reads the pull request's whole history; `core_pull_intent_hub` or `core_pull_intent_pull`, the
-run's unique key): its head, the time of its claim (the start of the write), the time of its newest row (the end of the
-write for an outcome), whether it was written, whether it has an outcome at all (a claim alone is a write in flight)
-and its key (the compensation's `detail.readied_key`)."""
+run's unique key). First the head whose Ready ran last, then of that head the Ready that wrote (`done`), else its
+newest (Review 1 of f6fa9fe: a session's Ready of the same head that ended stale or failed after auto-merge's writing
+one never hides the write; an older head's written Ready never wins over a newer head's Ready still in flight). Its
+head, the time of its claim (the start of the write), the time of its newest row (the end of the write for an
+outcome), whether it was written, whether it has an outcome at all (a claim alone is a write in flight) and its key
+(the compensation's `detail.readied_key`)."""
 REVERT_RECORDED = (
     "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
