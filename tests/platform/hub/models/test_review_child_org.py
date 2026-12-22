@@ -363,8 +363,10 @@ def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_f
 def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | None]:
     """The organization's reading of the second program's family, pushed by the device that holds its key (its
     measuring device, `polling.poll_owners` of an organization) as `quota` with `family` and the organization as
-    owner."""
+    owner; the device is a central executor that takes the measurement (`as_central` of the test, variant B of
+    2026-12-22: no other device reports that quota), its announcement made again after it came online."""
     from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
+    from tests.platform.hub.models.test_program_quota import announce  # noqa: PLC0415
 
     body: dict[str, Any] = {
         "owner_id": _desk(keys).org,
@@ -376,6 +378,7 @@ def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | N
     else:
         body["windows"] = [{"window": "five_hour", "used_percent": 12, "resets_at": None, "severity": None}]
     keys.online(keys.device)
+    announce(keys, keys.device)
     return keys.status("quota", body, keys.device)
 
 
@@ -390,8 +393,10 @@ def test_a_reading_of_the_organizations_subscription_ends_a_wrong_block_and_deci
     nothing but decides again for the sessions that wait on the record."""
     from agent_hub.models import limits, pending  # noqa: PLC0415
     from agent_hub.usage import binding  # noqa: PLC0415
+    from tests.platform.hub.models.test_program_quota import as_central  # noqa: PLC0415
 
     session, record = _pinned_main(keys)
+    as_central(keys, monkeypatch, keys.device)
     now = keys.hub.clock()
     # the record's current version was written before the block and the reading
     keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", now - timedelta(hours=1), record)

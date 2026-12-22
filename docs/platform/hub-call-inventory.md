@@ -32,6 +32,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
@@ -300,6 +301,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
     At production's row counts (2,580,000 rows of `metric_sample`, 303,000 of `metric_latest`; scratch, 1 core) the timing test's three cases with 4 rounds of 250 work VMs per push, on f6ee3c9 (the final lock), two runs: first push 33.7-70.9 ms, median 36.6-41.0 ms, slowest 39.4-43.5 ms, 0 over.
     The owner read took at most 6.3 ms, the read of known work VMs 1.3 ms, the lock 0.5 ms, the sample insert 15.9 ms, the newest upsert 3.8 ms.
     Earlier steps: the waiting lock (5ee7db2) first push up to 87.2 ms; 512 work VMs a push: slowest 93.8 ms, owner read 48.7 ms (one run).
+- #2078 (P1 of 2026-12-22) leaves the `access_observation` push as it was: a `429` of a subscription of the organization still decides nobody again in the push; the refused session leaves the subscription at the periodic review (`limits.rate_limited`, `occasions.review`).
+- Its figures in `tests/platform/hub/models/test_rate_limited_timing.py` (500,000 observations of 20,000 sessions, 1,000 candidate keys; 20 pushes of a `429` per run, the hub's own measure; three runs per source on one 1-core work VM with PostgreSQL 16, 2026-12-22).
+  - Base develop 24887cfa: slowest 24.3, 20.0 and 17.1 ms, medians 3.7, 3.2 and 3.4 ms.
+  - #2078: slowest 19.0, 21.8 and 19.6 ms, medians 3.5, 3.5 and 3.7 ms; 0 of 120 pushes over 100 ms.
+- An earlier head of #2078 that decided again for the refused session right after the push measured medians of about 10 ms and one run with a request of 97.3 ms at the hub (115.7 ms at the client), so #2078 moves that decision to the periodic review.
 - The cell of the metrics item holds on 1 core at the test's volume and at production's; the other cells of this entry are unchanged and not measured on 4 cores or in CI, so the call stays a violation until a run of CI decides.
 
 ### V3
@@ -936,6 +942,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - the whole decision, written, with its audit rows last: 3.7, 2.1;
   - a decision in which a kept pull request is closed (`_ONE`, its facts and its `closed`) and another kept one's link is gone (`_ONE` alone): 3.4, 1.4;
   - a decision whose wake starts a main session (every read before the start, only the write and the rows after it): 15.0, 7.2.
+
+  #2055 takes at most one job of a task whose turn may still run per decision (`store._one_job`); for a job delivered within `DELIVERY_BOUND` it reads the session's row by its key and its newest `working` transition through the partial index `session_transition_working` on `(session_id, received_at)` (`store._ENTERED`).
+  A decision that drops or replaces a delivered job that holds waits, and a kept pull request that is closed or whose link is gone stays as it was while its delivered job holds.
+  The same test on another 1-core work VM, beside 1,000,000 transitions of 20,000 other sessions in `hub.session_transition` (every fifth `working`) and 2,000 earlier ones of the task's session, quieted before the timed calls; max and median in ms:
+  - `_OPEN`: 3.3, 0.7;
+  - `_WHY` of one pull request: 2.0, 0.2;
+  - the whole decision, written: 8.2, 2.1;
+  - a kept one closed and one whose link is gone while every kept job holds (the `working` read for each kept one): 5.2, 2.4;
+  - the same once the session's `working` came (the read for each, then the closed one's `closed`): 7.4, 3.2;
+  - a decision whose wake starts a main session: 39.7, 10.7.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
@@ -2530,6 +2546,26 @@ These are listed as the owner asked; they are no calls of their own.
 - The rule's measure is the hub call (M1, since #1734 the violation [V30](#v30) for its observed requests over 100 ms); the command as a whole takes 236 ms, p95 251 ms, of it about 202 ms in the tool itself (the import of `agent_platform.cli` about 102 ms, the parser of all commands 18 ms) and 36 ms in its 6 requests.
 - Measured: 2026-12-16 by #1370, against a local hub on loopback.
 - The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
+
+### F3
+
+- What: the statements of the hub job `capacity.rebalance` (no route: every 15 s in every hub process, `agent_hub.capacity.rebalance.run`: the clearing of unanswered release marks, the queue rule of ADR-953, the moves of ADR-631 and the balancing moves of ADR-1452), work package ML-14 of ADR-2020 (`docs/platform/runner-host-inventory.md`, defect d).
+- A job is no call (ADR-1191), so it stands here and not under "Violations"; its statements are held to the same 100 ms.
+- Cells over 100 ms, production of 2026-12-22 (the hub's figures named in the brief of ML-14, not measured by a pull request): the job's `pg_advisory_xact_lock` of the global audit lock (`AUDIT_LOCK`, `rebalance._locked`) waited 150 ms to 2.1 s.
+- Cause: the job took the audit lock with a waiting `pg_advisory_xact_lock` in three places - `rebalance._locked` (every release it asks: ADR-631, ADR-953 through `rebalance.consider`, and the balancing moves), `marks.expire` and the once-per-cooldown read of `stuck.record`.
+  Every audited write of the hub holds that lock until its commit, so the job waited for whichever writer held it, as long as that writer's transaction and commit lasted.
+  A fourth statement waited for a row: the clearing of a stale flag `move_after_turn` in `stuck.consider` updated the task without a lock of its own, so it waited for a task writer that holds the row and then waits for the audit lock (`taskstate.lock_tasks`).
+- Repair: #2058, the job takes the lock only with `pg_try_advisory_xact_lock` (`audit.chain.try_audit_lock`, shared with the auto-fix sweep) and the task row of the stale flag `FOR NO KEY UPDATE SKIP LOCKED` after it (`stuck.clear_stale`).
+  While another transaction holds the audit lock, the step is rolled back (`audit.chain.AuditHeld`) and tried again in a new transaction every 10 ms, at most 1 s per step and 5 s per round (`agent_hub.capacity.steps`); a step that still finds it held is skipped and counted (`metric agent_capacity_rebalance_skipped_total step=<kind>`), and the round goes on with the next item.
+  No timeout, no raised limit and no error: no statement waits, the pauses hold no lock and no connection, and a skipped step leaves nothing behind and is tried again 15 s later.
+- Measured by #2058 on a work VM with 1 core and PostgreSQL 16, a freshly migrated hub database: the three steps called as the job owns them (`timing.attributed`, the hub's own statement figures), 20 calls each, every call sent into a hold of 500 ms of the audit lock by another transaction (20 ms between holds).
+  - Before, the statement of develop c6cef679 (`SELECT pg_advisory_xact_lock(%s)`, shape `a7d32fa8d7cc`) at the three places: 60 of 60 calls over 100 ms, each step's median 496.7 to 498.8 ms and slowest 501.6 to 506.0 ms; the lock statement alone 20 of 20 over per step, slowest 500.8 (`_locked`), 502.2 (`expire`) and 505.3 ms (`record`) - the rest of each hold.
+  - After, #2058 at 2a1821fe (a try only, no retry): each step 20 of 20 calls skipped at once; the lock statement `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` at most 0.1 ms, the slowest call 0.5 ms; 0 of 60 calls and 0 statements over 100 ms.
+  - After, #2058 with the retries (`steps.Steps.run`, each call one step, the same holds): 60 of 60 steps done in the gap after their hold, none skipped; each step 500.1 to 514.3 ms in all, of it the pauses of about 40 tries of `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` (each at most 1.0 ms); the slowest statement 3.2 ms, 0 statements over 100 ms.
+    A step's duration is no statement and no request: between its tries it holds no lock and no connection.
+- The timing test `tests/platform/hub/capacity/test_rebalance_lock_timing.py` (the job `timing` of CI) runs whole rounds of the job per kind of its work - short device, unanswered mark, stuck start, stale flag, no room, balancing move - into such holds.
+  It asserts every statement of the owner `job capacity.rebalance` within 100 ms, every kind's work done within three rounds while the holds go on, and no round longer than its retry time and 1 s.
+  CI has not run it yet, so the finding stays open until it does (owner order of 2026-12-19).
 
 ## Statements
 

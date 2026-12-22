@@ -6,6 +6,10 @@ program's own step that now reads it (`access.program_step`), a whole decision o
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
 `full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
 inside the request.
+Since the decision of 2026-12-22 (variant B) only a central executor that takes the measurement reads that quota: the
+push of a reading from the polling device while it is none is refused (`binding.family_refused`, nothing stored), timed
+as its own case, and the other cases push from that device named a central executor (`test_program_quota.as_central`:
+the hub's read of the announced feature and runner version runs, only the certificate check is replaced).
 
 The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
@@ -43,7 +47,16 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
-from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BEFORE, BOUND, SEEDED, _estate, _slowest
+from tests.platform.hub.models.test_program_limits_timing import (
+    AFTER_ONLY,
+    BEFORE,
+    BOUND,
+    SEEDED,
+    _estate,
+    _slowest,
+    _slowest_prepared,
+)
+from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.quiet import quiet
 
 _READINGS = """
@@ -101,7 +114,7 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, pinned_estate: str
+    keys: Keys, pinned_estate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     codex = pinned_estate
     writer = UUID(keys.bill.scene.writer.id)
@@ -109,12 +122,24 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the polling device of the writer
     counter = iter(range(1, 10_000))
+    figures: dict[str, list[float]] = {}
+
+    # decision of 2026-12-22 (variant B): a device that is no central executor is refused (`binding.family_refused` in
+    # both handlers), nothing stored; then the polling device becomes the central executor that reads (`as_central`)
+    def refused() -> None:
+        assert meter.status("quota", _body(keys, -120, 40), meter.low) == ("rejected", "forbidden")
+
+    figures["POST /v1/device/outbox (quota with family, refused: no central executor)"] = _slowest(refused)
+    as_central(keys, monkeypatch, meter.low)
 
     def push() -> None:
         # each push a newer reading below 100 %: the write and the decision after it, never a move of the session
         assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 40), meter.low) == ("ok", None)
 
-    figures = {"POST /v1/device/outbox (quota with family)": _slowest(push)}
+    def announced() -> None:
+        announce(keys, meter.low)  # the executor's runner announces the measurement (outside the measure)
+
+    figures["POST /v1/device/outbox (quota with family)"] = _slowest_prepared(announced, push)
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
         readings: list[Any] = []
@@ -141,7 +166,7 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     with keys.hub.pool.connection() as connection:
         on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
     assert UUID(codex) in on_key, on_key
-    figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest(used_up)
+    figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest_prepared(announced, used_up)
     _report(figures)
 
 
@@ -182,14 +207,18 @@ def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("readers")
-def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms(keys: Keys) -> None:
+def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every
     single request at the volume of `_estate`: the reading of a user's own login and - since #1979 - of an
     organization that holds the family's subscription record, each with windows and with `unavailable`. Run on the
     base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no
-    record of an organization of the family, so its forms run only after)."""
+    record of an organization of the family, so its forms run only after). Both polling devices are central executors
+    that take the measurement (`as_central`, variant B of 2026-12-22), each push announced again outside the measure."""
     meter = keys.bill.meter
     counter = iter(range(1, 10_000))
+    as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))
 
     def push(owner_id: str, device: Any, *, unavailable: bool = False) -> None:
         body = _body(keys, -60 + next(counter) / 1000, 40)
@@ -204,18 +233,27 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     meter.desk.online(meter.low)
     if not BEFORE:
         meter.desk.online(keys.device)
+
+    def low() -> None:
+        announce(keys, meter.low)
+
+    def org_device() -> None:
+        announce(keys, keys.device)
+
     figures = {
-        "POST /v1/device/outbox (quota with family, a user, windows)": _slowest(lambda: push(writer, meter.low)),
-        "POST /v1/device/outbox (quota with family, a user, unavailable)": _slowest(
-            lambda: push(writer, meter.low, unavailable=True)
+        "POST /v1/device/outbox (quota with family, a user, windows)": _slowest_prepared(
+            low, lambda: push(writer, meter.low)
+        ),
+        "POST /v1/device/outbox (quota with family, a user, unavailable)": _slowest_prepared(
+            low, lambda: push(writer, meter.low, unavailable=True)
         ),
     }
     if not BEFORE:
         org = keys.org
-        figures["POST /v1/device/outbox (quota with family, an organization, windows)"] = _slowest(
-            lambda: push(org, keys.device)
+        figures["POST /v1/device/outbox (quota with family, an organization, windows)"] = _slowest_prepared(
+            org_device, lambda: push(org, keys.device)
         )
-        figures["POST /v1/device/outbox (quota with family, an organization, unavailable)"] = _slowest(
-            lambda: push(org, keys.device, unavailable=True)
+        figures["POST /v1/device/outbox (quota with family, an organization, unavailable)"] = _slowest_prepared(
+            org_device, lambda: push(org, keys.device, unavailable=True)
         )
     _report(figures)

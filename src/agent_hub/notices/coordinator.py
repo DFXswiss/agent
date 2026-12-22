@@ -5,7 +5,9 @@
   `agent_hub.coordinator.store.step`), with the hub's text (`agent_hub.coordinator.texts.text`). `prompt_id` is derived
   from the job and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session is
   the same prompt and the guest takes it once. The job of every other open pull request of the task (the driver
-  state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, each its own prompt.
+  state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, each its own prompt; the hub
+  gives a task one job at a time (`agent_hub.coordinator.store._one_job`), so the jobs of a task are listed one after
+  another.
 - `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
   `refused` change nothing - the job stays listed. A job that is no job of the task's newest or of another open pull
   request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, is `404 not_found`. A
@@ -65,8 +67,8 @@ def _states(value: dict[str, Any]) -> list[State]:
 
 def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
-    leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests may have a job for
-    each; every one is listed, each its own prompt."""
+    leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests has its jobs one
+    after another (`agent_hub.coordinator.store._one_job`), each its own prompt."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
     found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session in rows:
