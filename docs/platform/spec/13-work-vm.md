@@ -22,8 +22,10 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a); for it this
-> ends the deviation of E-78 that ML-19 names.
+> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a) while the
+> feature `placed_test_runs` is on; for it this ends the deviation of E-78 that ML-19 names.
+> The switch ships off in `dev`, `stg` and `prd`; while it is off the test VM stays on the session's device and the
+> deviation stays open.
 > Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
 > today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
 > The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
@@ -1465,7 +1467,9 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   ended run_id= state= exit_code= output_bytes=`.
 
 ### 12.2a The hub places a run's VM (rule E-92, ADR-1776)
-The hub places a `test.run`'s VM by itself on the least loaded eligible device of the task's workgroup - the session's
+Only while the feature `placed_test_runs` is on (it ships off in `dev`, `stg` and `prd`; off, the hub sends no
+`run_placements` and the runner runs the `test.run` on the session's device as before, ADR-1776 section 9),
+the hub places a `test.run`'s VM by itself on the least loaded eligible device of the task's workgroup - the session's
 own device judged like every other and reached by the same path (03-api.md WORK-START with the kind `run`); the
 session never moves.
 The order, the exported workspace and the result pass sealed between the two devices as frames on their device
