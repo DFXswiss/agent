@@ -299,7 +299,9 @@ def test_the_socket_paths_fit_a_unix_socket_address() -> None:
     assert container.box_path(home / "login-a", "a") != container.box_path(home / "login-b", "b")
 
 
-def test_a_long_working_directory_puts_the_box_where_its_sockets_fit(tmp_path: Path) -> None:
+def test_a_long_working_directory_puts_the_box_where_its_sockets_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime = Path(tempfile.mkdtemp(prefix="rt-"))  # private to this account, like /run/user/<uid>
     try:
         long = tmp_path / ("x" * 60) / ("y" * 60) / "login-req1"
@@ -322,6 +324,20 @@ def test_a_long_working_directory_puts_the_box_where_its_sockets_fit(tmp_path: P
             assert container.box_path(long, "req1", link).parent == Path(tempfile.gettempdir())
         finally:
             link.unlink()
+        # without a runtime named: the directory of the rootless engine's socket
+        monkeypatch.setattr(container, "rootless_socket", lambda uid=None: runtime / "docker.sock")
+        assert container.box_path(long, "req1").parent == runtime
+        # a private runtime directory whose paths do not fit: the temporary directory
+        deep = tmp_path / ("r" * 100)
+        deep.mkdir(mode=0o700)
+        monkeypatch.setattr(container, "rootless_socket", lambda uid=None: deep / "docker.sock")
+        assert container.box_path(long, "req1").parent == Path(tempfile.gettempdir())
+        # not even the temporary directory fits: refused before anything starts
+        far = str(tmp_path / ("t" * 100))
+        monkeypatch.setattr(tempfile, "gettempdir", lambda: far)
+        with pytest.raises(SandboxError) as caught:
+            container.box_path(long, "req1")
+        assert caught.value.reason == "box_invalid"
     finally:
         runtime.rmdir()
 

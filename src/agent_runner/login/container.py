@@ -789,8 +789,9 @@ def box_path(workdir: Path, request_id: str, runtime: Path | None = None) -> Pat
     """The login's own directory, with a short name: beside its working directory when the paths of its sockets fit a
     Unix socket address there (`SOCKET_PATH_MAX`); else in the account's runtime directory (`runtime`, by default the
     directory of the rootless engine's socket, `/run/user/<uid>`, which the engine sees as well) when that is private to
-    the account; else in the temporary directory. A working directory under a long home or test path thus never makes
-    the bind of a socket fail. The name in the other two places also hashes the working directory, so two working
+    the account; else in the temporary directory when its paths fit there. A working directory under a long home or test
+    path thus never makes the bind of a socket fail: where no place fits, the login is refused before anything starts
+    (`SandboxError("box_invalid")`). The name in the other two places also hashes the working directory, so two working
     directories never share a box there."""
     natural = workdir.parent / ("box-" + hashlib.sha256(request_id.encode()).hexdigest()[:12])
     if _fits(natural):
@@ -799,7 +800,10 @@ def box_path(workdir: Path, request_id: str, runtime: Path | None = None) -> Pat
     base = runtime if runtime is not None else rootless_socket().parent
     if _private_dir(base) and _fits(base / name):
         return base / name
-    return Path(tempfile.gettempdir()) / name
+    temporary = Path(tempfile.gettempdir()) / name
+    if not _fits(temporary):
+        raise SandboxError("box_invalid")
+    return temporary
 
 
 @dataclass
