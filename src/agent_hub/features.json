@@ -369,12 +369,28 @@
         "local": false
       }
     },
+    "placement_free_figure": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "coordinator_default": {
       "environments": {
         "dev": false,
         "stg": false,
         "prd": false,
         "local": false
+      }
+    },
+    "vm_launcher": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
       }
     }
   }

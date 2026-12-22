@@ -1,0 +1,49 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["id", "uuid"],
+    ["scope", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["author_id", "uuid"],
+    ["author_kind", "text"],
+    ["kind", "text"],
+    ["ref", "text"],
+    ["epoch", "integer"],
+    ["ts", "timestamp with time zone"],
+    ["lh", "integer"],
+    ["header_text", "text"],
+    ["ct", "bytea"],
+    ["sig", "bytea"],
+    ["size", "integer"],
+    ["origin_device_id", "uuid"],
+    ["origin_seq", "bigint"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["scope_id", "scope_seq"],
+  "unique": [
+    "id"
+  ],
+  "indexes": [
+    "(task_id, scope_seq)",
+    "(session_id, kind, scope_seq)",
+    "(kind, ref)",
+    "(received_at)",
+    "(session_id, scope_seq) WHERE (session_id IS NOT NULL)",
+    "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)",
+    "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)",
+    "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)",
+    "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)",
+    "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "indexes": [
+      "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)"
+    ]
+  }
+}

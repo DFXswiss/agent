@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["windows", "jsonb"],
+    ["unreadable", "boolean"],
+    ["fetched_at", "timestamp with time zone"],
+    ["device_id", "uuid"]
+  ],
+  "indexes": [
+    "(owner_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)"
+    ]
+  }
+}

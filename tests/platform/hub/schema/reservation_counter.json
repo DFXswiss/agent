@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["vm_id", "text"],
+    ["vm_kind", "text"],
+    ["resource", "text"],
+    ["price_id", "bigint"],
+    ["quantity", "bigint"]
+  ],
+  "primary_key": ["session_id", "vm_id", "resource", "price_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "primary_key": [
+      "ADR-477 section 7, migration 0070"
+    ]
+  }
+}

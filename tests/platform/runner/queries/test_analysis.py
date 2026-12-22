@@ -230,8 +230,11 @@ def test_get_metrics_takes_every_series_of_its_contract() -> None:
     contracts = Path(__file__).parents[4] / "contracts"
     tool = json.loads((contracts / "mcp" / "objects.json").read_text(encoding="utf-8"))
     route = json.loads((contracts / "api" / "device-workgroup-metrics.request.json").read_text(encoding="utf-8"))
+    answer = json.loads((contracts / "api" / "device-workgroup-metrics.response.json").read_text(encoding="utf-8"))
     assert set(tool["$defs"]["input_get_metrics"]["properties"]["metric"]["enum"]) == analysis_api.METRICS
     assert set(route["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    # the answer echoes the metric (`agent_hub.analysis.reads`): every series asked for is one it may carry (#1865)
+    assert set(answer["properties"]["metric"]["enum"]) == analysis_api.METRICS
     assert {"guest_mem_available_bytes", "mem_psi_full_avg60", "oom_kills"} <= analysis_api.METRICS
 
 

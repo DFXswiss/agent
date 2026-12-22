@@ -44,6 +44,21 @@ SELECT 'workvm', 'wvm-e' || lpad(to_hex(g), 3, '0') || lpad(to_hex(v), 4, '0'),
   %(now)s - make_interval(secs => 15 * h), %(device)s, %(session)s, true, 'running', 4
 FROM generate_series(0, %(groups)s - 1) g, generate_series(0, %(samples)s - 1) v, generate_series(1, %(history)s) h
 """
+DISK = {
+    "disk_used_bytes": None,
+    "disk_host_probe": "no_permission",
+    "disk_guest_probe": "ok",
+    "guest_root_total_bytes": 10 * 2**30,
+    "guest_root_used_bytes": 3 * 2**30,
+    "guest_root_avail_bytes": 7 * 2**30,
+    "guest_root_inodes_free": 600_000,
+    "guest_task_total_bytes": 40 * 2**30,
+    "guest_task_used_bytes": 2**30,
+    "guest_task_avail_bytes": 39 * 2**30,
+    "guest_task_inodes_free": 2_600_000,
+}
+"""The disk reads every work VM sample of a runner since #1865 carries (DISK-SERIES): the guest's root and task volume
+read, the host's figure the gap of a VM in a slot account's home."""
 SEED_PRUNED = """
 INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)
 SELECT 'workvm', 'wvm-c' || lpad(to_hex(g), 3, '0') || lpad(to_hex(v), 4, '0'), %(now)s - interval '1 day', %(device)s,
@@ -104,6 +119,7 @@ def test_a_metrics_push_of_a_thousand_samples(seeded: tuple[Outbox, str], monkey
                 outbox.now(seconds - index // WORKVMS),
                 session_id=session,
                 cpus=4,
+                **DISK,
             )
             for index in range(SAMPLES)
         ]

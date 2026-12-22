@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["user_id", "uuid"],
+    ["kind", "text"],
+    ["amount_micro_usd", "bigint"],
+    ["quantity", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "user_id", "kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "consumption per person and withdrawn prompts (KOR-46, ADR-083 sections 2 and 3)"
+    ]
+  }
+}

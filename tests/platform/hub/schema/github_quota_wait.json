@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["lane", "text"],
+    ["waits", "bigint"],
+    ["longest_s", "integer"],
+    ["first_at", "timestamp with time zone"],
+    ["last_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["identity", "resource", "lane"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "ADR-1914"
+    ],
+    "writer": [
+      "only added to (E-66, ADR-1914, 20261221151506_github_capacity)"
+    ]
+  }
+}

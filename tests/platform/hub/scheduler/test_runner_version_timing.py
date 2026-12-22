@@ -52,6 +52,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 BASE = os.environ.get("E87_BASE") == "1"
@@ -247,7 +248,7 @@ def _http_figures(
     at_hub("GET /v1/orgs/{org}/devices", lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
     # WORK-DISK: live central work starts wait on every device, so the fleet's `work_starts` (`starts.waiting`) counts
     # them for every listed device
-    with hub.pool.connection() as connection, connection.transaction():
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool (as `_estate`)
         connection.execute(_WAITING_STARTS, {"now": hub.clock(), "count": WAITING_STARTS})
         connection.execute("ANALYZE hub.work_start")
     at_hub("GET /v1/platform/fleet", lambda: _ok(browser.get("/v1/platform/fleet")))

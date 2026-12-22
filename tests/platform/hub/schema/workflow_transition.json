@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["workflow_id", "uuid"],
+    ["org_id", "uuid"],
+    ["from_status_id", "uuid"],
+    ["to_status_id", "uuid"],
+    ["conditions", "jsonb"],
+    ["position", "integer"],
+    ["archived_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

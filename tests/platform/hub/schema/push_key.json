@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["private_key", "bytea"],
+    ["public_key", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the hub's push key and the browsers with push notifications (migration 0067, ADR-456)"
+    ]
+  }
+}
