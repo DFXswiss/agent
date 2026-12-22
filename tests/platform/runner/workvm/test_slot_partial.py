@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_runner.errors import RunnerError
 from agent_runner.vm import lima as lima_module
 from agent_runner.vm.lima import Instance, Lima, LimaError
 from agent_runner.workvm import accounts
@@ -66,8 +67,8 @@ class Slots:
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.account = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
-        if not accounts._ACCOUNT_RE.fullmatch(self.account):
-            pytest.skip("the account running the tests has no valid slot account name")
+        if not accounts._ACCOUNT_RE.fullmatch(self.account) or os.geteuid() < accounts._MIN_UID:
+            pytest.skip("the account running the tests has no valid slot account name or UID")
         bindir = tmp_path / "bin"
         bindir.mkdir()
         self.sudo_log = tmp_path / "sudo.log"
@@ -77,7 +78,7 @@ class Slots:
         self.lima_home = self.root / self.account / "lima"
         self.lima_home.mkdir(parents=True)
         self.wrapper = _executable(
-            tmp_path / "wrapper", accounts.wrapper_script([self.account], str(self.root), str(limactl))
+            tmp_path / "wrapper", accounts.wrapper_script({self.account: os.geteuid()}, str(self.root), str(limactl))
         )
         monkeypatch.setenv("PATH", f"{bindir}:{os.environ.get('PATH', '/usr/bin:/bin')}")
         self.command = SlotCommand((self.account,), wrapper=str(self.wrapper), home_root=str(self.root))
@@ -184,6 +185,36 @@ def test_the_wrapper_never_follows_a_symbolic_link(slots: Slots, tmp_path: Path)
     (directory / "lima.yaml").symlink_to(target / "keep")
     assert "has_lima_yaml" in slots.wrap(accounts.PARTIAL_VERB, directory.name).stderr
     assert directory.exists()
+
+
+def test_the_wrapper_knows_its_account_by_uid_without_a_name_lookup(slots: Slots, tmp_path: Path) -> None:
+    """2026-12-22: `opendirectoryd` of a production runner device answered no lookup, and the wrapper's `id -un` hung
+    five minutes in every `limactl` call of the runner. The wrapper now takes its account from the numeric UID written
+    in at installation: a slot whose name is not the login name of the UID still works, which a name lookup (red
+    before: `id -un` named the test's own account, no slot) refused."""
+    root = tmp_path / "slots"
+    lima_home = root / "agentwvm07" / "lima"
+    (lima_home / NAME).mkdir(parents=True)
+    limactl = tmp_path / "bin" / "limactl"
+    text = accounts.wrapper_script({"agentwvm07": os.geteuid()}, str(root), str(limactl))
+    assert "/usr/bin/id -u)" in text
+    assert "-un" not in text
+    wrapper = _executable(tmp_path / "by-uid", text)
+    done = subprocess.run(
+        [str(wrapper), accounts.ALLOCATED_VERB, NAME], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert (done.returncode, done.stdout.split()[0]) == (0, NAME)
+    other = _executable(tmp_path / "other-uid", accounts.wrapper_script({"agentwvm07": os.geteuid() + 1}, str(root)))
+    refused = subprocess.run([str(other), "list"], capture_output=True, text=True, check=False, timeout=30)
+    assert (refused.returncode, "refused for this account" in refused.stderr) == (126, True)
+    assert slots.accounts_used() == []
+
+
+@pytest.mark.parametrize(("mapping", "field"), [({}, "accounts"), ({"wvm00": 0}, "uid"), ({"Bad": 600}, "account")])
+def test_the_wrapper_takes_only_valid_accounts_and_uids(mapping: dict[str, int], field: str) -> None:
+    with pytest.raises(RunnerError) as caught:
+        accounts.wrapper_script(mapping)
+    assert (caught.value.code, caught.value.name) == ("workvm_accounts_invalid", field)
 
 
 def test_the_wrapper_answers_absent_for_a_missing_directory(slots: Slots) -> None:

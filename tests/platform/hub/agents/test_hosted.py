@@ -21,11 +21,13 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import features
 from agent_hub.agents import hosted, orchestrator, store
 from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import routes as org_routes
 from agent_hub.orgs.append import trust_entry
@@ -53,6 +55,9 @@ from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 NOT_CONTRACT = {"contract": False}
+STEP_CONFIRMATION_OFF = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
+"""Every feature on but `step_confirmation`: for the tests of the built refusal of a step of the person (ADR-1528
+section 3); with the switch on, `hub/stepconfirm/test_step_confirmation.py` holds the confirmation."""
 
 
 @pytest.fixture
@@ -662,6 +667,8 @@ def test_the_hosted_agent_edits_a_task_of_its_user_audited_as_its_agent(world: W
     assert rows(scene.hub, "SELECT urgency FROM hub.task WHERE id = %s", foreign) == [("normal",)]
 
 
+# the refusal as built without the step confirmation; with it on, `hub/stepconfirm/test_step_confirmation.py`
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])
 def test_a_session_paired_agent_never_confirms_an_organization(
     world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -696,6 +703,7 @@ def test_a_session_paired_agent_never_confirms_an_organization(
     assert not trust_entry(None)
 
 
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])  # the built refusal
 def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, fleet: Fleet) -> None:
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
@@ -790,6 +798,7 @@ def test_the_hosted_agent_sets_a_monitor_as_its_user(world: World, fleet: Fleet)
     assert stored == [(300, 2)]
 
 
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])  # the built limit
 def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World, fleet: Fleet) -> None:
     """The limit comes from the profile of the agent's own task, which never changes, not from the rows of the hosted
     orchestrators (`hosted_rows.ROWS`), of which `hub.hosted_orchestrator` names the newest task: the agent of the

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation-decline-post.request.json",
+  "title": "POST /v1/me/step-confirmations/{confirmation_id}/decline request",
+  "description": "POST /v1/me/step-confirmations/{confirmation_id}/decline carries no body (ADR-1750 gap G1): the person or an agent of the user declines the open confirmation; the hub then refuses its request until it expires.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
