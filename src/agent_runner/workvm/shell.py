@@ -225,7 +225,8 @@ class SlotCommand:
         account through the wrapper (`accounts.DISK_VERB`, #1865): the runner never reads into a slot home itself.
         `ok` with both figures, `absent` when the instance or its disk is not there, `no_home` without the slot's
         home, `failed` for a refusal, a timeout or an answer outside the form (an older wrapper, a symbolic link).
-        None in self mode: the runner's own stat reads it (`metrics.vm.host_values`)."""
+        `ValueError` in self mode, which has no slot accounts: the runner's own stat reads it there
+        (`metrics.vm.host_values`), and `metrics.workvm.slot_disk` never calls this."""
         if not self.accounts:
             raise ValueError("self mode reads the disk itself")
         if not self.has_home(f"{self.home_root}/{self.accounts[slot]}"):

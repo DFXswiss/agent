@@ -4,7 +4,8 @@ section 1; contracts/changes/DISK-SERIES.md).
 2026-12-19: no work VM sample since 2 December carried a disk figure. The runner read a work VM's disk only from the
 host (`metrics.vm._allocated`, the allocated blocks of its disk file), and a work VM's instance lies in its slot
 account's home of mode 0700, so the read always failed and the sample said nothing, not even why. The isolation stays:
-the host never reads into a slot's home. The guest is asked instead, over the channel the CPU and RAM reads already use
+the runner never reads into a slot's home itself (the host's figure is read as the slot account through the slot
+wrapper, `metrics.workvm.slot_disk`). The guest is asked as well, over the channel the CPU and RAM reads already use
 (`metrics.workvm.read_memory`, `cpu_health`): one `stat -f` of the root file system and of the task volume
 (`TASK_PATH`), bounded by the guest probe's limit - it reads the file systems' own counters, never a file's content and
 never a directory tree.

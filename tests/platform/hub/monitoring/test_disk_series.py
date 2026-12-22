@@ -112,6 +112,11 @@ def test_only_vms_have_a_guest_read_and_only_work_vms_a_task_volume() -> None:
     figures_only = {key: value for key, value in GUEST.items() if key != "disk_guest_probe"}
     on_a_session = MetricSample.model_validate({**session, **figures_only})
     assert on_a_session.guest_root_used_bytes is None  # a gap, the sample kept
+    assert on_a_session.disk_guest_probe is None  # no guest read on a session: never `failed`, which a VM has
+    device = {**BASE, "entity_kind": "device", "entity_id": "0193000a-0000-7000-8000-0000000000a4"}
+    on_a_device = MetricSample.model_validate({**device, **figures_only})
+    assert (on_a_device.guest_root_used_bytes, on_a_device.disk_guest_probe) == (None, None)
+    assert MetricSample.model_validate(on_a_device.model_dump()).disk_guest_probe is None  # it validates again
     vm = {**BASE, "entity_kind": "vm", "entity_id": "vm-0a1b2c3d"}
     root_only = {key: value for key, value in GUEST.items() if "task" not in key}
     assert MetricSample.model_validate({**vm, **root_only}).guest_root_total_bytes == 10 * GIB

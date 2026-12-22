@@ -28,8 +28,10 @@ All values historised (§4, §5).
   - VM (Lima): physical footprint (`phys_footprint`, `top -l 1 -stats pid,mem -pid <pid>`, what `footprint` reports) of the VZ process + that of the hostagent, never the RSS (below); guest `mem_used/mem_total`
   - Session (sandbox unit): cgroup `memory.current`, `memory.max`, `memory.events oom_kill`
 - Metric (logical): Disk
-  - Device (physical Mac): `df -k` of the volume holding `$LIMA_HOME`, used as its total less its available space
-  - VM (Lima): allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total
+  - Device (physical Mac): `statvfs` of the volume holding `$LIMA_HOME` (or, before the first VM, of the nearest existing parent): used as its total less its available space, and the available space (`disk_avail_bytes`); a work VMs' volume with a limit of its own apart (`host_work_*`); `disk_host_probe` names the read (`agent_runner.metrics.device`, DISK-SERIES)
+  - VM (Lima): allocated blocks of `<instance>/disk` (`stat`; a work VM's in its slot account's home read as that account through the slot wrapper, `agent_runner.workvm.accounts.DISK_VERB`), status `disk_host_probe`;
+    inside the guest one bounded `stat -f` of the root file system and of a work VM's task volume over the control channel (`agent_runner.metrics.guestdisk`; a session VM's root from its `GET /v1/metrics`): total, used, available bytes and free inodes (`guest_root_*`, `guest_task_*`), status `disk_guest_probe`;
+    a figure without a read is a gap with its reason, never a zero; the 5-minute rollups keep the peaks of used and the lowest available bytes and inodes and the bucket's coverage (`disk_probed`, `disk_missing`), and `GET /v1/monitoring/series` serves them
   - Session (sandbox unit): workspace bytes (scanner), cgroup `io.stat` read/write bytes
 - Metric (logical): Network
   - Device (physical Mac): `netstat -ib` counters of active interfaces
@@ -176,8 +178,8 @@ Only values of the physical host belong to device monitoring, each with its sour
 - Physical RAM in use: `mem_used_bytes` against `mem_limit_bytes` of the device sample (`vm_stat` and `hw.memsize`, counted as macOS counts it, ADR-953); reported.
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
-- Free storage: the volume that holds `$LIMA_HOME` (`df -k`, `disk_used_bytes` against `disk_limit_bytes` of the device sample); reported.
-  `disk_used_bytes` of a device is the volume's total less its available space, never df's column `Used`, which on APFS counts the one volume and not the other volumes of the shared container (`agent_runner.metrics.parsers.parse_df`).
+- Free storage: the volume that holds `$LIMA_HOME` (`statvfs`, `disk_used_bytes` against `disk_limit_bytes` of the device sample, and `disk_avail_bytes`); reported.
+  `disk_used_bytes` of a device is the volume's total less its available space, never the total less the free blocks (df's column `Used`), which on APFS counts the one volume and not the other volumes of the shared container (`agent_runner.metrics.device.volume`).
   Stored samples and their rollups keep df's column `Used`, so the disk chart of a device steps up at the update of its runner.
   A runner not yet updated still reports the old formula, which overstates the free space of its device until it is updated (contracts/changes/FLEET-HARDWARE.md); there is no runner version raise for it.
 - Host VM capacity: the RAM really free for VMs, the RAM promised to VMs and the VMs waiting in the device's queue, with the hub's verdicts `capacity_low`, `capacity_reasons`, `memory_use` and the load score `load` (`03-api.md` §4.6.2, ADR-819); reported, judged by the hub.

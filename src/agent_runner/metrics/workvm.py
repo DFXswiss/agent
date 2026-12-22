@@ -102,8 +102,8 @@ class WorkvmEntry:
     """The disk inside the work VM (`agent_runner.metrics.guestdisk`, #1865): its root file system and its task volume,
     or the status that says why there is no figure."""
     disk_host_probe: str = guestdisk.HOST_NOT_RUNNING
-    """The status of the host's read of its backing disk (`disk_used_bytes`): `no_permission` in a slot account's
-    home."""
+    """The status of the host's read of its backing disk (`disk_used_bytes`, `host_disk_status`): through the slot
+    wrapper `ok` or `failed`; in self mode the runner's own read's status."""
     purpose: str | None = None
     """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does
     not take it (`report_vm_purpose`), so an older hub never gets the field."""

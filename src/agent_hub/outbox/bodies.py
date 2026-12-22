@@ -979,7 +979,8 @@ class MetricSample(Strict):
         """The disk reads (DISK-SERIES, #1865). A reading that breaks its rules - guest figures without an `ok` or
         `task_unreadable` read, a root without its total and used bytes, a task volume outside a work VM or without its
         own read, used or available bytes above the total, a device volume's figures on another entity - is not stored
-        as a figure: its disk fields become a gap with the status `failed` on this sample alone, and the sample with its
+        as a figure: its disk fields become a gap on this sample alone (with the status `failed` on a VM or work VM, no
+        status on another kind), and the sample with its
         CPU and RAM and the rest of the item are kept (one bad reading never costs a batch). Only the status fields of
         another kind than a VM are refused, as a wrong form."""
         if self.disk_guest_probe is not None and self.entity_kind not in ("vm", "workvm"):
@@ -987,7 +988,9 @@ class MetricSample(Strict):
         if not _guest_disk_consistent(self):
             for name in GUEST_DISK_FIELDS:
                 object.__setattr__(self, name, None)
-            object.__setattr__(self, "disk_guest_probe", "failed")
+            # a VM's reading is a gap with its reason; another kind has no guest read at all (the contract: null)
+            vm = self.entity_kind in ("vm", "workvm")
+            object.__setattr__(self, "disk_guest_probe", "failed" if vm else None)
         if self.entity_kind != "device" or not _device_volume_consistent(self):
             for name in DEVICE_DISK_FIELDS:
                 object.__setattr__(self, name, None)

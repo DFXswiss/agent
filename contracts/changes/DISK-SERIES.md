@@ -10,16 +10,18 @@ Why: no work VM sample since 2 December carried `disk_used_bytes` (2,037,845 sam
 The runner read
 a work VM's disk only from the host (the allocated blocks of its disk file), which lies in its slot account's home of
 mode 0700, so the read failed every time and the sample said nothing, not even why.
-The isolation stays; the guest is
-asked instead (`agent_runner.metrics.guestdisk`).
+The isolation stays: the runner never reads into a slot home itself.
+The guest is asked (`agent_runner.metrics.guestdisk`), and the host's figure is read as the slot account through the
+slot wrapper (`agent_runner.workvm.accounts.DISK_VERB`, a fixed metadata read of the VM's disk file).
 
 ## Metric samples: the disk reads and the guest's file systems (additive)
 
 `outbox/objects.json#/$defs/metric_sample` and `api/objects.json#/$defs/metric_sample` (the overview's `latest` and the
 live `metrics` frames) get optional properties:
 
-- `disk_host_probe`: the host's read of the entity's disk (`disk_used_bytes`): `ok`, `no_permission` (a VM in an
-  isolated slot account's home: never read), `not_running`, `failed`; null for a session and from an older runner.
+- `disk_host_probe`: the host's read of the entity's disk (`disk_used_bytes`): `ok`, `no_permission` (the runner's own
+  read of the file was refused; a work VM in a slot account's home is read through the slot wrapper instead, `ok` or
+  `failed`), `not_running`, `failed`; null for a session and from an older runner.
 - `disk_avail_bytes` (device): what can still be written on the volume of the VM storage, beside `disk_used_bytes`
   and `disk_limit_bytes` (one `statvfs`, on macOS and Linux; a device without a Lima home reads the volume that home
   would lie on); `host_work_total_bytes`, `host_work_used_bytes`, `host_work_avail_bytes` (device): the work VMs' volume

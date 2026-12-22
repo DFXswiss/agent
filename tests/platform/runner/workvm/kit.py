@@ -635,10 +635,10 @@ class World:
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
+    """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     disk_answer: ShellResult = field(default_factory=lambda: ShellResult(0, GUEST_DISK_TEXT, False))
     """What the guest disk probe (`guestdisk.ARGV`) prints in every fake VM: a root file system and a task volume of
     its own (DISK-SERIES)."""
-    """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     packfile: bytes | None = None

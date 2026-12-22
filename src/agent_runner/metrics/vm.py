@@ -78,8 +78,8 @@ def _disk(instance: Instance) -> str:
 
 def _allocated(tools: Tools, path: str) -> tuple[int | None, str]:
     """The allocated blocks of a VM's disk file and the status of the read (`guestdisk.HOST_*`): `no_permission` when
-    the file lies where the runner may not look (a work VM in its slot account's home of mode 0700, #1865 - the
-    isolation stays, the guest is asked instead), `failed` for any other error."""
+    the file lies where the runner may not look (#1865: a work VM in its slot account's home of mode 0700 is read as
+    that account through the slot wrapper instead, `metrics.workvm.slot_disk`), `failed` for any other error."""
     try:
         return tools.stat(path).st_blocks * BLOCK, guestdisk.HOST_OK
     except PermissionError:
