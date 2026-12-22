@@ -560,10 +560,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         )
         assert tuple(name for (name,) in columns) == expected, table
         referenced = ops.desk.rows(
-            "SELECT confrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND conrelid = %s::regclass",
+            "SELECT n.nspname, r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
+            " JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND c.conrelid = %s::regclass",
             f"hub.{table}",
         )
-        assert {name for (name,) in referenced} <= {f"hub.{other}" for other in CORE_RECORDS}, table
+        assert {schema for (schema, _) in referenced} <= {"hub"}, table
+        assert {name for (_, name) in referenced} <= set(CORE_RECORDS), table
     # a setting holds exactly its columns and references nothing: no number, title, head, state or check of a pull
     # request, and no row of `hub.core_repo` or `hub.core_pull`
     for table, expected in CORE_SETTINGS.items():
