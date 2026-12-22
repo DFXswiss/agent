@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from .conftest import Tool
 from .fakes.pulls import device_link
 from .hubfake import HubFake, Request, User
@@ -14,7 +16,7 @@ from .seeding import default_wg, new_task
 PATH = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/pulls"
 
 
-def install(hub: HubFake, answer: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def install(hub: HubFake, answer: Any = None) -> list[dict[str, Any]]:
     """The route as the hub answers it: one count per item (all `named` unless `answer`); the bodies it received."""
     bodies: list[dict[str, Any]] = []
 
@@ -47,10 +49,11 @@ def test_pr_name_names_every_opened_link_and_counts_the_rest(tool: Tool, hub: Hu
     assert (done["unavailable"], done["locked"], done["unverified"]) == (1, 0, 0)
 
 
-def test_pr_name_refuses_an_answer_of_another_form(tool: Tool, hub: HubFake, account: User) -> None:
+@pytest.mark.parametrize("answer", [{"named": -1, "unchanged": 0, "kept": 0, "no_link": 0}, {"named": 1}])
+def test_pr_name_refuses_an_answer_of_another_form(tool: Tool, hub: HubFake, account: User, answer: Any) -> None:
     wg = default_wg(hub, account)
     device_link(hub, account, new_task(tool, wg), "Octo/Repo", 5)
-    install(hub, {"named": -1, "unchanged": 0, "kept": 0, "no_link": 0})
+    install(hub, answer)
     code, done = tool.run("pr", "name", "--wg", wg)
     assert code != 0
     assert (done["error"], done["reason"]) == ("hub_refused", "response_invalid")

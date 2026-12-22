@@ -1,7 +1,8 @@
 # PR-LINK-PULLS – the hub keeps the pull request of a link in the clear and settles a closed task's ended link
 
-Report of 2026-12-22: the Pull Requests page (`/o/<org>/pulls`) counted merged and closed pull requests as open
-(DFXServer/server#4139, DFXswiss/btc-wallet#293, d-EURO/monitoring#111, DFXswiss/intern#689, DFXswiss/backend#7004).
+Report of 2026-12-22: the Pull Requests page (`/o/<org>/pulls`) counted merged and closed pull requests as open: one
+of a core repository, two of other repositories of the same organization (one of them DFXswiss/btc-wallet#293) and two
+of other organizations.
 A link is an opaque tag, the conflict watch assigns only the links of open tasks (ADR-608), and the hub's reader keeps
 only its listed repositories (ADR-1137), so a pull request whose task was closed before it ended stayed open for ever.
 

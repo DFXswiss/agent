@@ -23,6 +23,8 @@ READER = {
         " of the setting (ADR-1516 sections 3 and 5)"
     ),
     "pulls/history.py": "the snapshots of those counts and their persons, the same repositories (ADR-1516 section 8)",
+    "pulls/linked.py": "the end of a linked pull request (ADR-1316 D-2): every listed repository, also an overview-only"
+    " one, is left to the reader's state, and only a repository without any listed row is read by the job itself",
     "github_access.py": "the organization's list half of the installation's scope: every repository the reader reads"
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
 }

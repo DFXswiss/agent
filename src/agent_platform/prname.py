@@ -32,10 +32,9 @@ BATCH = 50
 COUNTS = ("named", "unchanged", "kept", "no_link")
 
 
-def _counts(answer: object) -> dict[str, int]:
-    """The hub's counts of one request; `response_invalid` for an answer of another form."""
-    if not isinstance(answer, dict):
-        raise unverified("response_invalid")
+def _counts(answer: dict[str, Any]) -> dict[str, int]:
+    """The hub's counts of one request (`Account.call` answers an object); `response_invalid` for counts of another
+    form."""
     found: dict[str, int] = {}
     for key in COUNTS:
         value = answer.get(key)
@@ -49,7 +48,7 @@ def pr_name(account: Account, wg: str) -> dict[str, Any]:
     """Name the pull requests of the workgroup's open links to the hub (module docstring)."""
     wg = uuid_argument(wg)
     org = find_org(account, wg)
-    items, unverified = pulls.wg_links(account, org, wg, None, open_only=True)
+    items, dropped = pulls.wg_links(account, org, wg, None, open_only=True)
     named = [item for item in items if item["details"] == "available"]
     totals = dict.fromkeys(COUNTS, 0)
     for start in range(0, len(named), BATCH):
@@ -64,12 +63,12 @@ def pr_name(account: Account, wg: str) -> dict[str, Any]:
             totals[key] += answer[key]
     return {
         "wg_id": wg,
-        "open_links": len(items) + unverified,
+        "open_links": len(items) + dropped,
         "sent": len(named),
         **totals,
         "locked": sum(1 for item in items if item["details"] == "locked"),
         "unavailable": sum(1 for item in items if item["details"] == "unavailable"),
-        "unverified": unverified,
+        "unverified": dropped,
     }
 
 

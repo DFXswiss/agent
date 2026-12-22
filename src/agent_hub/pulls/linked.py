@@ -41,7 +41,8 @@ decides whether the pull request ended.
   `REPOS_PER_PASS` repositories, each with one GraphQL query of at most `PULLS_PER_QUERY` pull requests (`state`,
   `updatedAt`), with a client of the core organization's installation bound to every repository it reaches
   (`agent_hub.github_access.linked_client_for`) and only while its budget is `ok` (above 1,000 points, the bound
-  where the pull reader stretches its reconciliation, ADR-1137 section 3), so it never takes the reader's points. A
+  where the pull reader stretches its reconciliation, ADR-1137 section 3), so it never takes the reader's points. Until
+  GitHub has named the installation's repositories once (`Scope.known`) the pass reads and records nothing. A
   repository the installation does not reach is not read: its rows get `not_installed` and stay open. A read GitHub
   refuses or does not answer keeps the stored state and records only its code (`not_found`, `forbidden`, `failed`):
   a failed read is never taken as an end. A hold of the budget ends the pass and records nothing.
@@ -53,8 +54,10 @@ decides whether the pull request ended.
 not hold it `merged`, takes the state of its named pull request on its watch row (`hub.pr_link_watch`, the state the
 open list and every figure read, `agent_hub.contexts.store.OPEN_FILTER`): `merged` or `closed` when it ended, and
 `checking` (open again) for a stored `closed` the hub now reads open (a reopened pull request); a stored `merged` is
-final. At most `SETTLE_MAX` links per pass, one statement in a transaction of its own that locks only the watch rows
-it writes (in key order); the live frame `pr_watch` of each is sent after the commit (`watch.link_frame`). The task
+final. A settled row drops the conflict and the device's earlier `reason` with it. At most `SETTLE_MAX` links per
+pass, one statement in a transaction of its own that locks only the watch rows it writes (in key order); the live
+frame `pr_watch` of each is sent after the commit (`watch.link_frame`; a crash between the two loses only that frame,
+the list reads the committed row). The task
 stays closed, no outcome is booked (ADR-1153: a merge's obligations are not touched), no device is told. An open
 task's links stay the watching device's (ADR-608): this job never writes them.
 
@@ -414,7 +417,7 @@ _SETTLE: LiteralString = (
     " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
     ' SELECT wg_id, epoch, tag, state, %(now)s, %(now)s FROM due ORDER BY wg_id, epoch, tag COLLATE "C"'
     " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, checked_at = EXCLUDED.checked_at,"
-    " conflict_key = NULL, conflict_since = NULL"
+    " conflict_key = NULL, conflict_since = NULL, reason = NULL"
     " RETURNING w.wg_id, w.epoch, w.tag, w.state"
 )
 """Settle the links of closed tasks by the state of their named pull request (module docstring, "Settling"): the
@@ -432,8 +435,6 @@ def frames(
     connection: Connection, settled: Sequence[tuple[UUID, int, str, str]], effects: Effects, now: datetime
 ) -> None:
     """Queue the `pr_watch` frame of every settled link (`watch.link_frame`; a closed task's link is never `untold`)."""
-    if not settled:
-        return
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
 
     wgs = sorted({row[0] for row in settled})
@@ -479,6 +480,8 @@ def read_pass(context: Any, app: GitHubApp | None, scope: github_access.Scope | 
     if app is None or scope is None or not _spare(app, now):
         return 0
     scope.refresh_installed()  # GitHub's word on the installation, outside every transaction (ADR-1778)
+    if not scope.known:
+        return 0  # before GitHub has answered once no repository is known to be out of reach
     with transaction(context.pool) as connection:
         work = due(connection, scope.org_id, now)
     written = 0

@@ -14,12 +14,14 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub import github_access
 from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import linked
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
@@ -241,6 +243,11 @@ def test_a_delivery_carries_the_end(ops: Ops, core_org: CoreOrg) -> None:
     stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {"pull_request": {"number": 544, "state": "closed", "merged": True, "updated_at": stamp}}
     with transaction(ops.hub.pool) as connection:
+        # a repository of another form, no pull request, no number or state, no time: nothing
+        assert linked.from_delivery(connection, "no-slash", payload, at(ops)) == 0
+        assert linked.from_delivery(connection, REPO, {"pull_request": None}, at(ops)) == 0
+        for broken in ({"number": "544"}, {"state": "draft"}, {"updated_at": "yesterday"}):
+            assert linked.from_delivery(connection, REPO, {"pull_request": {**payload["pull_request"], **broken}}, at(ops)) == 0
         assert linked.from_delivery(connection, REPO, payload, at(ops)) == 1
         # an older delivery changes nothing
         older = {"pull_request": {**payload["pull_request"], "state": "open", "updated_at": "2020-01-01T00:00:00Z"}}
@@ -323,6 +330,142 @@ def test_a_member_names_a_stored_link(ops: Ops, core_org: CoreOrg) -> None:
     github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
     assert open_list(ops)[0] == [544]
+
+
+def test_a_second_members_name_is_read_afresh(ops: Ops, core_org: CoreOrg) -> None:
+    """Another member's other number replaces a member's name and drops what the hub read of the old pull request: the
+    link settles only after a fresh read of the new one."""
+    close(ops, scene(ops, core_org, unnamed=(614,)))
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
+
+    def name(number: int) -> dict[str, Any]:
+        body = {"items": [{"epoch": 1, "tag": OTHER, "repo": REPO, "number": number}]}
+        status, answer = error(ops.scene.writer.browser.post(path, json=body))
+        assert status == 200, answer
+        return answer
+
+    assert name(614)["named"] == 1
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+    github.answers = {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}
+    assert job(ops, github, scope) == 0
+    assert named(ops)[1] == (614, "member", "open", None)
+    assert name(615) == {"named": 1, "unchanged": 0, "kept": 0, "no_link": 0}
+    assert named(ops)[1] == (615, "member", None, None)
+    assert ops.desk.rows("SELECT read_at, tried_at FROM hub.pr_link_pull WHERE number = 615") == [(None, None)]
+    assert open_list(ops)[0] == [544, 614]
+    github.answers[615] = ("MERGED", at(ops))
+    assert job(ops, github, scope) == 1
+    assert github.asked[-1] == (NAME, [615])
+    assert open_list(ops)[0] == [544]
+
+
+def test_a_name_of_another_form_is_refused(ops: Ops, core_org: CoreOrg) -> None:
+    """A repository that is no `owner/name` is no name (`invalid`); a member's request with one stores nothing."""
+    scene(ops, core_org, unnamed=(544, 614))
+    wg, now = UUID(ops.scene.wg), at(ops)
+    with transaction(ops.hub.pool) as connection:
+        for pull, source in ((("no-slash", 544), "device"), ((REPO, 0), "member")):
+            found = linked.name(
+                connection, link=(wg, 1, TAG), org_id=ops.scene.org, pull=pull, source=source, by=None, now=now
+            )
+            assert found == "invalid"
+    with pytest.raises(HubError) as refused, transaction(ops.hub.pool) as connection:
+        linked.named_by_member(connection, UUID(ops.scene.writer.id), wg, [linked.Naming(1, TAG, "no-slash", 1)], now=now)
+    assert refused.value.code == "request_invalid"
+    assert named(ops) == []
+    with pytest.raises(HubError) as unknown, transaction(ops.hub.pool) as connection:
+        linked.named_by_member(connection, UUID(ops.scene.writer.id), UUID(new_id()), [], now=now)
+    assert unknown.value.code == "not_found"
+
+
+def test_the_job_builds_its_client_once_with_the_installation_s_scope(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`app_of` takes the client of `github_access.linked_client_for` and the installation's scope, once; with the one
+    App's settings it asks again while the key has not arrived (no client yet). (`ops`: the hub the module's switches
+    parametrize.)"""
+    del ops
+    made: list[object] = []
+    client, scope = object(), scope_of(new_id())
+
+    def built(config: Any) -> object | None:
+        made.append(config)
+        return None if getattr(config, "dfx_app", None) is not None and len(made) == 1 else client
+
+    monkeypatch.setattr(github_access, "linked_client_for", built)
+    monkeypatch.setattr(github_access, "scope_of", lambda _context: scope)
+    waiting = SimpleNamespace(config=SimpleNamespace(dfx_app=object()))
+    assert linked.app_of(waiting) is None
+    assert linked.app_of(waiting) is client
+    assert (len(made), linked.STATE.scope) == (2, scope)
+    linked.STATE.made = False
+    plain = SimpleNamespace(config=SimpleNamespace(dfx_app=None))
+    assert linked.app_of(plain) is client
+    assert linked.app_of(plain) is client
+    assert len(made) == 3
+
+
+def test_nothing_is_read_before_github_named_the_installation_s_repositories(ops: Ops, core_org: CoreOrg) -> None:
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    assert job(ops, github, github_access.Scope(ops.scene.org)) == 0
+    assert github.asked == []
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
+
+
+def test_a_settled_link_drops_the_devices_earlier_reason(ops: Ops, core_org: CoreOrg) -> None:
+    close(ops, scene(ops, core_org))
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, reason)"
+        " VALUES (%s, 1, %s, 'checking', now(), now(), 'quota')",
+        ops.scene.wg,
+        TAG,
+    )
+    github = GitHub()
+    github.answers = {544: ("CLOSED", at(ops)), 614: ("OPEN", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert ops.desk.rows("SELECT state, reason FROM hub.pr_link_watch") == [("closed", None)]
+
+
+def test_a_low_budget_ends_the_pass_between_repositories(ops: Ops, core_org: CoreOrg) -> None:
+    """The budget is read again before every repository: once it is no longer `ok` the pass stops."""
+    close(ops, scene(ops, core_org))
+    other = "example-org/other"
+    ops.desk.execute("UPDATE hub.pr_link_pull SET repo = %s WHERE number = 614", other)
+    github = GitHub()
+    github.answers = {544: ("MERGED", at(ops))}
+    original = github.graphql
+
+    async def spend(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
+        github.guard.observe(10, at(ops, 3600).timestamp())  # the first answer leaves the budget low
+        return await original(query, variables)
+
+    github.graphql = spend  # type: ignore[method-assign]
+    job(ops, github, scope_of(ops.scene.org, NAME, other))
+    assert len(github.asked) == 1
+
+
+def test_a_hold_github_names_while_reading_records_nothing(ops: Ops, core_org: CoreOrg) -> None:
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    github.refusal = GitHubAppError("rate_limited", 403)
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert len(github.asked) == 1
+    assert named(ops) == [(544, "device", None, None), (614, "device", None, None)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
+
+
+def test_a_second_process_runs_no_pass(ops: Ops, core_org: CoreOrg) -> None:
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    github.answers = {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
+    with ops.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linked.LOCK_KEY,))
+        try:
+            assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+        finally:
+            holder.execute("SELECT pg_advisory_unlock(%s)", (linked.LOCK_KEY,))
+    assert github.asked == []
 
 
 def linked_tag(number: int) -> str:
