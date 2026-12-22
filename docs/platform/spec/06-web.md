@@ -2225,18 +2225,23 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 - Field: `interrupted_at` (the hub sends it null once the session ended)
   - Shown (en / de): warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}.
     The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device)
-- Field: `failover_of` without `cut: true` and without `model_outdated: true`
-  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed, or it runs a runner below the minimum version (KONZEPT E-89)
+- Field: `failover_of` without `cut: true`, without `model_outdated: true` and without `runner_not_updated: true`
+  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed
+  - A runner below the minimum version is named only for a session moved before contracts/changes/RUNNER-NOT-UPDATED.md; a later move shows its own line (below)
 - Field: `failover_of` with `cut: true` (ADR-631 §6 step 4)
   - Shown (en / de): no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it
+- Field: `failover_of` with `runner_not_updated: true` (contracts/changes/RUNNER-NOT-UPDATED.md)
+  - Shown (en / de): no device failure line: muted line (`task.runner-not-updated`) "Continued after a release on an updated device – the previous device was not updated in time; no device failed" / "Nach einem Release auf einem aktualisierten Gerät fortgesetzt – das vorige Gerät wurde nicht rechtzeitig aktualisiert; kein Gerät ist ausgefallen"
+  - Sessions tab: the ended session `stopped` with `runner_not_updated` gets its own line (`sessions.runner-not-updated`)
 - Field: `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12)
   - Shown (en / de): no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet"
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed or runs a runner
 below the minimum version" / "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der
 Mindestversion läuft"; the error catalog has `device_failed` (session end reason, scheduling reason, operation error
-code), naming both triggers: the device failed or runs a runner below the minimum version (KONZEPT E-89, which reuses the
-code, so an older guest needs no new text).
+code).
+As a session end reason `device_failed` names a failed device; a runner below the minimum version is named by it only for sessions moved before contracts/changes/RUNNER-NOT-UPDATED.md and by the operation error code.
+A later move off such a device ends the session with its own reason `runner_not_updated` and its own line.
 
 **A move off a device short of room** (ADR-631 §9, and for a task whose work VM start is stuck ADR-953 decision 4; always, no gate since ADR-1284; the hub writes the row at the move's end).
 No step before a move: the person is not asked.

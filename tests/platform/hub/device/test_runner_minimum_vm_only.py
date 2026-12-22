@@ -10,6 +10,9 @@ What fails here:
 - a runner version without its reason in `RAISES`, or a reason of an unknown kind;
 - a `MINIMUM` whose reason is not of the kind `VM` - a hub change that needs a runner change for anything but running,
   stopping, sizing or connecting Lima VMs;
+- while the minimum is below 7: a Review 2 decision of the hub that a runner of version 6, whose GitHub gates take the
+  base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
+  gates no longer run on a runner (the hub's own condition since #1986, `policy.gates_take_decision`);
 - a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
   which Review 2 model or which light checks a merge or Ready needs: it imports the runner's review rule, light-check
   rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
@@ -22,12 +25,9 @@ What fails here:
 Not in this scan's scope: the approval gate's review judgement (`agent_runner.github.approval_gate`, which
 `agent_cli.a38_review` serves; inventory item EB-01) - a separate item of the runner-logic inventory with its own move.
 
-Until WP-29c a pin stood here instead: while the minimum is below 7, the hub had to decide for every base the base's own
-`review2_model`, which a runner of version 6 takes itself. The hub decides the preferred model since its acceptance of
-the program (`agent_hub/agents/acceptance.json`); a runner of version 6, or of version 7 before WP-29c (the version is
-not raised, so the hub cannot tell them apart), keeps its own gates and fails closed (its merge pre-check, Ready rule
-and auto-merge attempt refuse a Review 2 of the hub's model), and the pre-check of `github.merge` on a runner of this
-release judges no reviews any more (the auto-merge attempt still does until #1938, WP-29a), so the pin is obsolete.
+The pin of the Review 2 decision stays until WP-29a (#1938) and WP-29b (#1939) have removed the last gate from the
+runner: the pre-check of `github.merge` on a runner of this release judges no reviews any more (WP-29c), but the
+device's auto-merge attempt and the Ready rule still do (ADR-1932, amendment of 2026-12-21).
 """
 
 from __future__ import annotations
@@ -36,7 +36,9 @@ import ast
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from agent_hub.automerge.rules import policy
 from agent_hub.device import runner_version
+from agent_hub.sessions import review2
 from agent_runner.sync import ws as runner_ws
 
 KINDS = frozenset({runner_version.VM, runner_version.RULE})
@@ -94,6 +96,20 @@ def test_the_minimum_rises_for_vm_operation_only() -> None:
 def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
     """The incident's version is recorded as a business rule, so it can never be the minimum again."""
     assert runner_version.RAISES[REVIEW2_DEVICE_VERSION].kind == runner_version.RULE
+
+
+def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:
+    """While the hub accepts runners that ignore `review2_models`, the hub's decision of every base is the base's own
+    `review2_model`, which such a runner takes itself: the hub and every accepted runner require the same Review 2
+    model. A preferred model takes effect only once the GitHub gates no longer run on a runner."""
+    if runner_version.MINIMUM >= REVIEW2_DEVICE_VERSION:
+        return
+    shipped = policy.load()
+    decided = review2.models()
+    for name, base in shipped.rule.bases.items():
+        if base.review2_preferred is None:
+            continue
+        assert decided.get(name) == base.review2_model, (name, decided.get(name), base.review2_model)
 
 
 Module = tuple[str, str, ast.Module]

@@ -719,6 +719,11 @@
     "body": "Der Passkey gehört zu einer anderen Website.",
     "action": "Verwende einen Passkey, der für diese Plattform erstellt wurde."
   },
+  "runner_not_updated": {
+    "title": "Nach einem Release auf einem aktualisierten Gerät fortgesetzt",
+    "body": "Diese Session ruhte auf einem Gerät, dessen Runner länger unter der Version blieb, die das Release der Plattform braucht, als die Plattform auf sein Update wartet. Das Gerät ist nicht ausgefallen. Die Plattform hat die Session dort beendet, und die Aufgabe geht in einer neuen Session auf einem aktualisierten Gerät weiter, ab dem letzten gesicherten Checkpoint.",
+    "action": "Keine Aktion nötig. Ein Operator aktualisiert den Runner des Geräts."
+  },
   "runner_outdated": {
     "title": "Der Runner des Geräts ist älter als die Plattform",
     "body": "Der Runner des Geräts, das diese Operation angemeldet hat, ist älter als der Stand der Plattform und schickt nicht mit, was die Plattform zur Prüfung braucht; es ist nichts geschehen.",
