@@ -139,6 +139,7 @@ import json
 import os
 import pwd
 import queue
+import re
 import secrets
 import shutil
 import stat
@@ -301,6 +302,41 @@ class System(Protocol):
 
     def vm_out_of_memory(self, name: str, since: float | None = None) -> bool: ...
 
+    def unit_end(self, name: str, since: float | None = None) -> dict[str, str | bool]:
+        """systemd's own account of how unit ``name`` ended (``unit_end_facts``); empty when it has none."""
+        ...
+
+
+UNIT_END_LINE = re.compile(
+    r"Main process exited, code=(?P<code>[a-z]{1,16}), status=(?P<status>[0-9]{1,3}(?:/[A-Z0-9]{1,16})?)"
+    r"|Failed with result '(?P<result>[a-z-]{1,32})'"
+    r"|(?P<limit>Service reached runtime time limit)(?:\. Stopping)?"
+)
+"""The three lines systemd (PID 1) writes about a service that ended: how its main process ended, the unit's result,
+and that ``RuntimeMaxSec`` ended it. Each holds only values systemd itself writes, never text of the session."""
+
+
+def unit_end_facts(lines: str, name: str) -> dict[str, str | bool]:
+    """The facts of systemd's lines about unit ``name`` (``UNIT_END_LINE``), the newest of each kind:
+    ``main_exit`` (``<code> <status>``, for example ``killed 15/TERM``), ``unit_result`` (systemd's ``Result``, for
+    example ``timeout`` or ``oom-kill``) and ``runtime_limit`` (true when ``RuntimeMaxSec`` ended the unit). A line of
+    another unit is skipped: each must start with ``<name>.service: ``."""
+    facts: dict[str, str | bool] = {}
+    prefix = f"{name}.service: "
+    for line in lines.splitlines():
+        if not line.startswith(prefix):
+            continue
+        found = UNIT_END_LINE.fullmatch(line[len(prefix) :].rstrip(". "))
+        if found is None:
+            continue
+        if found["code"] is not None:
+            facts["main_exit"] = f"{found['code']} {found['status']}"
+        elif found["result"] is not None:
+            facts["unit_result"] = found["result"]
+        else:
+            facts["runtime_limit"] = True
+    return facts
+
 
 class LinuxSystem:
     """``groupadd``/``useradd``/``userdel``, ``chown`` and ``systemctl`` as root."""
@@ -397,6 +433,18 @@ class LinuxSystem:
         victim = f"task_memcg=/{UNIT_SLICE}/{name}.service,task="
         kills = [line for line in result.stdout.splitlines() if line.startswith("oom-kill:") and victim in line]
         return bool(kills) and f",global_oom,{victim}" in kills[-1]
+
+    def unit_end(self, name: str, since: float | None = None) -> dict[str, str | bool]:
+        """systemd's own lines (``_PID=1``, field ``UNIT``, as ``oom_killed`` reads them) about how unit ``name``
+        ended since the wall time ``since`` (``unit_end_facts``); empty when the journal cannot be read."""
+        argv = ["journalctl", "_PID=1", f"UNIT={name}.service", "--output", "cat", "--no-pager", "--quiet"]
+        if since is not None:
+            argv.append(f"--since=@{int(since)}")
+        try:
+            result = self._run(argv, capture_output=True, text=True, check=False, env=SYSTEM_ENV, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        return unit_end_facts(result.stdout, name) if result.returncode == 0 else {}
 
 
 # useradd gives every new user a range of subordinate UIDs and GIDs (/etc/subuid, /etc/subgid; login.defs
@@ -1708,6 +1756,12 @@ class SessionManager:
         vm_short = oom and self.system.vm_out_of_memory(unit.UNIT_PREFIX + session_id, running.started_at)
         if vm_short:
             sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
+        # how the agent ended, for the failure's record (`end_details`); also outside the lock
+        details = (
+            None
+            if running.stopped or session_id in self._stopping
+            else self._end_details(session_id, running, code, elapsed)
+        )
         with self._lock:
             if running.status_file:
                 Path(running.status_file).unlink(missing_ok=True)
@@ -1729,13 +1783,22 @@ class SessionManager:
                     reason = "agent_start_failed"
                 else:
                     reason = "agent_exited"
-                self._fail(session, reason)
+                self._fail(session, reason, details)
                 failed = True
         if failed:
             # The pane ended; the unit may outlive it (a killed tmux server): stop it, close what is left.
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             self.tmux.kill_session(tmux.session_name(session_id))
         self._emit("agent_ended", session_id)
+
+    def _end_details(self, session_id: str, running: _Running, code: int, elapsed: float) -> dict[str, Any]:
+        """The ``details`` of the ``failed`` record of an agent that ended by itself: ``exit_status`` (the status the
+        pane's command ended with, ``tmux.read_status``; -1 when the pane vanished without one), ``run_seconds`` (how
+        long this run of the agent lasted) and systemd's own account of the unit (``System.unit_end``: ``main_exit``,
+        ``unit_result``, ``runtime_limit``). No output of the agent: its pane holds the conversation."""
+        details: dict[str, Any] = {"exit_status": code, "run_seconds": max(int(elapsed), 0)}
+        details.update(self.system.unit_end(unit.UNIT_PREFIX + session_id, running.started_at))
+        return details
 
     def fail_running(self, session_id: str, reason: str) -> bool:
         """End a live session ``failed`` with ``reason`` (the guest's own decision, e.g. ``hook_unavailable``): unit
@@ -1760,12 +1823,14 @@ class SessionManager:
             self.tmux.kill_session(tmux.session_name(session_id))
         return True
 
-    def _fail(self, session: Session, reason: str) -> None:
+    def _fail(self, session: Session, reason: str, details: Mapping[str, Any] | None = None) -> None:
         with self.context.journal.transaction() as db:
             self.context.state.save_session(_with_state(session, "failed"), db)
-            body = {"state": "failed", "reason": reason, "at": self._at()}
+            body: dict[str, Any] = {"state": "failed", "reason": reason, "at": self._at()}
             if session.claude_session_id is not None:
                 body["claude_session_id"] = session.claude_session_id
+            if details:
+                body["details"] = dict(details)
             self.context.journal.insert(db, "session.state", body, session.id)
         self._starts.pop(session.id, None)
         self._mark_stopped(session.id)
