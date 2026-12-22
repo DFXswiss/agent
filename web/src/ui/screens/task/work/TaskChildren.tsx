@@ -11,6 +11,12 @@
 // at its old one with the refusal in words beside the list (`Refusal`). Its focus rule gives the arrow the move came
 // from the focus at the child's new place, also after "Dismiss" (the first child's link where the child is no longer
 // listed), and its live region says each event once (`Announcer`). A sub-task holds no children: it shows no section.
+//
+// A task moved to another topic answers first, and its sub-tasks follow in a job of the hub (inventory V39,
+// `core/work/follow.ts`): while they follow, one calm line under the heading says how many are still to go, read again
+// every `FOLLOW_POLL_MS` until the hub says the follow ended; a follow that failed says how many stayed behind and why.
+// A finished follow, a task whose sub-tasks never followed it and a failed read show nothing (the children's own read
+// says its failures).
 import { type Ref, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
@@ -18,6 +24,7 @@ import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { type Anchor, CHILDREN_SHOWN, loadChildren, rankTask, selectRowsOf } from '../../../../core/work/children';
+import { FOLLOW_POLL_MS, type Follow, readFollow } from '../../../../core/work/follow';
 import { ownTypeId, type WorkRow } from '../../../../core/work/naming';
 import { levelOf } from '../../../../core/work/parents';
 import { useStore } from '../../../hooks/useStore';
@@ -117,6 +124,55 @@ export function ChildRow({
         )}
       </span>
     </>
+  );
+}
+
+/** The follow of the sub-tasks of `task` after its move to `topic` (module comment): one calm line, or nothing. */
+export function FollowLine({ task, topic }: { readonly task: string; readonly topic: string | null }) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const [found, setFound] = useState<Follow | null>(null);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      readFollow(app.tasks, task).then(
+        (next) => {
+          if (!live) return;
+          setFound(next);
+          if (next?.state === 'running') timer = setTimeout(read, FOLLOW_POLL_MS);
+        },
+        () => live && setFound(null),
+      );
+    };
+    read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // a move of the task (its topic) starts a new follow: read again
+  }, [app, task, topic]);
+  if (found === null || found.state === 'done') return null;
+  const count = formatNumber(found.pending, locale);
+  if (found.state === 'running') {
+    return (
+      <p
+        className="text-sm text-theme-text-muted"
+        role="status"
+        data-testid="task.children.follow"
+        data-state="running"
+      >
+        {t('work.page.children.follow-running', { count, total: formatNumber(found.subtasks, locale) })}
+      </p>
+    );
+  }
+  return (
+    <p className="text-sm text-theme-danger-text" role="status" data-testid="task.children.follow" data-state="failed">
+      {t('work.page.children.follow-failed', {
+        count,
+        reason: t(`work.page.children.follow-reason.${found.reason!}`),
+      })}
+    </p>
   );
 }
 
@@ -253,6 +309,7 @@ export function TaskChildren({
         </h3>
         {counts !== null && counts.total > 0 && <ProgressBar counts={counts} testId="task.children.progress-all" />}
       </div>
+      <FollowLine task={taskId} topic={row.topic_id ?? null} />
       {read.status === 'loading' && (
         <p className={expected > 0 ? 'sr-only' : 'text-sm text-theme-text-muted'} data-testid="task.children.loading">
           {t('work.page.children.loading')}
