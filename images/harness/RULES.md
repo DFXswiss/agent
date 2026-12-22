@@ -156,9 +156,10 @@ starting services and containers are allowed there without asking.
    Name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`, `large`,
    `xlarge`) is refused at once with `vm_size_invalid`.
    A resource declaration (`agent-resources`) in a script, a `package.json` or a Makefile needs no more than
-   `agent-resources: cpus=1`; one above 1 core is refused with its file and line (`params_invalid` of `workvm_exec` and
-   `workvm_browse`, `vm_size_invalid` of `workvm.request` and `test.run`): lower it to `cpus=1` or remove it.
-   The context of your session names the rule in a line `Work VM size: ...`.
+   `agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line
+   (`params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`, and of `test.run`
+   when your context names it): lower it to `cpus=1` or remove it.
+   The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.
    A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner: report it instead of looking
    for a larger VM.
    The result's `resources` says which size you got and why.

@@ -43,7 +43,7 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
 4. **The device applies what the hub names.**
    The runner already sizes the test VM of `test.run` with its scope `run` (`agent_runner.workvm.testrun._choice` through `WorkVms.size_for`, and `WorkVms.obtain` through `within_cap`), so a runner of every version that knows `work_cap_scopes` (6 and later) caps the scope `run` as soon as the hub names it, before the run's VM starts.
    An explicit `cpus` other than 1 is refused with `vm_size_invalid` by the guest; the call of an older guest that names more is refused by the runner's cap, as `params_invalid` of `workvm_exec` and `workvm_browse` (whose closed error list has no `vm_size_invalid`) and `vm_size_invalid` of `workvm.request` and `test.run`.
-   A resource declaration (`agent-resources`, with or without `memory` and `disk`) above one core is refused naming its file, line and cores: `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request` and `test.run`.
+   A resource declaration (`agent-resources`, with or without `memory` and `disk`) above one core is refused naming its file, line and cores while the hub caps the request's scope (`work_max_cpus` and `work_cap_scopes`): `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request` and `test.run`.
    The changes on the device are texts: the refusal, the sentence of a drained VM and the context line `Work VM size: ...` name this rule and never point to `test.run` for more cores (`work_cap.tests`, `session_request.harness_line`), and every refusal of a work VM size names `work_vm.message` (section "No larger work VM is offered").
 5. **Other paths.**
    - Resize of a running VM: `WorkVms.request` sizes through `size_for` first, so a larger size is refused before a replacement is weighed.
@@ -79,7 +79,7 @@ It is not enough that the hub refuses a larger request: no surface offers a work
    Every `vm_size_invalid` of a work VM starts with `work_vm.message` and names no size of a class (`VmSizeInvalid.work_reason`).
 4. **The parameter per surface.**
    - `cpus` of `workvm_exec`, `workvm_browse`, `workvm.request` and `test.run`: kept, with the one value 1, because running sessions and the operation contracts of older guests name it; removing it would turn a session's `cpus: 1` into `params_invalid`.
-   - The resource declaration `agent-resources`: kept as a format, `cpus=1` is valid, because repositories hold declarations the runner must keep reading strictly; a larger one is refused by the hub's cap naming the rule.
+   - The resource declaration `agent-resources`: kept as a format, `cpus=1` is valid, because repositories hold declarations the runner must keep reading strictly; a larger one is refused by the hub's cap naming the rule while the hub caps the request's scope.
    - `--session-vm-cpus` of the agent tool, `session_vm_cpus` of the API and the web's size select: unchanged, the session VM is no work VM.
    - `.agent/ci.json` and the CI definitions: unchanged, a CI check is no work VM; its legacy names stay as history of the transition.
 5. **Where the line runs.**
@@ -114,10 +114,10 @@ The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and th
   - the switch `work_vm_one_core_all` (`src/agent_hub/features.json:236`, `src/agent_hub/features.py:180`);
   - at the hub `ALL_WORK_SCOPES` (`src/agent_hub/sessions/work_cap.py:45`), `CAP` (`:50`), `all_work` (`:56`), `start_cap` (`:77`) and `start_refused` (`:87`), the check in `starts.dispatch` (`src/agent_hub/capacity/starts.py:476`) and the switches it takes (`src/agent_hub/device/routes.py:342`);
   - the work-VM view of the catalogue `work_vm` (`contracts/vm/packages.json:31`, `src/agent_hub/vm_packages.json:31`, `src/agent_runner/vm_packages.json:31`), read as `WORK_CPUS` and `WORK_SENTENCE` (`src/agent_hub/vm_size.py:156`, `:161`; `src/agent_runner/vm_size.py:126`, `:129`);
-  - `VmSizeInvalid.work_reason` (`src/agent_runner/vm_size.py:165`) with `work_message` (`:170`, `:180`), used by `requested_cpus`, `size_for`, the default refusal, the pre-check (`src/agent_runner/operations/checks.py:928`) and the declaration errors and limit sentence (`src/agent_runner/workvm/resources.py:177`, `:996`);
+  - `VmSizeInvalid.work_reason` (`src/agent_runner/vm_size.py:165`) with `work_message` (`:170`, `:180`), used by `requested_cpus`, `size_for`, the default refusal, the pre-check (`src/agent_runner/operations/checks.py:916`) and the declaration errors and limit sentence (`src/agent_runner/workvm/resources.py:177`, `:996`);
   - `common.json#/$defs/work_vm_cpus` (`contracts/common.json:274`), taken by `params_workvm_request` and `params_test_run` (`contracts/ops/objects.json:1305`, `:1763`) and by `input_workvm_exec` and `input_workvm_browse` (`contracts/mcp/objects.json:1950`, `:2647`);
   - the answer of the reason `cap` (`contracts/api/device-work-start.response.json:79`);
   - the runner's sentences `work_cap.tests` (`src/agent_runner/workvm/work_cap.py:61`), `refusal` (`:104`) and `drain` (`:114`), and the context line `session_request.harness_line` (`src/agent_runner/workvm/session_request.py:24`);
   - the runner version 11 (`src/agent_runner/sync/ws.py:76`, `src/agent_hub/device/runner_version.py:106`);
   - the guest's work-VM size `SIZES` and `SENTENCE` (`src/agent_guest/vmsize.py:33`, `:36`), the descriptions of `workvm_exec` and `workvm_browse` (`src/agent_guest/mcp_tools/workvm_exec.py:33`, `src/agent_guest/mcp_tools/workvm_browse.py:21`) and the contract change `src/agent_guest/contract_changes/ADR-2054-WORK-VM-ONE-CORE.json`;
-  - the tests `tests/platform/test_no_larger_work_vm_offered.py` (the offer scan, `offers` at `:45`), `tests/platform/hub/capacity/test_work_start_cap.py` and the measured path of `tests/platform/hub/capacity/test_work_start_timing.py:317`.
+  - the tests `tests/platform/test_no_larger_work_vm_offered.py` (the offer scan, `offers` at `:49`), `tests/platform/hub/capacity/test_work_start_cap.py` and the measured path of `tests/platform/hub/capacity/test_work_start_timing.py:317`.

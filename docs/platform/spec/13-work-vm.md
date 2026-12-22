@@ -51,7 +51,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 ## 2. Operations (03-api.md §9, ADR-012)
 
 - Type: `workvm.request`
-  - Params: `{cpus?, scope?: "task"|"session", command?, cwd?}` (`cpus`, when named, is 1 (`work_vm_cpus`): a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (§12.0b, KONZEPT E-97); any other value is `vm_size_invalid` with the sentence `work_vm.message`, and a declaration of `command` above 1 core is refused naming its file and line; without either, 1 core, KONZEPT E-84 point 2)
+  - Params: `{cpus?, scope?: "task"|"session", command?, cwd?}` (`cpus`, when named, is 1 (`work_vm_cpus`): a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (§12.0b, KONZEPT E-97); any other value is `vm_size_invalid` with the sentence `work_vm.message`; without either it or a declaration, 1 core, KONZEPT E-84 point 2)
+  - Declaration: one of `command` above 1 core is refused naming its file and line while the hub caps the scope (`work_max_cpus` and `work_cap_scopes` of the device state, §12.0a)
   - Result: `{workvm_id, state, scope, cpus, memory_mib, disk_gib, created, ready_ms, resources?}`
   - Dedupe: none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`)
 - Type: `workvm.release`
@@ -60,7 +61,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   - Dedupe: none (idempotent: nothing to release is `released:false`)
 - Type: `test.run` (KOR-43, §12)
   - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus`, when named, is 1 (`work_vm_cpus`), any other value is `vm_size_invalid` with the sentence `work_vm.message`; without either it or a declaration, 1 core, KONZEPT E-84 point 2)
-  - Declaration: one of `command` above 1 core is refused naming the rule while `work_vm_one_core_all` is on (§12.0b); while it is off the run VM still takes the declared cores, the old behaviour that the switch ends
+  - Declaration: one of `command` above 1 core is refused naming the rule while the hub caps the scope `run`, that is while `work_vm_one_core_all` is on (§12.0a, §12.0b); while it is off the run VM still takes the declared cores up to `WORKVM_MAX_CPUS`, the old behaviour that the switch ends
   - Result: `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0)
   - Dedupe: none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12)
 - Type: `browser.open` / `browser.close` (KOR-44, §13)
@@ -85,7 +86,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   An invalid size of a CI VM starts with the fixed sentence of `vm_size.SENTENCE` instead.
   The reasons: `cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`.
   More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
-  The cores a job needs may come from the script itself (§2.1, ADR-390): a declaration of `command` may name 1 core (`agent-resources: cpus=1`), and one above 1 core is refused naming its file, line and the rule (§12.0a, §12.0b); neither `cpus` nor a declaration gets the default of 1 core (below).
+  The cores a job needs may come from the script itself (§2.1, ADR-390): a declaration of `command` may name 1 core (`agent-resources: cpus=1`), and one above 1 core is refused naming its file, line and the rule while the hub caps the request's scope (§12.0a, §12.0b); neither `cpus` nor a declaration gets the default of 1 core (below).
   Default = 1 core when no size is given ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a `workvm.request`, a `test.run` or an implicit start that names neither `cpus` nor a declaration gets 1 core, for every guest.
   The hub names it in the device state (`default_cpus`) and the runner applies it; it never replaces a VM the scope already has, and without the hub's value the start fails visibly.
   A guest whose golden lacks the contract change `ADR-1085-vm-cpus` gets `vm_size_invalid` as `params_invalid` with the same message, the code its contracts know, so a refusal reaches it at once; its size names are refused like every size name.
@@ -178,7 +179,7 @@ agent-resources: cpus=1 memory=2GiB disk=15GiB
 - Where: Makefile
   - How: a comment line in the comment block directly above the target's rule line (a recipe line, which starts with a tab, is shell and no part of it); a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own
 
-`cpus` is required and, since a work VM has exactly 1 core (§2, §12.0b), `cpus=1`: a declaration above 1 core is refused naming the rule; `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly the RAM of that row; `disk` (`<n>GiB`) is optional and exactly the disk of that row (§2);
+`cpus` is required and, since a work VM has exactly 1 core (§2, §12.0b), `cpus=1`: a declaration above 1 core is refused naming the rule while the hub caps the request's scope (§12.0a); `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly the RAM of that row; `disk` (`<n>GiB`) is optional and exactly the disk of that row (§2);
 every key at most once, nothing else.
 **Strict**: a line that starts like a declaration but does not follow the
 format (also a missing colon, `agent-resources=` or another casing such as `Agent-Resources:`), two declarations in
@@ -246,14 +247,14 @@ A file that exists only in the VM has no declaration.
 > Until then this section describes today's state.
 
 **Format of the size** – `cpus` is required; `memory` is optional and, when given, exactly the RAM of that size (`memory=2GiB` with `cpus=1`); `disk` is optional and, when given, exactly the disk of that size (`disk=15GiB` with `cpus=1`).
-The parser reads every size of a class's table, so a declaration above 1 core of a repository is judged and refused by the hub's cap naming the rule (§12.0b), never silently rounded.
+The parser reads every size of a class's table, so a declaration above 1 core of a repository is judged and, while the hub caps the request's scope, refused by that cap naming the rule (§12.0a, §12.0b), never silently rounded.
 The file is read before the device's class is applied, so the format accepts the RAM and disk of any class that offers the size, and the choice (below) checks them against the device's class.
 Cores of no table, a declaration without `cpus`, and a RAM or disk that does not follow from the cores are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
 
 **Choice** – a work VM has 1 core: recorded `declared` when a declaration named it (also when `cpus` names it too) and `requested` when only the request's or the call's `cpus` did; `not_declared` is history only.
-A larger `cpus` or declaration is refused, never rounded (§12.0a, §12.0b).
+A larger `cpus` is refused by the guest, never rounded (§12.0a); a larger declaration is refused, never rounded, while the hub caps the request's scope (`work_max_cpus` and `work_cap_scopes` of the device state, §12.0a, §12.0b).
 With neither, a VM that must start gets the default of 1 core the hub names (`default_cpus`, KONZEPT E-84 point 2, §2).
-The limit of the device (`WORKVM_MAX_CPUS`) is reached by no work VM of 1 core; it is left only for a declaration of `test.run` above 1 core while `work_vm_one_core_all` is off, the old behaviour that the switch ends.
+The limit of the device (`WORKVM_MAX_CPUS`) is reached by no work VM of 1 core; it still bounds a declaration of a scope the hub does not cap: `run` while `work_vm_one_core_all` is off, and every scope while the hub names no cap, the old behaviour that the cap ends.
 Such a declaration above the limit fails with `limit_exceeded` and the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
 The resource declaration <path:line> (<values>) needs <cores> CPU / <RAM>, more than this device gives one work VM." followed by the sentence `work_vm.message`.
 
@@ -1024,7 +1025,7 @@ machine-id at first boot (cloud-init new instance-id).
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
-- Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a task VM of 1 core, the one size of a work VM (`cpus: 1`, a declaration of 1 core or neither, the hub's default, §2; a larger one is refused, §12.0a)
+- Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a task VM of 1 core, the one size of a work VM (`cpus: 1`, a declaration of 1 core or neither, the hub's default, §2; a larger `cpus` is refused, and a larger declaration while the hub caps the scope `task`, §12.0a)
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).
 - Implicit start in flight: a cold start can take minutes, longer than one tool call may wait.

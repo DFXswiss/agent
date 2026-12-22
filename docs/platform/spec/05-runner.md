@@ -258,7 +258,8 @@ CPU and disk.
 - Name: `WORKVM_MAX_CPUS`
   - Default: 8
   - Notes: the most cores the device gives one VM it sizes, 1-16; more is `limit_exceeded`.
-    A work VM has 1 core and never reaches it (13-work-vm.md §12.0b, KONZEPT E-97); it bounds only a declaration of `test.run` while `work_vm_one_core_all` is off, the old behaviour that the switch ends.
+    A work VM has 1 core and never reaches it (13-work-vm.md §12.0b, KONZEPT E-97); while the hub caps a scope (`work_max_cpus` and `work_cap_scopes`, 13-work-vm.md §12.0a), a declaration above 1 core is refused by the cap first.
+    It still bounds a declaration of a scope the hub does not cap: `run` while `work_vm_one_core_all` is off, and every scope while the hub names no cap, the old behaviour that the cap ends.
     It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
 - Name: `VM_DISK_GIB`
   - Default: retired
