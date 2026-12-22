@@ -57,7 +57,9 @@
     (`guest_features.INSTRUCTION_WAITING`); an older one gets the prompt when the turn ends, as before. A row the
     guest held when its session was suspended (a credit or model pause, a device restart) goes back to `registered`
     and is handed over again in whatever state the resumed session is - also `working` on the pause's own
-    continuation (`typed` and `RESUMABLE`);
+    continuation (`typed` and `suspended`). A `typed` row of a `resuming` session is the one its resume has just
+    handed over and is not handed over again (a resume and a second hand-over would say it twice); once the session is
+    ready, a prompt the guest never took goes again by `TYPED_RETRY_S`;
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
   * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
