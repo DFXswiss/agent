@@ -16,7 +16,7 @@ CREATE TABLE hub.hub_start (
   version     text        NOT NULL CHECK (length(version) BETWEEN 1 AND 64),
   commit_sha  text        NOT NULL CHECK (commit_sha = 'unknown' OR (length(commit_sha) = 40 AND commit_sha ~ '^[0-9a-f]+$')),
   clean       boolean     CHECK (kind = 'start' OR clean IS NULL),
-  oom_kill    bigint      CHECK (oom_kill >= 0 AND kind = 'start')
+  oom_kill    bigint      CHECK (oom_kill IS NULL OR (oom_kill >= 0 AND kind = 'start'))
 );
 CREATE INDEX hub_start_at ON hub.hub_start (at);
 
