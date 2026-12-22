@@ -1401,7 +1401,7 @@
     },
     "operation_waiting": {
       "type": "object",
-      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is used up until its reset; github_unavailable: GitHub did not answer properly, checked again at until. message is the platform's own sentence, never text of a session",
+      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is low or used up; checked again at until, when the operation goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); github_unavailable: GitHub did not answer properly, checked again at until. message is the platform's own sentence, never text of a session",
       "properties": {
         "reason": {
           "type": "string",
@@ -3940,7 +3940,16 @@
             "mem_psi_full_avg10",
             "mem_psi_some_avg60",
             "mem_psi_full_avg60",
-            "oom_kills"
+            "oom_kills",
+            "guest_root_used_bytes",
+            "guest_task_used_bytes",
+            "guest_root_avail_bytes",
+            "guest_task_avail_bytes",
+            "guest_root_inodes_free",
+            "guest_task_inodes_free",
+            "disk_avail_bytes",
+            "host_work_avail_bytes",
+            "disk_coverage"
           ]
         },
         "since": {
@@ -4014,7 +4023,16 @@
             "mem_psi_full_avg10",
             "mem_psi_some_avg60",
             "mem_psi_full_avg60",
-            "oom_kills"
+            "oom_kills",
+            "guest_root_used_bytes",
+            "guest_task_used_bytes",
+            "guest_root_avail_bytes",
+            "guest_task_avail_bytes",
+            "guest_root_inodes_free",
+            "guest_task_inodes_free",
+            "disk_avail_bytes",
+            "host_work_avail_bytes",
+            "disk_coverage"
           ]
         },
         "points": {

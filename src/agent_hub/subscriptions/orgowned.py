@@ -427,7 +427,7 @@ _RESEAL = (
     " AS u(id, version, header_text, ct, sig) WHERE c.id = u.id"
 )
 """Every record of a rotation sealed again under the new epoch (`rotate_org`): one statement over the primary key for
-all of them, not one statement per record (ADR-1191; M70 measures it with the 201 records of an organization)."""
+all of them, not one statement per record (ADR-1191; M73 measures it with the 201 records of an organization)."""
 
 
 def rotate_org(

@@ -1,0 +1,691 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/launcher/objects.json",
+  "title": "The contract of the minimal VM launcher, version 1",
+  "description": "ADR-2020 sections 3 and 4, package ML-03 (contracts/changes/ML-03.md): the order the hub hands to the launcher of a runner device (signed by the hub, launcher-order/v1), the result the launcher posts for one order (launcher-result/v1) and its periodic report (launcher-report/v1). Each carries its version in the field schema; a new version is a new value there and a new contract change, never a silent widening. Every object is closed: the launcher refuses an order outside this schema (fault schema), and the hub refuses a body outside it (400 request_invalid). The routes are those of api/INDEX.json owned by ML-03.",
+  "$defs": {
+    "fault": {
+      "type": "string",
+      "description": "the closed faults of a failed order (agent_hub.launcher.models.FAULTS): deadline (a call ran into its time limit, L4), signature and schema (an order refused before any action, section 4), order_unknown (an order of another kind, section 3), order_expired (fetched after its expires_at), budget (the bound of process starts, L2), image_fetch and image_digest (the image could not be fetched, or its SHA-256 differs, D-2020-8), exists (a start of a VM that exists), not_found (a stop or delete of a VM or image the launcher does not hold), disk (no room on the VM volume), limactl (any other failure of limactl; its tail says which)",
+      "enum": [
+        "deadline",
+        "signature",
+        "schema",
+        "order_unknown",
+        "order_expired",
+        "budget",
+        "image_fetch",
+        "image_digest",
+        "exists",
+        "not_found",
+        "disk",
+        "limactl"
+      ]
+    },
+    "image": {
+      "type": "object",
+      "description": "an image by its digest and size (D-2020-8); the launcher fetches it from the hub by its digest and checks the SHA-256 before use (ML-05 adds the route)",
+      "properties": {
+        "sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1099511627776
+        }
+      },
+      "required": [
+        "sha256",
+        "size_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "start_params": {
+      "type": "object",
+      "description": "start (section 3 point 1): create the VM from the image with exactly these values and start it; vm_id is the hub's ID of the VM, cpus a size of the class table of the device with its memory_mib and disk_gib (E-84), network the one network the installation loaded (platform; O-2020-2 decides its mechanism, L8), boot the VM's cloud-init user data with its single-use enrollment code, which reach the VM unchanged and which the launcher neither reads nor keeps (D-2020-9)",
+      "properties": {
+        "vm_id": {
+          "$ref": "../common.json#/$defs/vm_id"
+        },
+        "image": {
+          "$ref": "#/$defs/image"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "network": {
+          "const": "platform"
+        },
+        "boot": {
+          "$ref": "#/$defs/boot"
+        }
+      },
+      "required": [
+        "vm_id",
+        "image",
+        "cpus",
+        "memory_mib",
+        "disk_gib",
+        "network",
+        "boot"
+      ],
+      "additionalProperties": false
+    },
+    "boot": {
+      "type": "string",
+      "description": "b64u of 1 to 16,384 bytes of boot data (21,846 characters)",
+      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+      "minLength": 2,
+      "maxLength": 21846
+    },
+    "stop_params": {
+      "type": "object",
+      "description": "stop (section 3 point 2): stop the VM and keep its disk",
+      "properties": {
+        "vm_id": {
+          "$ref": "../common.json#/$defs/vm_id"
+        }
+      },
+      "required": [
+        "vm_id"
+      ],
+      "additionalProperties": false
+    },
+    "delete_params": {
+      "description": "delete (section 3 point 3): delete the VM or the image with its files, exactly one of the two",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "vm_id": {
+              "$ref": "../common.json#/$defs/vm_id"
+            }
+          },
+          "required": [
+            "vm_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "image_sha256": {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            }
+          },
+          "required": [
+            "image_sha256"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "order": {
+      "description": "one order of the hub (launcher-order/v1, section 4): its ID is its idempotency key (a repeated order returns the recorded result), device_id the device it is for, expires_at the latest time the launcher may begin it (later: the fault order_expired, never an action), params those of its kind; key_id names the hub's key and sig is its Ed25519 signature over the bytes agent-launcher-order/v1 and a line feed followed by the canonical JSON (sorted keys, no spaces, printable ASCII, 04-crypto.md section 1) of the order without key_id and sig. The launcher checks the signature, the device and this schema before it acts (ADR-820 section 3) and refuses every other order.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "launcher-order/v1"
+            },
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "device_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "kind": {
+              "const": "start"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "expires_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "params": {
+              "$ref": "#/$defs/start_params"
+            },
+            "key_id": {
+              "$ref": "../common.json#/$defs/hub_key_id"
+            },
+            "sig": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "schema",
+            "id",
+            "device_id",
+            "kind",
+            "created_at",
+            "expires_at",
+            "params",
+            "key_id",
+            "sig"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "launcher-order/v1"
+            },
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "device_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "kind": {
+              "const": "stop"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "expires_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "params": {
+              "$ref": "#/$defs/stop_params"
+            },
+            "key_id": {
+              "$ref": "../common.json#/$defs/hub_key_id"
+            },
+            "sig": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "schema",
+            "id",
+            "device_id",
+            "kind",
+            "created_at",
+            "expires_at",
+            "params",
+            "key_id",
+            "sig"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "launcher-order/v1"
+            },
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "device_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "kind": {
+              "const": "delete"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "expires_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "params": {
+              "$ref": "#/$defs/delete_params"
+            },
+            "key_id": {
+              "$ref": "../common.json#/$defs/hub_key_id"
+            },
+            "sig": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "schema",
+            "id",
+            "device_id",
+            "kind",
+            "created_at",
+            "expires_at",
+            "params",
+            "key_id",
+            "sig"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "result": {
+      "description": "the result of one order (launcher-result/v1, section 4): done, or failed with its fault and, where limactl wrote one, the bounded tail of its error (at most 2,048 characters, never content of a VM)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "launcher-result/v1"
+            },
+            "outcome": {
+              "const": "done"
+            },
+            "fault": {
+              "type": "null"
+            },
+            "tail": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "schema",
+            "outcome",
+            "fault",
+            "tail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "launcher-result/v1"
+            },
+            "outcome": {
+              "const": "failed"
+            },
+            "fault": {
+              "$ref": "#/$defs/fault"
+            },
+            "tail": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "schema",
+            "outcome",
+            "fault",
+            "tail"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "mib": {
+      "type": "integer",
+      "description": "MiB, up to 16 TiB",
+      "minimum": 0,
+      "maximum": 16777216
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "pct": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "numeric_id": {
+      "type": "integer",
+      "description": "a numeric user ID; never resolved to a name (L1)",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 99999999
+    },
+    "instance": {
+      "type": "object",
+      "description": "one VM the launcher holds, by the hub's ID, with the state Lima writes (section 3 point 4)",
+      "properties": {
+        "vm_id": {
+          "$ref": "../common.json#/$defs/vm_id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "Running",
+            "Stopped",
+            "Broken"
+          ]
+        }
+      },
+      "required": [
+        "vm_id",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "vm_disk": {
+      "type": "object",
+      "description": "the allocated blocks of one VM's disk (fstatat, section 3)",
+      "properties": {
+        "vm_id": {
+          "$ref": "../common.json#/$defs/vm_id"
+        },
+        "allocated_mib": {
+          "$ref": "#/$defs/mib"
+        }
+      },
+      "required": [
+        "vm_id",
+        "allocated_mib"
+      ],
+      "additionalProperties": false
+    },
+    "capacity": {
+      "type": "object",
+      "description": "the capacity of the device as the launcher measures it by system calls (section 3 point 4): cpu_cores and memory_mib (sysctl), cpu_use_pct and memory_use_pct (host_statistics, the two figures of D-2020-15), load_milli the measured load of E-71 in thousandths, and the disk terms of D-2020-15 for the volume of its Lima home (statfs): disk_container_size_mib, disk_container_free_mib and disk_container_growth_mib (what the thin disks of the VMs it holds may still grow), with the allocated blocks of each VM's disk",
+      "properties": {
+        "cpu_cores": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "memory_mib": {
+          "$ref": "#/$defs/mib"
+        },
+        "cpu_use_pct": {
+          "$ref": "#/$defs/pct"
+        },
+        "memory_use_pct": {
+          "$ref": "#/$defs/pct"
+        },
+        "load_milli": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "disk_container_size_mib": {
+          "$ref": "#/$defs/mib"
+        },
+        "disk_container_free_mib": {
+          "$ref": "#/$defs/mib"
+        },
+        "disk_container_growth_mib": {
+          "$ref": "#/$defs/mib"
+        },
+        "vm_disks": {
+          "type": "array",
+          "description": "each VM once",
+          "items": {
+            "$ref": "#/$defs/vm_disk"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "cpu_cores",
+        "memory_mib",
+        "cpu_use_pct",
+        "memory_use_pct",
+        "load_milli",
+        "disk_container_size_mib",
+        "disk_container_free_mib",
+        "disk_container_growth_mib",
+        "vm_disks"
+      ],
+      "additionalProperties": false
+    },
+    "health": {
+      "type": "object",
+      "description": "the launcher's own health and the counters of its limits (section 3 point 4, section 6): its resident memory, threads, open files and processes, its limactl calls running now (at most 4, L2), started in the last minute and refused by the budget, the calls that ran into their deadline (L4) and the evidence snapshots its watchdog wrote (D-2020-17), each counted since its start",
+      "properties": {
+        "rss_mib": {
+          "$ref": "#/$defs/mib"
+        },
+        "threads": {
+          "$ref": "#/$defs/count"
+        },
+        "open_files": {
+          "$ref": "#/$defs/count"
+        },
+        "processes": {
+          "$ref": "#/$defs/count"
+        },
+        "spawns_running": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "spawns_last_minute": {
+          "$ref": "#/$defs/count"
+        },
+        "spawn_refusals": {
+          "$ref": "#/$defs/count"
+        },
+        "deadlines": {
+          "$ref": "#/$defs/count"
+        },
+        "watchdog_snapshots": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "rss_mib",
+        "threads",
+        "open_files",
+        "processes",
+        "spawns_running",
+        "spawns_last_minute",
+        "spawn_refusals",
+        "deadlines",
+        "watchdog_snapshots"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_process": {
+      "type": "object",
+      "description": "one living process of an evidence snapshot (sysctl KERN_PROC_ALL): numbers only and the kernel's short command name, no name is resolved (L1, D-2020-17)",
+      "properties": {
+        "pid": {
+          "$ref": "#/$defs/pid"
+        },
+        "ppid": {
+          "$ref": "#/$defs/pid"
+        },
+        "uid": {
+          "$ref": "#/$defs/numeric_id"
+        },
+        "euid": {
+          "$ref": "#/$defs/numeric_id"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^[ -~]{1,16}$"
+        }
+      },
+      "required": [
+        "pid",
+        "ppid",
+        "uid",
+        "euid",
+        "started_at",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_group": {
+      "type": "object",
+      "description": "the count of living processes of one numeric user or of one parent process (D-2020-17)",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/numeric_id"
+        },
+        "count": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "id",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "description": "the snapshot the watchdog took of a stall (D-2020-17), when its beat stopped (watchdog) or a limactl call ran into its deadline (deadline): the process table with the largest entries first (at most 200 processes and 32 groups per user and per parent, process_count all of them, omitted those left out) and the kernel's counts and limits of files and processes (files_open kern.num_files, files_ceiling kern.maxfiles, procs_ceiling kern.maxproc, procs_ceiling_per_uid kern.maxprocperuid); bounded, so a repeated stall cannot grow the report",
+      "properties": {
+        "taken_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "watchdog",
+            "deadline"
+          ]
+        },
+        "process_count": {
+          "$ref": "#/$defs/count"
+        },
+        "omitted": {
+          "$ref": "#/$defs/count"
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_process"
+          },
+          "maxItems": 200
+        },
+        "per_user": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_group"
+          },
+          "maxItems": 32
+        },
+        "per_parent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_group"
+          },
+          "maxItems": 32
+        },
+        "files_open": {
+          "$ref": "#/$defs/count"
+        },
+        "files_ceiling": {
+          "$ref": "#/$defs/count"
+        },
+        "procs_ceiling": {
+          "$ref": "#/$defs/count"
+        },
+        "procs_ceiling_per_uid": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "taken_at",
+        "trigger",
+        "process_count",
+        "omitted",
+        "processes",
+        "per_user",
+        "per_parent",
+        "files_open",
+        "files_ceiling",
+        "procs_ceiling",
+        "procs_ceiling_per_uid"
+      ],
+      "additionalProperties": false
+    },
+    "report": {
+      "type": "object",
+      "description": "the launcher's report (launcher-report/v1, section 3 point 4), every 15 seconds (E-71) and after every order: its version (E-89, ADR-1932) and uptime, the time of its measurement on the device's clock, the VMs it holds with their states (each once, at most 64), the images it holds (each once, at most 16), the capacity, its health, the IDs of the orders it is carrying out (each once, at most 4, L2) and, when its watchdog took one since the last report, the evidence snapshot of D-2020-17 (else null). It carries no content of a VM, no log of a VM and no credential.",
+      "properties": {
+        "schema": {
+          "const": "launcher-report/v1"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}$"
+        },
+        "uptime_s": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "measured_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "instances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/instance"
+          },
+          "maxItems": 64
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/image"
+          },
+          "maxItems": 16
+        },
+        "capacity": {
+          "$ref": "#/$defs/capacity"
+        },
+        "health": {
+          "$ref": "#/$defs/health"
+        },
+        "running": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/evidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "version",
+        "uptime_s",
+        "measured_at",
+        "instances",
+        "images",
+        "capacity",
+        "health",
+        "running",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

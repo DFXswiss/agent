@@ -265,7 +265,7 @@ def held() -> Iterator[None]:
     worker at once, in one job. A write of many records in one request (the rotation of an organization's key,
     `agent_hub.subscriptions.orgowned.rotate_org`) checks each record itself first (`records.verify_record`); on one
     core the worker's check of every stored record, running beside those checks, took about a quarter of the request
-    (M70). The worker still checks every record, right after the request's own checks; nothing is skipped, and a nested
+    (M73). The worker still checks every record, right after the request's own checks; nothing is skipped, and a nested
     block keeps its checks for the outer one."""
     if _HELD.get() is not None:
         yield

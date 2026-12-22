@@ -288,7 +288,7 @@ def key() -> rsa.RSAPrivateKey:
 
 def _added(before: Mapping[github_calls.Key, int]) -> dict[github_calls.Key, int]:
     after = github_calls.CALLS.snapshot()
-    return {k: v - before.get(k, 0) for k, v in after.items() if v != before.get(k, 0) and k[1] == "job exits"}
+    return {k: v - before.get(k, 0) for k, v in after.items() if v != before.get(k, 0) and k[2] == "job exits"}
 
 
 def _answering(status: int, body: Any = None) -> httpx.MockTransport:
@@ -316,7 +316,7 @@ def test_e1_the_reader_app_counts_its_request(job: None, key: rsa.RSAPrivateKey)
     app = GitHubApp(AppCredentials(42, 77, key), transport=_answering(200, {"data": {}}))
     status, _headers, _body = asyncio.run(app._send("/graphql", "Bearer x", {"query": "q"}))
     assert status == 200
-    assert _added(before) == {("reader", "job exits", "graphql", "POST /graphql", "counted", "ok"): 1}
+    assert _added(before) == {("reader", "none", "job exits", "graphql", "POST /graphql", "counted", "ok"): 1}
 
 
 def test_e2_the_dfx_app_provider_counts_its_request(job: None, key: rsa.RSAPrivateKey) -> None:
@@ -332,14 +332,23 @@ def test_e2_the_dfx_app_provider_counts_its_request(job: None, key: rsa.RSAPriva
     )
     status, _headers, _body = provider._exchange("GET", "/app", {"Authorization": "Bearer x"}, None, None)
     assert status == 401
-    assert _added(before) == {("dfx_app", "job exits", "app", "GET /app", "counted", "unauthorized"): 1}
+    assert _added(before) == {("dfx_app", "none", "job exits", "app", "GET /app", "counted", "unauthorized"): 1}
 
 
 def test_e3_the_installation_s_own_client_counts_its_request(job: None, key: rsa.RSAPrivateKey) -> None:
     before = github_calls.CALLS.snapshot()
     installation = github_access.Installation("org", AppCredentials(42, 77, key), "https://api.github.test")
     assert github_access.InstalledRepositories(installation, transport=_answering(401))() is None
-    minted = ("installation", "job exits", "app", "POST /app/installations/*/access_tokens", "counted", "unauthorized")
+    # the mint names the App's own bucket, the credential it spends (ADR-1914 section 2a)
+    minted = (
+        "installation",
+        "app:42",
+        "job exits",
+        "app",
+        "POST /app/installations/*/access_tokens",
+        "counted",
+        "unauthorized",
+    )
     assert _added(before) == {minted: 1}
 
 
@@ -350,7 +359,9 @@ def test_e4_the_merge_writer_counts_its_request(job: None) -> None:
         id="r", org="o", repo="o/n", number=7, base="develop", head_sha="b" * 40, policy_version="v", attempts=0
     )
     assert writer.merged_at(request) is None
-    assert _added(before) == {("merge_writer", "job exits", "core", "GET /repos/{r}/pulls/*", "counted", "ok"): 1}
+    assert _added(before) == {
+        ("merge_writer", "none", "job exits", "core", "GET /repos/{r}/pulls/*", "counted", "ok"): 1
+    }
 
 
 def test_e5_the_release_facts_count_their_request(job: None) -> None:
@@ -359,4 +370,6 @@ def test_e5_the_release_facts_count_their_request(job: None) -> None:
     with pytest.raises(facts.FactError):
         reader.read_one("o", 7)
     reader.close()
-    assert _added(before) == {("release_facts", "job exits", "graphql", "POST /graphql", "counted", "server_error"): 1}
+    assert _added(before) == {
+        ("release_facts", "none", "job exits", "graphql", "POST /graphql", "counted", "server_error"): 1
+    }

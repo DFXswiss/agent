@@ -47,7 +47,6 @@ def default_answers() -> dict[str, tuple[int, str]]:
         "top": (0, fixture("top.txt")),
         "top-mem": (0, fixture("top-mem.txt")),
         "vm_stat": (0, fixture("vm_stat.txt")),
-        "df": (0, fixture("df.txt")),
         "netstat": (0, fixture("netstat.txt")),
         "nettop": (0, fixture("nettop.txt")),
     }

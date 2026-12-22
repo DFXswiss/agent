@@ -6,7 +6,9 @@
 // - the start page of net free (ADR-1189) off unless a spec asks for it (`startNetFree`), in every context the spec's
 //   browser opens: the default `context`, the `newContext` fixture and `browser.newContext` / `browser.newPage` of
 //   the `browser` fixture, also in a helper the spec hands its `browser` to (`switchedBrowser` of `switch.ts`); the
-//   platform E2E suite (`e2e/platform/fixtures/test.ts`) extends these fixtures and so has the same switch.
+//   platform E2E suite (`e2e/platform/fixtures/test.ts`) extends these fixtures and so has the same switch; the same
+//   route reads the chosen default `coordinator` off (`COORDINATOR_DEFAULT` of `switch.ts`, ADR-1417), so no task a
+//   spec creates gets the mode by the timing of the hub's catalogue.
 // The first two apply to the default `context` and to every context created with the `newContext` fixture; specs that
 // need more contexts (other locales, several users) use `newContext` instead of `browser.newContext`.
 import { test as base, expect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';

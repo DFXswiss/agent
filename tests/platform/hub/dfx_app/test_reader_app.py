@@ -9,6 +9,7 @@ the provider's refusals to the reader's codes, and that the adapter holds and ha
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -258,12 +259,13 @@ def test_a_read_outside_the_organizations_installation_is_refused_without_a_repo
 
 
 def test_a_rest_read_is_conditional_and_answers_304_from_the_kept_answer(app: ReaderApp, github: GitHub) -> None:
-    path = "/repos/DFXswiss/docs/pulls/3/files"
-    github.answers[("GET", path)] = (200, [{"filename": "README.md"}], {"etag": 'W/"1"', "link": ""})
+    # a pull request's reviews: its files carry patches and are never kept (`carries_code`, Review 1 of #2101)
+    path = "/repos/DFXswiss/docs/pulls/3/reviews"
+    github.answers[("GET", path)] = (200, [{"state": "APPROVED"}], {"etag": 'W/"1"', "link": ""})
     first = _run(app.rest(path))
     github.answers[("GET", path)] = (304, None, {})
     second = _run(app.rest(path))
-    assert first.data == second.data == [{"filename": "README.md"}]  # type: ignore[attr-defined]
+    assert first.data == second.data == [{"state": "APPROVED"}]  # type: ignore[attr-defined]
     assert second.cached  # type: ignore[attr-defined]
     calls = [call for call in github.requests() if call.path == path]
     assert [call.if_none_match for call in calls] == ["", 'W/"1"']
@@ -374,3 +376,38 @@ def test_the_kept_answers_drop_the_oldest_beyond_their_bound(
         )
         _run(app.rest(f"/repos/DFXswiss/agent/pulls/{number}"))
     assert [key[0] for key in app.etags] == ["/repos/DFXswiss/agent/pulls/2"]
+
+
+def test_the_kept_answers_of_new_heads_stay_within_their_bytes(app: ReaderApp, github: GitHub) -> None:
+    """Regression of the production hub's memory (task 01a29f27): the production reader reads through this client,
+    and the answers of new heads and merge commits were kept up to `ETAGS_MAX` addresses whatever their size, until the
+    container's limit ended the hub. 160 answers of 512 KiB (80 MiB) leave at most 32 MiB kept (`ETAGS_MAX_BYTES`), the
+    newest among them; the bytes counted are those of the bodies as they arrived."""
+    paths = [f"/repos/DFXswiss/agent/commits/{number:040x}/check-runs" for number in range(160)]
+    for number, path in enumerate(paths):
+        github.answers[("GET", path)] = (200, {"check_runs": [{"o": "x" * (512 * 1024)}]}, {"etag": f'"{number}"'})
+        _run(app.rest(path))
+    kept = sum(len(json.dumps(entry[1], separators=(",", ":")).encode()) for entry in app.etags.values())
+    assert kept <= 32 * 1024 * 1024
+    assert paths[-1] in [key[0] for key in app.etags]
+    assert paths[0] not in [key[0] for key in app.etags]
+    assert app.etags.bytes >= kept
+
+
+def test_answers_that_carry_code_are_never_kept(app: ReaderApp, github: GitHub) -> None:
+    """Review 1 of #2101 (E-67, ADR-1468): the production reader's client keeps no comparison, no pull request's files,
+    and no commit with its files, whatever the caller asks, and sends no ETag for them."""
+    head = "a" * 40
+    paths = (
+        "/repos/DFXswiss/agent/compare/develop...abc",
+        "/repos/DFXswiss/agent/pulls/7/files",
+        f"/repos/DFXswiss/agent/commits/{head}",
+    )
+    for path in paths:
+        github.answers[("GET", path)] = (200, {"files": [{"patch": "+x"}]}, {"etag": '"e"'})
+        assert _run(app.rest(path, keep=True)).data == {"files": [{"patch": "+x"}]}  # type: ignore[attr-defined]
+    assert not app.etags
+    checks = f"/repos/DFXswiss/agent/commits/{head}/check-runs"
+    github.answers[("GET", checks)] = (200, {"check_runs": []}, {"etag": '"c"'})
+    _run(app.rest(checks))
+    assert [key[0] for key in app.etags] == [checks]

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/device.launcher_order.json",
+  "title": "audit detail device.launcher_order",
+  "description": "detail of audit rows with action device.launcher_order: what became of an order of the hub's queue for the minimal VM launcher of a runner device (ADR-2020 section 4, contracts/changes/ML-03.md): queued (by the hub, actor hub), done or failed (the device's result, actor device; fault is the closed fault of a failed order (launcher/objects.json fault), else null) or expired (the job launcher.expire, actor hub); the order is target_id (target_kind launcher_order), the device is device_id. Metadata only (02-data-model.md section 2.9): never the order's parameters, never its boot data, never the tail of an error.",
+  "type": "object",
+  "properties": {
+    "order_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "start",
+        "stop",
+        "delete"
+      ]
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "done",
+        "failed",
+        "expired"
+      ]
+    },
+    "fault": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "deadline",
+            "signature",
+            "schema",
+            "order_unknown",
+            "order_expired",
+            "budget",
+            "image_fetch",
+            "image_digest",
+            "exists",
+            "not_found",
+            "disk",
+            "limactl"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "order_id",
+    "kind",
+    "event",
+    "fault"
+  ],
+  "additionalProperties": false
+}
