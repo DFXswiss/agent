@@ -275,6 +275,12 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+COORDINATOR_DEFAULT = "coordinator_default"
+"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
+owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
+the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
+mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
+empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
 VM_LAUNCHER = "vm_launcher"
 """The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
 docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
@@ -327,6 +333,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    COORDINATOR_DEFAULT,
     VM_LAUNCHER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

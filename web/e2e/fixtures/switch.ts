@@ -11,6 +11,14 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from '@play
  * need); `tests/build/e2e-fixtures.test.ts` checks that both are the same.
  */
 export const START_NET_FREE = 'start_net_free';
+/**
+ * The hub's switch of the chosen default `coordinator` (ADR-1417, addendum "The chosen default"): the value of
+ * `COORDINATOR_DEFAULT` of `src/core/work/features.ts`, checked the same way. The suites' hubs have it on with every
+ * feature, but the field "Working modes" ticks it only once the hub's catalogue has answered, so a task of a spec would
+ * get the mode or not by timing; every browser of both suites reads it off, and every task the specs create is an
+ * ordinary one. The default itself is tested in `tests/ui/modes.test.tsx`.
+ */
+export const COORDINATOR_DEFAULT = 'coordinator_default';
 
 /** What Playwright says of a routed request whose test ended or whose page, context or browser closed meanwhile (a
  *  page load of the app that the test's end cut off; seen on a loaded machine in `connect.spec.ts`): the reason of
@@ -22,7 +30,7 @@ const ENDED = ['Test ended', 'Request context disposed', 'has been closed'];
 /**
  * Answers `GET /v1/config` of `context` with the hub's own answer and the switch `start_net_free` (`START_NET_FREE`
  * of `src/core/work/features.ts`) set to `on()` at the time of each read (the app reads the configuration with every
- * page load). A later call on the same context wins (Playwright runs the newest route first). A read still on its way
+ * page load), and the switch `coordinator_default` off (`COORDINATOR_DEFAULT`). A later call on the same context wins (Playwright runs the newest route first). A read still on its way
  * when the test ends or its context closes has nobody left to answer (`ENDED`): it is dropped, never reported as the
  * test's error; every other failure of the read is.
  */
@@ -36,7 +44,8 @@ export async function startNetFreeSwitch(context: BrowserContext, on: () => bool
     // an answer that is no configuration (a refusal, an error page) passes as it is
     const body = (await response.json().catch(() => null)) as { features?: Record<string, boolean> } | null;
     if (!response.ok() || body === null || typeof body !== 'object') return route.fulfill({ response });
-    await route.fulfill({ response, json: { ...body, features: { ...body.features, [START_NET_FREE]: on() } } });
+    const features = { ...body.features, [START_NET_FREE]: on(), [COORDINATOR_DEFAULT]: false };
+    await route.fulfill({ response, json: { ...body, features } });
   });
 }
 

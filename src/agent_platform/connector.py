@@ -127,7 +127,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Switch one working mode of a task on (on: true) or off (on: false) for your user, as the command "
             '"task mode on|off --task <task_id> --mode <name>" does, with the same JSON result. The modes are listed '
-            'by run with args ["modes", "list"]. Only when your user asks for it: nothing switches a mode on by itself.'
+            'by run with args ["modes", "list"]. Only when your user asks for it: nothing switches a mode on by itself,'
+            " except that task create names coordinator while the hub has the switch coordinator_default on, unless"
+            " --no-coordinator is given (ADR-1417, addendum The chosen default)."
             " The mode auto_merge (also task create --auto-merge; one pull request: pr auto-merge) lets the platform, "
             "never a session, merge the task's pull requests once every condition holds; since the owner decision of "
             "2026-12-14 the hub merges every finished pull request into develop by default, also without the mode, "
