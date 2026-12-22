@@ -36,6 +36,12 @@ conflict is written in the diff3 style with the common ancestor, every marker on
     ...base...
     >>>>>>> base (<base ref>)
 
+**Untrusted conflicts** (`untrusted_only`, information only): a conflict may come only from regions the line merge does
+not trust - lines matched only through blank or repeated lines, or a merge that differs by direction - where `git
+merge-file` merges cleanly (two changes one blank line or one closing brace apart). `untrusted_only` merges again
+with every region where all three agree and answers whether that is clean in one direction; `merge_text` and every
+caller that does not ask decide exactly as before.
+
 A side whose last line has no line feed gets one before the next marker. Text = valid UTF-8 without a NUL byte and
 at most `TEXT_LIMIT` bytes per version; anything else changed on both sides keeps the head's version (`binary`).
 
@@ -160,9 +166,11 @@ def is_text(data: bytes) -> bool:
 Region = tuple[int, int, int, int, int, int]
 
 
-def _sync_regions(base: Sequence[bytes], a: Sequence[bytes], b: Sequence[bytes]) -> list[Region]:
+def _sync_regions(
+    base: Sequence[bytes], a: Sequence[bytes], b: Sequence[bytes], *, anchored: bool = True
+) -> list[Region]:
     """Ranges `(base start, base end, a start, a end, b start, b end)` where all three agree, with a final empty
-    region at the ends."""
+    region at the ends; with `anchored` only the regions with an anchor (module docstring)."""
     am = difflib.SequenceMatcher(None, base, a, autojunk=False).get_matching_blocks()
     bm = difflib.SequenceMatcher(None, base, b, autojunk=False).get_matching_blocks()
     regions: list[Region] = []
@@ -179,7 +187,9 @@ def _sync_regions(base: Sequence[bytes], a: Sequence[bytes], b: Sequence[bytes])
         else:
             ib += 1
     anchors = _unique(base) & _unique(a) & _unique(b)
-    kept = [region for region in regions if any(line in anchors for line in base[region[0] : region[1]])]
+    kept = [
+        region for region in regions if not anchored or any(line in anchors for line in base[region[0] : region[1]])
+    ]
     kept.append((len(base), len(base), len(a), len(a), len(b), len(b)))
     return kept
 
@@ -218,11 +228,13 @@ def _conflict(base: list[bytes], a: list[bytes], b: list[bytes], labels: Labels)
     return out
 
 
-def _merge_lines(base: list[bytes], ours: list[bytes], theirs: list[bytes], labels: Labels) -> tuple[list[bytes], bool]:
+def _merge_lines(
+    base: list[bytes], ours: list[bytes], theirs: list[bytes], labels: Labels, *, anchored: bool = True
+) -> tuple[list[bytes], bool]:
     out: list[bytes] = []
     conflicted = False
     iz = ia = ib = 0
-    for zmatch, zend, amatch, aend, bmatch, bend in _sync_regions(base, ours, theirs):
+    for zmatch, zend, amatch, aend, bmatch, bend in _sync_regions(base, ours, theirs, anchored=anchored):
         part_z, part_a, part_b = base[iz:zmatch], ours[ia:amatch], theirs[ib:bmatch]
         if part_b in (part_a, part_z):
             out += part_a
@@ -247,6 +259,18 @@ def merge_text(o: bytes | None, a: bytes, b: bytes, labels: Labels) -> tuple[byt
         if again or back[::-1] != out:
             out, conflicted = _conflict(base, ours, theirs, labels), True
     return b"".join(out), conflicted
+
+
+def untrusted_only(o: bytes | None, a: bytes, b: bytes) -> bool:
+    """Whether the conflict of a line merge comes only from regions `merge_text` does not trust (module docstring,
+    "Untrusted conflicts"): matched with every region where all three agree, also one held only by blank or repeated
+    lines, the merge is clean in one of the two directions. False for a conflict of overlapping or adjacent changes
+    of the same lines, which no alignment makes clean. Information only: `merge_text` decides as before."""
+    base, ours, theirs = _lines(o or b""), _lines(a), _lines(b)
+    labels = Labels("", "")
+    forward = _merge_lines(base, ours, theirs, labels, anchored=False)[1]
+    backward = _merge_lines(base[::-1], ours[::-1], theirs[::-1], labels, anchored=False)[1]
+    return not (forward and backward)
 
 
 def _marker(line: bytes, strict: bool) -> bool:

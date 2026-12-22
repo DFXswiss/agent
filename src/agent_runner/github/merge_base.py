@@ -593,6 +593,9 @@ class Outcome:
     conflicts: dict[str, str]
     sides: dict[str, dict[str, list[str] | None]]
     markers: dict[str, list[str]]
+    untrusted: set[str] = field(default_factory=set)
+    """Text files whose line conflict comes only from regions the line merge does not trust
+    (`merge3.untrusted_only`); information only: `github.merge_base` lists them as before."""
 
 
 def _entry(value: tuple[str, str] | None) -> list[str] | None:
@@ -617,6 +620,8 @@ def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, la
             if not conflicted:
                 out.result[path] = (_mode(base, ours, theirs), store.put(merged))
                 continue
+            versions = (None if base is None else store.read(base[1]), store.read(ours[1]), store.read(theirs[1]))
+            out.untrusted |= {path} if merge3.untrusted_only(*versions) else set()
             if not hidden:
                 out.result[path] = (_mode(base, ours, theirs), store.put(merged))
                 out.conflicts[path] = "content"

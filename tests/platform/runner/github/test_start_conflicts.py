@@ -47,6 +47,14 @@ MANY = "octo-org/many"
 MANY_FILES = merge_base.BLOB_READS_CHEAP + 1
 """More files changed on both sides than `merge_base.BLOB_READS_CHEAP`: the base's contents come from its archive."""
 RENAMES = "octo-org/renames"
+LINES = "octo-org/lines"
+UNTRUSTED = {
+    "one.py": ("a = 0\n\nb = 0\n", "a = 1\n\nb = 0\n", "a = 0\n\nb = 2\n"),
+    "two.py": ("x0\n}\ny0\n}\n", "x1\n}\ny0\n}\n", "x0\n}\ny1\n}\n"),
+    "three.py": ("p0\n\n\n\nq0\n", "p1\n\n\n\nq0\n", "p0\n\n\n\nq1\n"),
+}
+"""Per file (ancestor, head, base): two changes one blank line, one closing brace or repeated blank lines apart, which
+`git merge-file` merges cleanly (`test_merge3.UNTRUSTED` checks that against git)."""
 ODD_NAMES = ("fix#12", "fix%12")
 """Branch names `rules.branch_valid` allows that a path must percent-encode: unencoded, `#` cuts the path and `%`
 starts an escape."""
@@ -223,12 +231,31 @@ def world() -> dict[str, Any]:
                     },
                 ],
             },
+            {
+                "full_name": LINES,
+                "branches": [
+                    {"name": "main", "commits": [{"files": {name: o for name, (o, _a, _b) in UNTRUSTED.items()}}]},
+                    {
+                        "name": "develop",
+                        "from": "main",
+                        "commits": [{"files": {name: b for name, (_o, _a, b) in UNTRUSTED.items()}}],
+                    },
+                    # git merges each of these cleanly; the line merge does not trust the regions between the changes
+                    {
+                        "name": "untrusted",
+                        "from": "main",
+                        "commits": [{"files": {name: a for name, (_o, a, _b) in UNTRUSTED.items()}}],
+                    },
+                    # the same line develop changed: a conflict for git as well
+                    {"name": "overlap", "from": "main", "commits": [{"files": {"one.py": "a = 0\n\nb = 9\n"}}]},
+                ],
+            },
         ],
         "installations": [
             {
                 "id": 31,
                 "account": "octo-org",
-                "repositories": [REPO, SECOND, BACK, MANY, RENAMES],
+                "repositories": [REPO, SECOND, BACK, MANY, RENAMES, LINES],
                 "users": ["octo-user"],
             },
             {"id": 32, "account": "octo-user", "repositories": [FORK], "users": ["octo-user"]},
@@ -891,6 +918,46 @@ def test_a_protected_name_is_judged_by_its_sides(store_dsn: str, double: GitHub)
         assert str(refused.message).endswith("Conflicting files (1): .mcp.json.")
         assert "refs/heads/w" not in refs(double, RENAMES)
         assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_line_conflict_only_of_untrusted_regions_is_unknown(store_dsn: str, double: GitHub) -> None:
+    """ADR-2039 section 2: `content` is not always git's verdict. Changes one blank line, one closing brace or repeated
+    blank lines apart conflict in the platform's line merge although git merges them cleanly: each such file is
+    `ambiguous`, and with only such files the answer is `mergeability_unknown`, not retryable, for both executors. A
+    change of the same line is still refused."""
+
+    async def body(env: Env) -> None:
+        unknown = await fails(env, "github.create_pull_request", {**pull("untrusted"), "repo": LINES})
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        assert str(unknown.message).endswith("Files it cannot judge (3): one.py, three.py, two.py.")
+        unknown = await fails(env, "github.create_branch", {"repo": LINES, "branch": "w", "from": "untrusted"})
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        refused = await fails(env, "github.create_pull_request", {**pull("overlap"), "repo": LINES})
+        assert refused.code == "head_conflicts_with_base"
+        assert str(refused.message).endswith("Conflicting files (1): one.py.")
+        assert "refs/heads/w" not in refs(double, LINES)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_repeated_create_branch_answers_the_branch_its_first_attempt_made(store_dsn: str, double: GitHub) -> None:
+    """A lost answer: attempt 1 created the branch from a conflicting start (the check was off then, or the answer was
+    lost after the write); a repeated attempt finds the branch at the resolved commit and answers it before the check,
+    so no refusal says that nothing was created. A repeated attempt without such a branch is checked as before."""
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"}
+        start_conflicts.forget()
+        first = await execute(env, "github.create_branch", params)
+        start_conflicts.take({start_conflicts.FIELD: ORDER})
+        again = await execute(env, "github.create_branch", params, attempt=2)
+        assert again == first
+        refused = await fails(env, "github.create_branch", {**params, "branch": "w2"}, attempt=2)
+        assert refused.code == "head_conflicts_with_base"
+        assert "refs/heads/w2" not in refs(double)
 
     run(store_dsn, double, body)
 

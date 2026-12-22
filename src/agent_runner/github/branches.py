@@ -75,10 +75,24 @@ async def _clean_start(ctx: OperationContext, client: GitHubClient, sha: str) ->
         raise start_conflicts.branch_refused(start, branch, paths)
 
 
+async def _made(client: GitHubClient, repo: str, branch: str, sha: str, routed: object) -> dict[str, Any] | None:
+    """The result of a repeated attempt whose branch exists already at the resolved commit `sha` - in the identity's
+    fork when the pre-check routed it there - as the lost answer of an earlier attempt would have named it; None
+    otherwise. Read before the conflict check, so a check of an earlier attempt's branch never refuses it."""
+    known = routed.get("repo") if isinstance(routed, dict) else None
+    target = str(known) if known else repo
+    if await _head(client, target, branch) != sha:
+        return None
+    return {"branch": branch, "sha": sha, **({"fork": target} if target != repo else {})}
+
+
 async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, branch, source = str(ctx.params["repo"]), str(ctx.params["branch"]), str(ctx.params["from"])
     sha = await resolve(client, repo, source)
     if start_conflicts.ordered():  # the hub's switch `conflict_free_start` (ADR-2039)
+        made = await _made(client, repo, branch, sha, ctx.data.get("fork")) if ctx.attempt > 1 else None
+        if made is not None:  # a lost answer: attempt 1 created it, and no check may say nothing was created
+            return made
         await _clean_start(ctx, client, sha)
     target, done = repo, {"branch": branch, "sha": sha}
     routed = ctx.data.get("fork")

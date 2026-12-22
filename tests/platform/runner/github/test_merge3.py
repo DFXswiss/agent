@@ -255,3 +255,49 @@ def test_line_merge_never_merges_what_git_reports_as_a_conflict(tmp_path: Path) 
             assert merged == done.stdout, texts
             agreed += 1
     assert agreed > 500  # the cases exercise clean merges, not only conflicts
+
+
+UNTRUSTED = [
+    ("a = 0\n\nb = 0\n", "a = 1\n\nb = 0\n", "a = 0\n\nb = 2\n"),
+    ("x0\n}\ny0\n}\n", "x1\n}\ny0\n}\n", "x0\n}\ny1\n}\n"),
+    ("p0\n\n\n\nq0\n", "p1\n\n\n\nq0\n", "p0\n\n\n\nq1\n"),
+]
+"""(ancestor, head, base): two changes only one blank line, one closing brace or repeated blank lines apart - git merges
+them cleanly, the line merge does not trust the regions between them."""
+
+
+def _git_merges(tmp_path: Path, base: str, ours: str, theirs: str) -> bool:
+    """Whether `git merge-file` merges the three versions without a conflict."""
+    git = shutil.which("git")
+    if git is None:
+        pytest.fail("the git binary is needed to compare with git")
+    files = {}
+    for name, text in (("ours", ours), ("base", base), ("theirs", theirs)):
+        files[name] = tmp_path / name
+        files[name].write_bytes(text.encode())
+    done = subprocess.run(
+        [git, "merge-file", "-p", "--diff3", str(files["ours"]), str(files["base"]), str(files["theirs"])],
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
+
+
+@pytest.mark.parametrize(("base", "ours", "theirs"), UNTRUSTED)
+def test_a_conflict_only_of_untrusted_regions_is_reported_as_such(
+    tmp_path: Path, base: str, ours: str, theirs: str
+) -> None:
+    """`untrusted_only` (module docstring, "Untrusted conflicts"): where git merges cleanly but the line merge does not
+    trust the regions between the changes, `merge_text` still conflicts as before and `untrusted_only` says so."""
+    assert _git_merges(tmp_path, base, ours, theirs)
+    assert merge3.merge_text(base.encode(), ours.encode(), theirs.encode(), LABELS)[1]
+    assert merge3.untrusted_only(base.encode(), ours.encode(), theirs.encode())
+
+
+def test_overlapping_changes_are_no_untrusted_conflict(tmp_path: Path) -> None:
+    """A change of the same line on both sides conflicts for git too: `untrusted_only` is false."""
+    base, ours, theirs = "a\nb = 0\nc\n", "a\nb = 1\nc\n", "a\nb = 2\nc\n"
+    assert not _git_merges(tmp_path, base, ours, theirs)
+    assert merge3.merge_text(base.encode(), ours.encode(), theirs.encode(), LABELS)[1]
+    assert not merge3.untrusted_only(base.encode(), ours.encode(), theirs.encode())
+    assert not merge3.untrusted_only(None, b"one\n", b"two\n")  # add/add of different lines

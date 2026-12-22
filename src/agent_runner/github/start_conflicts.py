@@ -30,16 +30,18 @@ contents of those files
 fork); the task is named to `fill`, so a base archive it takes is recorded for the task's wipe (ADR-776 section 3).
 
 **What counts** (ADR-2039 section 2, a decision of the task's main session): a conflict of a kind the platform's merge
-judges like git - `content` (lines), `mode`, `type`, and `protected` for a protected name's text line conflict, link,
-submodule or file against a directory - is a conflict. `protected` is no kind of its own: a protected name whose
-conflict is a deletion against a change counts as `modify_delete`, one changed on both sides whose versions are not
-all text `merge3` merges as `binary` (`_reclassified`). A conflict of a kind it cannot judge like git (`UNJUDGED`) is
-none: `modify_delete` may be a rename git merges cleanly, as `merge3` detects no renames, and
-`binary` is also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line. When every
-listed conflict is of such a kind the answer is `mergeability_unknown` (not retryable, `UNJUDGED_TEXT`, the files after
-the way out); when at least one judged conflict is listed, the start is refused and the unjudgeable files are named
-with their kind. Conflicts only rename detection shows (rename against rename, rename against add) are not seen
-(ADR-2039 section 6).
+judges like git - `content` (overlapping or adjacent changes of the same lines), `mode`, `type`, and `protected` for a
+protected name's text line conflict, link, submodule or file against a directory - is a conflict. Neither `content`
+nor `protected` is always git's verdict: a line conflict that comes only from regions the line merge does not trust
+(lines matched only through blank or repeated lines, `merge3.untrusted_only`) counts as `ambiguous`, a protected name
+whose conflict is a deletion against a change as `modify_delete`, one changed on both sides whose versions are not
+all text `merge3` merges as `binary` (`_reclassified`). A conflict of a kind the merge cannot judge like git
+(`UNJUDGED`) is none: `modify_delete` may be a rename git merges cleanly, as `merge3` detects no renames, `binary` is
+also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line, and `ambiguous` may
+be a merge `git merge-file` makes cleanly. When every listed conflict is of such a kind the answer is
+`mergeability_unknown` (not retryable, `UNJUDGED_TEXT`, the files after the way out); when at least one judged
+conflict is listed, the start is refused and the unjudgeable files are named with their kind. Conflicts only rename
+detection shows (rename against rename, rename against add) are not seen (ADR-2039 section 6).
 
 **Refused** with `head_conflicts_with_base` (not retryable): nothing is created; the message names the conflicting
 files (`MAX_PATHS_NAMED`, then how many more) after the way out (`PULL_REFUSED`, `BRANCH_REFUSED`), and every branch
@@ -144,17 +146,18 @@ TOO_LARGE_BRANCH_STEP = (
 )
 """The same for `github.create_branch`, which knows only the working branch, not the branch's target (ADR-2039
 section 3)."""
-UNJUDGED = frozenset({"modify_delete", "binary"})
+UNJUDGED = frozenset({"modify_delete", "binary", "ambiguous"})
 """The conflict kinds the platform's merge cannot judge like git (module docstring, "What counts"): `modify_delete` may
 be a rename git merges cleanly (`merge3` detects no renames), and `binary` is also a text over `merge3.TEXT_LIMIT` or
-one that is not UTF-8, which git may merge line by line. A `protected` conflict of either shape counts as these kinds
+one that is not UTF-8, which git may merge line by line, and `ambiguous` a line conflict only of regions the line merge
+does not trust, which `git merge-file` may merge cleanly. A `protected` conflict of these shapes counts as these kinds
 (`_reclassified`)."""
 UNJUDGED_TEXT = (
     "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
-    " conflicts - every conflict its merge lists is of a kind it cannot judge like git (a deletion against a change may"
-    " be a rename; a binary file, a text over 1 MiB or a text that is not UTF-8 is not merged line by line), and an"
-    " unknown answer counts neither as clean nor as a conflict (ADR-2039). {step} Files it cannot judge ({count}):"
-    " {paths}."
+    " conflicts - its merge lists only conflicts it cannot judge like git (a deletion against a change may be a rename;"
+    " binary files, texts over 1 MiB or not UTF-8, and lines matched only through blank or repeated lines are not"
+    " merged as git does), which count neither as clean nor as a conflict (ADR-2039). {step} Files it cannot judge"
+    " ({count}): {paths}."
 )
 
 
@@ -348,7 +351,7 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
     a = await merge_base.tree_files(client, start.head_repo, start.head_sha, fmt)
     plan = await bulkio.run(merge3.merge_entries, o, a, b)
     if not plan.content:
-        return _reclassified(plan, plan.conflicts, o=o, a=a, b=b, texts=lambda _path: True)
+        return _reclassified(plan, plan.conflicts, o=o, a=a, b=b, texts=lambda _path: True, untrusted=set())
     base_side = {b[path][1] for path in plan.content} | {o[path][1] for path in plan.content if path in o}
     head_side = {a[path][1] for path in plan.content} - base_side
     task_id = getattr(ctx.session, "task_id", None)
@@ -371,7 +374,7 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
                 shas = [entry[1] for entry in (a[path], b[path], o.get(path)) if entry is not None]
                 return all(store.size(sha) <= merge3.TEXT_LIMIT and merge3.is_text(store.read(sha)) for sha in shas)
 
-            return _reclassified(plan, outcome.conflicts, o=o, a=a, b=b, texts=texts)
+            return _reclassified(plan, outcome.conflicts, o=o, a=a, b=b, texts=texts, untrusted=outcome.untrusted)
 
         return await bulkio.run(judged)
     finally:
@@ -390,12 +393,14 @@ def _reclassified(
     a: Mapping[str, tuple[str, str]],
     b: Mapping[str, tuple[str, str]],
     texts: Callable[[str], bool],
+    untrusted: set[str],
 ) -> dict[str, str]:
     """The conflicts with every `protected` one named by what it is (module docstring, "What counts"): `merge3` and
     `merge_base.resolve` call a conflict of a protected name `protected` whatever its sides are. A regular file on only
     one of head and base, with a regular or no ancestor, is `modify_delete` (it may be a rename); a file both sides
     changed whose versions are not all text `merge3` merges is `binary`; a protected text line conflict, a link, a
-    submodule and a file against a directory stay `protected`."""
+    submodule and a file against a directory stay `protected`. A text line conflict that comes only from regions the
+    line merge does not trust (`untrusted`, `merge3.untrusted_only`) is `ambiguous`, also of a protected name."""
     found = dict(conflicts)
     for path, kind in conflicts.items():
         if kind != "protected":
@@ -407,6 +412,7 @@ def _reclassified(
         kept = ours if ours is not None else theirs
         simple = (ours is None or theirs is None) and _regular(kept) and (base is None or _regular(base))
         found[path] = "modify_delete" if simple else kind
+    found.update(dict.fromkeys(untrusted, "ambiguous"))
     return found
 
 

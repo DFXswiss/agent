@@ -29,11 +29,13 @@ At the time of the incident the platform told conflicts of pull requests that ex
    A head contained in the base tip, or a base tip contained in the head, merges without conflicts and needs no further read; a branch created at the working branch's head needs no compare at all.
    GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
    A task that knows its base names it to `fill`, so a base archive the merge takes is recorded for the task's wipe ([ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) section 3).
-   **Which listed conflicts count** (decision of the task's main session, 2026-12-22): the platform's merge detects no renames and merges only UTF-8 text up to `merge3.TEXT_LIMIT` line by line, so two kinds it lists are no verdict git would give.
-   - A conflict of a kind the merge judges like git counts: `content` (lines changed on both sides), `mode`, `type`, and `protected` for a protected name's text line conflict, link, submodule or file against a directory.
+   **Which listed conflicts count** (decision of the task's main session, 2026-12-22): the platform's merge detects no renames, merges only UTF-8 text up to `merge3.TEXT_LIMIT` line by line and trusts only regions anchored by a unique non-blank line, so three kinds it lists are no verdict git would give, and `content` is not always one either.
+   - A conflict of a kind the merge judges like git counts: `content` of overlapping or adjacent changes of the same lines, `mode`, `type`, and `protected` for a protected name's such text line conflict, link, submodule or file against a directory.
    - `protected` is no kind of its own: the merge names every conflict of a protected name (`AGENTS.md`, `.claude` and the others of `tarsafe`) so.
      A protected name deleted on one side and changed on the other (for example a rename of `AGENTS.md`) counts as `modify_delete`, and one changed on both sides whose versions are not all UTF-8 text up to `merge3.TEXT_LIMIT` counts as `binary` (`start_conflicts._reclassified`).
    - A conflict of a kind it cannot judge like git counts neither as a conflict nor as clean: `modify_delete` (a deletion against a change may be a rename git merges cleanly) and `binary` (also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line).
+   - `ambiguous` counts neither as well: a text line conflict, also of a protected name, that comes only from regions the line merge does not trust - lines matched only through blank or repeated lines, or a merge that differs by direction - where `git merge-file` may merge cleanly (two changes one blank line or one closing brace apart).
+     `merge3.untrusted_only` tells it as information only; `github.merge_base` and every other caller of the line merge decide as before.
    - When every listed conflict is of the second kind, the operation ends in `mergeability_unknown`, not retryable, naming those files after the way out of section 4 (a); nothing is created.
    - When at least one listed conflict is of the first kind, the operation is refused with `head_conflicts_with_base`, and the files of the second kind are named with their kind.
 3. **The way out** is in the message.
@@ -84,6 +86,7 @@ At the time of the incident the platform told conflicts of pull requests that ex
    A pull request opened with `gh pr create`, on GitHub's web page or by a local agent outside the platform's operations, and a branch a local agent pushes with git, pass none of these executors.
    The conflict watch still tells a conflict of such a pull request once it is linked to a task.
    Conflicts that only rename detection shows - a rename against a rename of the same file, a rename against an added file - are not seen, as the platform's merge detects no renames (`merge3`), as in `github.merge_base`; a declared gap (decision of the task's main session, 2026-12-22).
+   A line conflict the platform's merge lists as `content` although `git merge-file` would merge it is still possible where an alignment over untrusted regions conflicts as well; GitHub's own `mergeable` of the opened pull request is the later net for it too.
    GitHub's own `mergeable` of the opened pull request and the conflict watch remain the later net for them.
 7. **Where it runs.**
    The check runs in the operation's execution, in the runner's executors of the two types, with its outcome in the operation's result or error.
