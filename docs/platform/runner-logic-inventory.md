@@ -176,7 +176,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-13](runner-logic-inventory/work-packages.md)
   - Title: Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions
-  - Items: 8
+  - Items: 7
   - Depends on: WP-00, ADR-538 P4 (MI-22, MI-24)
   - State: planned
 - Package: [WP-14](runner-logic-inventory/work-packages.md)
@@ -2356,7 +2356,8 @@ covers that.
   - Verdict: moves
   - Kind: threshold, schedule, local-state
   - Where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d (#1993, 3f5d9044d, added the name; the inventory had missed it)
-  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7). It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
+  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+    It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
   - Why: the sweep's schedule and the takeover bound move to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
   - Allow-list: `tests/platform/runner_decisions/WP-13.json`, entry `agent_runner.orchestrator.work:TAKEOVER_SECONDS`, `ceiling` 4 (a decision the inventory had missed, so a new item may add it)
   - Package: WP-13
