@@ -1616,8 +1616,8 @@ request to the watching task (`x`; `_PULL_STATE` without its condition on the re
 link), so `_reason` sees a covered link whose name they do not tie (`untied`) and `_reader` whether the reader keeps a
 tied one current."""
 UNTIED_COLUMN = "cr.id IS NOT NULL AND x.tied IS NULL"
-"""The column of `_COVERED` before `READER_COLUMNS` in an `_UNTOLD` row (`_untied`): the link names a pull request of a
-listed coordinated core repository that the hub's records do not tie to the watching task."""
+"""The column of `_COVERED` before `READER_COLUMNS` in an `_UNTOLD` row (`_reason`, `row[16]`): the link names a pull
+request of a listed coordinated core repository that the hub's records do not tie to the watching task."""
 READER_COLUMNS = (
     "cr.id IS NOT NULL AND x.tied IS NOT NULL, cr.reader, cr.reader_reset_at, cr.read_error, cr.read_failure,"
     " cr.read_failure_status, cr.read_failure_words, cr.read_failure_at, cr.read_failure_remaining,"
