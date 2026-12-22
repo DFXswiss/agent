@@ -652,7 +652,8 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
   The wrap also refuses `authenticatorData` that is not 37 bytes or names another RP ID hash, and the verification an origin field other than the expected origin.
   The fingerprint of `meta.fingerprint` is `SHA256:` and the standard base64 without padding of the SHA-256 of the key blob inside the signature, as `ssh-keygen -l` prints it.
 - **Allowed-signers line**
-  For an approval passkey the settings show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`); the platform never writes an allowed-signers list.
+  For an approval passkey the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
+  The platform never writes an allowed-signers list.
 - **Gate texts**
   The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub never parses either.
 
@@ -2378,8 +2379,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   its record stays sealed under the workgroup key (§4.4b);
   per mailbox entry the target, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
   the nonces of the device's requests for 600 seconds and the audit rows `deploy.target`, `deploy.entry` and `deploy.auth_refused`.
-  Never a label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes
-  - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit
+  These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
+  The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
+  The hub keeps them with the pull request's number and its base, head and tree commits (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target
+  - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent
