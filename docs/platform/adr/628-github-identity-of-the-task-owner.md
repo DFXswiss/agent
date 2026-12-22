@@ -56,8 +56,9 @@ last instruction, not on whose task it is.
    person's own read (`own_read`, refused without the alarm) was removed with its last producer, so every refusal
    raises the alarm.
    These
-   rounds and the conflict check of the moved-target rule (`moved_target._github`, which reads with the keeper's
-   identity) are never registered at the hub, so H2 does not back them: besides the person of the turn
+   rounds are never registered at the hub, so H2 does not back them (the conflict check of the moved-target rule,
+   `moved_target._github`, read with the keeper's identity until ADR-1316 P9b; the hub runs that check now from its
+   own pull request state, `agent_hub.movedtarget`): besides the person of the turn
    (`actor_gone`, ADR-089), the task owner must still write in the session's workgroup
    (`credentials.acting.still_acting`); otherwise the round uses nobody's connection (`owner_gone`).
 5. **Hub** (backstop): H2a of the operation registration checks `github_identity` against the task owner, not

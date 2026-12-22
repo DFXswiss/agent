@@ -113,8 +113,9 @@ DEFAULT_WAIT_S = 60.0
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
-"""Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
-moved-target check, the reads of the pull requests' outcome, and the auto-merge facts of the conflict watch's rounds
+"""Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch (no longer the
+moved-target check, which the hub runs since ADR-1316 P9b, `agent_hub.movedtarget`), the reads of the pull requests'
+outcome, and the auto-merge facts of the conflict watch's rounds
 (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane), not their
 attempts, which read under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`, a read). Not the CI controller's
 polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -

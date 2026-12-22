@@ -2211,11 +2211,14 @@ row of the same tip - or a told row of another outcome, or an untold one for a s
 `findings` kept - when a new head conflicts with other files (new head, paths and `created_at`, `merge_sha` and
 `notified_at` cleared), and clears `notified_at` of a conflict row whose notice the session's agent will not take any
 more (the session ended, or the notice was withdrawn); and the cause
-`branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
-`0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
-reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
-named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
-whether a second check confirmed it (`confirmed`); review
+`branch` of `platform_prompt` (also the hub's answer of the moved-target check, a notice of the kind `moved_target`,
+ADR-497; since ADR-1316 P9b the hub runs that check, `agent_hub.movedtarget`, and before it this was the answer of the
+runner's `github.moved_target`); ADR-497 (migration `0059_moved_target`): `moved_target` - the runner's former record
+of that check, no longer read or written since ADR-1316 P9b (the table stays in the device's store): per main session
+the last turn end checked for a moved target branch as its reason (the ID of its last assistant message), whether
+that check was final, the answers in a row, the pull requests named in the answer and, since migration
+`0062_moved_target_turn_start`, the start of the turn the check read and whether a second check confirmed it
+(`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks; ADR-776 (migration `0081_task_wipe`): `task_wipe` – one row per task
 the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`

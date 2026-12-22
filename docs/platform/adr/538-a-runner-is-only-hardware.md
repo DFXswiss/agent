@@ -105,7 +105,8 @@ request, `adr/README.md`.)
     revocation at GitHub (`github/revoke.py`), the branch keeper (`github/keeper.py`, HOT-43, ADR-497, ADR-504
     §6: GitHub reads with the acting person's identity, and for a migration renumbering a merge commit it builds from
     an export of the session's workspace, signs with the identity's signing key or the organization's App, pushes by
-    moving the branch ref and imports into the workspace), the moved-target check (`github/moved_target.py`) and the
+    moving the branch ref and imports into the workspace), the moved-target check (`github/moved_target.py`, which
+    left the runner with ADR-1316 P9b: the hub runs it, `agent_hub.movedtarget`) and the
     periodic
     reads of the pull requests' outcome with the acting person's identity (`contexts/outcomes.py`, HOT-53, runner
     migration `0054_pull_outcomes`);

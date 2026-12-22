@@ -116,6 +116,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
 
 ### 3. Enforcement: the platform answers a session that stops for it (`github.moved_target`)
 
+Where this check runs changed with the amendment of 2026-12-21 below: since ADR-1316 P9b the hub runs it (`agent_hub.movedtarget`, notice kind `moved_target`), and the runner neither checks a turn end nor reads or writes `runner.moved_target`; this section keeps the decision as it was taken.
+
 In the branch keeper's tick, after its round, the runner checks every main session of a task with a pull request it
 opened on this device (the keeper's candidates and also pull requests from a fork) once per turn end; an outcome that
 is not final (GitHub cannot say yet, the answer could not be handed over, a failure) is checked again in the next tick.
@@ -255,6 +257,7 @@ How the patterns combine (`agent_guest.moved_target.reason`) is guest code under
 The hub decides items 1, 3 and 4 from its own state (`agent_hub.movedtarget.store`): the session, the task's operations and subagents, and the task's own pull requests in its pull request state (ADR-1137) instead of a GitHub read.
 Every passing `review.verdict` of item 3 is now every succeeded one, since the hub keeps no verdict's outcome in the clear; a pull request outside the core repositories is not checked.
 The answer goes to the session through the hub's notices (kind `moved_target`) with the same sender line, without the quote of the session's sentence; at most two answers in a row stay the bound.
+That sender line is now the hub's own sentence (`agent_hub.movedtarget.texts.LINE`); the runner's `speaker.PLATFORM_RULE` is gone, and the runner's table `runner.moved_target` is no longer read or written.
 An answer counts toward the row only when it was delivered and the next case's turn is the first turn after it, started by the platform's prompt; any other turn between the two cases - a person's prompt, typed text or a turn that ended without a case - starts the row anew, as before.
 A case past the bound carries the count on, without a delivery: the next case of a platform prompt's turn right after it stays past the bound with the next count, until another turn comes between.
 Each case and its outcome are in the session's audit (`session.target_moved`, `session.moved_target`) instead of `runner.alert` `target_moved_idle` and the metric `agent_runner_device_target_moved_idle_total`, which are gone.

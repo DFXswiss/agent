@@ -114,6 +114,19 @@ def test_a_rule_that_cannot_be_fetched_or_used_is_not_held(monkeypatch: pytest.M
     assert ctx.log.lines[-1].startswith("runner.rules moved_target_unusable")
 
 
+def test_without_a_hub_connection_nothing_is_fetched_and_the_held_rule_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A device state names another version while the daemon has no sync runtime (`runtime(context)` is None): the
+    runner fetches nothing and keeps the rule it holds until a runtime is there."""
+    ctx, client = context(monkeypatch, RULE)
+    asyncio.run(moved_target.take(ctx, {moved_target.FIELD: hub_rule.VERSION}))
+    assert moved_target.held() == RULE
+    monkeypatch.setattr(moved_target, "runtime", lambda _context: None)
+    asyncio.run(moved_target.take(ctx, {moved_target.FIELD: hub_rule.VERSION + 1}))
+    assert client.calls == [("GET", moved_target.TARGET)]
+    assert moved_target.held() == RULE
+    assert len(ctx.log.lines) == 1
+
+
 def test_a_hub_that_names_no_version_leaves_the_sessions_without_a_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, client = context(monkeypatch, RULE)
     asyncio.run(moved_target.take(ctx, {moved_target.FIELD: hub_rule.VERSION}))

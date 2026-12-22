@@ -4000,7 +4000,8 @@ what the runner does: it carries the order out and reports facts.
   `wg:write` on the session's workgroup - or a support person while the workgroup is released to support with
   `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL).
   The same check applies to the branch keeper's
-  notice and its rounds, the moved-target check and the read of a pull request's outcome (`contexts.outcomes`), and to
+  notice and its rounds and the read of a pull request's outcome (`contexts.outcomes`) - the moved-target check no
+  longer runs on the runner, the hub runs it since ADR-1316 P9b (`agent_hub.movedtarget`, notice kind `moved_target`) -, and to
   the person who chose a working mode: its driver holds the mode - no step, no operation, no
   wake - until the hub switches it off (`chooser_left`).
   The sender line stays the platform's
@@ -4936,8 +4937,9 @@ Pipeline for every `request_operation`:
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
-   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
-   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
+   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes,
+   `pull_requests` read - the moved-target check reads nothing of GitHub on the runner since ADR-1316 P9b, the hub
+   runs it, `agent_hub.movedtarget`; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a

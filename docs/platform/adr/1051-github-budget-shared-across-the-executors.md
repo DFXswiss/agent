@@ -131,8 +131,9 @@ view, as before this decision.
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
-  types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch and the moved-target check
-  (`keeper`) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
+  types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch (`keeper`; the moved-target
+  check was part of it until the hub took that check over, ADR-1316 P9b, `agent_hub.movedtarget`) and the outcome
+  reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
   2026-12-15 made them reads of a session of their own.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
   Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
