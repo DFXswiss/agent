@@ -47,7 +47,7 @@ import contextlib
 import hashlib
 import json
 import struct
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -419,7 +419,7 @@ async def _drop(kept: TargetState, ident: str) -> None:
         await kept.area.cancel({"check_id": found.check_id, "reason": STOPPED})
 
 
-async def step(hub: Hub, keys: Keys, orders: list[Mapping[str, Any]], kept: TargetState) -> None:
+async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: TargetState) -> None:
     """One pass over the orders of `ci_placements` (module docstring, **The target**): start each new order, pass the
     controller's cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
     _settled(kept)

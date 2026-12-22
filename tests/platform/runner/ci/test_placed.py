@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from agent_runner.ci import placed
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 WG = "0193000c-0000-7000-8000-0000000000c2"
 OTHER_WG = "0193000c-0000-7000-8000-0000000000c3"
@@ -76,3 +79,96 @@ def test_the_sealed_text_is_what_the_hub_takes() -> None:
 )
 def test_a_target_downloads_only_from_github_s_archive_host(url: object, ok: bool) -> None:
     assert placed.allowed(url) is ok
+
+
+class _Hub:
+    """The source's hub client: each request answered by the next of `answers` (an exception is raised)."""
+
+    def __init__(self, *answers: object) -> None:
+        self.answers = list(answers)
+        self.calls: list[tuple[str, object]] = []
+
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
+        assert method == "POST"
+        self.calls.append((target, body))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        assert isinstance(answer, dict)
+        return answer
+
+
+async def _key(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
+    del wg_id, epoch
+    return 3, KEY
+
+
+async def _no_key(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
+    del wg_id, epoch
+    return None
+
+
+def _place(hub: _Hub, keys: placed.Keys = _key) -> dict[str, object] | None:
+    placer = placed.Placer(hub, keys, lambda _line: None)
+    return asyncio.run(placer.place(WG, "s", CHECK_KEY, 2, {"key": CHECK_KEY, "owner": OWNER}))
+
+
+def test_place_says_it_does_not_know_when_the_answer_was_lost() -> None:
+    """Defect 7 of Review 1: a transport error or a server error may hide a placement the hub made, so `place` answers
+    None (ask again with the same ticket), never `no_room`; a refusal of the hub is a definite no."""
+    assert _place(_Hub(HubTransportError("hub_unreachable"))) is None
+    assert _place(_Hub(HubRefusal(503, "unavailable"))) is None
+    assert _place(_Hub(HubRefusal(403, "forbidden"))) == {"state": placed.NO_ROOM}
+    answer = {"id": "p", "state": "placed", "reason": None, "target_id": "t", "result_sealed": None}
+    hub = _Hub(dict(answer), dict(answer))
+    assert _place(hub) == answer
+    assert _place(hub) == answer
+    # the same check asks with the same ticket every time, so the hub answers the row it already made
+    [(first_target, first), (second_target, second)] = hub.calls
+    assert first_target == second_target == placed.BASE
+    assert isinstance(first, dict)
+    assert isinstance(second, dict)
+    assert first["ticket"] == second["ticket"] == placed.ticket_of(CHECK_KEY)
+    # without a key of the workgroup nothing is asked: the check stays on its device
+    quiet = _Hub()
+    assert _place(quiet, _no_key) == {"state": placed.NO_ROOM}
+    assert quiet.calls == []
+
+
+def test_the_other_requests_answer_as_the_hub_had_said_no_when_it_is_not_reached() -> None:
+    lost = HubTransportError("hub_unreachable")
+    placer = placed.Placer(_Hub(lost, lost, lost, HubRefusal(404, "not_found")), _key, lambda _line: None)
+
+    async def asked() -> tuple[object, ...]:
+        return (
+            await placer.room("s", 2),
+            await placer.poll("p"),
+            await placer.cancel("p", "closed"),
+            await placer.cancel("p", "closed"),
+        )
+
+    assert asyncio.run(asked()) == (False, None, False, False)
+
+
+def test_poll_answers_only_the_placement_it_asked_for() -> None:
+    placer = placed.Placer(
+        _Hub({"placements": [{"id": "q", "state": "placed"}, {"id": "p", "state": "running"}]}, {"placements": "x"}),
+        _key,
+        lambda _line: None,
+    )
+
+    async def asked() -> tuple[object, ...]:
+        return await placer.poll("p"), await placer.poll("p")
+
+    assert asyncio.run(asked()) == ({"id": "p", "state": "running"}, None)
+
+
+def test_a_result_opens_only_for_its_placement_with_the_key_of_its_epoch() -> None:
+    sealed = placed.seal(KEY, 3, {"state": "passed"}, kind=placed.RESULT, wg_id=WG, ref="p")
+    placer = placed.Placer(_Hub(), _key, lambda _line: None)
+    assert asyncio.run(placer.result(WG, "p", sealed)) == {"state": "passed"}
+    assert asyncio.run(placer.result(WG, "q", sealed)) is None
+    assert asyncio.run(placer.result(WG, "p", "not sealed")) is None
+    assert asyncio.run(placed.Placer(_Hub(), _no_key, lambda _line: None).result(WG, "p", sealed)) is None
+    listed = placed.seal(KEY, 3, ["passed"], kind=placed.RESULT, wg_id=WG, ref="p")
+    assert asyncio.run(placer.result(WG, "p", listed)) is None

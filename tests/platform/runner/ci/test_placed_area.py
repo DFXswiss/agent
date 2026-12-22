@@ -1,0 +1,621 @@
+"""A CI check on another device with room (ML-20, `agent_runner.ci.area` and `agent_runner.ci.placed`), every branch of
+the runner's side: the source's `capacity`, its hand-over to the hub (`Area._remote`) with each answer of the hub, its
+fallback to this device and `Area.close`; the target's `placed.carry` and `placed.step` with its CI VM downloading the
+head itself (D-2020-14). Real PostgreSQL, fake Lima and job helper (`tests/platform/runner/workvm/kit.py`); the hub is a
+scripted double of `placed.Placer` (source) and of the hub client (target)."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import tarfile
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.admission import CI
+from agent_runner.ci import placed
+from agent_runner.ci.area import FETCH_SCRIPT, FETCH_SECONDS, Area
+from agent_runner.ci.github import ARCHIVE_MAX
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.store.migrate import migrate
+from agent_runner.workvm import records
+from agent_runner.workvm.manager import PLACED_REFUSED, WORKSPACE, WorkVms
+
+from ..workvm.kit import World
+from .kit import ORG, PR_SESSION, PR_TASK, REPO, SHA, WG
+
+OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
+WG_KEY = bytes(range(32, 64))
+ARCHIVE = "0123456789abcdef01234567.tar.gz"
+PASSING = "pytest -q"
+WAITING = "sleep 600"
+"""A command the fake job helper keeps `running` until it is killed (no script)."""
+TAIL = b"collected 3 items\n...\n============ 3 passed in 0.12s ============\n"
+URL = "https://codeload.github.com/example-org/example-repo/legacy.tar.gz/" + SHA + "?token=short-lived"
+KEY = f"{REPO}#7@{SHA}/unit"
+FILES = {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"}
+RESULT = {
+    "state": "passed",
+    "reason": None,
+    "exit_code": 0,
+    "duration_ms": 1234,
+    "ready_ms": 56,
+    "output_bytes": 78,
+    "summary": {"passed": 3, "failed": 0, "skipped": None, "errors": None},
+    "log": {"bytes": 78, "kept": "nowhere"},
+    "tail": None,
+    "workvm_id": "wvm-0000000b",
+    "job_id": "j-00000000000b",
+    "started": "2026-12-22T10:00:00Z",
+    "finished": "2026-12-22T10:01:00Z",
+}
+SEALED = "sealed-result"
+
+
+def head_archive() -> bytes:
+    """A GitHub tarball: one top directory with the files."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in FILES.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    found = World(dsn=runner_dsn, tmp=tmp_path)
+    found.scripts[PASSING] = (TAIL, "exited", 0)
+    return found
+
+
+@pytest.fixture
+def spool(tmp_path: Path) -> Path:
+    path = tmp_path / "spool"
+    path.mkdir()
+    (path / ARCHIVE).write_bytes(head_archive())
+    return path
+
+
+def request(*, fetch: bool = True, command: str = PASSING) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "owner": OWNER,
+        "key": KEY,
+        "archive": ARCHIVE,
+        "check": {"name": "unit", "command": command, "cwd": ".", "cpus": 4, "timeout_seconds": 600},
+        "head": {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"},
+    }
+    if fetch:
+        body["fetch"] = {"url": URL}
+    return body
+
+
+Poll = dict[str, Any] | None | Callable[["Placer"], dict[str, Any] | None]
+
+
+class Placer:
+    """The hub's side of a placement as the source's area sees it (`placed.Placer`), scripted: `places` and `polls` are
+    answered in turn, the last one again and again (a poll may be a function of the double)."""
+
+    def __init__(
+        self, *, room: bool = True, places: tuple[dict[str, Any] | None, ...] = (), polls: tuple[Poll, ...] = ()
+    ) -> None:
+        self.has_room = room
+        self.places = list(places)
+        self.polls = list(polls)
+        self.rooms: list[tuple[str, int]] = []
+        self.placed: list[dict[str, Any]] = []
+        self.polled: list[str] = []
+        self.cancels: list[tuple[str, str]] = []
+        self.results: dict[str, dict[str, Any]] = {}
+
+    async def room(self, session_id: str, cpus: int) -> bool:
+        await asyncio.sleep(0)
+        self.rooms.append((session_id, cpus))
+        return self.has_room
+
+    async def place(
+        self, wg_id: str, session_id: str, key: str, cpus: int, order: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        await asyncio.sleep(0)
+        assert (wg_id, session_id, key, cpus) == (WG, PR_SESSION, KEY, 4)
+        self.placed.append(dict(order))
+        return self.places.pop(0) if len(self.places) > 1 else self.places[0]
+
+    async def poll(self, ident: str) -> dict[str, Any] | None:
+        await asyncio.sleep(0)
+        self.polled.append(ident)
+        answer = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+        return answer(self) if callable(answer) else answer
+
+    async def cancel(self, ident: str, reason: str) -> bool:
+        await asyncio.sleep(0)
+        self.cancels.append((ident, reason))
+        return True
+
+    async def result(self, wg_id: str, ident: str, sealed: str) -> dict[str, Any] | None:
+        await asyncio.sleep(0)
+        assert (wg_id, ident) == (WG, "p1")
+        return self.results.get(sealed)
+
+
+PLACED = {"id": "p1", "state": "placed", "reason": None, "target_id": "t", "result_sealed": None}
+
+
+async def _no_audit(item: Mapping[str, Any]) -> None:
+    del item
+
+
+Body = Callable[[Area], Awaitable[Any]]
+
+
+def _source(world: World, spool: Path, placer: Placer, body: Body, *, anywhere: bool = True, **settings: Any) -> Any:
+    """`body` with the source's area: no room on this device (`start_refusal` says `slot`), the hub's placements on
+    while `anywhere` (the device state names `ci_placements`)."""
+
+    async def main(workvms: WorkVms) -> Any:
+        area = Area(
+            workvms,
+            _no_audit,
+            world.logs.append,
+            spool=spool,
+            placer=placer,
+            env=SimpleNamespace(desired={"ci_placements": []} if anywhere else {}),
+            **{"poll_s": 0.0, **settings},
+        )
+
+        async def start_refusal(cpus: int, *, kind: str = CI) -> str | None:
+            del cpus, kind
+            return "slot"
+
+        area.workvms.start_refusal = start_refusal  # type: ignore[method-assign]
+        try:
+            return await body(area)
+        finally:
+            await area.close()
+
+    return world.run(main)
+
+
+async def _ended(area: Area, check_id: str) -> dict[str, Any]:
+    found = area.checks[check_id]
+    assert found.task is not None
+    await asyncio.gather(found.task, return_exceptions=True)
+    await asyncio.sleep(0)
+    return dict(await area.handle("result", {"check_id": check_id}))
+
+
+async def _checked(area: Area, body: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+    check_id = str((await area.handle("check", body or request()))["check_id"])
+    return check_id, await _ended(area, check_id)
+
+
+# -- the source: capacity --------------------------------------------------------------------------------------------
+
+
+def test_capacity_answers_elsewhere_only_with_the_owner_the_switch_and_room_at_another_device(
+    world: World, spool: Path
+) -> None:
+    placer = Placer(room=True)
+
+    async def body(area: Area) -> list[Mapping[str, Any]]:
+        return [
+            await area.handle("capacity", {"cpus": 4, "owner": OWNER}),
+            await area.handle("capacity", {"cpus": 4}),  # a controller that names no owner
+        ]
+
+    elsewhere, without_owner = _source(world, spool, placer, body)
+    assert elsewhere == {"fits": True, "reason": None, "elsewhere": True}
+    assert without_owner == {"fits": False, "reason": "slot"}
+    assert placer.rooms == [(PR_SESSION, 4)]  # only the request with the owner asked the hub
+
+    def nowhere(area: Area) -> Awaitable[Mapping[str, Any]]:
+        return area.handle("capacity", {"cpus": 4, "owner": OWNER})
+
+    no_room = Placer(room=False)
+    assert _source(world, spool, no_room, nowhere) == {"fits": False, "reason": "slot"}
+    assert no_room.rooms == [(PR_SESSION, 4)]
+    switched_off = Placer(room=True)
+    assert _source(world, spool, switched_off, nowhere, anywhere=False) == {"fits": False, "reason": "slot"}
+    assert switched_off.rooms == []  # the switch is off: the hub is not asked
+
+
+# -- the source: the hand-over and its answers -----------------------------------------------------------------------
+
+
+def test_a_check_the_hub_could_not_place_runs_on_this_device(world: World, spool: Path) -> None:
+    placer = Placer(places=({"state": placed.NO_ROOM},))
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert answer["state"] == "passed"
+    assert len(placer.placed) == 1
+    assert placer.placed[0]["url"] == URL
+    assert placer.placed[0]["key"] == KEY
+    assert placer.polled == []
+    assert world.browser.uploads == [("/workspace", FILES)]  # from the controller's archive
+    assert world.browser.fetched == []
+    assert any(line.startswith("runner.ci placement_none") for line in world.logs)
+
+
+@pytest.mark.parametrize("reason", sorted(placed.BACK))
+def test_a_placement_that_went_back_before_it_ran_runs_on_this_device(world: World, spool: Path, reason: str) -> None:
+    placer = Placer(places=(PLACED,), polls=({"state": "placed"}, {"state": "gone", "reason": reason}))
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert answer["state"] == "passed"
+    assert len(world.started) == 1  # here, once
+    assert any(line.startswith("runner.ci placement_back") and f"reason={reason}" in line for line in world.logs)
+
+
+def test_a_placement_lost_after_it_ran_ends_vm_lost_and_never_runs_here(world: World, spool: Path) -> None:
+    placer = Placer(places=(PLACED,), polls=({"state": "running"}, {"state": "gone", "reason": "vm_lost"}))
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert (answer["state"], answer["reason"]) == ("error", "vm_lost")
+    assert world.started == []
+
+
+def test_a_placed_check_takes_the_opened_result(world: World, spool: Path) -> None:
+    placer = Placer(
+        places=(PLACED,),
+        polls=({"state": "placed"}, {"state": "running"}, {"state": "ended", "result_sealed": SEALED}),
+    )
+    placer.results[SEALED] = RESULT
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert {key: answer[key] for key in ("state", "exit_code", "summary", "log", "reason", "workvm_id", "job_id")} == {
+        key: RESULT[key] for key in ("state", "exit_code", "summary", "log", "reason", "workvm_id", "job_id")
+    }
+    assert (answer["duration_ms"], answer["ready_ms"]) == (1234, 56)
+    assert world.started == []
+
+
+def test_a_result_that_does_not_open_ends_the_check_result_invalid(world: World, spool: Path) -> None:
+    placer = Placer(places=(PLACED,), polls=({"state": "ended", "result_sealed": SEALED},))
+    placer.results[SEALED] = {"state": "not-a-state"}
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert (answer["state"], answer["reason"]) == ("error", "result_invalid")
+    unopened = Placer(places=(PLACED,), polls=({"state": "ended", "result_sealed": "other"},))
+    _check_id, answer = _source(world, spool, unopened, _checked)
+    assert (answer["state"], answer["reason"]) == ("error", "result_invalid")
+
+
+def test_a_hub_silent_for_lost_s_ends_the_placed_check_vm_lost(world: World, spool: Path) -> None:
+    ticks = iter(range(10_000))
+    placer = Placer(places=(PLACED,), polls=(None,))
+    _check_id, answer = _source(world, spool, placer, _checked, lost_s=5.0, clock=lambda: float(next(ticks)))
+    assert (answer["state"], answer["reason"]) == ("error", "vm_lost")
+    assert 1 <= len(placer.polled) <= 6
+    assert world.started == []
+    assert any(line.startswith("runner.ci placement_unheard") for line in world.logs)
+
+
+def test_a_lost_answer_to_place_is_asked_again_with_the_same_ticket_and_never_runs_here(
+    world: World, spool: Path
+) -> None:
+    """Defect 7 of Review 1: the first two answers are lost (the hub may have placed it); the check is asked again
+    until the hub answers, and it never runs on this device meanwhile."""
+    placer = Placer(places=(None, None, PLACED), polls=({"state": "ended", "result_sealed": SEALED},))
+    placer.results[SEALED] = RESULT
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert answer["state"] == "passed"
+    assert len(placer.placed) == 3
+    assert all(order == placer.placed[0] for order in placer.placed)  # the same check, so the same ticket
+    assert world.started == []
+    assert world.browser.uploads == []
+    assert sum(line.startswith("runner.ci placement_unsure") for line in world.logs) == 2
+
+
+def test_a_lost_answer_followed_by_no_room_runs_the_check_here_only_after_the_definite_answer(
+    world: World, spool: Path
+) -> None:
+    placer = Placer(places=(None, {"state": placed.NO_ROOM}))
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert answer["state"] == "passed"
+    assert len(placer.placed) == 2
+    assert len(world.started) == 1
+
+
+def test_a_cancel_before_the_placement_is_passed_on_once_the_hub_answers(world: World, spool: Path) -> None:
+    """The controller cancels while the answer to `place` is still lost: the cancel waits for the placement and is
+    passed on to the hub; the check ends `cancelled` with the controller's reason, nothing ran anywhere."""
+
+    def after_cancel(double: Placer) -> dict[str, Any]:
+        return {"state": "ended", "result_sealed": None} if double.cancels else {"state": "placed"}
+
+    placer = Placer(places=(None, None, PLACED), polls=(after_cancel,))
+
+    async def body(area: Area) -> dict[str, Any]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while not placer.placed:
+            await asyncio.sleep(0)
+        assert await area.handle("cancel", {"check_id": check_id, "reason": "closed"}) == {}
+        return await _ended(area, check_id)
+
+    answer = _source(world, spool, placer, body)
+    assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
+    assert placer.cancels == [("p1", "closed")]
+    assert world.started == []
+
+
+def test_a_cancel_before_a_definite_no_room_ends_the_check_without_running_it(world: World, spool: Path) -> None:
+    placer = Placer(places=(None, {"state": placed.NO_ROOM}))
+
+    async def body(area: Area) -> dict[str, Any]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while not placer.placed:
+            await asyncio.sleep(0)
+        await area.handle("cancel", {"check_id": check_id, "reason": "superseded"})
+        return await _ended(area, check_id)
+
+    answer = _source(world, spool, placer, body)
+    assert (answer["state"], answer["reason"]) == ("cancelled", "superseded")
+    assert placer.cancels == []
+    assert world.started == []
+
+
+def test_a_cancel_after_the_placement_reaches_the_hub_once(world: World, spool: Path) -> None:
+    def after_cancel(double: Placer) -> dict[str, Any]:
+        return {"state": "ended", "result_sealed": None} if double.cancels else {"state": "running"}
+
+    placer = Placer(places=(PLACED,), polls=(after_cancel,))
+
+    async def body(area: Area) -> dict[str, Any]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while area.checks[check_id].state != "running":
+            await asyncio.sleep(0)
+        await area.handle("cancel", {"check_id": check_id, "reason": "superseded"})
+        await area.handle("cancel", {"check_id": check_id, "reason": "closed"})  # a second cancel keeps the first
+        return await _ended(area, check_id)
+
+    answer = _source(world, spool, placer, body)
+    assert (answer["state"], answer["reason"]) == ("cancelled", "superseded")
+    assert placer.cancels == [("p1", "superseded")]
+
+
+def test_closing_the_area_cancels_its_placements_at_the_hub(world: World, spool: Path) -> None:
+    placer = Placer(places=(PLACED,), polls=({"state": "placed"},))
+
+    async def body(area: Area) -> tuple[str, list[tuple[str, str]]]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while area.checks[check_id].placement is None:
+            await asyncio.sleep(0)
+        await area.close()
+        return area.checks[check_id].state, list(placer.cancels)
+
+    state, cancels = _source(world, spool, placer, body)
+    assert state == "cancelled"
+    assert cancels == [("p1", "stopped")]
+
+
+def test_a_check_with_room_here_or_without_a_link_runs_here_without_the_hub(world: World, spool: Path) -> None:
+    placer = Placer(places=(PLACED,))
+    _check_id, answer = _source(world, spool, placer, lambda area: _checked(area, request(fetch=False)))
+    assert answer["state"] == "passed"
+    assert placer.placed == []
+    assert placer.rooms == []
+
+
+# -- the target: carry and step --------------------------------------------------------------------------------------
+
+
+class Hub:
+    """The target's hub client (`placed.Hub`): every report recorded, answered as the hub would."""
+
+    def __init__(self) -> None:
+        self.reports: list[dict[str, Any]] = []
+
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
+        await asyncio.sleep(0)
+        assert (method, target) == ("POST", placed.REPORT)
+        assert isinstance(body, dict)
+        self.reports.append(dict(body))
+        return {"state": "running", "cancel": None}
+
+
+async def _keys(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
+    assert wg_id == WG
+    return (epoch or 1), WG_KEY
+
+
+async def _no_keys(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
+    del wg_id, epoch
+    return None
+
+
+def order(ident: str = "p1", *, url: str = URL, command: str = PASSING, cancel: str | None = None) -> dict[str, Any]:
+    ticket = placed.ticket_of(KEY)
+    body = {
+        "key": KEY,
+        "owner": OWNER,
+        "check": {"name": "unit", "command": command, "cwd": ".", "cpus": 4, "timeout_seconds": 600},
+        "head": {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"},
+        "url": url,
+    }
+    return {
+        "id": ident,
+        "wg_id": WG,
+        "epoch": 1,
+        "ticket": ticket,
+        "cpus": 4,
+        "state": "placed",
+        "cancel": cancel,
+        "order_sealed": placed.seal(WG_KEY, 1, body, kind=placed.ORDER, wg_id=WG, ref=ticket),
+    }
+
+
+Target = Callable[[Area, placed.TargetState, Hub], Awaitable[Any]]
+
+
+def _target(world: World, body: Target, keys: placed.Keys = _keys) -> Any:
+    async def main(workvms: WorkVms) -> Any:
+        area = Area(workvms, _no_audit, world.logs.append, poll_s=0.0)
+        kept = placed.TargetState(area=area, keys=keys)
+        try:
+            return await body(area, kept, Hub())
+        finally:
+            await asyncio.gather(*kept.tasks.values(), return_exceptions=True)
+            await area.close()
+
+    return world.run(main)
+
+
+async def _until_settled(hub: Hub, kept: placed.TargetState, orders: list[dict[str, Any]], ident: str = "p1") -> None:
+    """Passes of the reconcile step until the check's carrier ended (a report of its end, or none to make)."""
+    for _ in range(2000):
+        await placed.step(hub, _keys if kept.keys is None else kept.keys, orders, kept)
+        task = kept.tasks.get(ident)
+        if task is None or task.done():
+            await asyncio.sleep(0)
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("the placed check did not end")
+
+
+def _states(reports: list[dict[str, Any]]) -> list[str]:
+    """The states of the reports, a repeated `running` counted once (the carrier reports a short check's start again
+    before its end)."""
+    found: list[str] = []
+    for report in reports:
+        if not found or found[-1] != report["state"] or report["state"] != "running":
+            found.append(str(report["state"]))
+    return found
+
+
+def _opened(report: Mapping[str, Any], ident: str = "p1") -> dict[str, Any]:
+    value = placed.open_(WG_KEY, str(report["result_sealed"]), kind=placed.RESULT, wg_id=WG, ref=ident)
+    assert isinstance(value, dict)
+    return value
+
+
+def test_a_placed_check_s_vm_downloads_the_head_itself_and_the_end_is_reported(world: World, tmp_path: Path) -> None:
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
+        await _until_settled(hub, kept, [order()])
+        return hub.reports
+
+    reports = _target(world, body)
+    assert _states(reports) == ["running", "ended"]
+    result = _opened(reports[-1])
+    assert (result["state"], result["exit_code"]) == ("passed", 0)
+    # D-2020-14: the CI VM fetched the link itself (on stdin), the host downloaded nothing and kept no file
+    [(_vm, url, args)] = world.browser.fetched
+    assert (url, args) == (URL, ["sh", WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)])
+    assert world.browser.uploads == [(WORKSPACE, FILES)]
+    assert not list(tmp_path.rglob("*.tar.gz"))
+    assert not any(URL in line for line in world.logs)
+    assert "curl" in FETCH_SCRIPT
+    assert "--max-redirs 0" in FETCH_SCRIPT
+    assert "--proto =https" in FETCH_SCRIPT
+
+
+def test_a_download_that_fails_in_the_vm_ends_the_check_transfer_failed(world: World) -> None:
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
+        await _until_settled(hub, kept, [order()])
+        return hub.reports
+
+    reports = _target(world, body)  # GitHub's archive host does not answer the link
+    assert _states(reports) == ["running", "ended"]
+    assert (_opened(reports[-1])["state"], _opened(reports[-1])["reason"]) == ("error", "transfer_failed")
+    assert len(world.browser.fetched) == 1
+    assert world.started == []
+
+
+def test_an_order_whose_key_is_missing_reports_nothing_and_starts_no_vm(world: World) -> None:
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
+        await _until_settled(hub, kept, [order()])
+        return hub.reports
+
+    assert _target(world, body, keys=_no_keys) == []
+    assert world.browser.fetched == []
+    assert world.started == []
+    assert any(line.startswith("runner.ci placed_order_failed") for line in world.logs)
+
+
+def test_an_order_with_a_link_off_github_s_archive_host_ends_error_without_a_vm(world: World) -> None:
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
+        await _until_settled(hub, kept, [order(url="https://example.com/archive.tar.gz")])
+        return hub.reports
+
+    reports = _target(world, body)
+    assert [report["state"] for report in reports] == ["ended"]
+    assert _opened(reports[0]) == placed.ERROR_RESULT
+    assert world.browser.fetched == []
+    assert world.started == []
+
+
+def test_a_vm_refused_before_it_existed_is_reported_refused(world: World) -> None:
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        async def obtain(*_args: Any, **_kwargs: Any) -> Any:
+            raise OperationFailed("workvm_unavailable", message="No capacity.", cause=PLACED_REFUSED)
+
+        area.workvms.obtain = obtain  # type: ignore[method-assign]
+        await _until_settled(hub, kept, [order()])
+        return hub.reports, dict(kept.outcomes)
+
+    reports, outcomes = _target(world, body)
+    assert reports == [{"id": "p1", "state": "refused"}]
+    assert outcomes == {"p1": {"id": "p1", "state": "refused"}}
+
+
+def test_step_passes_the_controller_s_cancel_on_and_sends_a_kept_end_again(world: World) -> None:
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
+        await placed.step(hub, _keys, [order(command=WAITING)], kept)
+        while not kept.checks or kept.checks["p1"].job_id is None:
+            await asyncio.sleep(0.005)
+        await _until_settled(hub, kept, [order(command=WAITING, cancel="superseded")])
+        ended = list(hub.reports)
+        await placed.step(hub, _keys, [order(command=WAITING, cancel="superseded")], kept)  # listed still: again
+        return [*ended, *hub.reports[len(ended) :]]
+
+    reports = _target(world, body)
+    assert _states(reports) == ["running", "ended", "ended"]
+    assert reports[-1] == reports[-2]  # the kept end, sent again
+    assert (_opened(reports[1])["state"], _opened(reports[1])["reason"]) == ("cancelled", "superseded")
+
+
+def test_step_cancels_a_check_the_hub_no_longer_lists_before_it_forgets_it(world: World) -> None:
+    """Defect 6 of Review 1: the hub stops listing a running check (its source cancelled or it ended elsewhere); the
+    target cancels the area's check first, so its VM is deleted, reports nothing more and then drops its data."""
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[Any, ...]:
+        await placed.step(hub, _keys, [order(command=WAITING)], kept)
+        while not kept.checks or kept.checks["p1"].job_id is None:
+            await asyncio.sleep(0.005)
+        found = kept.checks["p1"]
+        await placed.step(hub, _keys, [], kept)  # no longer listed
+        assert found.cancel == placed.STOPPED
+        assert kept.dropped == {"p1"}
+        task = kept.tasks["p1"]
+        await asyncio.gather(task, return_exceptions=True)
+        await placed.step(hub, _keys, [], kept)  # the next pass forgets it
+        assert found.workvm_id is not None
+        deleted = await records.delete_reason(area.db, found.workvm_id)
+        return found.state, deleted, kept.tasks, kept.checks, kept.outcomes, kept.dropped, list(hub.reports)
+
+    state, deleted, tasks, checks, outcomes, dropped, reports = _target(world, body)
+    assert state == "cancelled"
+    assert deleted == "ci_ended"
+    assert (tasks, checks, outcomes, dropped) == ({}, {}, {}, set())
+    assert {report["state"] for report in reports} <= {"running"}  # no end of a check the hub forgot
+    assert any(line.startswith("runner.ci placed_dropped") for line in world.logs)
+
+
+def test_step_forgets_a_kept_end_the_hub_no_longer_lists(world: World) -> None:
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[Any, ...]:
+        await _until_settled(hub, kept, [order()])
+        assert "p1" in kept.outcomes
+        sent = len(hub.reports)
+        await placed.step(hub, _keys, [], kept)
+        return kept.outcomes, kept.tasks, len(hub.reports) - sent
+
+    outcomes, tasks, more = _target(world, body)
+    assert (outcomes, tasks, more) == ({}, {}, 0)

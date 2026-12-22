@@ -8,7 +8,9 @@ check. Every device announced `ci.placed_check`.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -204,6 +206,7 @@ def test_a_lost_target_s_check_that_never_ran_is_placed_anew(scene: Moves) -> No
     scene.desk.offline(lost)
     scene.desk.hub.clock.advance(int(store.PLACED_LOST.total_seconds()))
     scene.desk.online(scene.short, FULL)
+    scene.desk.online(third if lost is scene.room else scene.room, ROOM)  # the other device stayed online
     found = poll(scene, answer["id"])
     assert found["state"] == "placed"
     assert found["target_id"] not in {lost.id, scene.short.id}
@@ -218,6 +221,127 @@ def test_a_running_check_whose_target_is_lost_ends_vm_lost(scene: Moves) -> None
     scene.desk.hub.clock.advance(int(store.RUNNING_LOST.total_seconds()))
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_a_short_disconnect_of_an_old_placement_neither_places_it_anew_nor_ends_it(scene: Moves) -> None:
+    """Defect 4 of Review 1: the bounds count from the time the target went offline (`disconnected_at`), never from the
+    placement's age. A check placed ten minutes ago (or running for twenty) whose target dropped its connection ten
+    seconds ago stays where it is; only once the target stays away for the bound does the hub act."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    assert answer["target_id"] == scene.room.id
+    clock = scene.desk.hub.clock
+
+    def away_briefly() -> None:
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(scene.room, ROOM)
+        scene.desk.offline(scene.room)
+        clock.advance(10)
+
+    clock.advance(600)
+    away_briefly()
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["target_id"]) == ("placed", scene.room.id)
+    assert report(scene, scene.room, answer["id"], "running").json()["state"] == "running"
+    clock.advance(1200)
+    away_briefly()
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["target_id"]) == ("running", scene.room.id)
+    # away for the bound, counted from the disconnect: the running check ends `vm_lost`
+    clock.advance(int(store.RUNNING_LOST.total_seconds()) - 10)
+    scene.desk.online(scene.short, FULL)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_a_stale_heartbeat_counts_from_the_last_heartbeat(scene: Moves) -> None:
+    """A target whose connection stayed open but whose heartbeat stopped is offline since its last heartbeat."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    clock = scene.desk.hub.clock
+    clock.advance(int(store.PLACED_LOST.total_seconds()) - 5)  # the target's heartbeat is that old now
+    scene.desk.online(scene.short, FULL)
+    with scene.desk.hub.pool.connection() as connection:
+        since = store.offline_since(connection, [scene.room.id, scene.short.id], clock(), 30)
+    assert since[scene.short.id] is None
+    room_since = since[scene.room.id]
+    assert room_since is not None
+    assert clock() - room_since >= store.PLACED_LOST - timedelta(seconds=5)
+    assert poll(scene, answer["id"])["target_id"] == scene.room.id  # not yet the bound
+    clock.advance(5)
+    scene.desk.online(scene.short, FULL)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
+
+
+@pytest.mark.parametrize("state", ["placed", "running"])
+def test_a_report_that_comes_during_a_poll_is_never_overwritten(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Defect 5 of Review 1: `poll` read the placement of a lost target; before it changes it, the target's report
+    commits (`running` for a placed check, `ended` for a running one). The report wins: `poll` neither places the
+    running check anew nor ends the ended one `vm_lost`."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
+    answer = place(scene, session).json()
+    target = scene.room if answer["target_id"] == scene.room.id else third
+    if state == "running":
+        assert report(scene, target, answer["id"], "running").status_code == 200
+    scene.desk.offline(target)
+    lost = store.PLACED_LOST if state == "placed" else store.RUNNING_LOST
+    scene.desk.hub.clock.advance(int(lost.total_seconds()))
+    scene.desk.online(scene.short, FULL)
+    for device in (scene.room, third):
+        if device is not target:
+            scene.desk.online(device, ROOM)
+    real = store.offline_since
+    reported = "running" if state == "placed" else "ended"
+
+    def racing(db: Any, devices: Any, now: datetime, online_seconds: int) -> dict[str, datetime | None]:
+        found = real(db, devices, now, online_seconds)
+        body = {"id": answer["id"], "state": reported, "result_sealed": RESULT}
+        with scene.desk.hub.pool.connection() as other:  # another request of the target, committed meanwhile
+            store.report(other, UUID(target.id), body, now, online_seconds)
+        return found
+
+    monkeypatch.setattr(store, "offline_since", racing)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["target_id"]) == (reported, target.id)
+    assert found["reason"] is None
+
+
+def test_one_poll_places_at_most_one_lost_check_anew(scene: Moves) -> None:
+    """Defect 8 of Review 1 (ADR-1191): a placement anew takes the placement lock and reads the candidates, so one
+    poll does it at most once (`REPLACE_MAX`); the next poll places the next one."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    spare = [scene.device(ROOM), scene.device(ROOM)]
+    first, second = place(scene, session, 1).json(), place(scene, session, 2).json()
+    lost = {first["target_id"], second["target_id"]}
+    devices = {device.id: device for device in (scene.room, *spare)}
+    for ident in lost:
+        scene.desk.offline(devices[ident])
+    scene.desk.hub.clock.advance(int(store.PLACED_LOST.total_seconds()))
+    scene.desk.online(scene.short, FULL)
+    for ident, device in devices.items():
+        if ident not in lost:
+            scene.desk.online(device, ROOM)
+    ids = [first["id"], second["id"]]
+
+    def polled() -> list[dict[str, Any]]:
+        response = scene.fleet.client(scene.short).post(BASE + "/poll", json={"ids": ids})
+        assert response.status_code == 200, response.text
+        return list(response.json()["placements"])
+
+    moved = [item for item in polled() if item["target_id"] not in lost]
+    assert len(moved) == 1
+    assert all(item["state"] == "placed" for item in moved)
+    again = polled()
+    assert all(item["target_id"] not in lost and item["state"] == "placed" for item in again)
+    assert store.REPLACE_MAX == 1
 
 
 def test_a_cancel_ends_a_placed_check_and_reaches_a_running_one(scene: Moves) -> None:

@@ -19,7 +19,10 @@ contract check and is printed only):
 - `poll`: the state of a placement;
 - `report running`, `report ended`: the target's reports;
 - `report refused`: the target refused the VM, the hub places it on the next device in the same transaction;
-- `cancel`: the controller cancels a placed check.
+- `cancel`: the controller cancels a placed check;
+- `poll, lost targets` (defect 8 of Review 1): the worst case of `poll`, `POLL_MAX` placements of one device that went
+  offline an hour ago (`_lost`), every one past its bound; each request ends the running ones `vm_lost` and places at
+  most `REPLACE_MAX` placed one anew under the placement lock.
 
 The statements: `store.device_orders` of a device (`ci_placements` of its desired state) and the occupancy of every
 device (`occupancy.counts`, which counts the open placements since ML-20), each read by its index.
@@ -27,8 +30,10 @@ device (`occupancy.counts`, which counts the open placements since ML-20), each 
 
 from __future__ import annotations
 
+import itertools
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -195,9 +200,58 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert all(answer["state"] == "placed" for answer in refused)
     cancelled = at_hub("cancel", lambda index: post("/cancel", {"id": second[index]["id"], "reason": "superseded"}))
     assert all(answer["state"] == "ended" for answer in cancelled)
+    lost = _lost(hub, desk.wg, scene.device.id, mains, list(roomy))
+    polled = at_hub("poll, lost targets", lambda _index: post("/poll", {"ids": lost}))
+    assert all(len(answer["placements"]) == store.POLL_MAX for answer in polled)
+    moved = [sum(item["target_id"] in roomy for item in answer["placements"]) for answer in polled]
+    assert all(later - earlier <= store.REPLACE_MAX for earlier, later in itertools.pairwise(moved))
     _statements(hub, figures)
     _report(figures, client)
     assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+LOST_RUNNING = 20
+"""Of the `POLL_MAX` placements of the worst poll, the running ones whose target is lost (the rest are placed)."""
+_LOST = """
+INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
+  target_id, state, created_at, placed_at, started_at)
+SELECT gen_random_uuid(), %(caller)s, 'e' || lpad(to_hex(i), 31, '0'), (%(sessions)s::uuid[])[1 + i %% %(count)s],
+  %(wg)s, 1, 2, 4096, repeat('o', 2048), %(lost)s, CASE WHEN i <= %(running)s THEN 'running' ELSE 'placed' END,
+  %(now)s - interval '2 hours', %(now)s - interval '2 hours',
+  CASE WHEN i <= %(running)s THEN %(now)s - interval '2 hours' END
+FROM generate_series(1, %(total)s) i
+RETURNING id::text
+"""
+
+
+def _lost(hub: Any, wg: str, caller: str, mains: list[str], roomy: list[str]) -> list[str]:
+    """The worst case of `poll` (defect 8 of Review 1): `POLL_MAX` placements of the caller on one device of the estate
+    that went offline an hour ago - `LOST_RUNNING` running (each ends `vm_lost`, one conditional statement for all) and
+    the rest placed (each poll places at most `REPLACE_MAX` of them anew under the placement lock)."""
+    with hub.pool.connection() as connection, connection.transaction():
+        [(lost,)] = connection.execute(
+            "SELECT id::text FROM hub.device WHERE id <> %s AND NOT id = ANY(%s::uuid[]) ORDER BY id LIMIT 1",
+            (caller, roomy),
+        ).fetchall()
+        connection.execute(
+            "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+            (hub.clock() - timedelta(hours=1), lost),
+        )
+        rows = connection.execute(
+            _LOST,
+            {
+                "caller": caller,
+                "sessions": mains,
+                "count": len(mains),
+                "wg": wg,
+                "lost": lost,
+                "running": LOST_RUNNING,
+                "total": store.POLL_MAX,
+                "now": hub.clock(),
+            },
+        ).fetchall()
+        connection.execute("ANALYZE hub.ci_placement")
+    return sorted(str(row[0]) for row in rows)
 
 
 def _statements(hub: Any, figures: dict[str, list[float]]) -> None:
