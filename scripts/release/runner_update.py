@@ -56,7 +56,11 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
   (exit 4), and prints the last lines of the build's own output, one `release.images.<name>.output <line>` each
-  (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command
+  (`output_tail`). A work image build the runner refuses with `workvm_image_exists` (an image of the same source tag
+  was built the same day) counts as built only when `workvm image list` of the release says the ready image carries
+  the release's source tag (`work_image_current`): `release.images.workvm state=current build=exists image=<name>`,
+  recorded in `BUILT`, green; any other refusal stays red. Then the host parts (`host`; in `all` only on a device the
+  plan changes, and the release command
   calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
   (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
   (`workvm_host`) changed since the release it last ran with - without any quota: the work volume has none any more
@@ -158,6 +162,11 @@ PLAYWRIGHT_LABEL = "agent.login.playwright"
 PLAYWRIGHT_VERSION = "import importlib.metadata as m, sys; sys.stdout.write(m.version('playwright'))"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
+WORKVM_IMAGE_EXISTS = "runner.error code=workvm_image_exists"
+"""The line `agent-runner workvm image build` prints on stderr when the image of its name (`wimg-<yyyymmdd>-<source
+tag>`) is already there (`agent_runner.workvm.image.Builder.build`): the release then asks `workvm image list` whether
+the ready image is the one of the release's sources (`work_image_current`). The golden has no such refusal on the
+release's path: a build without `--tag` takes the next free version (`golden.Builder._version`)."""
 OUTPUT_LINES = 40
 OUTPUT_WIDTH = 400
 """A failed image build prints the last `OUTPUT_LINES` lines of its own output, each cut to `OUTPUT_WIDTH` characters
@@ -1550,10 +1559,39 @@ def output_tail(done: Done) -> list[str]:
     return [line[:OUTPUT_WIDTH] for line in shown]
 
 
+def refused_as_exists(done: Done) -> bool:
+    """The work image build failed only because the image of its name is already there (`WORKVM_IMAGE_EXISTS`)."""
+    return done.returncode != 0 and WORKVM_IMAGE_EXISTS in done.stderr.splitlines()
+
+
+def work_image_current(device: Device, sha: str, templates: dict[str, str]) -> str | None:
+    """The name of the ready work image when it carries the source tag of the release's own `images/`, else None:
+    `workvm image list` of the release with the release's templates (`TEMPLATES`) reads the store's newest `ready` image
+    and the tag of those sources (`workvm.image.source state=current`, as the root maintenance reads it,
+    `install.root.ensure_work_image`). An image that is not `ready` (a build that failed or never registered), one of
+    other sources and a list that cannot be read are None: the refused build stays red."""
+    done = device.runner(device.release(sha), ["workvm", "image", "list", "--json"], templates)
+    lines = done.stdout.strip().splitlines()
+    try:
+        found = json.loads(lines[-1]) if done.returncode == 0 and lines else None
+    except ValueError:
+        return None
+    if not isinstance(found, dict) or found.get("ok") is not True or not isinstance(found.get("facts"), list):
+        return None
+    source = next(iter(facts(found, "workvm.image.source")), None)
+    if source is None or source.get("state") != "current":
+        return None
+    ready, tag = source.get("ready"), source.get("tag")
+    if not isinstance(ready, str) or not isinstance(tag, str) or not ready.endswith(f"-{tag}"):
+        return None
+    return ready
+
+
 def images(device: Device, sha: str) -> None:
     """Build each configured image whose bundle the release changes against the commit it was last built from
     (`plan`, `BUILT`), with the release's own runner command, and record it; an image the release does not change is
-    not built. A failed build records nothing, so the next release builds it again."""
+    not built. A failed build records nothing, so the next release builds it again. A work image build refused because
+    the image of the release's sources was already built that day counts as built (`work_image_current`)."""
     started = device.system.clock()
     wanted = plan(device, sha)
     if not any(wanted.images.values()):
@@ -1574,6 +1612,12 @@ def images(device: Device, sha: str) -> None:
             device.say(f"images.{name}", step, state="unchanged")
             continue
         done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]), templates)
+        existing = work_image_current(device, sha, templates) if name == "workvm" and refused_as_exists(done) else None
+        if existing is not None:
+            # built before (the same sources, the same day): the ready image is the release's, so it counts as built
+            device.say(f"images.{name}", step, state="current", build="exists", image=existing)
+            record_built(device, name, sha)
+            continue
         device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
         if done.returncode != 0:
             for line in output_tail(done):
