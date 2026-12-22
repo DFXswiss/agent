@@ -16,6 +16,7 @@ import pytest
 
 from agent_doubles.github.objects import EXEC_MODE
 from agent_doubles.github.repos import SeedError, World
+from agent_hub.pulls.graphql import PULL_QUERY
 from agent_runner.github import pullbatch, pullquery
 
 REPO = "/repos/octo-org/hello"
@@ -168,6 +169,38 @@ def background(gh: Any) -> dict[str, Any]:
     assert answer.status == 200, answer.body
     node: dict[str, Any] = answer.json()["data"]["repository"]["p0"]
     return node
+
+
+def hub_pull(gh: Any) -> dict[str, Any]:
+    """Pull request #1 as the hub reader's `query Pull` answers it (`agent_hub.pulls.graphql.PULL_QUERY`)."""
+    variables = {"owner": "octo-org", "name": "hello", "number": 1, "withComments": False, "withContexts": False}
+    answer = gh.api("POST", "/graphql", {"query": PULL_QUERY, "variables": variables})
+    assert answer.status == 200, answer.body
+    node: dict[str, Any] = answer.json()["data"]["repository"]["pullRequest"]
+    return node
+
+
+def test_the_hub_reader_s_count_of_changed_files_is_zero_until_the_merge_state_is_computed(
+    start_github: Callable[..., Any],
+) -> None:
+    """ADR-1417 addendum of 2026-12-22 (Review 1 of #2149 on 3e92326): GitHub computes a new head's diff
+    asynchronously and answers `changedFiles` 0 while the merge state is `UNKNOWN`; `pulls.store.changed_files_of`
+    keeps no count of such an answer. Once computed, the count is the number of files of the diff against the merge
+    base."""
+    gh = start_github(seed())
+    first = hub_pull(gh)
+    assert (first["mergeable"], first["changedFiles"]) == ("UNKNOWN", 0)
+    computed = hub_pull(gh)
+    assert (computed["mergeable"], computed["changedFiles"]) == ("MERGEABLE", 1)  # src/app.py
+    # a new head with a second file: 0 again until GitHub computed it, then both files
+    advance(gh, "feature", {"docs/b.md": "b\n"})
+    pending = hub_pull(gh)
+    assert (pending["headRefOid"], pending["mergeable"], pending["changedFiles"]) == (head(gh, "feature"), "UNKNOWN", 0)
+    assert (hub_pull(gh)["mergeable"], hub_pull(gh)["changedFiles"]) == ("MERGEABLE", 2)
+    # a conflicting head is computed too and counts its files
+    advance(gh, "main", {"src/app.py": "x = 3\n"})
+    assert hub_pull(gh)["changedFiles"] == 0
+    assert (hub_pull(gh)["mergeable"], hub_pull(gh)["changedFiles"]) == ("CONFLICTING", 2)
 
 
 def test_the_commit_control_route_refuses_what_it_cannot_apply(start_github: Callable[..., Any]) -> None:
