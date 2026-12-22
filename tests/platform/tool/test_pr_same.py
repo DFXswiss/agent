@@ -1,105 +1,96 @@
-"""`pr same --wg` (contracts/changes/PR-LINK-SAME.md): the tool opens the workgroup's open links with the user's keys,
-finds every pull request with more than one open link and names its tags under every epoch the user holds in one
-`POST /v1/workgroups/{wg}/pr-links/same`; only tags leave the tool."""
+"""`pr same --wg` (contracts/changes/PR-LINK-SAME.md): the command through the tool's parser and its whole path - the
+organization of the workgroup (`find_org`), the workgroup's open list page by page (`pulls.raw_pages`), the rows opened
+with the user's keys - against the hub double, whose answers alone stand in for the hub. A pull request linked under
+two key epochs is named with its tags under every epoch the user holds in one `POST .../pr-links/same`; only tags
+leave the tool."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
-from agent_platform import prsame, pulls
-from agent_runner.crypto import context as crypto
-from agent_runner.crypto.ids import uuid7
+from agent_platform import pulls
 from agent_runner.crypto.log.state import WG
 
-ORG, GROUP = uuid7(), uuid7()
-KEYS = {1: bytes(range(32)), 2: bytes(range(32, 64))}
-TASK, SESSION = uuid7(), uuid7()
+from .conftest import Tool
+from .fakes.pulls import device_link, index
+from .hubfake import HubFake, Request, User
+from .seeding import new_task
+from .teams import assign, private_org
+
+SAME = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/same"
 
 
-def row(epoch: int, repo: str, number: int) -> dict[str, Any]:
-    """A device's open link of the pull request under `epoch`, as the hub lists it."""
-    key = KEYS[epoch]
-    tag = crypto.pr_link_tag(crypto.pr_link_key(key), repo, number)
-    sealed = crypto.seal_pr_link(
-        crypto.pr_link_body_key(key),
-        wg_id=GROUP,
-        epoch=epoch,
-        tag=tag,
-        task_id=TASK,
-        origin=f"device:{SESSION}",
-        repo=repo,
-        number=number,
-    )
-    return {
-        "epoch": epoch,
-        "tag": tag,
-        "sealed": sealed,
-        "task_id": TASK,
-        "session_id": SESSION,
-        "linked_by": None,
-        "created_at": "2026-12-22T10:00:00.000Z",
-        "outcome": None,
-        "outcome_at": None,
-    }
+def rotated(tool: Tool, hub: HubFake, wg: str) -> None:
+    """A rotation of the workgroup key: a device assigned and unassigned again, so the workgroup has epoch 2."""
+    device, _seq = assign(tool, hub, wg)
+    code, unassigned = tool.run("device", "unassign", "--wg", wg, "--device", device)
+    assert code == 0, unassigned
+    assert {"scope": WG, "scope_id": wg, "epoch": 2} in unassigned["rotated"]
 
 
-class Account:
-    """The calls of the tool: the user's keys of the workgroup and the hub's answers."""
+def named(hub: HubFake) -> list[tuple[str, Any]]:
+    """The hub's answer to `POST .../pr-links/same`; every request it got, with the workgroup of its path."""
+    found: list[tuple[str, Any]] = []
 
-    def __init__(self, changed: int = 1) -> None:
-        self.posts: list[tuple[str, Any]] = []
-        self.changed = changed
+    def same(request: Request, body: Any, wg: str) -> tuple[int, Any]:
+        found.append((wg, body))
+        return 200, {"changed": len(body["places"]) - 1}
 
-    def keys(self, org: str) -> dict[tuple[str, str, int], bytes]:
-        assert org == ORG
-        return {(WG, GROUP, epoch): key for epoch, key in KEYS.items()}
-
-    def call(self, method: str, path: str, body: Any = None) -> Any:
-        assert method == "POST"
-        self.posts.append((path, body))
-        return {"changed": self.changed}
+    hub.add_route("POST", SAME, same)
+    return found
 
 
 @pytest.fixture
-def rows(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    listed: list[dict[str, Any]] = []
-
-    def pages(account: Any, wg: str) -> Iterator[dict[str, Any]]:
-        assert wg == GROUP
-        yield from listed
-
-    monkeypatch.setattr(pulls, "raw_pages", pages)
-    monkeypatch.setattr(prsame, "find_org", lambda account, wg: ORG)
-    return listed
+def few_per_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One link a page, so the command reads the open list through its cursor."""
+    monkeypatch.setattr(pulls, "PAGE", 1)
 
 
-def tags(repo: str, number: int) -> list[dict[str, Any]]:
-    return [
-        {"epoch": epoch, "tag": crypto.pr_link_tag(crypto.pr_link_key(KEYS[epoch]), repo, number)} for epoch in (2, 1)
-    ]
-
-
-def test_the_tags_of_every_pull_request_linked_twice_are_named(rows: list[dict[str, Any]]) -> None:
-    rows += [row(2, "Octo/Repo", 5), row(1, "octo/repo", 5), row(1, "Octo/Other", 6), {"epoch": 1, "tag": "x"}]
-    account = Account()
-    found = prsame.pr_same(account, GROUP)  # type: ignore[arg-type]
+def test_the_tags_of_a_pull_request_linked_under_two_epochs_are_named(
+    tool: Tool, hub: HubFake, account: User, few_per_page: None
+) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    task = new_task(tool, wg)
+    before = device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)
+    rotated(tool, hub, wg)
+    after = device_link(hub, account, task, "Octo/Repo", 5)
+    assert (before["epoch"], after["epoch"]) == (1, 2)
+    requests = named(hub)
+    code, found = tool.run("pr", "same", "--wg", wg)
+    assert code == 0, found
     assert found == {
-        "wg_id": GROUP,
+        "ok": True,
+        "wg_id": wg,
         "pulls": [{"repo": "octo/repo", "number": 5, "open_links": 2, "changed": 1}],
-        "unopened": 1,
+        "unopened": 0,
         "dry_run": False,
     }
-    assert account.posts == [(f"/v1/workgroups/{GROUP}/pr-links/same", {"places": tags("octo/repo", 5)})]
-    # no repository or number leaves the tool
-    assert "octo" not in str(account.posts).lower()
+    # the whole open list was read, one link a page (three pages, each after the cursor of the one before)
+    queries = index(hub).list_queries
+    assert [query.get("cursor") for query in queries] == [None, "1", "2"]
+    assert {query["state"] for query in queries} == {"open"}
+    # one request with the tags of the pull request under both epochs, newest first; no repository or number
+    assert requests == [(wg, {"places": [{"epoch": 2, "tag": after["tag"]}, {"epoch": 1, "tag": before["tag"]}]})]
+    assert "octo" not in str(requests).lower()
 
 
-def test_a_dry_run_sends_nothing(rows: list[dict[str, Any]]) -> None:
-    rows += [row(2, "Octo/Repo", 5), row(1, "Octo/Repo", 5)]
-    account = Account()
-    found = prsame.pr_same(account, GROUP, dry_run=True)  # type: ignore[arg-type]
+def test_a_dry_run_sends_nothing_and_a_single_link_is_left_alone(
+    tool: Tool, hub: HubFake, account: User, few_per_page: None
+) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    rotated(tool, hub, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)
+    requests = named(hub)
+    code, found = tool.run("pr", "same", "--wg", wg, "--dry-run")
+    assert code == 0, found
     assert found["pulls"] == [{"repo": "octo/repo", "number": 5, "open_links": 2, "changed": None}]
-    assert account.posts == []
+    assert found["dry_run"] is True
+    assert requests == []
