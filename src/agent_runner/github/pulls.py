@@ -466,8 +466,9 @@ async def _clean_start(ctx: OperationContext, client: GitHubClient, *, fork: str
     `fork` for a fork's head (named `label`, `<fork owner>:<branch>`, in the compare); a missing head or base is
     `not_found`, as GitHub's refusal of the `POST` would be."""
     repo, branch, base = str(ctx.params["repo"]), str(ctx.params["head"]), str(ctx.params["base"])
-    base_sha = await start_conflicts.tip(client, repo, base)
-    head_sha = await start_conflicts.tip(client, fork or repo, branch)
+    async with start_conflicts.reading(branch, base):  # GitHub did not answer: `mergeability_unknown`, retryable
+        base_sha = await start_conflicts.tip(client, repo, base)
+        head_sha = await start_conflicts.tip(client, fork or repo, branch)
     if base_sha is None or head_sha is None:
         raise OperationFailed("not_found", message=MISSING_REF)
     start = start_conflicts.Start(repo, base, base_sha, head_sha, branch, fork or repo, label if fork else head_sha)

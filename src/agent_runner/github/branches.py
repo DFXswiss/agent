@@ -63,7 +63,8 @@ async def _clean_start(ctx: OperationContext, client: GitHubClient, sha: str) ->
     (`start_conflicts`, ADR-2039); `head_conflicts_with_base` otherwise. A starting point that is that head passes
     without a further read."""
     repo, branch, source = str(ctx.params["repo"]), str(ctx.params["branch"]), str(ctx.params["from"])
-    working, head = await start_conflicts.working_branch(client, repo)
+    async with start_conflicts.reading(source, "the working branch"):  # unanswered: `mergeability_unknown`
+        working, head = await start_conflicts.working_branch(client, repo)
     if sha == head:
         return
     start = start_conflicts.Start(repo, working, head, sha, source, repo, sha)

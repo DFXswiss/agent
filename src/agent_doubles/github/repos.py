@@ -65,6 +65,8 @@ the token user's fork (or answers the existing one, whatever its name; a taken n
 ``POST …/merge-upstream {branch}`` fast-forwards the fork's branch to the parent's (``merge_type`` ``none`` when it is
 not behind; ``409`` when the two diverged, ``422`` when either side lacks the branch or the repository is no fork). A
 pull request whose ``head`` is ``<owner>:<branch>`` of another account comes from that account's fork.
+A seeded commit with ``merge`` (a branch or commit seeded before it) is a merge commit: its parents are the branch's
+head and the named one, and its ``files`` are the resolution applied to the first parent's tree (ADR-2039).
 ``object_format`` (``sha1``, the default, or ``sha256``) is the repository's object format: a ``sha256`` repository
 hashes every object with SHA-256 and answers 64-digit object ids everywhere, as GitHub does for a repository created
 with that format (a fork shares its parent's objects and so its format). ``former_names`` (HOT-56) are full names
@@ -1452,8 +1454,14 @@ class World:
         repo.refs[f"refs/heads/{name}"] = head
 
     def _seed_commit(self, repo: Repo, parent: str | None, data: dict[str, Any]) -> str:
-        _check_keys(data, {"message", "files", "author"}, "commit")
+        _check_keys(data, {"message", "files", "author", "merge"}, "commit")
         objects = repo.objects
+        parents: tuple[str, ...] = (parent,) if parent else ()
+        if "merge" in data:  # a merge commit: the named branch's head is its second parent, `files` its resolution
+            second = repo.resolve(_text(data, "merge", "commit"))
+            if parent is None or second is None:
+                raise SeedError(f"commit: cannot merge {data['merge']!r}")
+            parents = (parent, second)
         files: dict[str, tuple[str, str]] = {}
         if parent is not None:
             files = {path: (f.mode, f.sha) for path, f in objects.files(repo.tree_of(parent)).items()}
@@ -1470,9 +1478,7 @@ class World:
             raise SeedError(str(exc)) from exc
         when = self.stamp()
         author = self._signature(data.get("author"), when)
-        commit = Commit(
-            tree, (parent,) if parent else (), author, author, _text(data, "message", "commit", "Seed commit.")
-        )
+        commit = Commit(tree, parents, author, author, _text(data, "message", "commit", "Seed commit."))
         return objects.put_commit(commit)
 
     @staticmethod

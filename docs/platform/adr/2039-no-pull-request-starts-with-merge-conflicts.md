@@ -33,7 +33,8 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    For a branch: create it from the working branch; work that must build on a conflicting branch waits until that branch merges into the working branch without conflicts.
    `github.merge_base` is no way out before a pull request exists, as it merges into a pull request.
 4. **Unknown is neither clean nor a conflict.**
-   A read GitHub did not answer (`unreachable`, a server error) ends the attempt with `mergeability_unknown`, retryable.
+   A read GitHub did not answer (`unreachable`, a server error) ends the attempt with `mergeability_unknown`, retryable: a read of the base tip, of the head commit, of the working branch or of the merge itself (`start_conflicts.reading`).
+   A ref GitHub answers missing (`404`) is no unknown state: a missing head or base of a pull request stays `not_found`, as GitHub's refusal of the `POST` would be, and a missing `develop` makes the default branch the working branch.
    The bounded retry is the operation pipeline's existing one, three more attempts after 2, 8 and 30 seconds, then the operation fails retryable; the device adds no retry policy of its own (ADR-820).
    A rate limit keeps its own handling: the pipeline holds the operation for GitHub's quota.
    A merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only truncated - is `mergeability_unknown` as well, not retryable, as a repetition would compute the same; its way out, starting from the current base, always passes.
@@ -42,8 +43,11 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    - The given base of a pull request is the one checked, never `develop` by default: a stacked pull request whose base is another pull request's branch is checked against that branch.
    - An open pull request of the same head and base is still answered as before (`existing`, or the session's own after a lost answer), without a check: the look for it comes first.
    - A release pull request `develop` -> `staging` or `staging` -> `main` is opened by the release automation, not by the platform's operations, and CONTRIBUTING forbids a session to open one; if one is opened through the platform it is checked like any other, and a release head that conflicts with its base is a conflict to resolve before the release.
-   - A back-merge and a branch that resolves a conflict are created from the base and take the other side in with a merge commit afterwards: at creation they start from the base and pass.
-   - A starting point other than the working branch that merges into it without conflicts stays allowed: another branch, a commit behind the working branch, a tag.
+   - A back-merge in this repository is a pull request with head `main` (or `staging`) and base `develop` (ADR-957, ADR-902, `.github/workflows/ci-after-review-1.yml`).
+     Opened through the platform it is checked like any other pull request, with no exemption by name (decision of the task's main session, 2026-12-22): a clean back-merge passes, a conflicting one is refused with its files.
+     Its way out is a conflict-resolution branch: created from the current `develop`, it merges `main` (or `staging`) with the conflicts resolved in a merge commit, and its pull request into `develop` then passes, also after `develop` moved on without touching the resolved files.
+     The refusal of a back-merge names that way out.
+   - A starting point other than the working branch that merges into it without conflicts stays allowed: another branch, another commit, a commit behind the working branch.
    - A starting point without a common history with the working branch (an orphan branch such as `gh-pages`) is no work on the working branch and stays allowed; GitHub itself refuses a pull request between unrelated histories.
    - A head in the identity's fork (HOT-33) is read in the fork and compared as `<fork owner>:<branch>`, as GitHub compares across a fork network; the base and the merge base are read in the repository.
    - A repository without `develop` is checked against its default branch.
@@ -66,4 +70,5 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 
 - A session that branches from a conflicting branch learns it before any work, with the files named.
 - Each refused or checked creation costs a few GitHub reads more: the working branch's head, one compare and, only when the two sides diverged, three tree listings and the contents of the files both sides changed.
-- The tests replay the incident against the GitHub double and cover every point of section 5 and the unknown state (`tests/platform/runner/github/test_start_conflicts.py`).
+- The tests replay the incident against the GitHub double and cover every point of section 5 and the unknown state, also of an unanswered tip read (`tests/platform/runner/github/test_start_conflicts.py`).
+  Section 5 there: the given base of a stacked pull request, the adoption of an open pull request, a clean release pull request, a clean and a conflicting back-merge and the conflict-resolution branch, a clean starting point other than the working branch and a commit behind it, an orphan branch, a fork's head and a repository without `develop`.

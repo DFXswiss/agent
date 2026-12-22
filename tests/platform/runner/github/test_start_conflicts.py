@@ -3,10 +3,12 @@
 The incident of 2026-12-22 replayed against the GitHub double: a branch created from the branch of an open pull request
 that conflicts with `develop` (`pulls-every-open-pr`), and a pull request into `develop` from a branch built on it
 (`pulls-age-filter`), are refused with the conflicting file named; the same work from the current `develop` passes.
-Then each exemption the decision keeps - a starting point that is not `develop` but merges cleanly, a commit behind
+Then each point of ADR-2039 section 5 - a starting point that is not `develop` but merges cleanly, a commit behind
 `develop`, the adoption of an open pull request, a stacked pull request checked against its own base, a release pull
-request that merges cleanly, a repository without `develop`, a head in the identity's fork - and the unknown state,
-which is neither clean nor a conflict. Without the hub's order both executors write as before."""
+request that merges cleanly, a back-merge `main` -> `develop` that merges cleanly and one that conflicts, the
+conflict-resolution branch that merges the release branch and passes, a repository without `develop`, a head in the
+identity's fork - and the unknown state, which is neither clean nor a conflict, also when a tip cannot be read.
+Without the hub's order both executors write as before."""
 
 from __future__ import annotations
 
@@ -27,6 +29,7 @@ from .conftest import REPO, TOKEN, GitHub
 from .test_executors import execute, fails
 
 SECOND = "octo-org/second"
+BACK = "octo-org/backmerge"
 FORK = "octo-user/hello"
 APP = "src/app.py"
 
@@ -36,7 +39,10 @@ def world() -> dict[str, Any]:
     conflicts with `develop`, and so does `pulls-age-filter`, built on it with a change of its own (the incident).
     `clean-feature` starts from `develop`, `side` from `main` with a change of another file, `stacked` from the
     conflicting branch. `octo-org/second` has no `develop`: `old` conflicts with its default branch `main`. The fork
-    `octo-user/hello` holds `forkwork` (built on the conflicting branch) and `forkclean` (built on `develop`)."""
+    `octo-user/hello` holds `forkwork` (built on the conflicting branch) and `forkclean` (built on `develop`).
+    `octo-org/backmerge` holds the back-merges: `main` (a hotfix of another file) merges cleanly into `develop`,
+    `staging` changed the line `develop` changed; `resolve-staging`, cut from `develop` before it moved on, merges
+    `staging` with that conflict resolved."""
     return {
         "users": [{"login": "octo-user", "id": 101, "name": "Octo User", "email": None, "tokens": [TOKEN]}],
         "repositories": [
@@ -57,6 +63,7 @@ def world() -> dict[str, Any]:
                     {"name": "clean-feature", "from": "develop", "commits": [{"files": {"docs/other.md": "o\n"}}]},
                     {"name": "side", "from": "main", "commits": [{"files": {"README.md": "hello\nside\n"}}]},
                     {"name": "stacked", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/s.md": "s\n"}}]},
+                    {"name": "gh-pages", "commits": [{"files": {"index.html": "<p>pages</p>\n"}}]},
                 ],
                 "pulls": [
                     {
@@ -78,6 +85,25 @@ def world() -> dict[str, Any]:
                 ],
             },
             {
+                "full_name": BACK,
+                "branches": [
+                    {"name": "start", "commits": [{"files": {"README.md": "r\n", APP: "z = 1\n"}}]},
+                    # develop as it stood when the conflict-resolution branch was cut
+                    {"name": "develop-then", "from": "start", "commits": [{"files": {APP: "z = 2\n"}}]},
+                    {"name": "main", "from": "start", "commits": [{"files": {"README.md": "r\nhotfix\n"}}]},
+                    {"name": "staging", "from": "start", "commits": [{"files": {APP: "z = 9\n"}}]},
+                    {
+                        "name": "resolve-staging",
+                        "from": "develop-then",
+                        "commits": [
+                            {"message": "Merge staging.", "merge": "staging", "files": {APP: "z = 2\nw = 9\n"}}
+                        ],
+                    },
+                    # develop moved on since, without touching the resolved file
+                    {"name": "develop", "from": "develop-then", "commits": [{"files": {"docs/later.md": "l\n"}}]},
+                ],
+            },
+            {
                 "full_name": FORK,
                 "fork_of": REPO,
                 "branches": [
@@ -87,7 +113,7 @@ def world() -> dict[str, Any]:
             },
         ],
         "installations": [
-            {"id": 31, "account": "octo-org", "repositories": [REPO, SECOND], "users": ["octo-user"]},
+            {"id": 31, "account": "octo-org", "repositories": [REPO, SECOND, BACK], "users": ["octo-user"]},
             {"id": 32, "account": "octo-user", "repositories": [FORK], "users": ["octo-user"]},
         ],
     }
@@ -201,6 +227,8 @@ def test_a_clean_starting_point_other_than_develop_stays_allowed(store_dsn: str,
         ] == main_sha
         # a branch built on develop
         await execute(env, "github.create_branch", {"repo": REPO, "branch": "on-clean", "from": "clean-feature"})
+        # an orphan branch without a common history with develop is no work on develop
+        await execute(env, "github.create_branch", {"repo": REPO, "branch": "pages-2", "from": "gh-pages"})
 
     run(store_dsn, double, body)
 
@@ -260,6 +288,30 @@ def test_a_head_in_the_identity_s_fork_is_merged_with_the_repository_s_base(stor
     run(store_dsn, double, body)
 
 
+def test_a_back_merge_is_checked_like_any_other_pull_request(store_dsn: str, double: GitHub) -> None:
+    """A back-merge here is a pull request with head `main` (or `staging`) into `develop` (ADR-957, ADR-902): no name
+    exempts it. A clean one passes; a conflicting one is refused with its files and the way out, a conflict-resolution
+    branch from `develop` that merges the release branch with the conflicts resolved, whose pull request passes."""
+
+    def back(head: str) -> dict[str, Any]:
+        return {**pull(head), "repo": BACK}
+
+    async def body(env: Env) -> None:
+        # (a) a back-merge that merges cleanly is opened
+        assert "existing" not in await execute(env, "github.create_pull_request", back("main"))
+        # (b) one that conflicts is refused with its files named and the way out
+        refused = await fails(env, "github.create_pull_request", back("staging"))
+        assert refused.code == "head_conflicts_with_base"
+        message = str(refused.message)
+        assert message.endswith(f"Conflicting files (1): {APP}.")
+        assert "for a back-merge of staging, merge staging into that new branch with the conflicts resolved" in message
+        assert "github.create_branch with from develop" in message
+        # (c) the conflict-resolution branch, though develop moved on since it was cut, is opened
+        assert "existing" not in await execute(env, "github.create_pull_request", back("resolve-staging"))
+
+    run(store_dsn, double, body)
+
+
 def test_an_unknown_merge_is_neither_clean_nor_a_conflict(store_dsn: str, double: GitHub) -> None:
     async def body(env: Env) -> None:
         params = {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"}
@@ -278,6 +330,17 @@ def test_an_unknown_merge_is_neither_clean_nor_a_conflict(store_dsn: str, double
         unlisted = await fails(env, "github.create_branch", params)
         assert (unlisted.code, unlisted.retryable) == ("mergeability_unknown", False)
         assert "github.create_branch with from develop" in str(unlisted.message)
+        double.double.plan.clear()
+        # GitHub does not answer the read of a tip (the working branch, the base, the head): retryable as well
+        start = refs(double)["refs/heads/pulls-every-open-pr"]  # a commit, so `from` itself needs no read
+        double.faults(
+            {"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502, "times": 100}
+        )
+        untipped = await fails(env, "github.create_branch", {**params, "from": start})
+        assert (untipped.code, untipped.retryable) == ("mergeability_unknown", True)
+        assert "the current head of the working branch" in str(untipped.message)
+        untipped = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
+        assert (untipped.code, untipped.retryable) == ("mergeability_unknown", True)
         double.double.plan.clear()
         # nothing was created in any of them
         assert "refs/heads/w" not in refs(double)

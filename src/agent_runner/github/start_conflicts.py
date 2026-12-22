@@ -26,12 +26,16 @@ contents of those files
 fork). Every conflict the merge lists counts, as it does for `github.merge_base`.
 
 **Refused** with `head_conflicts_with_base` (not retryable): nothing is created; the message names the conflicting
-files (`MAX_PATHS_NAMED`, then how many more) and the way out (`PULL_REFUSED`, `BRANCH_REFUSED`).
+files (`MAX_PATHS_NAMED`, then how many more) after the way out (`PULL_REFUSED`, `BRANCH_REFUSED`), so a message cut to
+its 1024 characters loses files, never the way out.
 
-**Unknown is neither clean nor a conflict**: a read GitHub did not answer (`unreachable`, a server error) ends the
-attempt with `mergeability_unknown`, retryable, so the pipeline retries the operation within its bounds (three more
+**Unknown is neither clean nor a conflict**: a read GitHub did not answer (`unreachable`, a server error) - of the
+base tip, the head commit, the working branch or the merge itself (`reading`) - ends the attempt with
+`mergeability_unknown`, retryable, so the pipeline retries the operation within its bounds (three more
 attempts after 2, 8 and 30 seconds, `operations.pipeline`) and then answers it failed and retryable; nothing is created
-before the check answered. A rate limit keeps its own handling (the pipeline holds the operation for GitHub's quota). A
+before the check answered. A rate limit keeps its own handling (the pipeline holds the operation for GitHub's quota).
+A ref GitHub answers missing (`404`) is no unknown state: a missing head or base of a pull request is `not_found`, as
+GitHub's refusal of the `POST` would be, and a missing `develop` means the default branch is the working branch. A
 merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only
 truncated - is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
 that always passes: start from the current base.
@@ -43,7 +47,8 @@ agent outside the platform's operations, and a branch pushed by a local agent: n
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -66,16 +71,17 @@ CONFLICTS = "head_conflicts_with_base"
 UNKNOWN = "mergeability_unknown"
 PULL_REFUSED = (
     "No pull request was opened: {head} does not merge into the current head of {base} ({tip}) without conflicts, and a"
-    " pull request may never start with merge conflicts (ADR-2039). Conflicting files ({count}): {paths}. Next step:"
-    " create a new branch from the current {base} (github.create_branch with from {base}), carry your own change over"
-    " and open the pull request from it; or, when your work builds on another open pull request, open yours with that"
-    " pull request's branch as its base."
+    " pull request may never start with merge conflicts (ADR-2039). Next step: create a new branch from the current"
+    " {base} (github.create_branch with from {base}), carry your own change over and open the pull request from it;"
+    " for a back-merge of {head}, merge {head} into that new branch with the conflicts resolved and open the pull"
+    " request from it; when your work builds on another open pull request, open yours with that pull request's branch"
+    " as its base. Conflicting files ({count}): {paths}."
 )
 BRANCH_REFUSED = (
     "The branch {branch} was not created: its starting point {start} ({sha}) does not merge into the current head of"
     " {base} ({tip}) without conflicts, so work that starts there would start with merge conflicts (ADR-2039)."
-    " Conflicting files ({count}): {paths}. Next step: create the branch from {base} (github.create_branch with from"
-    " {base}); work that must build on {start} waits until {start} merges into {base} without conflicts."
+    " Next step: create the branch from {base} (github.create_branch with from {base}); work that must build on"
+    " {start} waits until {start} merges into {base} without conflicts. Conflicting files ({count}): {paths}."
 )
 UNKNOWN_TEXT = (
     "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
@@ -156,12 +162,28 @@ def branch_refused(start: Start, branch: str, paths: list[str]) -> OperationFail
     return OperationFailed(CONFLICTS, message=message)
 
 
-def _unknown(start: Start, *, retryable: bool, retry_after: float | None = None) -> OperationFailed:
+def unknown(head: str, base: str, *, retryable: bool, retry_after: float | None = None) -> OperationFailed:
+    """`mergeability_unknown` of the head `head` against the base `base` (module docstring)."""
     reason, step = (UNANSWERED, UNANSWERED_STEP) if retryable else (TOO_LARGE, TOO_LARGE_STEP)
-    message = UNKNOWN_TEXT.format(
-        head=start.head_name, base=start.base_ref, reason=reason, step=step.format(base=start.base_ref)
-    )
+    message = UNKNOWN_TEXT.format(head=head, base=base, reason=reason, step=step.format(base=base))
     return OperationFailed(UNKNOWN, retryable=retryable, retry_after=retry_after, message=message)
+
+
+def _unknown(start: Start, *, retryable: bool, retry_after: float | None = None) -> OperationFailed:
+    return unknown(start.head_name, start.base_ref, retryable=retryable, retry_after=retry_after)
+
+
+@asynccontextmanager
+async def reading(head: str, base: str) -> AsyncIterator[None]:
+    """The reads of the check - the tips of base and head, the working branch, the merge: a read GitHub did not answer
+    (`unreachable`, a server error) is `mergeability_unknown`, retryable (module docstring); a rate limit and every
+    other refusal pass on unchanged (the quota hold, `not_found` of a missing ref, an access refusal)."""
+    try:
+        yield
+    except GitHubError as error:
+        if error.retryable and error.kind != "rate_limited":
+            raise unknown(head, base, retryable=True, retry_after=error.retry_after) from None
+        raise
 
 
 async def tip(client: GitHubClient, repo: str, branch: str) -> str | None:
@@ -232,17 +254,14 @@ async def conflicting_paths(ctx: OperationContext, client: GitHubClient, start: 
     if start.head_sha == start.base_sha:
         return []
     try:
-        common = await _common(client, start)
-        if common is None or common in (start.base_sha, start.head_sha):
-            return []
-        return await _merged(ctx, client, start, common)
+        async with reading(start.head_name, start.base_ref):
+            common = await _common(client, start)
+            if common is None or common in (start.base_sha, start.head_sha):
+                return []
+            return await _merged(ctx, client, start, common)
     except merge_base.TooManyBlobs:
         raise _unknown(start, retryable=False) from None
     except OperationFailed as failed:
         if failed.code != "size_exceeded":
             raise
         raise _unknown(start, retryable=False) from None
-    except GitHubError as error:
-        if error.retryable and error.kind != "rate_limited":
-            raise _unknown(start, retryable=True, retry_after=error.retry_after) from None
-        raise
