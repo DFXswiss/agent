@@ -241,6 +241,33 @@ def test_a_ci_check_of_an_older_runner_without_purpose_needs_the_disk_of_its_cor
     assert ticket(scene, session) == [(None, "disk", 120 * GIB, True)]
 
 
+def test_an_early_poll_and_the_held_backstop_of_a_ci_check_keep_its_capped_disk(scene: Moves) -> None:
+    """Review 2 of b29b502: a poll before the retry time is answered without the placement lock (`_unjudged`); it
+    writes the ticket's disk again and a held ticket's backstop names it, so both size a `ci` check of 8 cores by the
+    class's `run_disk_gib` (15 GiB) as the judged path does, never by the 120 GiB of its cores."""
+    session = ci_session(scene)
+    scene.desk.online(scene.room, MINI_FULL)  # 8 GiB to promise: the 15 GiB of the check fit later
+    controller = scene.fleet.client(scene.room)
+    check = sized(session, 1, 8, kind="ci", purpose="ci")
+    assert controller.post(PATH, json=check).json() == {"state": "waiting"}
+    assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
+    scene.desk.hub.clock.advance(1)  # before its retry time: the unjudged path answers
+    assert controller.post(PATH, json=check).json() == {"state": "waiting"}
+    assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
+    # its task's release stays open: the ticket is held, and the backstop ends it on the unjudged path as well
+    scene.desk.execute("UPDATE hub.session SET release_requested_at = %s WHERE id = %s", scene.now(), session)
+    scene.desk.hub.clock.advance(BACKSTOP_S)
+    answer = controller.post(PATH, json=check).json()
+    assert (answer["state"], answer["reason"], answer["need_mib"], answer["max_mib"]) == (
+        "impossible",
+        "wait",
+        15 * GIB,
+        188 * GIB,
+    )
+    assert "the move of its task" in answer["message"]
+    assert ticket(scene, session) == [(None, "moving", 15 * GIB, True)]
+
+
 def test_a_main_session_no_device_can_ever_hold_ends_at_once(scene: Moves) -> None:
     _, session = scene.task(state="working")
     scene.desk.online(scene.short, NEW_MINI)

@@ -437,7 +437,7 @@ def _unjudged_locked(
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
-    disk_need = disk.need_mib(req.cpus, vm_class)
+    disk_need = disk.need_mib(req.cpus, vm_class, req.disk_purpose)  # as the judged path: a poll never resizes it
     row = db.execute(
         "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool FROM hub.work_start"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
