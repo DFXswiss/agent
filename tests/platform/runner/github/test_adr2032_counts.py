@@ -162,8 +162,7 @@ def test_the_central_builds_count_in_the_daemon_s_meter_as_their_own_type_of_wor
         api_url="https://api.example", web_url="https://example", client_id=None, wall=lambda: NOW, sleep=asyncio.sleep
     )
     context = SimpleNamespace(**{github_client.ATTRIBUTE: settings})
-    assert buildrun.meter_of(context) is settings.meter
-    assert buildrun.meter_of(SimpleNamespace()) is None
+    assert buildrun.meter_of(context) is settings.meter  # the daemon's one meter, never one of its own
 
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"commit": {"sha": "a" * 40}})

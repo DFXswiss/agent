@@ -319,6 +319,7 @@ from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import quota
 from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
 
@@ -908,9 +909,10 @@ class Metrics:
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
     controller that never completes one shows a growing age, not 0 (ADR-817, `ci-controller-polls-failing`)."""
-    requests: Any = None
-    """The meter of the controller's GitHub clients (`ci.github.AppGitHub.meter`, a `quota.Meter`; ADR-2032 S0): its
-    requests by type of work, endpoint and outcome, `agent_ci_github_requests_total`; None writes no line."""
+    requests: quota.Meter = field(default_factory=quota.Meter)
+    """The meter of the controller's GitHub clients (`ci.github.AppGitHub.meter`, `main` hands it over; ADR-2032 S0):
+    its requests by type of work, endpoint and outcome, `agent_ci_github_requests_total`, kept for the controller's
+    life whatever client made them."""
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
@@ -995,15 +997,14 @@ class Metrics:
             metrics.append(counter(f"{name}_sum", text, None, 0))
             metrics[-1].samples = [((), round(pair[0], 3))]
             metrics.append(counter(f"{name}_count", text, None, int(pair[1])))
-        if self.requests is not None:
-            requests = Metric(
-                "agent_ci_github_requests_total",
-                "counter",
-                "GitHub requests of the controller by type of work, endpoint and outcome (ADR-2032 S0).",
-            )
-            for (kind, endpoint, outcome), value in sorted(self.requests.calls.items()):
-                requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
-            metrics.append(requests)
+        requests = Metric(
+            "agent_ci_github_requests_total",
+            "counter",
+            "GitHub requests of the controller by type of work, endpoint and outcome (ADR-2032 S0).",
+        )
+        for (kind, endpoint, outcome), value in sorted(self.requests.calls.items()):
+            requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
+        metrics.append(requests)
         return render(metrics)
 
 

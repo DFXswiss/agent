@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from agent_hub import github_calls
-from agent_hub.github_calls import Calls, caller, endpoint_of, failure_of, outcome_of
+from agent_hub.github_calls import Calls, caller, endpoint_of, failure_of, outcome_of, status_of
 from agent_hub.http import timing
 
 
@@ -44,30 +44,35 @@ def test_the_endpoint_keeps_the_words_and_replaces_every_name(method: str, path:
 
 
 @pytest.mark.parametrize(
-    ("status", "headers", "outcome"),
+    ("code", "headers", "status", "outcome"),
     [
-        (200, {}, "ok"),
-        (201, {}, "ok"),
-        (302, {}, "ok"),
-        (304, {}, "not_modified"),
-        (401, {}, "unauthorized"),
-        (403, {"x-ratelimit-remaining": "0"}, "rate_limited"),
-        (429, {"retry-after": "30"}, "rate_limited"),
-        (403, {"x-ratelimit-remaining": "12"}, "refused"),
-        (429, {}, "refused"),
-        (404, {}, "not_found"),
-        (422, {}, "refused"),
-        (502, {}, "server_error"),
+        (200, {}, "ok", "counted"),
+        (201, {}, "ok", "counted"),
+        (302, {}, "ok", "counted"),
+        (304, {}, "not_modified", "not_modified"),  # the only answer GitHub does not count
+        (401, {}, "unauthorized", "counted"),
+        (403, {"x-ratelimit-remaining": "0"}, "rate_limited", "counted"),
+        (429, {"retry-after": "30"}, "rate_limited", "counted"),
+        (403, {"x-ratelimit-remaining": "12"}, "refused", "counted"),
+        (429, {}, "refused", "counted"),
+        (404, {}, "not_found", "counted"),  # GitHub counts a 404 against the quota
+        (422, {}, "refused", "counted"),
+        (502, {}, "server_error", "counted"),
     ],
 )
-def test_every_answer_has_its_outcome(status: int, headers: dict[str, str], outcome: str) -> None:
-    assert outcome_of(status, httpx.Headers(headers)) == outcome
+def test_every_answer_has_its_status_and_tells_whether_github_counted_it(
+    code: int, headers: dict[str, str], status: str, outcome: str
+) -> None:
+    assert status_of(code, httpx.Headers(headers)) == status
+    assert status in github_calls.STATUSES
+    assert outcome_of(status) == outcome
     assert outcome in github_calls.OUTCOMES
 
 
-def test_no_answer_is_a_timeout_or_unreachable() -> None:
+def test_no_answer_is_a_timeout_or_unreachable_and_not_known_as_counted() -> None:
     assert failure_of(httpx.ReadTimeout("slow")) == "timeout"
     assert failure_of(httpx.ConnectError("gone")) == "unreachable"
+    assert outcome_of("timeout") == outcome_of("unreachable") == github_calls.NO_ANSWER
 
 
 def test_the_caller_is_the_work_of_the_context(job: None) -> None:
@@ -95,20 +100,20 @@ def test_the_counter_writes_every_label_set_and_escapes_the_values(job: None) ->
     finally:
         timing.CURRENT.reset(token)
     assert calls.snapshot() == {
-        ("reader", "job pulls.read", "POST /graphql", "ok"): 2,
-        ("dfx_app", 'task odd"name\\x\n', "GET /app", "unauthorized"): 1,
+        ("reader", "job pulls.read", "POST /graphql", "counted", "ok"): 2,
+        ("dfx_app", 'task odd"name\\x\n', "GET /app", "counted", "unauthorized"): 1,
     }
     lines = calls.lines()
     assert lines[:2] == [
-        f"# HELP {github_calls.NAME} Requests the hub sent to GitHub, by exit, caller, endpoint and outcome"
-        " (ADR-2032 S0).",
+        f"# HELP {github_calls.NAME} Requests the hub sent to GitHub, by exit, caller, endpoint, outcome (counted,"
+        " not_modified, no_answer) and status (ADR-2032 S0).",
         f"# TYPE {github_calls.NAME} counter",
     ]
     assert lines[2:4] == [
         'agent_hub_github_requests_total{exit="dfx_app",caller="task odd\\"name\\\\x\\n",endpoint="GET /app",'
-        'outcome="unauthorized"} 1',
+        'outcome="counted",status="unauthorized"} 1',
         'agent_hub_github_requests_total{exit="reader",caller="job pulls.read",endpoint="POST /graphql",'
-        'outcome="ok"} 2',
+        'outcome="counted",status="ok"} 2',
     ]
     assert lines[-1] == f"{github_calls.FAILURES_NAME} 0"
 
@@ -120,8 +125,8 @@ def test_beyond_its_bound_a_new_label_set_counts_as_overflow(job: None) -> None:
     calls.count(github_calls.READER, "GET", "/repos/o/n/pulls", "ok")
     calls.count(github_calls.READER, "GET", "/repos/o/n/issues", "ok")
     assert calls.snapshot() == {
-        ("reader", "job pulls.read", "GET /repos/{r}", "ok"): 2,
-        ("reader", "job pulls.read", github_calls.OVERFLOW, "ok"): 2,
+        ("reader", "job pulls.read", "GET /repos/{r}", "counted", "ok"): 2,
+        ("reader", "job pulls.read", github_calls.OVERFLOW, "counted", "ok"): 2,
     }
 
 
@@ -168,10 +173,10 @@ def test_the_sync_transport_counts_every_answer_and_every_failure(job: None) -> 
             client.get("/gone")
     assert inner.closed == 1
     assert calls.snapshot() == {
-        ("merge_writer", "job pulls.read", "GET /repos/{r}/pulls/*", "ok"): 1,
-        ("merge_writer", "job pulls.read", "GET /repos/{r}/pulls/*", "not_modified"): 1,
-        ("merge_writer", "job pulls.read", "GET /*", "timeout"): 1,
-        ("merge_writer", "job pulls.read", "GET /*", "unreachable"): 1,
+        ("merge_writer", "job pulls.read", "GET /repos/{r}/pulls/*", "counted", "ok"): 1,
+        ("merge_writer", "job pulls.read", "GET /repos/{r}/pulls/*", "not_modified", "not_modified"): 1,
+        ("merge_writer", "job pulls.read", "GET /*", "no_answer", "timeout"): 1,
+        ("merge_writer", "job pulls.read", "GET /*", "no_answer", "unreachable"): 1,
     }
 
 
@@ -193,9 +198,9 @@ def test_the_async_transport_counts_every_answer_and_every_failure(job: None) ->
     asyncio.run(run())
     assert inner.closed == 1
     assert calls.snapshot() == {
-        ("reader", "job pulls.read", "POST /graphql", "ok"): 1,
-        ("reader", "job pulls.read", "GET /*", "timeout"): 1,
-        ("reader", "job pulls.read", "GET /*", "unreachable"): 1,
+        ("reader", "job pulls.read", "POST /graphql", "counted", "ok"): 1,
+        ("reader", "job pulls.read", "GET /*", "no_answer", "timeout"): 1,
+        ("reader", "job pulls.read", "GET /*", "no_answer", "unreachable"): 1,
     }
 
 

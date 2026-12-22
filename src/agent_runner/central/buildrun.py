@@ -54,7 +54,7 @@ from agent_runner.credentials import cache
 from agent_runner.github import quota
 from agent_runner.github.app import mint
 from agent_runner.github.app_form import app_jwt
-from agent_runner.github.client import ATTRIBUTE, GitHubClient, GitHubError, GitHubSettings, RateGate
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate, settings_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -68,10 +68,10 @@ KIND = "central_build"
 lane on the client's own rate gate, as before; it only names the requests in the daemon's meter."""
 
 
-def meter_of(context: Any) -> quota.Meter | None:
-    """The daemon's meter when its GitHub settings exist (`client.ATTRIBUTE`), else None (`AppReads.meter`)."""
-    found = getattr(context, ATTRIBUTE, None)
-    return found.meter if isinstance(found, GitHubSettings) else None
+def meter_of(context: Any) -> quota.Meter:
+    """The daemon's meter (`client.settings_for`: its one `GitHubSettings`, made on first use), which the runner's
+    textfile shows (`AppReads.meter`)."""
+    return settings_for(context).meter
 
 
 def configured(context: Any) -> bool:
@@ -98,10 +98,10 @@ class AppReads:
     transport: httpx.AsyncBaseTransport | None = None
     wall: Any = time.time
     token: str | None = None
-    meter: quota.Meter | None = None
-    """The daemon's meter (`client.GitHubSettings.meter`, ADR-2032 S0): the build's requests count there with the type
-    of work `KIND` and reach the runner's textfile (`agent_runner_github_requests_total{type="central_build"}`); None
-    counts into a meter of the client's own, which nobody reads."""
+    meter: quota.Meter = field(kw_only=True)
+    """The daemon's meter (`meter_of`, ADR-2032 S0), required: the build's requests count there with the type of work
+    `KIND` and reach the runner's textfile (`agent_runner_github_requests_total{type="central_build"}`); before, each
+    client counted into a meter of its own that nobody read."""
 
     @contextlib.asynccontextmanager
     async def _client(self, token: str) -> AsyncIterator[GitHubClient]:

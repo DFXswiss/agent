@@ -32,16 +32,19 @@ The labels:
 - `endpoint`: the method and the path with every name, number and SHA replaced (`endpoint_of`, the rule of the
   runner's `agent_runner.github.quota.endpoint_of`): a small, fixed set that never carries a name; `POST /graphql` is
   the GraphQL resource, every other endpoint `core`.
-- `outcome`: `ok` (any `2xx` or `3xx` but `304`), `not_modified` (`304`, which GitHub does not count against the
-  quota), `unauthorized` (`401`), `not_found` (`404`), `rate_limited` (a `403` or `429` naming GitHub's rate limit),
-  `refused` (any other `4xx`), `server_error` (`5xx`), `timeout` and `unreachable` (no answer). Every outcome but
-  `not_modified`, `timeout` and `unreachable` is a request GitHub counted.
+- `outcome`: whether GitHub counted the request against the quota, in the words of the runner's
+  `agent_runner_github_requests_total`: `counted` (every answer GitHub gave but a `304`, a `404` and a refusal
+  included), `not_modified` (a `304` to a conditional request, which GitHub does not count) and `no_answer` (a timeout
+  or a connection that failed: whether GitHub counted it is not known, so it is kept apart from both).
+- `status`: the answer itself: `ok` (any `2xx` or `3xx` but `304`), `not_modified` (`304`), `unauthorized` (`401`),
+  `not_found` (`404`), `rate_limited` (a `403` or `429` naming GitHub's rate limit), `refused` (any other `4xx`),
+  `server_error` (`5xx`), `timeout` and `unreachable` (no answer).
 
 The counts live in the hub process only, like `agent_hub.pulls.metrics`: cumulative since the start, no database
 statement, nothing in any request path. The job `storage.textfile` writes them every minute as
-`agent_hub_github_requests_total{exit,caller,endpoint,outcome}` (`lines`). A failure of the counting never reaches the
-request: it is counted itself (`failures`) and the request goes on. At most `MAX_KEYS` label sets are kept; a new one
-beyond counts under the endpoint `OVERFLOW`.
+`agent_hub_github_requests_total{exit,caller,endpoint,outcome,status}` (`lines`). A failure of the counting never
+reaches the request: it is counted itself (`failures`) and the request goes on. At most `MAX_KEYS` label sets are
+kept; a new one beyond counts under the endpoint `OVERFLOW`.
 
 GraphQL points are not counted: GitHub names a query's cost only in its body when the query asks `rateLimit { cost }`,
 which the reader's queries do not ask yet; the count of `POST /graphql` per caller is the measured figure until package
@@ -70,7 +73,10 @@ READER, DFX_APP, INSTALLATION, MERGE_WRITER, RELEASE_FACTS = (
 )
 EXITS = (READER, DFX_APP, INSTALLATION, MERGE_WRITER, RELEASE_FACTS)
 """The counted exits of the hub (module docstring)."""
-OUTCOMES = (
+COUNTED, NOT_MODIFIED, NO_ANSWER = "counted", "not_modified", "no_answer"
+OUTCOMES = (COUNTED, NOT_MODIFIED, NO_ANSWER)
+"""Whether GitHub counted a request against the quota (module docstring)."""
+STATUSES = (
     "ok",
     "not_modified",
     "unauthorized",
@@ -152,8 +158,8 @@ def endpoint_of(method: str, path: str) -> str:
     return f"{method.upper()} {prefix}/{tail}"
 
 
-def outcome_of(status: int, headers: Mapping[str, str]) -> str:
-    """The outcome of an answer with `status` and its `headers` (module docstring)."""
+def status_of(status: int, headers: Mapping[str, str]) -> str:
+    """The `status` label of an answer with HTTP `status` and its `headers` (module docstring)."""
     if status == 304:
         return "not_modified"
     if status < 400:
@@ -164,8 +170,15 @@ def outcome_of(status: int, headers: Mapping[str, str]) -> str:
 
 
 def failure_of(error: BaseException) -> str:
-    """The outcome of a request that got no answer: `timeout` or `unreachable`."""
+    """The `status` label of a request that got no answer: `timeout` or `unreachable`."""
     return "timeout" if isinstance(error, httpx.TimeoutException) else "unreachable"
+
+
+def outcome_of(status: str) -> str:
+    """Whether GitHub counted a request with the `status` label `status` (module docstring, `outcome`)."""
+    if status == "not_modified":
+        return NOT_MODIFIED
+    return NO_ANSWER if status in ("timeout", "unreachable") else COUNTED
 
 
 def caller() -> str:
@@ -183,25 +196,26 @@ class Calls:
 
     def __init__(self, max_keys: int = MAX_KEYS) -> None:
         self._lock = threading.Lock()
-        self._counts: dict[tuple[str, str, str, str], int] = {}
+        self._counts: dict[tuple[str, str, str, str, str], int] = {}
         self._max_keys = max_keys
         self.failures = 0
         """Counts the counting itself could not take (an exception inside it); the request went on."""
 
-    def count(self, exit_name: str, method: str, path: str, outcome: str) -> None:
-        """One request of `exit_name` with `method` and `path` that ended with `outcome`; never raises."""
+    def count(self, exit_name: str, method: str, path: str, status: str) -> None:
+        """One request of `exit_name` with `method` and `path` that ended with the `status` label `status`, under the
+        outcome that status means (`outcome_of`); never raises."""
         try:
-            key = (exit_name, caller(), endpoint_of(method, path), outcome)
+            key = (exit_name, caller(), endpoint_of(method, path), outcome_of(status), status)
             with self._lock:
                 if key not in self._counts and len(self._counts) >= self._max_keys:
-                    key = (exit_name, key[1], OVERFLOW, outcome)
+                    key = (exit_name, key[1], OVERFLOW, key[3], status)
                 self._counts[key] = self._counts.get(key, 0) + 1
         except Exception:
             with self._lock:
                 self.failures += 1
 
-    def snapshot(self) -> dict[tuple[str, str, str, str], int]:
-        """A copy of the counts by `(exit, caller, endpoint, outcome)`."""
+    def snapshot(self) -> dict[tuple[str, str, str, str, str], int]:
+        """A copy of the counts by `(exit, caller, endpoint, outcome, status)`."""
         with self._lock:
             return dict(self._counts)
 
@@ -211,11 +225,12 @@ class Calls:
             counts = sorted(self._counts.items())
             failures = self.failures
         rows = [
-            f'{NAME}{{exit="{_label(e)}",caller="{_label(c)}",endpoint="{_label(p)}",outcome="{_label(o)}"}} {n}'
-            for (e, c, p, o), n in counts
+            f'{NAME}{{exit="{_label(e)}",caller="{_label(c)}",endpoint="{_label(p)}",outcome="{o}",status="{s}"}} {n}'
+            for (e, c, p, o, s), n in counts
         ]
         return [
-            f"# HELP {NAME} Requests the hub sent to GitHub, by exit, caller, endpoint and outcome (ADR-2032 S0).",
+            f"# HELP {NAME} Requests the hub sent to GitHub, by exit, caller, endpoint, outcome (counted, not_modified,"
+            " no_answer) and status (ADR-2032 S0).",
             f"# TYPE {NAME} counter",
             *rows,
             f"# HELP {FAILURES_NAME} Requests to GitHub the hub's counter could not count (the request went on).",
@@ -247,7 +262,7 @@ class _Counted(httpx.BaseTransport):
         except httpx.TransportError as error:
             self._calls.count(self._exit, method, path, failure_of(error))
             raise
-        self._calls.count(self._exit, method, path, outcome_of(response.status_code, response.headers))
+        self._calls.count(self._exit, method, path, status_of(response.status_code, response.headers))
         return response
 
     def close(self) -> None:
@@ -269,7 +284,7 @@ class _AsyncCounted(httpx.AsyncBaseTransport):
         except httpx.TransportError as error:
             self._calls.count(self._exit, method, path, failure_of(error))
             raise
-        self._calls.count(self._exit, method, path, outcome_of(response.status_code, response.headers))
+        self._calls.count(self._exit, method, path, status_of(response.status_code, response.headers))
         return response
 
     async def aclose(self) -> None:
