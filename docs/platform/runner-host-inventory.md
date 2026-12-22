@@ -393,6 +393,10 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Title: A work VM and a browser VM start on any eligible device with room: the hub grants the start on the best device by the occupancy order, the caller's own device only as one candidate among the others, and the session's calls and changed files reach the VM through the stream of ML-19 (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13)
   - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `pinned`, `_move`, `dispatch`, the answer with the placement), `agent_hub/runplace/` of #1776 (a placement of kind `work`), `agent_hub/scheduler/load.py`, the desired state of the target
   - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), `agent_runner/runplace/` of #1776, a new `agent_runner/workvm/remote.py`; the brief follows the packages
+  - Covered by, first part: pull request #2097 (open): the record `hub.work_start.room_elsewhere` at every judgement without a grant (migration `20261222190010_work_start_room_elsewhere`, `agent_hub/capacity/starts.py` `_room_elsewhere`), so the figure of the acceptance has its value before the placement; the bookings it reads share the bound `WEIGHED` with the move
+  - Left, second part: the placement elsewhere itself (the order in `_admit` without `stay()` and `stays`, `pinned` without `depth`, the placement of kind `work`, the answer `placed`, the call frames, `RemoteShell` and `RemoteServer`, the end-to-end test on two devices)
+  - It builds on the placement store and the stream of #1776, which is open and waits for a person's decision on its acceptance run, so it is not repeated here
+  - Until then the docstring of `agent_hub.capacity.starts` and the comment of `_admit` name the binding as today's state; `agent_hub/capacity/stuck.py` line 58 stays with the second part
   - Depends on: ML-01 and ML-19 (its placement store and stream); takes up #1894 (the device state's children)
   - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
   - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
@@ -489,6 +493,7 @@ Tests:
 - An end-to-end test like the one of #1776, each device a process on the real hub over the device socket: a session on A whose disk is held by two work VMs of 50 GiB gets its work VM on B.
 - In it `workvm_exec`, `workvm_output` and `workvm_sync` both ways give the same outputs, the same workspace with its uncommitted changes and modes and the same records as the same scenario forced onto A; a B that refuses hands the start to C, and every command runs once.
 - After the release: the tickets of kind `work` of `hub.work_start` that waited more than 60 seconds or got no grant while `room_elsewhere` was true are zero.
+- Measured with `SELECT count(*) FROM hub.work_start WHERE kind = 'work' AND room_elsewhere AND created_at >= <release> AND (granted_at IS NULL OR granted_at - created_at > interval '60 seconds')` on the hub's database (`FIGURE_SQL` of `tests/platform/hub/capacity/test_work_start_room_elsewhere.py`); the same statement over the time before the release gives the figure to compare.
 
 ## Work in progress elsewhere
 

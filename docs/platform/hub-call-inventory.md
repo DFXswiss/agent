@@ -905,6 +905,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The same runs: admission with grant 51.3, 67.9 and 70.0, 53.6 ms; with move 66.3, 67.5 and 66.9, 71.5 ms; booked full 56.9, 59.9 and 55.9, 62.4 ms; the three disk paths 22.9 to 28.3 and 24.4 to 29.7 ms; medians within 4 ms of each other; 0 of 720 over 100 ms.
 - The VM's speed drifted between runs by up to three times (earlier runs of both sides had admissions over 100 ms); only runs back to back are compared.
 - Measured: 2026-12-22 by #1850; the call stays a violation until a run of CI measures it within the bound.
+- #2097 (ML-18, first part) records `room_elsewhere` at every judgement without a grant (`starts._room_elsewhere`): a grant and every unjudged path (renewal, waiting poll, held poll, `close`, the cap) add no statement; the update of a judged ticket and the close of an ended one set one more column (no index, no trigger watches it).
+- A judgement without a grant that already ranked the candidates (the main session's paths) reads at most the bookings the move has not read, within the same `starts.WEIGHED` (4) per judgement.
+- A pinned start (a subagent, a CI check) and one in its cooldown or after a `busy` read the workgroup's candidates once more without a turn of the scheduler (`load.refreshed(locked=False)`), and the same at most four bookings.
+- Its test adds two paths, both waiting for the caller's disk while every other device is booked full (asserted: 160 reads for 40 requests): a main session without `capacity.move` anywhere, and a subagent.
+- Their figures and those of every path before and after come from the job `timing` of this pull request's CI, which no work VM may run for this public repository (ADR-552), and are added here from it.
 
 ### V24
 

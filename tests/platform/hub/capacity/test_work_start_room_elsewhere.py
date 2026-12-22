@@ -1,0 +1,234 @@
+"""The record of room elsewhere (ADR-2020 D-2020-14, ML-18 of docs/platform/runner-host-inventory.md): every
+judgement of `POST /v1/device/work-start` that gives no grant records on the ticket whether another eligible device of
+the task had room for the start (`agent_hub.capacity.starts`, "Room elsewhere"; migration
+`20261222190010_work_start_room_elsewhere`).
+
+The case of production on 2026-12-22: a subagent's session sat on a device with 8 GiB of disk left to promise and got
+no work VM for an hour (`hub.work_start.reason` `disk`), while other devices had hundreds of GiB free. Its tickets now
+say so: `room_elsewhere` is true. The figure of ML-18 counts such tickets (`FIGURE_SQL`); it falls to zero only once the
+hub places the work VM on the device with room.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.capacity import disk, room, starts
+from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, NEW_MINI, ROOMY, child, m6, sized
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.tasks.support import Desk
+
+FIGURE_SQL = (
+    "SELECT count(*) FROM hub.work_start WHERE kind = 'work' AND room_elsewhere AND created_at >= %s"
+    " AND (granted_at IS NULL OR granted_at - created_at > interval '60 seconds')"
+)
+"""The production figure of ML-18 (docs/platform/runner-host-inventory.md, "Acceptance of every placement package"): the
+tickets of the kind `work` created since a time that got no grant, or waited more than 60 s for it, while another
+eligible device had room. A ticket that was granted, judged again and granted later keeps its last grant time
+(`granted_at`); the earlier ones stay in `hub.row_history`."""
+
+
+@pytest.fixture
+def scene(world: World, fleet: Fleet) -> Moves:
+    """The scene of `test_work_start_disk`: the session's device `short` and the other device `room`, both online with
+    RAM to spare and of the class sold (M6)."""
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device, ROOM)
+    desk.online(desk.scene.other_device, ROOM)
+    moves = Moves(desk, fleet)
+    m6(moves, moves.short, moves.room)
+    return moves
+
+
+def elsewhere(scene: Moves, session: str) -> list[Any]:
+    """`room_elsewhere` of the session's tickets, oldest first."""
+    return [
+        row[0]
+        for row in scene.desk.rows(
+            "SELECT room_elsewhere FROM hub.work_start WHERE session_id=%s ORDER BY seq", session
+        )
+    ]
+
+
+def figure(scene: Moves, since: Any) -> int:
+    return int(scene.desk.rows(FIGURE_SQL, since)[0][0])
+
+
+def test_a_subagent_on_a_full_device_records_the_room_of_another(scene: Moves) -> None:
+    """The production case: the subagent's start waits for the disk of its session's device, the other device has the
+    disk and the RAM. Today's hub still grants it only there; the ticket records that it waits only for that binding."""
+    started = scene.now()
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, ROOMY)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert scene.desk.rows("SELECT reason FROM hub.work_start WHERE session_id=%s", sub) == [("disk",)]
+    assert elsewhere(scene, sub) == [True]
+    assert scene.mark(session).requested_at is None  # no move of the task for a subagent's start
+    assert figure(scene, started) == 1
+
+
+def test_without_another_device_with_room_the_record_is_false(scene: Moves) -> None:
+    """The same start while the other device is away, then while it has no disk: false, and the figure stays zero."""
+    started = scene.now()
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert elsewhere(scene, sub) == [False]
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.room, MINI_FULL)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert elsewhere(scene, sub) == [False]
+    assert figure(scene, started) == 0
+
+
+def test_the_record_stays_true_once_true_and_a_grant_at_once_records_nothing(scene: Moves) -> None:
+    """True at the first judgement; the other device leaves, the start is judged again (false then) and finally granted
+    after more than 60 s: the ticket keeps true and counts in the figure. A start granted at once records nothing."""
+    started = scene.now()
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, ROOMY)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    scene.desk.hub.clock.advance(4)
+    scene.desk.offline(scene.room)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert elsewhere(scene, sub) == [True]
+    scene.desk.hub.clock.advance(61)
+    scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 40 * GIB})  # VMs ended: the disk came free
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "grant"}
+    assert elsewhere(scene, sub) == [True]
+    assert figure(scene, started) == 1
+    assert client.post(PATH, json=sized(sub, 1, 1, action="close")).json() == {"state": "closed"}
+    assert elsewhere(scene, sub) == [True]
+
+
+def test_a_start_granted_at_once_records_nothing(scene: Moves) -> None:
+    """A grant at the first judgement records no room elsewhere (NULL) and never counts in the figure."""
+    started = scene.now()
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+    assert elsewhere(scene, session) == [None]
+    assert figure(scene, started) == 0
+
+
+def test_a_move_records_true(scene: Moves) -> None:
+    """A main session's start whose task's release to a device with room was asked: its target had room."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "moving"}
+    assert elsewhere(scene, session) == [True]
+
+
+def test_a_main_session_that_cannot_move_records_the_room_it_cannot_reach(scene: Moves) -> None:
+    """A caller without `capacity.move` never moves its task: the start waits for the disk of its own device while the
+    other device has room - the binding ML-18 ends, counted by the figure."""
+    _, session = scene.task(state="working")
+    scene.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, 'capacity.move') WHERE id = %s", scene.short.id
+    )
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert elsewhere(scene, session) == [True]
+
+
+def test_an_impossible_start_records_the_room_elsewhere_on_its_closed_ticket(scene: Moves) -> None:
+    """A subagent's 8 cores on a new mini that can never hold them, another device with room: the start ends at once
+    (today's state), and its closed ticket says that another device could have held it."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, NEW_MINI)
+    scene.desk.online(scene.room, ROOMY)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 8)).json()["state"] == "impossible"
+    assert scene.desk.rows(
+        "SELECT reason, room_elsewhere, closed_at IS NOT NULL FROM hub.work_start WHERE session_id=%s", sub
+    ) == [("disk", True, True)]
+
+
+def test_a_ci_check_records_the_room_of_another_device(scene: Moves) -> None:
+    """A CI check waits for the disk of its controller while another device of the workgroup has room."""
+    task, session = scene.task(state="working")
+    scene.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id,epoch,tag,task_id,session_id,created_at) VALUES (%s,1,'test',%s,%s,%s)",
+        scene.desk.wg,
+        task,
+        session,
+        scene.now(),
+    )
+    scene.desk.online(scene.room, MINI_FULL)
+    scene.desk.online(scene.short, ROOMY)
+    controller = scene.fleet.client(scene.room)
+    assert controller.post(PATH, json=sized(session, 1, 1, kind="ci")).json() == {"state": "waiting"}
+    assert scene.desk.rows("SELECT kind, room_elsewhere FROM hub.work_start WHERE session_id=%s", session) == [
+        ("ci", True)
+    ]
+
+
+def test_the_record_reads_the_bookings_of_at_most_weighed_devices(
+    scene: Moves,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every other device has room before its bookings and none after: the judgement reads the bookings of
+    `starts.WEIGHED` devices, all in vain, and records false (ADR-1191: a bounded number of statements)."""
+    targets = [scene.device(ROOMY) for _ in range(starts.WEIGHED + 1)]
+    task, session = scene.task(state="working", away=tuple(targets))
+    sub = child(scene, task, session)
+    m6(scene, *targets)
+    scene.desk.online(scene.short, MINI_FULL, load=(90, 80))
+    for device in targets:
+        scene.desk.online(device, ROOMY, load=(1, 2))
+    scene.desk.offline(scene.room)
+    reads: list[str] = []
+
+    def full(_db: Any, device_id: str, _now: Any, **_kw: Any) -> int:
+        reads.append(device_id)
+        return 10_000_000  # every device is booked full
+
+    monkeypatch.setattr(room, "booked_mib", full)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert len(reads) == starts.WEIGHED
+    assert elsewhere(scene, sub) == [False]
+
+
+def test_the_move_and_the_record_share_their_bound(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A main session whose targets are all booked full: the move weighs `starts.WEIGHED` of them, and the record of
+    the waiting start reads no further booking."""
+    targets = [scene.device(ROOMY) for _ in range(starts.WEIGHED + 1)]
+    _, session = scene.task(state="working", away=tuple(targets))
+    m6(scene, *targets)
+    scene.desk.online(scene.short, MINI_FULL, load=(90, 80))
+    for device in targets:
+        scene.desk.online(device, ROOMY, load=(1, 2))
+    scene.desk.offline(scene.room)
+    reads: list[str] = []
+
+    def full(_db: Any, device_id: str, _now: Any, **_kw: Any) -> int:
+        reads.append(device_id)
+        return 10_000_000
+
+    monkeypatch.setattr(room, "booked_mib", full)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert len(reads) == starts.WEIGHED
+    assert len(set(reads)) == starts.WEIGHED
+    assert elsewhere(scene, session) == [False]
