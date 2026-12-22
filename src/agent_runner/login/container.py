@@ -58,6 +58,7 @@ import secrets
 import shutil
 import socket
 import stat
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -765,10 +766,40 @@ class ContainerSandbox(ProcessSandbox):
             await asyncio.shield(asyncio.ensure_future(self.end()))
 
 
-def box_path(workdir: Path, request_id: str) -> Path:
-    """The login's own directory beside its working directory, with a short name: the paths of its sockets stay within
-    the 108 bytes of a Unix socket address on Linux under the usual runner homes."""
-    return workdir.parent / ("box-" + hashlib.sha256(request_id.encode()).hexdigest()[:12])
+SOCKET_PATH_MAX = 103
+"""The longest socket path bound here, in bytes: a Unix socket address holds 108 bytes on Linux and 104 on macOS, the
+terminating zero included."""
+
+
+def _private_dir(path: Path) -> bool:
+    """`path` is a directory of this account that no other account may enter (not a link)."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid() and not found.st_mode & 0o077
+
+
+def _fits(box: Path) -> bool:
+    longest = max(CONTROL_SOCKET, PROXY_SOCKET, key=len)
+    return len(os.fsencode(box / "mount" / longest)) <= SOCKET_PATH_MAX
+
+
+def box_path(workdir: Path, request_id: str, runtime: Path | None = None) -> Path:
+    """The login's own directory, with a short name: beside its working directory when the paths of its sockets fit a
+    Unix socket address there (`SOCKET_PATH_MAX`); else in the account's runtime directory (`runtime`, by default the
+    directory of the rootless engine's socket, `/run/user/<uid>`, which the engine sees as well) when that is private to
+    the account; else in the temporary directory. A working directory under a long home or test path thus never makes
+    the bind of a socket fail. The name in the other two places also hashes the working directory, so two working
+    directories never share a box there."""
+    natural = workdir.parent / ("box-" + hashlib.sha256(request_id.encode()).hexdigest()[:12])
+    if _fits(natural):
+        return natural
+    name = "box-" + hashlib.sha256(os.fsencode(workdir) + b"\0" + request_id.encode()).hexdigest()[:12]
+    base = runtime if runtime is not None else rootless_socket().parent
+    if _private_dir(base) and _fits(base / name):
+        return base / name
+    return Path(tempfile.gettempdir()) / name
 
 
 @dataclass

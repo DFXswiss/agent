@@ -11,6 +11,7 @@ import importlib.metadata
 import json
 import os
 import socket
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -296,6 +297,22 @@ def test_the_socket_paths_fit_a_unix_socket_address() -> None:
     socket_path = container.box_path(home / f"login-{request}", request) / "mount" / container.CONTROL_SOCKET
     assert len(str(socket_path).encode()) < 108
     assert container.box_path(home / "login-a", "a") != container.box_path(home / "login-b", "b")
+
+
+def test_a_long_working_directory_puts_the_box_where_its_sockets_fit(tmp_path: Path) -> None:
+    runtime = Path(tempfile.mkdtemp(prefix="rt-"))  # private to this account, like /run/user/<uid>
+    try:
+        long = tmp_path / ("x" * 60) / ("y" * 60) / "login-req1"
+        box = container.box_path(long, "req1", runtime)
+        assert box.parent == runtime
+        assert len(str(box / "mount" / container.CONTROL_SOCKET).encode()) <= container.SOCKET_PATH_MAX
+        assert container.box_path(tmp_path / ("z" * 120) / "login-req1", "req1", runtime) != box
+        runtime.chmod(0o755)  # another account may enter it: not a place for a login's sockets
+        elsewhere = container.box_path(long, "req1", runtime)
+        assert elsewhere.parent == Path(tempfile.gettempdir())
+        assert len(str(elsewhere / "mount" / container.CONTROL_SOCKET).encode()) <= container.SOCKET_PATH_MAX
+    finally:
+        runtime.rmdir()
 
 
 @pytest.mark.parametrize("request_id", ["", "../x", "a b", "-x", "x" * 65, "a;rm"])

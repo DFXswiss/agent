@@ -729,6 +729,12 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_del
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
+EXCLUDED_SEEDS: Mapping[str, str] = {"github_delivery_relay": "id = 1 AND seq = 0 AND relayed_at IS NULL"}
+"""The tables of `EXCLUDED` a migration seeds, each with the condition of its seeded rows: an empty, migrated database
+holds exactly them, so the restore's `not_empty` check refuses only another row (`agent_hub.backup.restore`), and the
+restore keeps them as they are (no export carries the table). `github_delivery_relay` is seeded at 0 by
+20261221213000_github_delivery_raw: a restored hub starts its relay at 0 against an empty `github_delivery_raw`."""
+
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
 HUB_WIDE: frozenset[str] = frozenset(rule.table for rule in RULES if rule.where == ALL_ROWS)

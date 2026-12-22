@@ -21,7 +21,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.audit.query import verify as verify_audit
 from agent_hub.backup.export import write_export
 from agent_hub.backup.restore import SESSION_STATEMENTS, restore
-from agent_hub.backup.tables import EXCLUDED, RULES
+from agent_hub.backup.tables import EXCLUDED, EXCLUDED_SEEDS, RULES
 from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
@@ -134,8 +134,11 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {bytes(row[6]) for row in restored_ceremonies if row[6] is not None} == {bytes(32)}
     assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
-    for table in sorted(set(EXCLUDED) - {"schema_version"}):
+    for table in sorted(set(EXCLUDED) - {"schema_version"} - set(EXCLUDED_SEEDS)):
         assert table_rows(target, table) == [], table
+    # an excluded table a migration seeds keeps its seeded row: the relay starts at 0 against no stored delivery
+    assert table_rows(target, "github_delivery_relay") == [("(1,0,)",)]
+    assert set(EXCLUDED_SEEDS) == {"github_delivery_relay"}
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:
