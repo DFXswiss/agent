@@ -232,6 +232,20 @@ def test_a_check_prepared_for_a_signature_that_does_not_verify_keeps_none(checks
     assert len(checks) == 2
 
 
+def test_an_empty_held_block_hands_nothing_to_the_worker(checks: list[bytes]) -> None:
+    """A `held` block in which `prepare` gets no check gives the worker no job, and the next check outside a block
+    goes to the worker at once again (`held` resets the held checks when it ends)."""
+    with verdict.held():
+        pass
+    _settle()
+    assert checks == []
+    owner, signer = str(uuid7()), Identity.generate()
+    record = _sealed(str(uuid7()), owner, signer)
+    stored = (canonical(record["header"]).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
+    assert verdict.prepare(*stored, signer.sig_public()).result(timeout=30) == 1
+    assert len(checks) == 1
+
+
 def test_a_held_block_hands_its_checks_to_the_worker_when_it_ends(checks: list[bytes]) -> None:
     """`verdict.held` (the rotation of an organization's key, `orgowned.rotate_org`): the checks `prepare` gets inside
     the block wait until it ends - also through a nested block - and are then all made by the worker, each with its

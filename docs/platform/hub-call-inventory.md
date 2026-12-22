@@ -31,7 +31,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
-- Since #1979: `POST /v1/orgs/{org}/credentials/rotate` (behind the switch `org_subscriptions`), until then not measured, holds as [M69](#m69); the counts above leave it out.
+- Since #1979: four rows, until then not measured, hold as [M69](#m69) (their organization paths behind the switch `org_subscriptions`): `POST /v1/orgs/{org}/credentials/rotate`, `GET /v1/device/credentials/{owner}/{kind}`, `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/subscriptions`; the counts above leave all four out (still among the 321 not measured).
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.

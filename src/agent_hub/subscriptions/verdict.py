@@ -56,6 +56,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -242,8 +243,8 @@ def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
     """Have the signature check of the bytes a write stores made now, in the worker `_CHECKS` and not in the request
     that writes them (module docstring): the same check `_signed_epoch` makes, kept for the verdicts that read the
     record later. Its future gives the epoch the check found (None: the signature does not verify under `key`). Inside
-    `held` the check is handed to the worker when that block ends."""
-    waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] | None = getattr(_HELD, "checks", None)
+    `held` (in the same context, `_HELD`) the check is handed to the worker when that block ends."""
+    waiting = _HELD.get()
     if waiting is None:
         return _CHECKS.submit(_signed_epoch, header_text, ct, sig, key)
     found: Future[Any] = Future()
@@ -251,27 +252,30 @@ def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
     return found
 
 
-_HELD = threading.local()
-"""The checks `prepare` keeps in this thread while a `held` block runs."""
+_HELD: ContextVar[list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] | None] = ContextVar(
+    "agent_hub_subscription_held_checks", default=None
+)
+"""The checks `prepare` keeps in the current context while a `held` block runs (None: no block runs), set and reset
+by `held` as `agent_hub.http.timing.CURRENT` is."""
 
 
 @contextmanager
 def held() -> Iterator[None]:
-    """Keep the checks `prepare` gets in this thread until the block ends, then hand them to the worker at once, in one
-    job. A write of many records in one request (the rotation of an organization's key, `agent_hub.subscriptions.
-    orgowned.rotate_org`) checks each record itself first (`records.verify_record`); on one core the worker's check of
-    every stored record, running beside those checks, took about a quarter of the request (M69). The worker still checks
-    every record, right after the request's own checks; nothing is skipped, and a nested block keeps its checks for the
-    outer one."""
-    if getattr(_HELD, "checks", None) is not None:
+    """Keep the checks `prepare` gets in the current context (`_HELD`) until the block ends, then hand them to the
+    worker at once, in one job. A write of many records in one request (the rotation of an organization's key,
+    `agent_hub.subscriptions.orgowned.rotate_org`) checks each record itself first (`records.verify_record`); on one
+    core the worker's check of every stored record, running beside those checks, took about a quarter of the request
+    (M69). The worker still checks every record, right after the request's own checks; nothing is skipped, and a nested
+    block keeps its checks for the outer one."""
+    if _HELD.get() is not None:
         yield
         return
     waiting: list[tuple[tuple[str, bytes, bytes, bytes], Future[Any]]] = []
-    _HELD.checks = waiting
+    token = _HELD.set(waiting)
     try:
         yield
     finally:
-        _HELD.checks = None
+        _HELD.reset(token)
         if waiting:
             _CHECKS.submit(_checked_all, waiting)
 
