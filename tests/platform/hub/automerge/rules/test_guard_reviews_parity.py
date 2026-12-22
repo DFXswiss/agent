@@ -22,6 +22,7 @@ from agent_cli import readme_only
 from agent_cli.a38_errors import RateLimitError
 from agent_hub.automerge.rules import guard_copy as copy
 from agent_hub.automerge.rules import guard_reviews as hub
+from agent_hub.automerge.rules import review as review_rule
 from agent_hub.pulls import a38_reviews as pulls
 from agent_runner.github import review_rule as device_review_rule
 from tests.platform.hub.automerge.rules import device_original as device
@@ -107,6 +108,9 @@ def test_a_review_on_a_5_6_model_reads_as_with_any_other_model(model: str, label
             original, head=HEAD, markdown_only=False, rules_bound=rules_bound, covered_heads=None
         )
     assert pulls.validate_review_record(body, payload) == pulls.validate_review_record(original, before) == []
+    # the hub's Review 2 rule finds the model by its model number, as for any other model
+    assert review_rule.model_named(payload, model)
+    assert not review_rule.model_named(payload, model.replace("5-6", "5-5"))
 
 
 REVERSED = f"{guard.REVIEW_END}\nx\n{guard.REVIEW_BEGIN}"
