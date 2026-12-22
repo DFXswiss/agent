@@ -46,12 +46,22 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_requests_total` | counter | exit, identity, caller, resource, endpoint, outcome, status |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
 | `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
+| `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
+| `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
+| `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 
-The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package S0):
-cumulative since its start, no statement; the bytes per delivery are `agent_hub_github_delivery_bytes_total` over
-`agent_hub_github_deliveries_total`, which counts the stored deliveries per event already. The alert rule
-`agent-hub-github-deliveries-fill-disk` fires while the free bytes of the data volume would last fewer than 30 days at
-the stored deliveries' bytes per day of the last six hours (W4 of ADR-1937).
+`agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
+`agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
+`agent_hub.webhooks.sizes`, ADR-2032 package S0): cumulative since its start, no statement; the bytes per delivery
+are `agent_hub_github_delivery_bytes_total` over `agent_hub_github_deliveries_total`, which counts the stored
+deliveries per event already. The alert rule `agent-hub-github-deliveries-fill-disk` fires while the free bytes of the
+data volume would last fewer than 30 days at the stored deliveries' bytes per day of the last six hours (W4 of
+ADR-1937).
+
+The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
+statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert
+rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours followed a process that ended
+without its orderly stop (a kill for memory among them).
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
@@ -114,6 +124,7 @@ import psycopg
 
 from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
+from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
@@ -238,7 +249,7 @@ def _budgets(found: Sequence[view.View]) -> list[str]:
     gauge("limit", "The limit of a GitHub budget as GitHub names it.", [(i, None, i.limit) for i in found])
     gauge(
         "remaining",
-        "The lowest remaining of a GitHub budget the executors report.",
+        "The remaining of a GitHub budget the executors report: of their word with the most used in the window.",
         [(i, None, i.remaining) for i in found],
     )
     gauge(
@@ -348,11 +359,12 @@ def render(
     timings: timing.Snapshot | None = None,
     holds: Holds | None = None,
     github_counts: Sequence[str] = (),
+    starts: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
-    statements, the holds of the urgency rule and the in-process GitHub counters of ADR-2032 S0 (`github_counts`) at
-    Unix time `wall`."""
+    statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
+    hub's own starts and memory events (`starts`, `agent_hub.health.restarts`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -379,6 +391,7 @@ def render(
         *(timing.prom_lines(timings) if timings is not None else []),
         *github_counts,
         *_holds(holds),
+        *starts,
     ]
     return "\n".join(lines) + "\n"
 
@@ -432,6 +445,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             timings=taken,
             holds=urgency_holds(connection),
             github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines()],
+            starts=restarts.prom_lines(restarts.STATE, now),
         ),
     )
     timing.TIMINGS.written()

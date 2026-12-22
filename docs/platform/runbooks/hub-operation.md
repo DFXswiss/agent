@@ -379,9 +379,19 @@ None of them holds a request's content, a path ID, a token, a client address or 
   `etag_mib` is the sum of the four clients that keep answers (the pull reader, the glance and the central builds' two: their head reads and their branch reads); only the pull reader's holds large answers.
   `read_windows` and `read_ended` count the read log's windows (about 2 KiB each; at most 50,000 open ones, the ended ones without a bound while their repeat rows cannot be written); a `read_ended` that stays above 0 or grows means the repeat rows cannot be written: look for `read log:` errors.
   A `resident_mib` that grows while `etag_mib` stays flat names another holder: read the line's other figures before anything else.
+- `hub.start`: one line per start of the hub process (`agent_hub.health.restarts`), right after the start.
+  Example: `hub.start oom_kill=0 starts_1h=3 starts_24h=37 unclean_24h=36 clean=no` (WARNING).
+  It is a WARNING when `oom_kill` is above 0, `clean=no` or `starts_1h` is 3 or more, else INFO.
+  `clean=no` means that the process before ended without its orderly shutdown: killed by the kernel for memory, killed after the stop timeout, or the host went down; `first` is the first start the database records.
+  Docker starts the container of a process that ended in a new cgroup, so the kill of the hub process itself does not count in `oom_kill`; it shows as `clean=no`.
+  `oom_kill` above 0 names a kill of another process of the same container.
+  A process killed before the first pass of its job, right after its start, leaves no row; the next start then reads the stop before it as `clean=yes`.
+  Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
+  The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
+  Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.
 
 Reading them for a period in which the health check failed:
 
-- From the container's log: `docker logs --since <start> --until <end> <hub container> 2>&1 | grep -E 'hub\.(slow|stall|load) '`.
-- From the log store: the hub's stream with the line filter `|~ "hub\\.(slow|stall|load) "`, for example through `loki.query` (ADR-775).
+- From the container's log: `docker logs --since <start> --until <end> <hub container> 2>&1 | grep -E 'hub\.(slow|stall|load|start) '`.
+- From the log store: the hub's stream with the line filter `|~ "hub\\.(slow|stall|load|start) "`, for example through `loki.query` (ADR-775).
 - Which one decides: many `pool_wait_ms` and `reason=pool_waiting` point to an exhausted pool, `thread_wait_ms` and `threads_queued` to exhausted worker threads, `db_lock_waits` and a large `db_oldest_transaction_ms` to a lock held by a long transaction, `hub.stall` to work on the event loop itself, and only heartbeats while clients failed to a hop in front of the hub.

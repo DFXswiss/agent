@@ -21,6 +21,10 @@ Addendum of 2026-12-22 (description only, the schema is unchanged): the window's
 those that spent a read of their own in it; a session's writes count for its fair share no more than background work
 done for it (ADR-1051 addendum "a session's writes are no part of its fair share").
 
+Addendum of 2026-12-22 (description only, the schema is unchanged): the view's `limit` and `remaining` are those of
+the executors' word of the window that shows the most used (limit less remaining), no longer the highest limit next to
+the lowest remaining of another word (ADR-1051 addendum "limit and remaining of one word, and a report counted once").
+
 ## Audit
 Action `read.platform.github_budgets`.
 The report is stored in its own tables (`hub.github_budget_word`,

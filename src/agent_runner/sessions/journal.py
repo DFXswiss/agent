@@ -189,6 +189,33 @@ async def context_fact(
 # -- session.state ---------------------------------------------------------------------------------------------------
 
 
+_MAIN_EXIT_RE = re.compile(r"^[a-z]{1,16} [0-9]{1,3}(/(n/a|[A-Z][A-Z0-9_+]{0,31}))?$")
+_UNIT_RESULT_RE = re.compile(r"^[a-z-]{1,32}$")
+
+
+def end_details(found: object) -> dict[str, object] | None:
+    """The `details` of a guest's `failed` record - how its agent ended (`contracts/guest/journal/record.json`,
+    `agent_guest.sessions.SessionManager._end_details`) - as the `details` of the session's `session.status` event, so
+    the failure explains itself; None when the record has none. Only the known keys of their form go on; a value of
+    another form is left out, and the failure itself is carried on in any case (it is never refused for its
+    details)."""
+    if not isinstance(found, Mapping):
+        return None
+    details: dict[str, object] = {}
+    status, seconds = found.get("exit_status"), found.get("run_seconds")
+    if type(status) is int and -255 <= status <= 255:
+        details["exit_status"] = status
+    if type(seconds) is int and 0 <= seconds <= MAX_COUNT:
+        details["run_seconds"] = seconds
+    for key, pattern in (("main_exit", _MAIN_EXIT_RE), ("unit_result", _UNIT_RESULT_RE)):
+        value = found.get(key)
+        if isinstance(value, str) and pattern.fullmatch(value):
+            details[key] = value
+    if type(found.get("runtime_limit")) is bool:
+        details["runtime_limit"] = found["runtime_limit"]
+    return details or None
+
+
 def _state_fields(record: JournalRecord) -> tuple[str, str | None, str | None]:
     """`(state, reason, claude_session_id)` of a `session.state` record, checked (`JournalRecordInvalid`)."""
     body = record.body
@@ -343,7 +370,10 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
         if target == "failed":
             assert reason is not None
             report = reports_restore(journal.env)
-            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
+            details = end_details(record.body.get("details"))
+            moved = await fail(
+                conn, outbox, session.id, reason, at=at, fields=fields, details=details, report_restore=report
+            )
         else:
             extra = None
             ending = await move_end(conn, journal.env.context, session.id) if target == "stopped" else None
