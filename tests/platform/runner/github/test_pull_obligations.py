@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import obligations, outcomes
-from agent_runner.github import approval_policy, keeper
+from agent_runner.github import approval_policy
 from agent_runner.prompts import deliver, speaker
 
 from ..operations.kit import TASK
@@ -95,14 +95,14 @@ def post(github: Any, title: str) -> None:
 
 
 def handed(monkeypatch: pytest.MonkeyPatch, answers: list[bool]) -> list[tuple[Any, ...]]:
-    """`keeper.notify` recording each hand-over (session, prompt ID, text, line), answering from `answers`."""
+    """`obligations.notify` recording each hand-over (session, prompt ID, text, line), answering from `answers`."""
     seen: list[tuple[Any, ...]] = []
 
-    async def notify(deliverer: Any, session_id: str, notice_id: str, text: str, line: str = keeper.LINE) -> bool:
-        seen.append((deliverer, session_id, notice_id, text, line))
+    async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
+        seen.append((deliverer, session_id, notice_id, text, obligations.LINE))
         return answers.pop(0) if answers else True
 
-    monkeypatch.setattr(keeper, "notify", notify)
+    monkeypatch.setattr(obligations, "notify", notify)
     monkeypatch.setattr(deliver, "deliverer_for", lambda context: "deliverer")
     return seen
 

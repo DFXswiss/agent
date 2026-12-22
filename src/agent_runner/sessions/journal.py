@@ -7,9 +7,9 @@ that commit. A record is only acted upon for a session this device runs **on thi
 the host, 00-overview.md section 3 B4: a guest never speaks for another VM's sessions).
 
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
-  `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
-  keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a session's turn of text typed
-  into its pane, no prompt or instruction the runner delivered (KONZEPT E-52, E-56): the hub counts only the other
+  `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a conflict
+  notice of the watch or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a session's turn of text
+  typed into its pane, no prompt or instruction the runner delivered (KONZEPT E-52, E-56): the hub counts only the other
   `working` transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an
   instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8); the
   accepted prompt of a main session is remembered as its running turn with that reason (`sessions.moving`, the cut of
@@ -236,8 +236,9 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
 
 
 PLATFORM_TURN = "platform_prompt"
-"""The reason of a `working` transition that a prompt of the platform started (a branch keeper notice, a continuation):
-the hub counts only the other `working` transitions as delivered prompts of a person (`agent_hub.sessions.prompts`)."""
+"""The reason of a `working` transition that a prompt of the platform started (a conflict notice of the watch, a
+continuation): the hub counts only the other `working` transitions as delivered prompts of a person
+(`agent_hub.sessions.prompts`)."""
 
 
 TYPED_TURN = "typed_prompt"
