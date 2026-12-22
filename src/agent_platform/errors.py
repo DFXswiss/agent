@@ -656,6 +656,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "(the `event_id` that `agent-platform whiteboard add` answers); nobody was mentioned. To write the text now, "
         "use `--text` instead."
     ),
+    ("invalid_argument", "follow_wait"): (
+        "`task follow --wait` takes 0 to 600 seconds; nothing was asked. Run it again with a wait in that range."
+    ),
     ("invalid_argument", "mention_arguments"): (
         "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "
         "and `--text` (a prompt to send now); nothing was sent."
