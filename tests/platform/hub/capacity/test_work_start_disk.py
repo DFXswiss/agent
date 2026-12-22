@@ -54,7 +54,7 @@ def m6(scene: Moves, *devices: Actor) -> None:
 
 
 def sized(
-    session: str, ticket: int, cpus: int, action: str = "poll", kind: str = "work", purpose: str | None = None
+    session: str, ticket: int, cpus: int, *, action: str = "poll", kind: str = "work", purpose: str | None = None
 ) -> dict[str, Any]:
     named = {} if purpose is None else {"purpose": purpose}
     return {**request(session, ticket, action), "cpus": cpus, "kind": kind, **named}
