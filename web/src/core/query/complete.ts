@@ -66,8 +66,8 @@ function functionsOf(kind: string, list: boolean): string[] {
     .map(([name]) => `${name}()`);
 }
 
-/** The values a field takes after its operator: codes, names, functions of its kind; a list after `IN`. */
-function valuesOf(field: string, names: Names, list: boolean): string[] {
+/** The values a field takes after its operator or in the list of an `IN`: codes, names, functions of its kind. */
+function valuesOf(field: string, names: Names): string[] {
   const custom = /^cf\[/.test(field);
   if (custom) {
     const name = field.slice(3, -1).replace(/^"|"$/g, '');
@@ -82,11 +82,16 @@ function valuesOf(field: string, names: Names, list: boolean): string[] {
   const entry = FIELDS.get(field)!;
   if (entry.kind === CODE) return [...entry.codes];
   if (entry.kind === TIME || entry.kind === DAY_KIND) return functionsOf(TIME, false);
-  if (entry.kind === TASK) return list ? functionsOf(TASK, true) : [];
   if (entry.kind === USER) return [...functionsOf(USER, false), ...tableValues(names, entry.names)];
-  if (entry.kind === ID) return [...(list ? functionsOf(ID, true) : []), ...tableValues(names, entry.names)];
+  if (entry.kind === ID) return tableValues(names, entry.names);
   if (entry.kind === LABELS) return tableValues(names, 'labels');
   return [];
+}
+
+/** The functions that give a list a field's `IN` takes without a `(` (`IN childrenOf(…)`): of a task or an ID field. */
+function listFunctionsOf(field: string): string[] {
+  const kind = FIELDS.get(field)?.kind;
+  return kind === TASK || kind === ID ? functionsOf(kind, true) : [];
 }
 
 /** The field a written name stands for (its name or an alias), or the custom field as written. */
@@ -112,8 +117,10 @@ export function complete(text: string, caret: number, names: Names): Completion 
     } else merged.push(tokens[index]!);
   }
   const last = merged.at(-1)?.toLowerCase();
+  // a `(` or a `,` inside the list of an `IN` stands before a value, never before a clause
+  const inList = (last === '(' || last === ',') && openList(merged);
   let options: string[];
-  if (last === undefined || JOINS.has(last) || last === 'by' || (last === ',' && inOrder(merged))) {
+  if (last === undefined || (JOINS.has(last) && !inList) || last === 'by' || (last === ',' && inOrder(merged))) {
     const fields = fieldNames(names);
     options =
       last === 'by' || last === ',' ? fields : [...fields, 'NOT', '(', ...(last === undefined ? ['ORDER BY'] : [])];
@@ -122,10 +129,14 @@ export function complete(text: string, caret: number, names: Names): Completion 
     const entry = FIELDS.get(field);
     const ops = entry === undefined ? ['=', '!=', 'IN', 'NOT IN', 'IS EMPTY', 'IS NOT EMPTY'] : [...operators(entry)];
     options = ops.map((op) => OPERATOR_TEXT[op] ?? op);
-  } else if (COMPARES.has(last) || last === 'in' || last === '(' || (last === ',' && openList(merged))) {
+  } else if (last === 'in') {
+    // after `IN`: the list's `(`, or a function that gives a list of the field's kind
     const field = clauseField(merged);
-    const list = last === 'in';
-    options = field === null ? [] : valuesOf(field, names, list);
+    options = field === null ? [] : ['(', ...listFunctionsOf(field)];
+  } else if (COMPARES.has(last) || inList) {
+    // a value: after an operator, or one of the list of an `IN`
+    const field = clauseField(merged);
+    options = field === null ? [] : valuesOf(field, names);
     if (field !== null && FIELDS.get(field)?.evaluator === CLIENT && (last === '~' || last === '!~')) options = [];
   } else {
     options = inOrder(merged) ? ['ASC', 'DESC', ','] : ['AND', 'OR', 'ORDER BY'];

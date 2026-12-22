@@ -24,8 +24,9 @@ scroll.
 **The pictures and what each shows (ADR-906 section 10 unless named otherwise).**
 
 - `01-completion` - the query field while typing `topic = Pay`: the completion offers the topic "Payments" of the
-  organization's sealed profiles as a button with a name ("Layout and flow are those a Jira user knows"; "every icon
-  control has a name"); on the phone the field has a row of its own above its buttons ("Every page works down to a
+  organization's sealed profiles as a button with a name, in a popover below the form that moves nothing on the page
+  and is shown only while the field has the focus ("Layout and flow are those a Jira user knows"; "every icon control
+  has a name"; ADR-796 C3 and C8 of the page at rest); on the phone the field has a row of its own above its buttons ("Every page works down to a
   phone ... no page scrolls sideways"; section 6, "Query language").
 - `02-refusal` - the applied text `assignee = Nobody` refused in words with the field it concerns, announced as an alert,
   the field marked invalid, and no "Save query as filter" ("moves and refusals are announced"; section 6, saved

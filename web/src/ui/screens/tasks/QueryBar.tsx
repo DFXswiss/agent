@@ -71,7 +71,7 @@ export function QueryBar({
 }: {
   readonly org: string;
   readonly userId: string;
-  /** The applied query (the address's `q`; "" for none). */
+  /** The applied query (the address's fragment `#query=`; "" for none). */
   readonly text: string;
   /** The names the completion offers (those the query is resolved with). */
   readonly names: Names;
@@ -104,6 +104,11 @@ export function QueryBar({
     input.current?.focus();
   };
   const apply = () => onApply(draft.trim() === '' ? null : draft);
+  // the options are offered while the field or one of them has the focus: at rest the page shows no list of them
+  // (ADR-796, C3 and C8 of a landing page). They float below the form, over what follows it, so opening and closing
+  // them moves nothing on the page (a press on a control below the form lands where it was aimed); Tab goes from the
+  // field through the options to "Apply query"
+  const [focused, setFocused] = useState(false);
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby={`${id}-label`} data-testid="query">
       <label id={`${id}-label`} htmlFor={`${id}-input`} className="text-sm font-medium">
@@ -113,30 +118,63 @@ export function QueryBar({
         {t('query.help')}
       </p>
       <form
-        className="flex min-w-0 flex-wrap items-center gap-2"
+        // the options float below the form: below the field and its buttons on a phone, never over "Apply query"
+        className="relative flex min-w-0 flex-wrap items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           apply();
         }}
       >
-        <input
-          ref={input}
-          id={`${id}-input`}
-          // a row of its own on a phone, so the query stays readable beside its buttons (ADR-906 section 10, "Phone")
-          className={`${INPUT} basis-full sm:basis-0`}
-          value={draft}
-          placeholder={t('query.placeholder')}
-          spellCheck={false}
-          autoComplete="off"
-          aria-describedby={`${id}-help${problemText === null ? '' : ` ${id}-problem`}`}
-          aria-invalid={problemText !== null}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setCaret(Number(event.target.selectionStart));
+        {/* a row of its own on a phone, so the query stays readable beside its buttons (ADR-906 section 10, "Phone") */}
+        <div
+          className="flex min-w-0 flex-1 basis-full sm:basis-0"
+          onFocus={() => setFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
           }}
-          onSelect={(event) => setCaret(Number(event.currentTarget.selectionStart))}
-          data-testid="query.input"
-        />
+        >
+          <input
+            ref={input}
+            id={`${id}-input`}
+            className={INPUT}
+            value={draft}
+            placeholder={t('query.placeholder')}
+            spellCheck={false}
+            autoComplete="off"
+            aria-describedby={`${id}-help${problemText === null ? '' : ` ${id}-problem`}`}
+            aria-invalid={problemText !== null}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setCaret(Number(event.target.selectionStart));
+            }}
+            onSelect={(event) => setCaret(Number(event.currentTarget.selectionStart))}
+            data-testid="query.input"
+          />
+          {focused && completion.options.length > 0 && (
+            <div
+              role="group"
+              aria-label={t('query.suggestions')}
+              className="absolute left-0 right-0 top-full z-20 mt-1 flex flex-wrap gap-1 rounded-lg border border-gray-200 bg-white p-2 shadow"
+              data-testid="query.suggestions"
+            >
+              {completion.options.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className="min-h-11 rounded border border-gray-200 px-2 font-mono text-xs md:min-h-8"
+                  aria-label={t('query.suggestion', { option })}
+                  // a pointer keeps the focus in the field (a browser that does not focus a pressed button would close the
+                  // options before the click); the keyboard reaches each option by Tab
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insert(option)}
+                  data-testid="query.suggestion"
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button type="submit" className={BUTTON} data-testid="query.apply">
           {t('query.apply')}
         </button>
@@ -146,27 +184,6 @@ export function QueryBar({
           </button>
         )}
       </form>
-      {completion.options.length > 0 && (
-        <div
-          role="group"
-          aria-label={t('query.suggestions')}
-          className="flex flex-wrap gap-1"
-          data-testid="query.suggestions"
-        >
-          {completion.options.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="min-h-11 rounded border border-gray-200 px-2 font-mono text-xs md:min-h-8"
-              aria-label={t('query.suggestion', { option })}
-              onClick={() => insert(option)}
-              data-testid="query.suggestion"
-            >
-              {option}
-            </button>
-          ))}
-        </div>
-      )}
       {problemText !== null && (
         <p id={`${id}-problem`} role="alert" className="text-sm text-red-800" data-testid="query.problem">
           {problemText}
@@ -226,7 +243,10 @@ function FilterRow({ item }: RowProps<FilterChoice>) {
   );
 }
 
-type Naming = { readonly kind: 'save-as' | 'rename'; readonly name: string; readonly shared: boolean };
+/** The form of a name: a new filter of the applied query, or a new name of the own filter `filter`. */
+type Naming =
+  | { readonly kind: 'save-as'; readonly name: string; readonly shared: boolean }
+  | { readonly kind: 'rename'; readonly name: string; readonly shared: boolean; readonly filter: string };
 
 /** The saved filters (module comment): the applied one is the one whose query the field holds. */
 export function SavedFilters({
@@ -254,7 +274,10 @@ export function SavedFilters({
   const chosen = filters.find((item) => item.id === chosenId && item.query === text) ?? null;
   const own = chosen !== null && chosen.author === userId;
   const newest = useNewest(org, FILTER_KIND, own ? [chosen.id] : NO_REFS);
-  const [naming, setNaming] = useState<Naming | null>(null);
+  const [named, setNaming] = useState<Naming | null>(null);
+  // a rename form belongs to the own filter it was opened for: once another query or filter is applied it is closed
+  const naming = named?.kind === 'rename' && !(own && named.filter === chosen.id) ? null : named;
+  if (naming !== named) setNaming(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -280,7 +303,7 @@ export function SavedFilters({
       : t('query.filters.shared', { name: item.name });
   const submit = async (form: Naming) => {
     const done = await run(async () => {
-      if (form.kind === 'rename') await changeFilter(app.tasks, org, chosen!.id, { name: form.name });
+      if (form.kind === 'rename') await changeFilter(app.tasks, org, form.filter, { name: form.name });
       else setChosenId(await saveFilter(app.tasks, org, { name: form.name, shared: form.shared, query: text }, names));
     });
     if (done) setNaming(null);
@@ -347,7 +370,7 @@ export function SavedFilters({
               type="button"
               className={BUTTON}
               disabled={blocked}
-              onClick={() => setNaming({ kind: 'rename', name: chosen.name, shared: chosen.shared })}
+              onClick={() => setNaming({ kind: 'rename', name: chosen.name, shared: chosen.shared, filter: chosen.id })}
               data-testid="query.filters.rename"
             >
               {t('query.filters.rename')}

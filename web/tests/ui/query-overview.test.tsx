@@ -152,7 +152,10 @@ function mount(t: TaskWorld, search = '') {
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((item) => item.textContent);
 const input = () => screen.getByTestId('query.input') as HTMLInputElement;
-const type = (text: string) => fireEvent.change(input(), { target: { value: text, selectionStart: text.length } });
+const type = (text: string) => {
+  fireEvent.focusIn(input());
+  fireEvent.change(input(), { target: { value: text, selectionStart: text.length } });
+};
 const apply = (text: string) => {
   type(text);
   fireEvent.click(screen.getByTestId('query.apply'));
@@ -162,10 +165,52 @@ const listTargets = (t: TaskWorld) => t.client.of(`GET /v1/workgroups/${t.wg}/ta
 describe('the query field of the task overview (WM-11)', () => {
   it('is no part of the page while the hub has work management off', async () => {
     const t = await world(false);
-    mount(t, '?query=status%20%3D%20todo');
+    mount(t, '#query=status%20%3D%20todo');
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.queryByTestId('query')).toBeNull();
     expect(listTargets(t).some((target) => target.includes('query='))).toBe(false);
+  });
+
+  it('keeps the text of the query in the fragment: never in the query of the address nor in a request', async () => {
+    const t = await world();
+    // a link of the page with the query in its fragment applies it
+    const router = mount(t, '?open=1#query=title%20~%20rotat');
+    await waitFor(() => expect(titles()).toEqual([expect.stringContaining('Rotate keys')]));
+    expect(input().value).toBe('title ~ rotat');
+    // a query with a sealed name and title words: the address's fragment holds it, its query keeps what it had
+    apply('assignee = Ada AND title ~ rotat');
+    await waitFor(() => expect(router.state.location.hash).toBe('#query=assignee+%3D+Ada+AND+title+%7E+rotat'));
+    expect(router.state.location.search).toBe('?open=1');
+    await waitFor(() => expect(titles()).toEqual([expect.stringContaining('Rotate keys')]));
+    // no request names the text, a sealed name or a title word: the hub gets the tree of IDs alone
+    const targets = t.client.calls.map((call) => decodeURIComponent(call.target.replaceAll('+', ' ')));
+    expect(targets.some((target) => target.includes(t.me.id))).toBe(true);
+    for (const word of ['Ada', 'rotat', 'title ~', 'assignee = ']) {
+      expect(targets.filter((target) => target.includes(word))).toEqual([]);
+    }
+    // cleared: the fragment holds nothing more, the query of the address stays
+    fireEvent.click(screen.getByTestId('query.clear'));
+    await waitFor(() => expect(router.state.location.hash).toBe(''));
+    expect(router.state.location.search).toBe('?open=1');
+  });
+
+  it('offers the options only while the field or one of its controls has the focus', async () => {
+    const t = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    // at rest the landing page shows no list of options (ADR-796, C3 and C8)
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
+    fireEvent.focusIn(input());
+    expect(screen.getAllByTestId('query.suggestion')).toHaveLength(20);
+    // tabbing from the field to an option keeps them; a press on an option keeps the focus in the field
+    const option = screen.getAllByTestId('query.suggestion')[0]!;
+    fireEvent.focusOut(input(), { relatedTarget: option });
+    fireEvent.focusIn(option);
+    expect(screen.getByTestId('query.suggestions')).toBeInTheDocument();
+    expect(fireEvent.mouseDown(option)).toBe(false);
+    // leaving the field and its controls closes them
+    fireEvent.focusOut(option, { relatedTarget: document.body });
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
   });
 
   it('completes, refuses with the place, sends the hub part with the zone and evaluates the rest', async () => {
@@ -192,7 +237,8 @@ describe('the query field of the task overview (WM-11)', () => {
     // the hub part goes to the hub with the reader's zone; the browser evaluates the title
     apply('status = todo AND title ~ rot');
     await waitFor(() => expect(titles()).toEqual([expect.stringContaining('Rotate keys')]));
-    expect(router.state.location.search).toContain('query=');
+    expect(router.state.location.hash).toContain('query=');
+    expect(router.state.location.search).not.toContain('query=');
     expect(screen.getByTestId('query.scan')).toBeInTheDocument();
     const tree = encodeURIComponent(JSON.stringify({ where: { field: 'status', op: '=', value: 'todo' } }));
     await waitFor(() => expect(listTargets(t).some((target) => target.includes(`query=${tree}`))).toBe(true));
@@ -227,11 +273,11 @@ describe('the query field of the task overview (WM-11)', () => {
     await act(async () => late.resolve({ task_id: B, current: true }));
     // an empty text applies no query
     apply('  ');
-    await waitFor(() => expect(router.state.location.search).not.toContain('query='));
+    await waitFor(() => expect(router.state.location.hash).not.toContain('query='));
     apply('status = todo');
     // clearing the query leaves the address and the list as before
     fireEvent.click(screen.getByTestId('query.clear'));
-    await waitFor(() => expect(router.state.location.search).not.toContain('query='));
+    await waitFor(() => expect(router.state.location.hash).not.toContain('query='));
     expect(input().value).toBe('');
   });
 
@@ -261,6 +307,16 @@ describe('the query field of the task overview (WM-11)', () => {
     fireEvent.click(screen.getByTestId('query.filters.share'));
     await waitFor(() => expect(screen.getByTestId('query.filters.share')).toHaveTextContent(/^Share$/));
     expect(screen.getByTestId('query.filters.applied')).toHaveTextContent(/^Applied: Ours$/);
+    // a rename form left open closes once another query is applied, and stays closed when the filter comes back
+    fireEvent.click(screen.getByTestId('query.filters.rename'));
+    fireEvent.change(screen.getByTestId('query.filters.name'), { target: { value: 'Stale' } });
+    apply('status = todo AND label = backend');
+    await waitFor(() => expect(screen.queryByTestId('query.filters.applied')).toBeNull());
+    expect(screen.queryByTestId('query.filters.form')).toBeNull();
+    expect(screen.queryByTestId('query.filters.error')).toBeNull();
+    fireEvent.click(screen.getAllByTestId('query.filters.option').find((node) => node.textContent === 'Ours')!);
+    await waitFor(() => expect(screen.getByTestId('query.filters.applied')).toHaveTextContent(/^Applied: Ours$/));
+    expect(screen.queryByTestId('query.filters.form')).toBeNull();
     // a second filter under the same name is refused in words; cancelling closes the form
     fireEvent.click(screen.getByTestId('query.filters.save-as'));
     fireEvent.change(screen.getByTestId('query.filters.name'), { target: { value: 'ours' } });
@@ -340,7 +396,7 @@ describe('the query field of the task overview (WM-11)', () => {
     putEvents(t.store, t.org, [
       event(t, t.org, { kind: 'filter.profile', ref: FILTER, author: OTHER }, { name: 'All', shared: true, query: '' }),
     ]);
-    mount(t, '?query=status%20%3D%20todo');
+    mount(t, '#query=status%20%3D%20todo');
     await waitFor(() => expect(screen.getAllByTestId('query.filters.option')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('query.filters.option'));
     await waitFor(() => expect(input().value).toBe(''));

@@ -275,8 +275,8 @@ describe('the completion of the query field', () => {
     expect(options('assignee = ')).toEqual(['currentUser()', '"Ada Lovelace"']);
     expect(options('assignee IN (Ada, ')).toEqual(['currentUser()', '"Ada Lovelace"']);
     expect(options('topic = ')).toEqual(['Security']);
-    expect(options('sprint IN ')).toEqual(['openSprints()', 'futureSprints()', 'closedSprints()']);
-    expect(options('task IN ')).toEqual(['linkedTasks()', 'watchedBy()', 'childrenOf()']);
+    expect(options('sprint IN ')).toEqual(['(', 'openSprints()', 'futureSprints()', 'closedSprints()']);
+    expect(options('task IN ')).toEqual(['(', 'linkedTasks()', 'watchedBy()', 'childrenOf()']);
     expect(options('task = ')).toEqual([]);
     expect(options('created > ')).toEqual(expect.arrayContaining(['now()', 'startOfDay()', 'endOfWeek()']));
     expect(options('due < ')).toContain('startOfDay()');
@@ -296,6 +296,31 @@ describe('the completion of the query field', () => {
     expect(options('sprint = ')).toEqual([]);
     expect(options('workflow_status = ')).toEqual([]);
     expect(options('a = 1, ')).toEqual(['AND', 'OR', 'ORDER BY']);
+  });
+
+  it('offers the values of the field inside the list of an IN, and after a bare IN only a bracket or a list function', () => {
+    const STATUSES = ['todo', 'inProgress', 'completed'];
+    // the bracket that opens the list is a place of a value, never of a clause
+    expect(options('status IN (')).toEqual(STATUSES);
+    expect(options('status NOT IN (')).toEqual(STATUSES);
+    expect(options('status IN (todo, ')).toEqual(STATUSES);
+    expect(options('status IN (i')).toEqual(['inProgress']);
+    expect(options('topic IN (')).toEqual(['Security']);
+    expect(options('assignee IN (')).toEqual(['currentUser()', '"Ada Lovelace"']);
+    expect(options('label IN (')).toEqual(['backend']);
+    expect(options('label NOT IN (backend, ')).toEqual(['backend']);
+    expect(options('cf[Phase] IN (')).toEqual(['"Fix it"']);
+    // after a bare IN: the bracket, and the list functions of the field's kind where it has some
+    for (const text of ['status IN ', 'status NOT IN ', 'assignee IN ', 'label IN ']) {
+      expect(options(text)).toEqual(['(']);
+    }
+    // a field of IDs takes the list functions that give IDs, as the resolver does (`function_form` checks the kind)
+    expect(options('topic IN ')).toEqual(['(', 'openSprints()', 'futureSprints()', 'closedSprints()']);
+    // what the completion offers is what the parser takes: no value right after IN
+    expect(options('status IN t')).toEqual([]);
+    // a bracket that opens a group, not a list, still stands before a clause
+    expect(options('status = todo AND (')).toContain('status');
+    expect(options('NOT (')).toContain('status');
   });
 
   it('offers AND, OR and ORDER BY after a clause and ASC, DESC after an order field', () => {

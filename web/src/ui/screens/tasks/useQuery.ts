@@ -1,4 +1,4 @@
-// The query of the task overview (ADR-906 section 6, work package WM-11): the text of the address's `q` turned into
+// The query of the task overview (ADR-906 section 6, work package WM-11): the text of the address's `#query=` turned into
 // what the page asks of the hub and what it evaluates itself (`core/query/search.ts`). The names a query reads are the
 // sealed profiles of the route's organization - its workgroups, topics, people, labels, the statuses, resolutions and
 // own types of work management and its custom fields -, pulled once while a query is set; a key (`SEC-12`) is resolved

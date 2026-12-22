@@ -17,6 +17,9 @@ import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { seedWork, type WorkSeed } from './helpers/work.ts';
+import { WEB_DIR } from './fixtures/env.ts';
+import { readCalm } from './volume/calm-allow.ts';
+import { CALM, calmCheck, MAX_ROWS } from './volume/calm.ts';
 
 // seeding through the hub's routes takes longer than a test's default time beside the other projects
 test.describe.configure({ timeout: 150_000 });
@@ -67,11 +70,32 @@ async function apply(page: Page, text: string): Promise<void> {
   await page.getByTestId('query.apply').click();
 }
 
+test('the task overview with the empty query field stays a calm landing page (ADR-796 C2, C3)', async ({
+  page,
+  baseURL,
+}, info) => {
+  await setUp(page, baseURL!);
+  expect(await calmCheck(page, info, 'route:/o/:org/tasks')).toEqual([]);
+  // the guard reads the overview as a full list (its `Page` marks it so), which C2 and C3 do not judge: the figures of
+  // the field at rest are held to the bounds of a landing page here
+  const record = readCalm(WEB_DIR)
+    .filter((item) => item.project === info.project.name)
+    .at(-1)!;
+  for (const size of ['desktop', 'phone'] as const) {
+    expect(record[size].height).toBeLessThanOrEqual(CALM[size].max);
+    expect(record[size].rows).toBeLessThanOrEqual(MAX_ROWS);
+    expect(record[size].list ?? '').not.toMatch(/query/);
+  }
+});
+
 test('the completion offers the names of the organization, and an option replaces the word at the caret', async ({
   page,
   baseURL,
 }, info) => {
   await setUp(page, baseURL!);
+  // every address the page asks for, the page itself on a reload included
+  const sent: string[] = [];
+  page.on('request', (request) => sent.push(decodeURIComponent(request.url())));
   const input = page.getByTestId('query.input');
   await input.fill('topic = Pay');
   const suggestions = page.getByTestId('query.suggestions');
@@ -86,8 +110,14 @@ test('the completion offers the names of the organization, and an option replace
   await suggestions.getByTestId('query.suggestion').click();
   await expect(input).toHaveValue('topic = Payments');
   await expect(input).toBeFocused();
+  // the hub part goes to the hub as the list's tree of IDs
+  const listed = page.waitForRequest((request) => /\/tasks\?.*query=/.test(request.url()));
   await page.getByTestId('query.apply').click();
-  await expect(page).toHaveURL(/[?&]query=topic/);
+  await listed;
+  // the text stands in the fragment, which the browser never sends: no request of the page names it
+  await expect(page).toHaveURL(/#(.*&)?query=topic/);
+  expect(new URL(page.url()).search).not.toContain('query');
+  expect(sent.filter((url) => /Payments|topic(\+| )=/.test(url))).toEqual([]);
   await expect(page.getByTestId('query.problem')).toHaveCount(0);
 });
 

@@ -37,7 +37,7 @@
 // workgroups, paged by the hub), searched by the title of the filter card; the other filters give way to it.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
+import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
@@ -168,9 +168,10 @@ const VIEW_KEYS = [
 ] as const;
 /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
 const WORK_STATE = 'work_state';
-/** The text of a query of the query language (`?query=`, ADR-906 section 6, WM-11): only while the hub has work management
- *  on; a saved view keeps none (the saved filter keeps a query, `QueryBar`). */
-const QUERY = 'query';
+/** The text of a query of the query language (`#query=`, ADR-906 section 6, WM-11): in the fragment, like the search
+ *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
+ *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
+const QUERY = QUERY_TEXT_KEY;
 const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
 /** A button among the tools of the page's head (the design's quiet button). */
 const HEAD_BUTTON =
