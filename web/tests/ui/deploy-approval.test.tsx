@@ -370,6 +370,9 @@ describe('the approval page', () => {
     made.hub.append(made.target.id, entry);
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
     await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    await waitFor(() => expect(screen.getByTestId('deploy.reload')).toBeEnabled());
+    // the page stops before the passkey step: no refusal of `sign` reaches the person as an error
+    expect(screen.queryByTestId('deploy.notice')).toBeNull();
     expect(made.auth.state.gestures).toBe(gestures);
     expect(made.hub.signatures).toHaveLength(0);
   });
@@ -542,7 +545,7 @@ describe('the approval page', () => {
     made.page(id);
     await ready();
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
-    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
     expect(notice()).toHaveAttribute('data-kind', 'unclear');
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
     made.t.client.on(made.signatures, store);
