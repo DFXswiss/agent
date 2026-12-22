@@ -6,8 +6,8 @@ that reason: a finished change did not run its suite "until develop stops moving
 every move and went idle with "develop moved again, merged, not tested". The session rules (`images/harness/RULES.md`,
 "A moved target branch is never a reason to wait") forbid it; this check catches the case when it happens anyway.
 
-**Which sessions** (`run_once`, in the branch keeper's tick, `keeper.TICK_S`): the main sessions of the tasks with a
-pull request they opened on this device (`CANDIDATES`: the keeper's candidates and also pull requests from a fork).
+**Which sessions** (`run_once`, in the tick of the daemon task `github_pr_watch`, `events.TICK_S`): the main sessions
+of the tasks with a pull request they opened on this device (`CANDIDATES`, also pull requests from a fork).
 A turn end is named by the ID of the session's last assistant message. Its check is stored in `runner.moved_target`
 (runner migration `0059_moved_target`) and is final once its outcome is known - no excuse, legitimate, a conflict,
 nothing to work on, answered or exhausted - so a turn end is counted and answered once, also over a restart of the
@@ -83,7 +83,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.github import app, keeper, ops, pulls, quota
+from agent_runner.github import app, ops, pulls, quota, stand_in
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations import records as op_records
@@ -95,6 +95,19 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import results
 
 ALERT = "target_moved_idle"
+ACTIVE = frozenset({"idle", "suspended"})
+"""The states of a session whose turn end is checked and answered: never during a turn."""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A pull request a task opened on this device, with the task's newest live main session (`CANDIDATES`)."""
+
+    session_id: str
+    repo: str
+    number: int
+
+
 MAX_ANSWERS = 2
 COUNTS_ATTRIBUTE = "github_moved_target_counts"
 LINE = speaker.check(speaker.PLATFORM_RULE)
@@ -551,7 +564,7 @@ def state_of(pull: dict[str, Any]) -> str:
 
 async def conflicted(
     client: GitHubClient | None,
-    items: Iterable[keeper.Candidate],
+    items: Iterable[Candidate],
     *,
     client_of: Callable[[str], Awaitable[GitHubClient]] | None = None,
 ) -> tuple[str, str]:
@@ -584,8 +597,9 @@ async def conflicted(
     return (READY, "") if ready else (CLEAN, ", ".join(clean))
 
 
-async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Candidate]) -> tuple[str, str]:
-    """`conflicted` with the identity the keeper uses for the session; `UNKNOWN` when it cannot be asked now."""
+async def _github(deliverer: Any, session: LocalSession, items: list[Candidate]) -> tuple[str, str]:
+    """`conflicted` with the identity the task's operations use (`stand_in.client_data`); `UNKNOWN` when it cannot be
+    asked now."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         owner = await acting.writing_owner(env.context, conn, session)
@@ -593,15 +607,15 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
         return UNKNOWN, ""
     caller = quota.CALLER.set(("keeper", session.id))
     try:
-        operation, data, settings = await keeper._client_data(env, session, owner)
+        operation, data, settings = await stand_in.client_data(env, session, owner)
         allowed = [item for item in items if settings.allows(item.repo)]
         async with contextlib.AsyncExitStack() as stack:
             opened: dict[str, GitHubClient] = {}
 
             async def client_of(repo: str) -> GitHubClient:
                 """The client of one repository (`ops.on_repo` with a reading type: a company account's App reads with a
-                read-only token of exactly that repository, ADR-681 section 2 - never the keeper stand-in's push
-                scope, the check only reads)."""
+                read-only token of exactly that repository, ADR-681 section 2 - never the stand-in's push scope, the
+                check only reads)."""
                 if repo.lower() not in opened:
                     scoped = ops.identity_client(env.context, ops.on_repo(operation, repo, ops.READ_PULLS), data)
                     opened[repo.lower()] = await stack.enter_async_context(scoped)
@@ -611,7 +625,7 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
                 if (await client_of(item.repo)).low():
                     return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
             return await conflicted(None, allowed, client_of=client_of)
-    except (keeper.Skip, ops.NotConnected, GitHubError, app.NotInstalled):
+    except (stand_in.Skip, ops.NotConnected, GitHubError, app.NotInstalled):
         return UNKNOWN, ""  # a company account's App not installed on a repository: GitHub cannot say (ADR-681)
     finally:
         quota.CALLER.reset(caller)
@@ -649,7 +663,7 @@ async def _turn(env: SessionEnv, session: LocalSession) -> tuple[str, str] | Non
         return message, await results.final_text(conn, env.storage_key, session)
 
 
-async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) -> str | None:
+async def check(deliverer: Any, session_id: str, items: list[Candidate]) -> str | None:
     """One session (module docstring): `found` (answered), `waiting` (counted, the answer follows in a later tick),
     `exhausted`, `legitimate`, `conflict`, `ready`, `none`, `unknown` (asked again in a later tick), or None when its
     turn end was checked already or names no moved target branch. A final check of the last turn (`settled`) reads
@@ -660,7 +674,7 @@ async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) 
         before = await stored(conn, session_id)
         since = await turn_start(conn, session_id)
         done = await settled(conn, session_id, since)
-    if session is None or session.state not in keeper.ACTIVE or done:
+    if session is None or session.state not in ACTIVE or done:
         return None
     answers = 0 if before is None else before.answers
     turn = await _turn(env, session)
@@ -695,7 +709,7 @@ async def _new_case(
     deliverer: Any,
     session: LocalSession,
     message: str,
-    items: list[keeper.Candidate],
+    items: list[Candidate],
     answers: int,
     *,
     since: datetime | None,
@@ -743,7 +757,7 @@ async def _free(deliverer: Any, session_id: str) -> LocalSession | None:
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)
         waiting = await queue.open_rows(conn, session_id)
-    if current is None or current.state not in keeper.ACTIVE or waiting or session_id in deliverer.wanted:
+    if current is None or current.state not in ACTIVE or waiting or session_id in deliverer.wanted:
         return None
     return None if credit.deferred(env, current) else current
 
@@ -798,9 +812,17 @@ async def _accepted(env: SessionEnv, answer: str) -> bool:
         return await cur.fetchone() is not None
 
 
-CANDIDATES = keeper.CANDIDATES.replace(" AND NOT o.result ? 'fork'", "")
-"""The keeper's candidates (`keeper.CANDIDATES`) and also the pull requests a task opened from a fork: the keeper never
-merges into a fork, but the check only reads what GitHub says of the pull request in the original repository."""
+CANDIDATES = (
+    "SELECT DISTINCT ON (m.id, lower(o.params->>'repo'), (o.result->>'number')::int) m.id::text, o.params->>'repo',"
+    " (o.result->>'number')::int FROM runner.operation o JOIN LATERAL (SELECT s.id FROM runner.session s"
+    " WHERE s.task_id = o.task_id AND s.depth = 0 AND s.ended_at IS NULL ORDER BY s.created_at DESC, s.id DESC"
+    " LIMIT 1) m ON true WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
+    " AND jsonb_typeof(o.result->'number') = 'number'"
+    " ORDER BY m.id, lower(o.params->>'repo'), (o.result->>'number')::int, o.created_at DESC"
+)
+"""Every pull request a task opened on this device (`github.create_pull_request` succeeded), also from a fork - the
+check only reads what GitHub says of the pull request in the original repository -, with the task's newest live main
+session (the branch keeper's candidates and its fork candidates before ADR-1316 P9a)."""
 
 
 async def run_once(deliverer: Any) -> None:
@@ -809,8 +831,8 @@ async def run_once(deliverer: Any) -> None:
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         cur = await conn.execute(CANDIDATES)
-        found = [keeper.Candidate(str(row[0]), str(row[1]), int(row[2])) for row in await cur.fetchall()]
-    by_session: dict[str, list[keeper.Candidate]] = {}
+        found = [Candidate(str(row[0]), str(row[1]), int(row[2])) for row in await cur.fetchall()]
+    by_session: dict[str, list[Candidate]] = {}
     for item in found:
         by_session.setdefault(item.session_id, []).append(item)
     for session_id, items in by_session.items():

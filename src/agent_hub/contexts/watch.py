@@ -153,9 +153,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`),
   the branches, the head, the base tip of a conflict and whether the title and text are due to be judged again
   (`text_due`: the reader's head, base, base tip or GitHub's `updated_at` moved since the mark the last judgement was
-  made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub
-  only for what the hub asks it to - the conflicting files and the notice of a conflict (the keeper's merge, P9) and
-  the title and text while `text_due` (P7), whose judgement it reports with the mark (`Item.text_mark`). Every item
+  made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only
+  for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a
+  conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports
+  with the mark (`Item.text_mark`). Every item
   carries `core`; a link of a listed repository whose item carries neither `pull` nor `unbound` (before its first
   report named it, or while the reader does not keep the repository current) is reported `checking` and read by no
   device (ADR-1316 section 5: no device fallback); past the bound its `untold` names the reader's state as the hub's own
@@ -217,10 +218,11 @@ NEWEST_MAIN = (
 )
 TELL_AFTER_S = 300
 """A conflict of an open task whose current key no session of the task was told of, untold for this long since
-`conflict_at` (`_watch`: newer keys of a conflict nobody was told of do not restart it) (two ticks of the
-device, `keeper.TICK_S`, and a margin), or for which a notice waits (`hub.pr_link_notice`), is ordered told: its
-assignment item carries `tell` true, and the device tells the session itself in every live state instead of leaving
-an idle or suspended one to the branch keeper's round (module docstring, "Bound")."""
+`conflict_at` (`_watch`: newer keys of a conflict nobody was told of do not restart it) (two ticks of the device,
+`agent_runner.github.events.TICK_S`, and a margin), or for which a notice waits (`hub.pr_link_notice`), is ordered told:
+its assignment item carries `tell` true, and an older device tells the session itself in every live state instead of
+leaving an idle or suspended one to the branch keeper's round (module docstring, "Bound"); a device without the keeper
+(ADR-1316 P9a) tells every live session itself and needs no `tell`."""
 BOUND_S = 900
 """The bound (ADR-608, "Worst-case delay"): a link of an open task whose current conflict no session of the task was
 told of for this long, or that no report read for this long, is `untold` with its reason (`untold`), shown with the

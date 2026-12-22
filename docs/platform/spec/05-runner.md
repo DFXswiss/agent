@@ -4503,99 +4503,47 @@ key after the account is checked, registers it with `POST /user/ssh_signing_keys
 (`signing:"registered"`); GitHub's `403`/`404` (scope `write:ssh_signing_key` missing) is `signing:"scope_missing"`,
 another refusal `signing:"refused"`; the connection is stored either way.
 
-### 11.5 Pull-request state (removed), branch keeper, conflict watch, auto-merge and auto-fix
+### 11.5 Pull-request state (removed), branch keeper (removed), conflict watch, auto-merge and auto-fix
 
 No device reads the state of a pull request: the device request `github.pull_status` (ADR-084 §2, KOR-48) is removed.
 The hub keeps the state of the pull requests of the core repositories itself (ADR-1137), and the agent tool and the web client read it there (ADR-1316 work package P2; 11-agent-access.md §8.4, 06-web.md §5.6).
 
-The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3) keeps numbered series as described there.
-In an
-ID series it converts the branch's new numbered migrations to IDs (bytes unchanged) and moves the branch's new ID
-migrations after them, or restamps an ID that is not unique together with the branch's later ID migrations, in the
-merge commit; the IDs come from the time of the round or one above every ID of the base, the branch and the open pull
-requests that share one, skip every ID another open pull request has, and never pass 14 digits (ADR-504 §6).
-On a
-repair branch (ADR-504 §7) it renames nothing in the repaired series and its notice ends with the repair sentence.
+The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3, HOT-43) left the runner with ADR-1316 work package P9a (pull request #1965): the device merges no base into a branch, renames no migration and writes no branch keeper notice; the hub detects a conflict and orders its fix (ADR-1088, decision D-4: the session makes every commit itself).
+The daemon task `github_branch_keeper` is replaced by `github_pr_watch`, which runs the conflict watch and then the moved-target check every `events.TICK_S` (120 s).
+The text of `github.merge`'s migration refusal (ADR-855), formerly the keeper's note, is `github.migration_note.merge_refusal`; it reads nothing.
+An older runner keeps its keeper; its rows in `runner.branch_keeper` of another outcome than `conflict` are replaced by a newer runner's conflict on the same tip.
 
-**The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper.
-`GET
-/v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
-linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
-the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip.
-GitHub's `mergeable` false only
-starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so the conflict
-counts once the keeper's merge of the current base tip into the head confirms it - also for a pull request from a
-fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
-`mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0).
-The keeper's
-watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
-steps the rules allow - a signed merge commit on the fork's branch -, never a rebase.
-A pull request a task moved
-into the repository before (a succeeded `github.create_branch` of the task in the repository at the fork's head
-commit, `keeper.moved`) is `checking` and told no more.
-A new conflict - a base tip without a keeper
-row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
-comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge.
-An idle
-or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
-turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
-until the turn ends and tells the agent at its next tool answer (#498); for a `failed` or `stopped` session the notice
-is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
-the open task where ADR-608 §3 allows it.
-The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
-device are handed over the same way.
-**The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the
-assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
-Its report names the pull request in the
-clear (`pull {repo, number}`); once the hub's own records tie that pull request to the link's task
-(`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while
-GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head
-and base tip, derived by the hub from its reader's row -, which the watch reports as it is, with no read of the pull
-request for its state, no base tip read and no batch query.
-The device then reads GitHub with the task's identity only where the hub asks for it: for a `conflict`, the pull
-request once for its head repository (the reader keeps no fork, so a fork's conflict is told as a fork's and
-`keeper.moved` is asked, as for a link read at GitHub), and the keeper's merge on exactly the head and base tip the
-hub names, the conflict's key and row, reading only their merge base (the conflicting files), and the migration note
-of the notice on the same tip and head;
-while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last
-judgement), the pull request for its title and text, the base tip, the rule on a new tip and the changed files when
-the text changed; that judgement goes back with the hub's `text_mark`.
-A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316
-section 5, no device fallback).
-A link the reader does not cover (another organization, a repository it does not read,
-an older hub without `core_repos`, or an item marked `unbound`) is read as above.
+**The central conflict watch** (`github.watch`, ADR-608) runs first in each tick.
+`GET /v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or linked the pull request and in whatever state that session is; the device opens each with the workgroup key.
+A link the hub's reader does not cover is read at GitHub: the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip.
+GitHub's `mergeable` false only starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so a new conflict counts once GitHub reported it in two rounds in a row on the same base tip and head (`watch._confirmed`); until then, and for `mergeable` null with the `mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0).
+The device merges nothing to confirm or describe a conflict.
+A pull request a task opened from its identity's fork and moved into the repository before (a succeeded `github.create_branch` of the task in the repository at the pull request's head commit, `watch.moved`) is `checking` and told no more.
+A new conflict - a base tip without a row, a row of another outcome, or a conflict that comes back after the pull request was read `clean` - gets a `conflict` row in `runner.branch_keeper` without a file list; a new head on a tip whose conflict row stands is the same conflict and is not told again.
+The notice (`watch._notice`, sender line `PLATFORM_BRANCH`) names the pull request, its branch, the base and the base tip, and asks for a signed merge commit into the pull request's branch (also the branch in a fork) with `github.merge_base`, which names the conflicting files;
+it names no files, no fork and no migration note, and depends only on what its prompt ID binds, so one prompt ID carries one text.
+Every live session is told by the watch itself: an idle or suspended one at once (resumed), a session in a turn (`working`, `agent_starting`, `prompt_delivering`) through its guest, which holds the notice until the turn ends and tells the agent at its next tool answer (#498);
+for a `failed` or `stopped` session the notice is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of the open task where ADR-608 §3 allows it.
+The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this device are handed over the same way, under the row's prompt ID with the row's text.
+**The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
+Its report names the pull request in the clear (`pull {repo, number}`);
+once the hub's own records tie that pull request to the link's task (`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head and base tip, derived by the hub from its reader's row -,
+which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query.
+A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
+The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
+that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
+A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback).
+A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`, or an item marked `unbound`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
-A pull request
-a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main
-session only and told by
-the watch in every live state - never by the keeper, which must not merge into another task's branch.
-An untold keeper
-notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
-merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list.
-The links' rounds run at most eight at
-a time (`watch.PARALLEL`).
-A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
-same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
-count: that conflict was fixed and came back).
-The watch reads as the keeper acts, for the task owner while the owner
-still writes in the workgroup (`acting.writing_owner`, ADR-636; `owner_gone`/`no_owner` otherwise), whoever started the
-last turn.
-An idle or suspended session on a head branch protected in the workgroup, which the keeper leaves alone, is
-told by the watch; a notice counts as told once the
-session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
-is sealed for the hub; a notice is attributed in the audit to the person of the last turn, else to the person sealed
-into a notice the hub relays for the link (ADR-636: attribution only).
-A link the device could not read or open is reported `checking`, so it goes
-behind the others in the hub's order.
-ADR-608 amendment of 2026-12-12: an assignment item with `tell` true is the hub's order to tell its conflict by the
-watch itself in every live state - an idle or suspended session too (resumed), with the keeper's prompt ID and text,
-so the conflict is still told once; the device decides nothing about it and `tell` absent or false leaves an idle
-session to the keeper as above.
-Every report of `checking`, and of a conflict not told, carries `reason`: what
-happened this round - `unopened` (no record of the session, a link or epoch it cannot open), `owner_gone`/`no_owner`,
-`identity`, `not_connected`, `repo_not_allowed`, `quota`, `pending` (GitHub or the keeper's merge has not settled it),
-`github`, `failed`; for a conflict `keeper` (left to the keeper's round), `waiting` (a person's prompt, a pause or the
-session's lock comes first), `handed` (not taken yet), `in_turn` (the same files on the same head in a turn).
+A pull request a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main session only and told by the watch in every live state.
+The links' rounds run at most eight at a time (`watch.PARALLEL`).
+A session in a turn that holds or took a notice of the pull request's conflict for an older base tip and the same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not count: that conflict was fixed and came back).
+The watch reads GitHub for the task owner while the owner still writes in the workgroup (`acting.writing_owner`, ADR-636; `owner_gone`/`no_owner` otherwise), whoever started the last turn.
+A notice counts as told once the session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it is sealed for the hub; a notice is attributed in the audit to the person of the last turn, else to the person sealed into a notice the hub relays for the link (ADR-636: attribution only).
+A link the device could not read or open is reported `checking`, so it goes behind the others in the hub's order.
+ADR-608 amendment of 2026-12-12: an assignment item with `tell` true was the hub's order to tell an idle or suspended session by the watch itself instead of the keeper; a runner without the keeper (ADR-1316 P9a) tells every live session itself and reads no `tell`.
+Every report of `checking`, and of a conflict not told, carries `reason`: what happened this round - `unopened` (no record of the session, a link or epoch it cannot open), `owner_gone`/`no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `pending` (GitHub has not settled it, or a new conflict waits for its second report), `github`, `failed`;
+for a conflict `waiting` (a person's prompt, a pause or the session's lock comes first), `handed` (not taken yet), `in_turn` (the same conflict on the same head in a turn); `keeper` (left to the keeper's round) comes only from an older runner.
 An item
 may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
 item carries, like any link.
@@ -4660,7 +4608,7 @@ longer awaits the attempt; an attempt the daemon stopped in during the merge cal
 **Auto-fix: the hub's orders "fix merge conflicts"** (`github.autofix`, ADR-1088 section 6): the hub decides from its
 central pull request state; the device reads nothing of GitHub for it and only hands over (ADR-820).
 The daemon task `github_fix_orders` fetches `GET /v1/device/fix-orders` with every hint `fix_order_now {}` and, for a
-lost hint, with the branch keeper's tick.
+lost hint, with the conflict watch's tick (`events.TICK_S`).
 The answer is `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`: `text`
 the instruction the hub built (v2 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
 for that session; `chat` `{repo, number, head_sha, base_ref, base_sha}` for the chat event; `rehand_after_s` and
@@ -4690,14 +4638,14 @@ watching task, not for the link: `open` whether the task has such an order open 
 (`<owner>/<name>#<number>`, possibly none) those orders fix.
 The hub cannot read a sealed link, so the watch matches itself: it holds back only a link whose own pull request,
 opened on the device, is in `fixing` (the repository compared without case; an entry of another form names none).
-That link's conflict is read and reported with the reason `handed`, and the watch, a relayed notice and the keeper hand
-no conflict notice of it (the link is no candidate of the keeper), so a conflict gets one prompt; every other conflicting
+That link's conflict is read and reported with the reason `handed`, and neither the watch nor a relayed notice hands
+a conflict notice of it, so a conflict gets one prompt; every other conflicting
 pull request of the task is told as before.
 
 **The hub's notices to sessions** (`agent_runner.notices`, ADR-1316 P4, rule E-88): the hub writes the text of every
 notice it sends to a session and decides who gets it; the device writes no text and judges nothing.
 The daemon task `notices` fetches `GET /v1/device/notices` with every hint `notice_now {}` and, for a lost hint, with
-the branch keeper's tick.
+the conflict watch's tick (`events.TICK_S`).
 The answer is `{notices: [{id, kind, session_id, prompt_id, text, line, covers}]}`, only of sessions this device runs:
 `text` the hub's prompt, handed unchanged; `line` the hub's sender line, shown after the platform's mark; `prompt_id`
 the same for every hand-over of the notice to its session; `covers` the stored notices the one prompt carries.

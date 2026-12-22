@@ -104,7 +104,7 @@ attempt of a task the device may no longer read, so those rows go with the wipe.
 **Consumer** (incident of 2026-12-15): the round's reads of a link (an outcome settled from the pull request, the
 dispatch, the Ready marking; the facts are the hub's, ADR-1316 P5) are the type of work `KIND` (`quota.CALLER`, set by
 `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below the
-background floor like the keeper's, and the meter counts them as their own consumer
+background floor like the conflict watch's, and the meter counts them as their own consumer
 (`agent_runner_github_requests_total{type="auto_merge"}`).
 An attempt (`carry_out`) is `ATTEMPT_KIND` without a session, in the read lane: it reads under `github.merge`'s lock of
 the base, and a read held at the background floor would keep every merge onto that base waiting until the reset. As
@@ -134,7 +134,6 @@ from agent_runner.github import (
     app,
     approval_gate,
     checks_rule,
-    keeper,
     merge,
     merge_release,
     ops,
@@ -142,6 +141,7 @@ from agent_runner.github import (
     quota,
     ready_rule,
     review_rule,
+    stand_in,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -634,7 +634,7 @@ async def scope_of(env: SessionEnv, target: Target) -> tuple[Any, WorkgroupSetti
         settings = None if session is None else await workgroup_settings.load(conn, env.storage_key, session.wg_id)
     if session is None or owner is None or settings is None or not settings.allows(target.repo):
         return None
-    return keeper.Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id), settings
+    return stand_in.Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id), settings
 
 
 @contextlib.asynccontextmanager

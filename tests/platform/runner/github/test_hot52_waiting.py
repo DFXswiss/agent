@@ -9,14 +9,12 @@ asked GitHub at the same moment as the waiting steps.
 
 from __future__ import annotations
 
-import asyncio
-from typing import Any, cast
+from typing import Any
 
 import psycopg
 import pytest
 
 from agent_guest import contract_version
-from agent_runner.github import keeper
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.subagents import guest_features
@@ -227,43 +225,11 @@ def test_a_failed_pre_check_names_what_failed() -> None:
     assert pipeline_module._detail(ValueError()) == ""
 
 
-def test_the_keeper_waits_while_operations_wait_for_github(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Pipeline:
-        waiting = True
-
-        def github_waiting(self) -> bool:
-            return self.waiting
-
-    context: Any = type("Context", (), {})()
-    assert not keeper._github_waiting(context)  # no pipeline
-    found = Pipeline()
-    monkeypatch.setattr(pipeline_module, "existing", lambda _context: found)
-    assert keeper._github_waiting(context)
-    found.waiting = False
-    assert not keeper._github_waiting(context)
-    # `keep` itself skips the candidate before it reads anything (no session, no client: an empty environment)
-    found.waiting = True
-    deliverer: Any = type("Deliverer", (), {"env": type("Env", (), {"context": context})()})()
-    with pytest.raises(keeper.Skip) as skipped:
-        asyncio.run(keeper.keep(deliverer, keeper.Candidate("s", REPO, 1)))
-    assert str(skipped.value) == "github_waiting"
-
-
-def test_a_keeper_round_skips_while_operations_wait_for_github(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`keeper.keep` asks nothing - not even the store - while the pipeline's operations wait for GitHub."""
-    monkeypatch.setattr(keeper, "_github_waiting", lambda _context: True)
-    deliverer: Any = type("Deliverer", (), {"env": type("Env", (), {"context": object()})()})()
-    with pytest.raises(keeper.Skip) as skipped:
-        asyncio.run(keeper.keep(deliverer, cast(Any, None)))
-    assert str(skipped.value) == "github_waiting"
-
-
 def test_a_wait_of_an_operation_whose_session_is_gone_holds_nothing(
     store_dsn: str, github: GitHub, tmp_path: Any
 ) -> None:
     """Review 1 of the merge of develop: an operation held for GitHub whose session the device no longer knows is
-    refused (`not_found`) and waits for GitHub no more, so the branch keeper does not skip its rounds until a
-    restart."""
+    refused (`not_found`) and waits for GitHub no more, so background work does not wait for it until a restart."""
 
     async def body(r: R10) -> None:
         sid = await r.session()

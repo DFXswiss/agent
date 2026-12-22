@@ -365,7 +365,6 @@ VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
     ("merge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),  # the merge, with its commit title and message
     ("rebase.py", "path"): None,  # the ref of the rebased branch
-    ("keeper.py", "ref"): None,  # the ref of the kept branch
     ("device_flow.py", "SIGNING_PATH"): None,  # the account's signing key, titled by the platform
     ("revoke.py", "PATH"): None,  # the revocation of a token
     ("client.py", "url"): None,  # a Git fetch (upload-pack)

@@ -9,6 +9,8 @@ The statements below that D-1 is open, and the exception to E-62 and KM-36 it na
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): one shared credential provider on the hub holds that key; section 9 keeps the question as it was asked.
 Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396): for image builds D-6 is narrowed - the build VM receives no registry token and no read token; the central executor reads the code and pushes.
 The loop of the image builds - the heads of the build rules' branches, their queue and the placement of the build VM - is the part of P11b for image builds and runs on the hub; the central executor carries out only the calls with a credential, on the hub's order.
+Work package P9a done by pull request #1965 (2026-12-22, stacked on P3, #1968): the branch keeper (`github/keeper.py`, `github/keeper_migrations.py`, the daemon task `github_branch_keeper`) left the runner as D-4 decided;
+the hub's auto-fix of ADR-1088 detects a conflict and instructs the responsible session, the watch tells every watching session without a GitHub read of its own for a conflict the hub names, and the moved-target check (P9b, D-5) is still open.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -164,7 +166,7 @@ The inventory lists them with their items:
 - P6: the auto-merge is carried out on the hub (with the write credential of D-1, `criteria` as D-7 says); the owner settled D-1 on 2026-12-19, and ADR-1660 builds the hub's merge executor on the shared credential provider of DFX Agent's one App.
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
-- P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
+- P9: the branch keeper and the moved-target check run on the hub (D-4, D-5); P9a, the branch keeper, is done (#1965), P9b, the moved-target check, is open.
 - P10: the approval gate runs as a job of the hub (its check run `agent/approval` with the write credential of D-1; it moves into the hub process as D-3 says); it waits for the owner's decision D-1.
 - P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); it waits for the owner's decision D-1.
 - P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); a CI job gets its code as D-6 says.

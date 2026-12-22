@@ -632,35 +632,35 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, elect, local-state
-  - Where: `src/agent_runner/github/keeper.py` `run_once` (1484), `candidates` (392), `CANDIDATES` (289), `FORK_CANDIDATES` (300), `TICK_S` (201), `_one` (1461), `running` (1450); scheduled by `src/agent_runner/github/tasks.py` `run_keeper`
-  - Decides: a round every 120 s after the previous one ended; candidates are the pull requests whose `github.create_pull_request` succeeded on this device and whose task has a live main session here, plus the hub's assignment (`watch.extra`).
+  - Where: `src/agent_runner/github/events.py` `TICK_S`; scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`); the branch keeper's own round and candidates (`keeper.run_once`, `candidates`) were removed by ADR-1316 work package P9a (pull request #1965)
+  - Decides: a tick of the conflict watch and the moved-target check every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices).
   - Package: WP-28
 - ID: GA-40
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, policy-check, admit
-  - Where: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
   - Decides: conflict → notice; clean without findings → nothing; findings without renames → notice; renames and a clean workspace and a signer → the keeper commits a merge, moves the branch ref and replaces the workspace; otherwise `behind`.
   - Package: WP-28
 - ID: GA-41
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, admit, policy-check
-  - Where: `src/agent_runner/github/keeper.py` `keep` (1134-1149), `_client_data` (1105), `owner_writes` (1120), `Stand` (355), `_keep` (1409)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1134-1149), `_client_data` (1105), `owner_writes` (1120), `Stand` (355), `_keep` (1409)
   - Decides: the acting person is the author of the session's last turn while that person still writes in the workgroup; the task owner must still write there; the repository must be on the workgroup's list; a protected head branch is never touched; the identity is resolved as for a `github.push`.
   - Package: WP-28
 - ID: GA-42
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: local-state, schedule, admit, policy-check
-  - Where: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202)
   - Decides: what a session is told and when: one notice per base tip, older conflict notices dropped, findings told once, a suspended session resumed (a VM start) for a notice, which rounds are skipped from memory (`Seen`, `quiet_heads`).
   - Package: WP-28
 - ID: GA-45
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, policy-check, measure-decide, threshold
-  - Where: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106)
   - Decides: which migrations of a branch get which new number or ID (IDs from the device's clock and the other open pull requests it read), which references are rewritten, when nothing is renamed (`held`, repair branch), and what the note says.
   - Package: WP-28
 - ID: GA-47
@@ -1758,7 +1758,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, admit, choose
-  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `merge_check` (621, 637), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330);
+  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `merge_check` (621, 637), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/migration_note.py` `merge_refusal`, `_renumbered` (the branch keeper's note until ADR-1316 P9a);
     `src/agent_runner/github/migration_numbers.py` `requirements_only` (787, called at 783), `REPAIR_TEXT` (117)
   - Decides: that `github.merge`, in the pre-check and again right before the merge call, refuses `merge_outdated` with the number to take when the pull request's new or changed migrations, read against the current tip of the base, take a number the base took meanwhile, take one twice, leave a gap or change a base migration; that a base without a declaration that fits checks nothing;
     that a rename which keeps the file's bytes and belongs to a repair the review decides (`REPAIR_TEXT`), or in an ID series changes only its `-- requires:` lines, does not block the merge, although the status `agent/migrations` stays red for it;
@@ -1908,7 +1908,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide
-  - Where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
+  - Where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
   - Decides: commit author and committer time, the key title's date, a record's `created_at`, the JWT validity window, the guard's `posted_at`, and the first migration ID of a restamp (GA-45): all from the device's wall clock.
   - Package: WP-27
 - ID: GA-23
@@ -1948,16 +1948,16 @@ covers that.
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, schedule, measure-decide, local-state
-  - Where: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203)
   - Decides: act only for `idle` / `suspended` sessions, give way to any person's prompt, never while a credit or model pause holds the session, skip while the account's budget is low or pipeline operations wait for GitHub.
   - Package: WP-28
 - ID: GA-44
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: local-state, fallback
-  - Where: `src/agent_runner/github/keeper.py` `_open` (1014), `_moved` (859), `opened_merge` (1003), `settle` (988), `drop` (996)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `_open` (1014), `_moved` (859), `opened_merge` (1003), `settle` (988), `drop` (996)
   - Decides: after a crash, whether the branch holds the keeper's merge (then `stale`, the session must check out again) or nothing happened (row dropped).
   - Package: WP-28
 - ID: GA-46
@@ -2125,8 +2125,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule
-  - Where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (20-43)
-  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, then the moved-target check, for its own sessions; a failing part is logged and the loop goes on.
+  - Where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (20-43)
+  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
   - Package: WP-28
 - ID: GB-41
   - Risk: medium
@@ -3325,7 +3325,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: local-state, policy-check
-  - Where: `src/agent_runner/github/keeper.py` `moved` (1250), `MOVED` (1243), `watch` (1204-1240); `src/agent_runner/github/watch.py` the link round (1026-1030)
+  - Where: `src/agent_runner/github/watch.py` `moved`, `MOVED`, `own_forks`, `FORK_CANDIDATES`, `_hub_conflict`, `_github_round` (the branch keeper's `moved` until ADR-1316 P9a)
   - Decides: that the conflict of a pull request from a fork is no longer told (the link is reported `checking`) once this device holds a succeeded `github.create_branch` of the task in the repository itself at the pull request's head commit; a new head counts as the old pull request again.
   - Package: WP-28
 - ID: DW-05
@@ -5385,7 +5385,7 @@ covers that.
 - Module: `src/agent_runner/github/dispatch_facts.py`
   - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
-  - Items: DW-02, DW-03
+  - Items: DW-02, DW-03, GA-38
 - Module: `src/agent_runner/github/executors.py`
   - Items: none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - Module: `src/agent_runner/github/fix_instruction.py`
@@ -5412,10 +5412,6 @@ covers that.
   - Items: none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/label_names.py`
   - Items: none - tells whether a label list or a request names the label `ci` (facts for the hub)
-- Module: `src/agent_runner/github/keeper.py`
-  - Items: DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
-- Module: `src/agent_runner/github/keeper_migrations.py`
-  - Items: DY-01, GA-45
 - Module: `src/agent_runner/github/listing.py`
   - Items: GA-46
 - Module: `src/agent_runner/github/merge.py`
@@ -5432,6 +5428,8 @@ covers that.
   - Items: GB-01
 - Module: `src/agent_runner/github/merge_prep.py`
   - Items: GB-02, GB-03
+- Module: `src/agent_runner/github/migration_note.py`
+  - Items: DY-01
 - Module: `src/agent_runner/github/migration_numbers.py`
   - Items: DY-01, GB-04
 - Module: `src/agent_runner/github/moved_target.py`
@@ -5495,7 +5493,7 @@ covers that.
 - Module: `src/agent_runner/github/snapshot.py`
   - Items: GB-37, GB-38, RV-06
 - Module: `src/agent_runner/github/stand_in.py`
-  - Items: none - the nil ID of the branch keeper's stand-in operation for the identity resolution; it decides nothing
+  - Items: none - the stand-in operation of the identity resolution of the background reads (`Stand`, the nil ID) and its resolution (`client_data`, the branch keeper's until ADR-1316 P9a); it decides nothing
 - Module: `src/agent_runner/github/tarsafe.py`
   - Items: GB-39
 - Module: `src/agent_runner/github/tasks.py`

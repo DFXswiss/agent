@@ -336,7 +336,7 @@ def test_the_facts_and_the_names() -> None:
 )
 def test_the_release_facts_import_without_a_cycle(module: str) -> None:
     """The registration and the pipeline read the release facts from `merge_release`, which imports nothing of the
-    runner: `merge` reaches back into the pipeline (`keeper_migrations` -> `merge_base` -> `archives` -> `snapshot` ->
+    runner: `merge` reaches back into the pipeline (`merge_base` -> `archives` -> `snapshot` ->
     `pipeline.existing`), so a module-level import of `merge` there fails in a fresh interpreter."""
     found = subprocess.run(
         [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, timeout=120, check=False

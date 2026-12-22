@@ -30,7 +30,7 @@ base to the head) against the file names of each directory on the base:
   has to take (`free`).
 
 Any finding blocks the merge (`Assessment.blocked`): `github.merge` assesses the pull request against the current tip
-of its base in its pre-check and again right before it merges, and refuses with `keeper_migrations.merge_refusal`
+of its base in its pre-check and again right before it merges, and refuses with `migration_note.merge_refusal`
 (ADR-855), whether or not any CI runs; a byte-keeping rename of a repair the review decides (`REPAIR_TEXT`) does not
 block there, while the status stays red. `overlaps` names the other open pull requests on the same base whose new
 migrations take a number this one takes too: a hint, since only one of them can be merged first and the other then has
@@ -76,7 +76,7 @@ release shipped. `released.txt` in each series directory (`RELEASED_NAME`, `pars
 - the numbers and IDs of the pull request are judged against the base without the files it moves, so a repair may give
   its files numbers the moved files had.
 
-`Finding.repair` holds the repair text of such a `changed` finding; the status and the keeper's notice name it
+`Finding.repair` holds the repair text of such a `changed` finding; the status and `github.merge`'s refusal name it
 instead of the undo text.
 
 A rename without a duplicate on the base stays `changed`, as before.

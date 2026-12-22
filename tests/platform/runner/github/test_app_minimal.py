@@ -1,6 +1,6 @@
 """U-RUN-github (ADR-681 section 2): every permission a company account's App token is minted with is needed. For each
 `github.*` type, each parameter variant (a brief pull request, a pull request's body, an A38 review comment), each gate
-of `github.merge`, the keeper's merge and each background reader, its real path runs through the GitHub double -
+of `github.merge` and each background reader, its real path runs through the GitHub double -
 which refuses an installation token every route its permissions do not cover, as GitHub's "Permissions required for
 GitHub Apps" lists them - once with each single permission of its set left out, which must fail, and once with the
 whole set, which must succeed. `metadata` is not left out: GitHub grants it to every installation token, and a token
@@ -22,13 +22,12 @@ import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
-from agent_runner.github import app, issues, keeper, merge_base, ops, pulls, push
+from agent_runner.github import app, issues, merge_base, ops, pulls, push, stand_in
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.queries import device_api
 
-from ..credentials.identity_kit import ORG_A, choose, operation_of
+from ..credentials.identity_kit import ORG_A, operation_of
 from ..credentials.kit import ALICE
-from ..operations.kit import TASK, WG
 from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import REPO
 from .run10_kit import R10, hub_links, run10
@@ -36,11 +35,9 @@ from .run10_kit import world as run10_world
 from .test_a38_models import OPUS, real, record
 from .test_app_pipeline import Kit, app_world
 from .test_app_refs import WORKFLOW, agent_ci_green, gated, with_app, with_base_checks
-from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
 from .test_merge import REVIEW as REVIEW_PROFILE
 from .test_merge import profiles, verdict, with_reviews
 from .test_merge_base import advance, repo
-from .test_merge_base import world as keeper_base
 from .test_workflow_dispatch import allow
 
 GRANTS = {"checks": "read", "statuses": "read", "workflows": "write", "actions": "write"}
@@ -460,38 +457,6 @@ def test_a_merge_needs_each_permission_its_gates_read(
     run10(store_dsn, github, tmp_path, body)
 
 
-# --- the keeper's merge ----------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("left_out", [None, "contents", "pull_requests"])
-def test_the_keepers_merge_needs_each_permission_of_its_set(
-    store_dsn: str, start_github: Any, tmp_path: Path, left_out: str | None
-) -> None:
-    """The base switched the branch's series to IDs and took the branch's own ID (ADR-504 section 6): the keeper
-    converts and restamps in its merge with `keeper.MERGE_TYPE`'s token, reading the other open pull requests of the
-    base for the tie-break (`pull_requests`). Each round runs in its own world, so a refused round leaves nothing
-    behind for the next."""
-    assert needed(keeper.MERGE_TYPE, {}) == ["contents", "pull_requests"]
-    own = "-- requires: 0002_mine\nCREATE TABLE own ();\n"
-    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n", OWN_ID: own})))
-    advance(github, "main", IDS)
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        kit = Kit(r)
-        company = await kit.company()
-        sid, deliverer = await ready(r)
-        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
-        DROPPED[:] = [left_out] if left_out else []
-        try:
-            outcome = await keeper.keep(deliverer, item(sid))
-        except (GitHubError, keeper.Skip):
-            outcome = None
-        assert (outcome == keeper.MERGED) is (left_out is None), outcome
-
-    run10(store_dsn, github, tmp_path, body, guest=files)
-
-
 # --- the background readers ------------------------------------------------------------------------------------
 
 
@@ -506,7 +471,7 @@ async def moved_target(client: GitHubClient) -> None:  # `moved_target.conflicte
     await pulls.read_pull(client, REPO, 1)
 
 
-async def fork_watch(client: GitHubClient) -> None:  # `keeper.watch` (and `merge_note`'s git commit)
+async def link_watch(client: GitHubClient) -> None:  # `watch._github_round`: the pull request and its base tip
     await pulls.read_pull(client, REPO, 1)
     await merge_base._tip(client, REPO, "main")
 
@@ -518,7 +483,7 @@ async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip` 
 READERS: list[tuple[str, str, Reader]] = [
     (ops.READ_PULLS, REPO, outcome),
     (ops.READ_PULLS, REPO, moved_target),
-    (ops.READ_CONTENTS, REPO, fork_watch),
+    (ops.READ_CONTENTS, REPO, link_watch),
     (ops.READ_REFS, REPO, upstream_tip),
 ]
 
@@ -534,7 +499,7 @@ def test_every_background_reader_needs_each_permission_of_its_type(
         identity = {"github_identity": company, "identity_owner": ORG_A, "identity_kind": "org"}
         data = {**identity, "identity_primary": False}
         for reader_type, target, read in READERS:
-            scoped = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), target, reader_type)
+            scoped = ops.on_repo(operation_of(ALICE, stand_in.STAND_IN_TYPE), target, reader_type)
             for name in needed(reader_type, {}):
                 DROPPED[:] = [name]
                 with pytest.raises(GitHubError):
