@@ -19,5 +19,5 @@ Roll-out: update the hub first, then the runners, then the agent tool.
 - The hub orders the organization's record only to a session in the relay form; an older central executor's relay answers that order `order_invalid` and the session takes the hub's next order; the owner's own record still serves it there (the hub counts a refusal by an executor that serves the relay for the organization's record, `access.org_program_step`).
   A runner device's direct path refuses such an order (`order_invalid`) in every version.
 - An older central executor ends a `program.login` whose body names `owner` with `upstream_error` before anything starts: the admin's login waits for the executor's update.
-- The runner version rises to 11 (`agent_runner.sync.ws.RUNNER_VERSION`, recorded in `agent_hub.device.runner_version.RAISES` with the kind `rule`; 10 is ADR-1316 P3): a central executor of version 10 refuses both forms above.
+- The runner version rises by one raise file (`agent_runner.sync.ws.RUNNER_VERSION`, recorded as `runner_raises/PR-1979.json` of both packages with the kind `rule`, ADR-1299 amendment of 2026-12-22): a central executor of the version before refuses both forms above.
   The hub's `MINIMUM` stays 6 (ADR-1932: the minimum rises for VM operation only), so an older runner keeps its work and the two refusals above hold for it.
