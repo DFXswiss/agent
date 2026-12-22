@@ -14,6 +14,7 @@ Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3):
   Since the owner decision of 2026-12-14 ("Owner decision of 2026-12-14: merge by default" below) no person switches it on: the hub merges every finished pull request into `develop` by itself, and a link set `off` is the opt-out.
   Since the rule of 2026-12-15 ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), addendum below) only a head in a class that changes nothing in production; a person merges every other one.
   Since [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16) a pull request a person's merge order covers needs no class, and no session merges.
+  Since [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21) an authorized session asks the hub's executor for a merge as its person; the device never merges.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
 dass er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die

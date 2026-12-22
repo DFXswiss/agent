@@ -1,18 +1,25 @@
-"""The webhooks and deliveries in the hub database (ADR-798 A1.2, A1.3a).
+"""The webhooks and deliveries in the hub database (ADR-798 A1.2, A1.3a; ADR-1937 W1).
 
-Migrations `0100_github_webhooks` and `0102_github_delivery_sealed`.
+Migrations `0100_github_webhooks`, `0102_github_delivery_sealed` and `20261221213000_github_delivery_raw`.
 
 - `create_hook`: a new hook of a GitHub owner with a fresh random secret (`SECRET_BYTES` from `secrets`); a rotation
   (an active hook of the same owner exists) keeps the older ones valid for `ROTATE_GRACE_S` and then retires them,
   so GitHub can be switched to the new secret without a gap. At most `MAX_ACTIVE` hooks are active at once.
 - `retire_hook`: ends a hook now (its row stays, E-66).
 - `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`).
-- `record`: stores a verified delivery once (`seq` one above the highest under `LOCK`, so commit order is `seq` order);
-  a known delivery ID is a replay (`False`). Its routed fields are kept only sealed for the platform key
-  (`sealed_fields`); the hub stores no repository, commit or pull request in the clear (04-crypto.md section 7).
-- `count`: counts a received delivery per UTC day and event, a refused one per UTC day and reason, and a stored one
-  whose hand-off to the pull reader failed (`HANDOFF_FAILED`, `agent_hub.pulls.handoff`) per UTC day and event
-  (migration `20261214184152_handoff_failed_count`).
+- `store_raw`: stores an accepted delivery of any event completely, in the clear, in one statement (ADR-1937 section
+  4.4, `hub.github_delivery_raw`): `seq` one above the highest under `RAW_LOCK`, so commit order is `seq` order and the
+  relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
+- `next_raw`, `advance`: the relay's next stored delivery after its position and the move of that position
+  (`hub.github_delivery_relay`, `agent_hub.webhooks.relay`); `relay_lock` keeps two relays from handing one delivery
+  on twice, without waiting.
+- `record`: stores a delivery of `deliveries.EVENTS` once in the feed of the platform devices (`seq` one above the
+  highest under `LOCK`, so commit order is `seq` order); a known delivery ID is a replay (None). Its routed fields are
+  kept there only sealed for the platform key (`sealed_fields`), as the devices read them; the relay writes it, no
+  longer the request.
+- `count`: counts a received delivery per UTC day and event (every event, ADR-1937 section 4.2), a refused one per UTC
+  day and reason, and a stored one whose hand-off to the pull reader failed (`HANDOFF_FAILED`,
+  `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
@@ -20,12 +27,15 @@ Migrations `0100_github_webhooks` and `0102_github_delivery_sealed`.
 
 from __future__ import annotations
 
+import hashlib
 import secrets as random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
+
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import format_time
@@ -44,6 +54,10 @@ MAX_LISTED = 100
 LAG_WINDOW_S = 3600
 """The deliveries whose lag the textfile measures: those received in the last hour."""
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery'))"
+RAW_LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery_raw'))"
+"""The order of arrival of `hub.github_delivery_raw`: held from the `seq` to the commit of one short insert."""
+RELAY_LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.github_delivery_relay'))"
+"""One relay at a time: a try, so a second relay (another hub process) never waits in a statement."""
 HANDOFF_FAILED = "handoff_failed"
 """The outcome of a stored delivery whose hand-off to the pull reader failed; its reason is the event."""
 
@@ -53,6 +67,93 @@ class Hook:
     id: UUID
     owner: str
     secret: bytes
+
+
+@dataclass(frozen=True)
+class Raw:
+    """An accepted delivery as the hub stores it (`store_raw`): GitHub's IDs and headers, the body as received, and
+    what it names (`deliveries.action_of`, `owner_of`, `repo_of`)."""
+
+    delivery_id: str
+    hook_id: UUID
+    event: str
+    action: str | None
+    owner: str | None
+    repository: str | None
+    headers: dict[str, str]
+    body: bytes
+    digest: bytes
+    """The SHA-256 of `body` (`body_digest`), computed before the lock is taken."""
+
+
+def body_digest(body: bytes) -> bytes:
+    """The SHA-256 a stored body is kept with (`hub.github_delivery_raw.digest`)."""
+    return hashlib.sha256(body).digest()
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A stored delivery the relay hands on (`next_raw`): its `seq`, IDs, event, body and time of arrival."""
+
+    seq: int
+    delivery_id: str
+    hook_id: UUID
+    event: str
+    body: bytes
+    received_at: datetime
+
+
+STORE_RAW = (
+    "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body,"
+    " size, digest, received_at) SELECT COALESCE(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
+    " FROM hub.github_delivery_raw ON CONFLICT (delivery_id) DO NOTHING RETURNING seq"
+)
+
+
+def store_raw(connection: Any, raw: Raw, now: datetime) -> int | None:
+    """Store an accepted delivery completely (module docstring); its `seq`, None for a delivery ID stored already."""
+    connection.execute(RAW_LOCK)
+    row = connection.execute(
+        STORE_RAW,
+        (
+            raw.delivery_id,
+            raw.hook_id,
+            raw.event,
+            raw.action,
+            raw.owner,
+            raw.repository,
+            Jsonb(raw.headers),
+            raw.body,
+            len(raw.body),
+            raw.digest,
+            now,
+        ),
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
+def relay_lock(connection: Any) -> bool:
+    """Take the relay's lock for this transaction; False when another relay holds it (`RELAY_LOCK`)."""
+    return bool(connection.execute(RELAY_LOCK).fetchone()[0])
+
+
+def next_raw(connection: Any) -> Stored | None:
+    """The first stored delivery after the relay's position, None when it has handed on every one."""
+    row = connection.execute(
+        "SELECT r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at FROM hub.github_delivery_raw r"
+        " WHERE r.seq > (SELECT seq FROM hub.github_delivery_relay WHERE id = 1) ORDER BY r.seq LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    seq, delivery_id, hook_id, event, body, received = row
+    return Stored(int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received)
+
+
+def advance(connection: Any, seq: int, now: datetime) -> None:
+    """Move the relay's position to `seq` (forward only)."""
+    connection.execute(
+        "UPDATE hub.github_delivery_relay SET seq = %s, relayed_at = %s WHERE id = 1 AND seq < %s", (seq, now, seq)
+    )
 
 
 def _active(now: datetime) -> tuple[str, dict[str, Any]]:

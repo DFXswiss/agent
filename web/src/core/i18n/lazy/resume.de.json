@@ -17,6 +17,7 @@
   "interrupted": "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. Die Aufgabe läuft weiter, sobald es zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
   "failover": "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)",
   "model-outdated": "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet",
+  "runner-not-updated": "Nach einem Release auf einem aktualisierten Gerät fortgesetzt – das vorige Gerät wurde nicht rechtzeitig aktualisiert; kein Gerät ist ausgefallen",
   "moved": "Auf {to} verschoben, weil {from} keinen Platz hatte",
   "moved.cut": "Auf {to} verschoben, weil {from} keinen Platz hatte – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt",
   "moved.unnamed": "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt",

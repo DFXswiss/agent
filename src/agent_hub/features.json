@@ -300,9 +300,17 @@
     "fleet_device_hardware": {
       "environments": {
         "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "head_read_installation": {
+      "environments": {
+        "dev": false,
         "stg": false,
         "prd": false,
-        "local": true
+        "local": false
       }
     },
     "pulls_one_page": {

@@ -167,6 +167,26 @@ def test_no_figure_without_a_subscription_that_has_one(keys: Keys) -> None:
     assert summary.org_figure(rows, T0, fable=True) is None
 
 
+def test_with_devices_only_the_subscriptions_their_sessions_may_run_on_count(keys: Keys) -> None:
+    """The urgency figure (`rule.org_figures`) counts only the further subscriptions whose owner's records a device of
+    the sessions it may hold opens (`devices`): the incident of 2026-12-21, three subscriptions no task could use that
+    raised the figure to 100 %. A week alone is measured, its 5-hour window whole, as for the decision."""
+    scene = keys.bill.scene
+    keys.bill.platform(keys.device)
+    later = format_time(LATER)
+    usable = _further(keys, scene.writer.id, 30)
+    unopened = _further(keys, scene.reader.id, windows=[window("seven_day", 0, later)])
+    # the device opens no record of the reader any more (`credentials.eligibility.eligible_owners`)
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", scene.reader.id)
+    every = {row.key for row in _rows(keys, None)}
+    assert {usable, unopened} <= every
+    with keys.hub.pool.connection() as connection:
+        rows = summary.org_rows(connection, UUID(keys.org), T0, None, [UUID(keys.device.id)])
+        assert summary.org_rows(connection, UUID(keys.org), T0, None, []) == []
+    assert [row.key for row in rows] == [usable]
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected(70, 1)
+
+
 def test_a_row_only_to_look_at_is_in_no_figure() -> None:
     """Only `workspace` makes the figure: a row of the category `view` is left out (no row of `org_rows` has it)."""
     entry = {
