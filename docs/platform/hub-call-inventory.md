@@ -32,7 +32,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
-- Since #2098 (ML-20): the five new routes `POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel` and `/report` (behind the switch `ci_check_anywhere`) are not measured yet; their timing test `tests/platform/hub/ciplace/test_routes_timing.py` asserts every single call within 100 ms at production volume, and the counts above leave them out.
+- Since #2098 (ML-20): the five new routes `POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel` and `/report` (behind the switch `ci_check_anywhere`) hold as [M69](#m69); the counts above leave them out.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
@@ -2443,6 +2443,24 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
 
+### M69
+
+- Call: the five routes of a CI check the hub places on another device (ML-20, `agent_hub.ciplace`, behind the switch `ci_check_anywhere`): `POST /v1/device/ci-placements/room`, `POST /v1/device/ci-placements`, `/poll`, `/cancel` and `/report` with `running`, `ended` and `refused`.
+- A new check is placed in full (the placement lock, the workgroup's candidates, their occupancy and the open placements); a refusal places it on the next device in the same transaction.
+- And the statements ML-20 adds or changes: `ciplace.store.device_orders` (`ci_placements` of the device state) and `occupancy.counts` (which counts the open placements since ML-20).
+- Volume: the estate of `tests/platform/hub/ciplace/test_routes_timing.py`: 303 devices, 100,020 tasks, 520,020 sessions, 300,604 placements (300,000 ended, two open on every device), 1,000,186 audit rows; the caller and the copies of the estate without a free slot, two devices with room.
+- Measured by #2098 on 2026-12-22: a plain script (no test runner, outside the repository) on a work VM with 1 core and 2 GiB, PostgreSQL 16 on the task volume, head f6e797bd with the generic audit of the five routes.
+- Three runs of 1 cold and 20 warm requests per path; each request at the hub (from the request handed to the app to its last body byte), its statements from the hub's own recording (`agent_hub.http.timing`, the owner of the route), the unmeasured preparation left out.
+- The routes exist only on the head; the two statements were measured on the head and, for `occupancy.counts`, with the statement of the merge base 17d7b1eb on the same database.
+- Slowest warm request per run in ms; median; slowest cold; statements per request; slowest statement: `room` 24.3, 60.9, 19.6; 19.7; 58.3; 17 or 22; 25.8.
+- `place` 25.1, 21.0, 21.1; 20.6; 22.4; 22 or 27; 4.0.
+- `poll` 2.6, 2.0, 2.0; 1.6; 3.6; 9 or 14; 0.5.
+- `cancel` 3.9, 2.6, 2.4; 2.3; 5.4; 10 or 15; 1.5.
+- `report` `running` 3.2, 2.9, 2.3; 2.3; 4.2; 10 or 15; 0.4; `ended` 3.2, 3.4, 2.7; 2.6; 3.1; 10; 0.4; `refused` 23.8, 23.3, 23.5; 22.1; 22.6; 22; 4.3.
+- `device_orders` 0.1, 0.6, 0.2; 0.1; 0.3; one statement; `occupancy.counts` head 1.8, 1.9, 2.1; 1.7; 1.8, base 2.0, 2.2, 2.0; 1.7; 2.2.
+- The second count of statements is the first request of a key in its window, which also writes the generic audit row `request.write` (`agent_hub.http.writelog`).
+- 0 of 630 requests and 0 statements over 100 ms.
+
 ### P2
 
 - Since #1734 `GET /v1/orgs/{org}/pulls` is the violation [V37](#v37): a request over 100 ms was measured (figures there), and no run of CI has measured it within the bound since.
@@ -2841,11 +2859,11 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/central-transfers/peek` | device | plain | violation [V20](#v20) |
 | POST | `/v1/device/central-transfers/redeliver` | device | plain | violation [V20](#v20) |
 | POST | `/v1/device/central-transfers/take` | device | plain | holds [M37](#m37) |
-| POST | `/v1/device/ci-placements` | device | plain | not measured |
-| POST | `/v1/device/ci-placements/cancel` | device | plain | not measured |
-| POST | `/v1/device/ci-placements/poll` | device | plain | not measured |
-| POST | `/v1/device/ci-placements/report` | device | plain | not measured |
-| POST | `/v1/device/ci-placements/room` | device | plain | not measured |
+| POST | `/v1/device/ci-placements` | device | plain | holds [M69](#m69) |
+| POST | `/v1/device/ci-placements/cancel` | device | plain | holds [M69](#m69) |
+| POST | `/v1/device/ci-placements/poll` | device | plain | holds [M69](#m69) |
+| POST | `/v1/device/ci-placements/report` | device | plain | holds [M69](#m69) |
+| POST | `/v1/device/ci-placements/room` | device | plain | holds [M69](#m69) |
 | GET | `/v1/device/contexts/{object}` | device | plain | not measured |
 | GET | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |
 | PUT | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |

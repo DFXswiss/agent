@@ -4,7 +4,8 @@ adds or changes, each single call measured at a volume above production's; every
 The estate is the one of `tests/platform/hub/capacity/test_work_start_timing.py` (`DEVICES` devices of the scene's
 organization, all assigned to its workgroup, online, with room and a fresh load score, `TASKS` tasks, `SESSIONS` ended
 and `RESTING` resting main sessions), every device announcing `ci.placed_check`, plus `HISTORY` ended placements (the
-hub keeps every one, E-66) and `OPEN_PER_DEVICE` open placements on every device. The caller, the scene's device, and
+hub keeps every one, E-66), `OPEN_PER_DEVICE` open placements on every device and the million audit rows of the central
+builds' timing test (each write route appends its generic audit row to that chain). The caller, the scene's device, and
 the copies of the estate have no free VM slot, so every placement reads every device of the workgroup and its occupancy
 and places the check on one of the two devices with room, the scene's other device and one more, which report as
 themselves.
@@ -38,6 +39,7 @@ from agent_hub.ciplace import store
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_work_start_timing import ROOMY, _estate
+from tests.platform.hub.centralbuilds.test_routes_timing import AUDIT_ROWS, SEED_AUDIT
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -116,10 +118,13 @@ def _seeded(desk: Desk, fleet: Fleet, migrated_db: HubDatabase) -> tuple[list[st
         connection.execute(
             "UPDATE hub.device SET capacity = %s WHERE NOT id = ANY(%s::uuid[])", (Jsonb(FULL), list(roomy))
         )
-        connection.execute("ANALYZE hub.ci_placement, hub.device, hub.pr_link")
+        found = connection.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        head, last, at = (0, "0" * 64, hub.clock()) if found is None else (found[0], found[1], found[2])
+        connection.execute(SEED_AUDIT, {"head": head, "hash": last, "at": at, "count": AUDIT_ROWS})
+        connection.execute("ANALYZE hub.ci_placement, hub.device, hub.pr_link, hub.audit")
     for device in roomy.values():
         desk.online(device, ROOMY)
-    quiet(migrated_db, *SEEDED, "hub.ci_placement")
+    quiet(migrated_db, *SEEDED, "hub.ci_placement", "hub.audit")
     return mains, roomy
 
 

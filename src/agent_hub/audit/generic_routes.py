@@ -39,7 +39,12 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   pre-check request, a value of the central executor, a receiver's read and take of it and a request for re-delivery
   (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
   `/peek`, `/take`, `/redeliver`) are recorded as metadata in `hub.central_route` and `hub.central_transfer` (their own
-  record, append-only), several per operation, and the operation itself is audited by its registration and steps.
+  record, append-only), several per operation, and the operation itself is audited by its registration and steps;
+* it is a step of a CI check the hub placed on another device (ML-20, `agent_hub.ciplace`): the question for room, the
+  placement, the controller's poll and cancel and the target's report (`POST /v1/device/ci-placements`, `/room`,
+  `/poll`, `/cancel`, `/report`) are kept in `hub.ci_placement` (its own record, never deleted, every change of its
+  target, state or cancel in `hub.row_history`), and the controller polls a placement every few seconds, so an audit
+  row each would only repeat that table.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -73,5 +78,10 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/central-transfers/peek"),
         ("POST", "/v1/device/central-transfers/take"),
         ("POST", "/v1/device/central-transfers/redeliver"),
+        ("POST", "/v1/device/ci-placements"),
+        ("POST", "/v1/device/ci-placements/room"),
+        ("POST", "/v1/device/ci-placements/poll"),
+        ("POST", "/v1/device/ci-placements/cancel"),
+        ("POST", "/v1/device/ci-placements/report"),
     }
 )
