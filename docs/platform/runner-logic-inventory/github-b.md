@@ -547,10 +547,10 @@
 - risk: high
 
 ### GB-40  The branch keeper's tick
-- where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (20-43)
+- where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (23-42)
 - names: `agent_runner.github.tasks:run_keeper`, `agent_runner.github.tasks:_watch`, `agent_runner.github.tasks:TASKS`, `agent_runner.github.keeper:TICK_S`
 - kind: schedule
-- decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, then the moved-target check, for its own sessions; a failing part is logged and the loop goes on.
+- decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, for its own sessions; a failing part is logged and the loop goes on (the moved-target check left the tick with ADR-1316 P9b).
 - inputs: the device's clock and whether it is enrolled.
 - hub knows today: nothing of the timing; it answers `GET /v1/device/pr-watch` when asked (`src/agent_hub/contexts/watch.py`).
 - two devices differ: every device polls on its own rhythm; a daemon restart or a slow round delays all its sessions; no election, so the load at GitHub grows with the number of devices.

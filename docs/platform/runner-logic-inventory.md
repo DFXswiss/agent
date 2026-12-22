@@ -2136,8 +2136,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule
-  - Where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (20-43)
-  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, then the moved-target check, for its own sessions; a failing part is logged and the loop goes on.
+  - Where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (23-42)
+  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, for its own sessions; a failing part is logged and the loop goes on (the moved-target check left the tick with ADR-1316 P9b).
   - Package: WP-28
 - ID: GB-41
   - Risk: medium
