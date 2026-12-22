@@ -31,6 +31,7 @@ from agent_hub.centralbuilds import store as centralstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool
 from agent_hub.features import Switches
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging import grants
 from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned, TokenUnavailable
@@ -250,6 +251,48 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     scope.refresh_installed()
     assert len(scope._installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
     source.close()
+
+
+def test_the_installation_s_own_client_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1914 section 2a (review findings 2 of 344b5f8 and 1 of afe40ae): the reads of the installed repositories
+    are counted requests of the installation in the hub's meter, and a rate-limit answer is a held read; the token
+    mint, a request with the App's JWT, counts in the App's own bucket (`app:<id>`), so its different limit, remaining
+    and reset leave the installation's word and counts unchanged. Red before: the mint's answer was the
+    installation's, which mixed two buckets into one budget and flipped its limit."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    rate = {"x-ratelimit-limit": "15000", "x-ratelimit-remaining": "14990", "x-ratelimit-reset": "1800000600"}
+    app_rate = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4999", "x-ratelimit-reset": "1800003000"}
+
+    def github(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access_tokens"):
+            granted = json.loads(request.content)["permissions"]
+            body = {"token": "ghs_metadata", "expires_at": "2099-01-01T00:00:00Z", "permissions": granted}
+            return httpx.Response(201, headers=app_rate, json={**body, "repository_selection": "selected"})
+        if request.url.params["page"] == "1":
+            return httpx.Response(200, headers=rate, json={"repositories": [{"full_name": "synthetic-org/a"}] * 100})
+        return httpx.Response(403, headers={**rate, "x-ratelimit-remaining": "0"}, json={"message": "limit"})
+
+    found = github_access.installation_of(installation.config(github_api_url=API))
+    assert found is not None
+    source = github_access.InstalledRepositories(
+        found, transport=httpx.MockTransport(github), clock=lambda: 1_800_000_000.0
+    )
+    assert source() is None  # the second page met the rate limit: no answer, the scope keeps its last one
+    source.close()
+    taken = {item.identity: item for item in meter.drain()}
+    own_identity = hub_meter.identity_of(found.credentials.installation_id)
+    app_identity = hub_meter.app_identity_of(found.credentials.app_id)
+    assert own_identity is not None
+    assert app_identity is not None
+    assert set(taken) == {own_identity, app_identity}
+    own = taken[own_identity]
+    assert (own.resource, own.limit, own.remaining, own.reset) == ("core", 15000, 0, 1800000600)
+    # the `403` of GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(own.counted), dict(own.held), dict(own.longest)) == ({"read": 1}, {"read": 1}, {"read": 600})
+    app = taken[app_identity]
+    assert (app.resource, app.limit, app.remaining, app.reset) == ("core", 5000, 4999, 1800003000)
+    assert (dict(app.counted), dict(app.held)) == ({"read": 1}, {})
 
 
 NOW_EPOCH = 1_800_000_000.0

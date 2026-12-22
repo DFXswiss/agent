@@ -11,7 +11,9 @@ Three findings shape the plan:
 - **No request counter for the hub.**
   `hub.github_budget_count` is written only from device reports (`store.record`, called only by the device route of `github_budgets/routes.py`).
   The hub counts none of its own requests anywhere.
-  Amended on 2026-12-22: package S0 (#2065) counts every request of the clients of E1 to E5 on each client's own `send` (`agent_hub.github_calls`, `agent_hub_github_requests_total{exit,caller,resource,endpoint,outcome,status}`); E6 counts under the client its call is built on, E7 to E9 stay uncounted outside the hub.
+  Amended on 2026-12-22: package S0 (#2065) counts every request of the clients of E1 to E5 on each client's own `send` (`agent_hub.github_calls`, `agent_hub_github_requests_total{exit,identity,caller,resource,endpoint,outcome,status}`).
+  E6 counts under the client its call is built on, E7 to E9 stay uncounted outside the hub.
+  The label `identity`, the credential a request spends, came with ADR-1914, whose capacity view takes its counted requests from this one counter.
 - **The live-write job is not wired.**
   Nothing in `src/` constructs `prflow.live.GitHubWriter` or registers it on `live.WRITER`, so no code binds the path.
   H-71 to H-82 send nothing at this commit, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
@@ -226,6 +228,8 @@ Notes:
     `OrgWriters.available()` is therefore false and `run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
     A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
+    Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
+    No answer that carries code - a comparison, a pull request's files, a commit with its files, a git blob (`github_app.carries_code`) - is kept or read with its ETag, so each such read costs budget; the configuration files at a ref stay kept.
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
     The code is complete, but nothing in these trees says whether it is still deployed.
 14. The provider's roles `coordinator` and `approval` (`status.hub`, `actions.*`, `pull.lifecycle`, `pull.comment`, `approval.check`) have no caller in `src/agent_hub`.

@@ -5166,6 +5166,59 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/launcher/orders",
+      "name": "device-launcher-orders",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-launcher-orders.request.json",
+      "response": "api/device-launcher-orders.response.json",
+      "read_resource": "device.launcher_orders",
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/orders/{id}/result",
+      "name": "device-launcher-result",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-launcher-result.request.json",
+      "response": "api/device-launcher-result.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/report",
+      "name": "device-launcher-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-launcher-report.request.json",
+      "response": "api/device-launcher-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "GET",
       "path": "/v1/platform/github-budgets",
       "name": "platform-github-budgets",
       "section": "4.17",
@@ -5180,6 +5233,40 @@
       "read_resource": "platform.github_budgets",
       "streaming": false,
       "owner": "ADR-1051"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-capacity",
+      "name": "platform-github-capacity",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-capacity.request.json",
+      "response": "api/platform-github-capacity.response.json",
+      "read_resource": "platform.github_capacity",
+      "streaming": false,
+      "owner": "ADR-1914"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-capacity/breakdown",
+      "name": "platform-github-capacity-breakdown",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-capacity-breakdown.request.json",
+      "response": "api/platform-github-capacity-breakdown.response.json",
+      "read_resource": "platform.github_capacity_breakdown",
+      "streaming": false,
+      "owner": "ADR-1914"
     },
     {
       "method": "GET",
