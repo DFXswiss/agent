@@ -348,7 +348,7 @@ def test_a_record_the_owner_does_not_hold_is_unverifiable_and_gets_no_row(keys: 
         found = candidate_rows._judge(
             connection, UUID(keys.org), [release], platform=None, key=key_of(keys), now=keys.hub.clock()
         )
-    assert found == {records[0]: (release, verdict.UNVERIFIABLE, None, False)}
+    assert found == ({records[0]: (release, verdict.UNVERIFIABLE, None)}, set())
     assert _rows(keys) == {}
 
 
@@ -371,6 +371,14 @@ def test_a_row_is_not_written_when_the_owner_s_basis_moved_while_it_was_judged(
     found = _read(keys)
     assert found.verdicts == [verdict.VERIFIED] * 2
     assert _rows(keys) == {}
+    # no row of the set holds: the list is not written, so the next read judges the set again - never an empty list
+    assert keys.rows("SELECT count(*) FROM hub.access_candidate_list") == [(0,)]
+    monkeypatch.setattr(verdict, "judged", real)
+    again = _read(keys)
+    assert again == _current(keys)
+    assert [release.id for release in again.releases] == [release.id for release in found.releases]
+    assert len(_rows(keys)) == 2
+    assert _read(keys) == _current(keys)
 
 
 def test_the_platform_mode_has_rows_of_its_own_and_writes_only_at_the_platform_head(keys: Keys) -> None:
@@ -396,6 +404,11 @@ def test_the_platform_mode_has_rows_of_its_own_and_writes_only_at_the_platform_h
     older = dataclasses.replace(state, head="not-the-head")
     assert _read(keys, platform=older).verdicts == found.verdicts
     assert _rows(keys, platform=True) == {}
+    # the list stays unwritten: the next read with the state at the head judges the set again and gives all of it
+    assert keys.rows("SELECT count(*) FROM hub.access_candidate_list WHERE platform") == [(0,)]
+    assert _read(keys, platform=state) == _current(keys, state)
+    assert set(_rows(keys, platform=True)) == set(records)
+    assert _read(keys, platform=state) == _current(keys, state)
 
 
 # --- the rebuilds ---
@@ -624,3 +637,66 @@ def test_a_platform_entry_rebuilds_only_the_lists_of_the_platform_mode(
     assert counted.reset() == (2, 1)
     _read(keys, platform=current)
     assert counted.reset() == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "basis moved",
+        "stale platform state",
+        "record of another owner",
+        "forged row",
+        "use removed",
+        "row deleted",
+        "list count changed",
+    ],
+)
+def test_the_prepared_path_gives_what_the_current_path_gives_in_every_case(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """The prepared path (`read`) and the current path (`current`) give the same releases, verdicts, readings and need
+    marks, in both modes, on the read where something went wrong and on every read after it - a release never drops
+    out of the list (review of #1963, defect 1)."""
+    holders = owners(keys, 2)
+    records = seed(keys, holders, 4)
+    keys.execute("UPDATE hub.subscription_use SET pool = true WHERE credential_id = %s", records[1])
+    state = platform_log(keys, operators=(holders[0],), granted=True)
+    assert state is not None
+    _read(keys)
+    _read(keys, platform=state)
+    real = verdict.judged
+    platform: Any = state
+    if case == "basis moved":
+
+        def moving(*args: Any, **kwargs: Any) -> Any:
+            keys.execute(
+                "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 9, now())"
+                " ON CONFLICT DO NOTHING",
+                holders[0],
+            )
+            return real(*args, **kwargs)
+
+        keys.execute("UPDATE hub.access_candidate SET mac = sha256(mac) WHERE credential_id = %s", records[0])
+        monkeypatch.setattr(verdict, "judged", moving)
+    elif case == "stale platform state":
+        keys.execute("UPDATE hub.access_candidate SET mac = sha256(mac) WHERE credential_id = %s", records[0])
+        platform = dataclasses.replace(state, head="not-the-head")
+    elif case == "record of another owner":
+        keys.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", holders[1], records[0])
+    elif case == "forged row":
+        keys.execute("UPDATE hub.access_candidate SET verdict = 'unverifiable' WHERE credential_id = %s", records[2])
+    elif case == "use removed":
+        keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", records[3])
+    elif case == "row deleted":
+        keys.execute("DELETE FROM hub.access_candidate WHERE credential_id = %s", records[2])
+    else:
+        # a database writer removes a row and lowers the list's count to match: the list's MAC does not verify
+        keys.execute("DELETE FROM hub.access_candidate WHERE credential_id = %s", records[2])
+        keys.execute("UPDATE hub.access_candidate_list SET releases = releases - 1")
+    first_plain, first_platform = _read(keys), _read(keys, platform=platform)
+    monkeypatch.setattr(verdict, "judged", real)
+    assert first_plain == _current(keys)
+    assert first_platform.releases == _current(keys, state).releases
+    for _ in range(2):
+        assert _read(keys) == _current(keys)
+        assert _read(keys, platform=state) == _current(keys, state)

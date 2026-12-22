@@ -27,6 +27,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.log.entries import entry_hash
 from agent_hub.models import candidate_rows
+from agent_hub.notifications import signals as worker
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
@@ -122,36 +123,19 @@ def test_the_window_before_the_job_after_a_restart_is_measured(
         assert platform_state(connection, keys.hub.config.platform_root_key) is None
 
 
-@pytest.mark.usefixtures("estate")
-def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured(
-    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Option (b) of ADR-1963 section 2: each write commits at its former cost and announces the lists it moved; the
-    notification worker builds them right after the answer (`candidate_rows.after_answer`, run here on the test's
-    thread as the worker runs it). Measured per write: the write's transaction (`write`), a decision inside the
-    window - after the commit, before the worker ran (`inside`, a known violation of V7 when over 100 ms) -, the
-    worker's rebuild (`window`: from the commit to the worker done) and the first decision after it, which must answer
-    within 100 ms and judge no verdict."""
-    caplog.set_level(logging.INFO, logger=timing.LOGGER)
-    desk = _desk(keys)
-    desk.online(keys.device, ROOM)
-    desk.set_capacity(keys.device, ROOM)
-    judged = Judged(monkeypatch)
-
-    def create() -> None:
-        assert desk.create(keys.bill.scene.writer).status_code == 200
-
-    owner, now = _owner(keys), keys.hub.clock
-    scene = keys.bill.scene
-    log = PlatformLog()
-    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
-    log.add("org_operator_subscriptions", org=keys.org, granted=False)
-    insert_platform_entries(keys.hub.pool, log.entries, now())
-    assert _build(keys) == 2
-    create()
+def _write_kinds(
+    keys: Keys, owner: str, log: PlatformLog
+) -> tuple[
+    dict[str, tuple[Callable[[object], object], dict[str, object]]], Callable[[str, Callable[[object], object]], float]
+]:
+    """The four write kinds of the window test, each with the IDs its route announces, and the measure of one write
+    (its transaction to the commit)."""
+    now, scene = keys.hub.clock, keys.bill.scene
+    roles = iter(["admin", "member", "admin", "member"])
 
     def membership(_connection: object) -> None:
-        scene.world.join(scene.draft, scene.world.user())  # two appends, each committed in its own transaction
+        scene.draft.add("role", scene.admin, subject=scene.reader.id, role=next(roles))
+        scene.draft.append(scene.admin)  # one append, committed in its own transaction
 
     def epoch(connection: object) -> None:
         connection.execute(  # type: ignore[attr-defined]
@@ -166,8 +150,10 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
             "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s", (now(), owner)
         )
 
+    granted = iter([True, False])
+
     def platform_entry(connection: object) -> None:
-        log.add("org_operator_subscriptions", org=keys.org, granted=True)
+        log.add("org_operator_subscriptions", org=keys.org, granted=next(granted))
         entry = log.entries[-1]
         connection.execute(  # type: ignore[attr-defined]
             "INSERT INTO hub.platform_entry (seq, entry_text, entry_hash, type, subject_id, received_at)"
@@ -181,24 +167,83 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
         "owner key rotation": (rotation, {"owner": UUID(owner)}),
         "platform log entry": (platform_entry, {"platform": 1}),
     }
-    lines, over = [], []
-    for name, (work, ids) in writes.items():
+
+    def committed(name: str, work: Callable[[object], object]) -> float:
         if name == "membership log entry":
             began = time.perf_counter()
             membership(None)
-            spent = (time.perf_counter() - began) * 1000
-        else:
-            spent = _write(keys, work)
+            return (time.perf_counter() - began) * 1000
+        return _write(keys, work)
+
+    return writes, committed
+
+
+class Held:
+    """A notification worker that keeps what is queued without running it: the window before the worker ran."""
+
+    def __init__(self) -> None:
+        self.work: list[Callable[[object], None]] = []
+
+    def queue(self, work: Callable[[object], None]) -> None:
+        self.work.append(work)
+
+
+@pytest.mark.usefixtures("estate")
+def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Option (b) of ADR-1963 section 2: each write commits at its former cost and announces the lists it moved
+    (`candidate_rows.moved`, as its route does after the commit); the real notification worker builds them in both
+    modes (`candidate_rows.after_answer`). Per write kind, two writes of that kind:
+
+    - the first measures a decision inside the window: the worker holds the announced work (`Held`), so the decision
+      meets the moved rows and judges them in the request (`inside`, a known violation of V7 when over 100 ms); then
+      the held work runs, outside any measure;
+    - the second measures the window itself: from the write's commit until the real worker has built both modes
+      (`window`, the announcement, the worker's queue and its rebuild), with no decision before it; then the first
+      decision after the worker, which must answer within 100 ms (`BOUND`) and judge no verdict."""
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    desk = _desk(keys)
+    desk.online(keys.device, ROOM)
+    desk.set_capacity(keys.device, ROOM)
+    judged = Judged(monkeypatch)
+
+    def create() -> None:
+        assert desk.create(keys.bill.scene.writer).status_code == 200
+
+    owner, now = _owner(keys), keys.hub.clock
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    log.add("org_operator_subscriptions", org=keys.org, granted=False)
+    insert_platform_entries(keys.hub.pool, log.entries, now())
+    assert _build(keys) == 2
+    create()
+    writes, committed = _write_kinds(keys, owner, log)
+    worker.bind(keys.hub)
+    lines, over = [], []
+    for name, (work, ids) in writes.items():
+        # the first write: a decision inside the window, the worker holding the announced work
+        held = Held()
+        monkeypatch.setattr(candidate_rows, "worker", held)
+        spent = committed(name, work)
+        candidate_rows.moved(**ids)  # type: ignore[arg-type]
         inside = _decision(keys, caplog, create)
+        for queued in held.work:
+            queued(keys.hub)
+        # the second write: the window from its commit until the real worker has built both modes
+        monkeypatch.setattr(candidate_rows, "worker", worker)
+        spent_again = committed(name, work)
         began = time.perf_counter()
-        assert candidate_rows.after_answer(ids, keys.hub) >= 1
+        candidate_rows.moved(**ids)  # type: ignore[arg-type]
+        worker.wait()
         window = (time.perf_counter() - began) * 1000
         judged.verdicts = judged.releases = 0
         after = _decision(keys, caplog, create)
         assert (judged.verdicts, judged.releases) == (0, 0), name
         lines.append(
-            f"E-87 write {name}: {spent:.1f} ms; a decision inside the window {inside:.1f} ms; the worker's rebuild"
-            f" (the window) {window:.1f} ms; the first decision after it {after:.1f} ms"
+            f"E-87 write {name}: {spent:.1f} / {spent_again:.1f} ms; a decision inside the window {inside:.1f} ms;"
+            f" the window (commit to the real worker done, both modes) {window:.1f} ms; the first decision after it"
+            f" {after:.1f} ms"
         )
         if after >= BOUND * 1000:
             over.append(f"{name}: {after:.1f} ms")

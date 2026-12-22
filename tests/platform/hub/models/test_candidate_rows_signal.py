@@ -122,12 +122,12 @@ def test_an_append_that_rolls_back_announces_nothing(
     assert recorder.done == []
 
 
-@pytest.mark.parametrize("kind", ["org", "owner", "platform"])
+@pytest.mark.parametrize("kind", ["org", "owner", "record", "platform"])
 def test_the_worker_builds_exactly_the_lists_the_write_moved(
     keys: Keys, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     holders = owners(keys, 2)
-    seed(keys, holders, 4)
+    records = seed(keys, holders, 4)
     platform_log(keys, operators=(), granted=False)
     assert jobs.candidate_rows_pass(keys.hub) == 2  # both modes of the organization
     read: list[tuple[str, bool]] = []
@@ -138,11 +138,12 @@ def test_the_worker_builds_exactly_the_lists_the_write_moved(
         return real(connection, org, platform, now, key)
 
     monkeypatch.setattr(candidate_rows, "read", spied)
-    ids: dict[str, Any] = {"org": UUID(keys.org), "owner": UUID(holders[1]), "platform": 1}
+    ids: dict[str, Any] = {"org": UUID(keys.org), "owner": UUID(holders[1]), "record": records[0], "platform": 1}
     candidate_rows.moved(**{kind: ids[kind]})
     expected = {
         "org": [(keys.org, False), (keys.org, True)],
         "owner": [(keys.org, False), (keys.org, True)],
+        "record": [(keys.org, False), (keys.org, True)],
         "platform": [(keys.org, True)],
     }
     assert read == expected[kind]

@@ -18,7 +18,11 @@
 --
 -- `access_candidate_list`: one row per organization and mode with the versions of its release set: the
 -- organization's log head, the platform log's head, and the number and newest `set_at` of the uses that name the
--- organization or the operator's pool; a release missing from `access_candidate` is seen by them.
+-- organization or the operator's pool; a release missing from `access_candidate` is seen by them. `releases`: the
+-- number of rows the set had when the list was written, so a row removed behind the hub's back is seen as well;
+-- `mac` and `key_id`: the list's MAC under the hub's key over the organization, the mode, the versions and that
+-- number, so a database writer cannot change the list unseen. It is written only when every release of the set has
+-- a row that holds.
 --
 -- Derived rows only, holding nothing the hub received: a rebuild overwrites a row and removes the row of a release
 -- that no longer exists (owner's decision of 2026-12-22, `agent_hub.storage.history.EXEMPT`); the backup leaves both
@@ -53,6 +57,9 @@ CREATE TABLE hub.access_candidate_list (
   platform_seq integer     CHECK (platform_seq >= 0),
   uses         integer     NOT NULL CHECK (uses >= 0),
   uses_set_at  timestamptz,
+  releases     integer     NOT NULL CHECK (releases >= 0),
+  mac          bytea       NOT NULL CHECK (octet_length(mac) = 32),
+  key_id       text        NOT NULL CHECK (key_id ~ '^[a-z0-9-]{{1,64}}$'),
   built_at     timestamptz NOT NULL,
   PRIMARY KEY (org_id, platform)
 );

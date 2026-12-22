@@ -773,9 +773,11 @@ def test_a_committed_rotation_or_record_write_announces_its_moved_candidate_list
     scene = studio.scene
     _first_key(studio)
     assert moved == [{"owner": UUID(studio.org)}]
-    _created(studio)
-    assert moved == [{"owner": UUID(studio.org)}] * 2
+    record_id = UUID(_created(studio))
+    # the record's own lists, and those of the organization's other records (a new epoch of its key may come with it)
+    after_write = [{"owner": UUID(studio.org)}, {"record": record_id}, {"owner": UUID(studio.org)}]
+    assert moved == after_write
     # the stored record is missing from the rotation: refused, rolled back, nothing announced
     refused = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin])
     assert refused.status_code == 409
-    assert moved == [{"owner": UUID(studio.org)}] * 2
+    assert moved == after_write

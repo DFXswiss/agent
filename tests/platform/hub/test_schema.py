@@ -1426,6 +1426,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("platform_seq", INT),
         ("uses", INT),
         ("uses_set_at", TS),
+        ("releases", INT),
+        ("mac", B),
+        ("key_id", T),
         ("built_at", TS),
     ],
     # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)

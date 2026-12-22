@@ -10,22 +10,28 @@ organizations. `read` answers both from the rows of `hub.access_candidate` and `
 
 - One statement (`READ`) reads the organization's rows of its mode together with everything that decides whether a row
   still holds: the record's and its use's current versions, the digest of the record's exact stored bytes
-  (`DIGEST`), the owner's epochs and the basis of the author's key (`basis_of`), the list's current versions, and the
-  newest reading and the need mark of every record, which the decision reads anyway (`store.further_reading`,
-  `access.NEEDS_LOGIN`) - read live, so they are never stale.
+  (`DIGEST`), the owner's basis with its epochs (`BASIS`), the list's current versions, and the newest reading of
+  every record, which the decision reads anyway (`store.further_reading`) - read live, so it is never stale. The need
+  marks are read by the decision's one rule (`access.NEEDS_LOGIN`) in one more statement.
 - A row holds when its record and use are still the versions it was built from and its MAC verifies over the current
-  digest, epochs and basis under the hub's key (`mac_of`, `agent_hub.models.verdict_key`): only then its verdict is
-  taken without a signature check and without a log verification. A row that does not hold is judged through the
-  current path in the request (`_judge`: the record read once, `verdict.judged`) and written again in the request's
+  digest and basis under the hub's key (`mac_of`, `agent_hub.models.verdict_key`): only then its verdict is taken
+  without a signature check and without a log verification. A row that does not hold is judged through the current
+  path in the request (`_judge`: the record read once, `verdict.judged`) and written again in the request's
   transaction; a row whose MAC does not verify is ignored the same way, so a database writer without the hub's key
   cannot mark a forged record as checked.
 - When the list's versions moved (the organization's log, the platform log, a use that names the organization or the
-  pool) or a row did not hold, the release set is read again by the rule itself (`released_in`), the rows of releases
-  that no longer exist are removed and the list row is written again. Otherwise the rows are the release set.
+  pool) or a row did not hold, the release set is read again by the rule itself (`released_in`) and the rows of
+  releases that no longer exist are removed. The list row is written again only when every release of the set has a
+  row that holds afterwards; else it is removed, so the next read judges the set again instead of taking the rows
+  alone (a release whose row could not be written - its owner's basis moved meanwhile, a platform state no longer at
+  the log's head, a record the hub does not hold as the owner's - never drops out of the list). Otherwise the rows are
+  the release set.
 
-The rows are rebuilt in the transaction of a write of a subscription record or of its use (`rebuild_record`) and by the
-job `access.candidate_rows` right after the hub's start and every minute (`rebuild`, `agent_hub.models.jobs`); a write
-that does not rebuild - a membership log entry, a platform log entry, an epoch - costs time in the next request, never
+The rows are built by the notification worker right after the answer of every write that moves them (`moved`,
+`after_answer`: a write of a subscription record or of its use, an entry of a membership log or of the platform log, a
+new epoch of an owner's `CK`, a rotation of an owner's records; ADR-1963 section 2, option (b) of the coordinating
+session on 2026-12-22) and by the job `access.candidate_rows` right after the hub's start and every minute (`rebuild`,
+`agent_hub.models.jobs`); a decision before the worker is done judges the moved candidates in the request - time, never
 a wrong decision. Without the key (`agent_hub.scheduler.settings.access` not bound) nothing is read or written: every
 candidate is judged in the request (`current`).
 
@@ -46,6 +52,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.rows import dict_row
 
 from agent_hub import signals
 from agent_hub.credentials.records import IDENTITY_COLUMNS, ORG, SUBSCRIPTION, identity_of
@@ -66,15 +73,9 @@ JOB_SECONDS = 60.0
 
 DIGEST = "{c}.record_digest"
 """The SHA-256 of a record's exact stored bytes - header, ciphertext and signature, each prefixed with its length -
-kept in its row by the database itself (`hub.credential_digest()`, migration `20261222152713_credential_digest`): a
+kept in its row by the database itself (`hub.credential_digest()`, migration `20261222135549_credential_digest`): a
 trigger computes it from the bytes of every insert and update, whatever a writer sends for the column, so a writer
 without the table's ownership cannot set it (ADR-1963 section 3). Reading it costs the same at any record size."""
-NEEDS = (
-    "EXISTS (SELECT 1 FROM hub.subscription_need n WHERE n.credential_id = {c}.id"
-    " AND n.cause IN ('token_expired', 'token_refused') AND n.fetched_at >= {c}.updated_at)"
-)
-"""`access.NEEDS_LOGIN` of the record `{c}`: its measuring device reported its token expired or refused since its
-newest version."""
 PLATFORM_TEXT = "(SELECT p.seq || ':' || p.entry_hash FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1)"
 """The platform log's head as `seq:hash`, None while the log is empty."""
 BASIS = (
@@ -97,34 +98,54 @@ scope write its records), the epochs of its `CK` (sorted) and the platform log's
 of which their texts hold: the author's key is derived from exactly these, every log is fixed by its hash chain up to
 its head, and the epochs decide step 4 of the verdict - and those epochs."""
 HEAD = (
-    "SELECT (SELECT o.log_head_seq FROM hub.org o WHERE o.id = %(org)s),"
-    " CASE WHEN %(platform)s THEN (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1) END,"
-    " (SELECT count(*) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool),"
-    " (SELECT max(u.set_at) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool),"
-    " l.log_seq, l.platform_seq, l.uses, l.uses_set_at"
+    "SELECT (SELECT o.log_head_seq FROM hub.org o WHERE o.id = %(org)s) AS log_seq,"
+    " CASE WHEN %(platform)s THEN (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1) END"
+    " AS platform_seq,"
+    " (SELECT count(*) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool) AS uses,"
+    " (SELECT max(u.set_at) FROM hub.subscription_use u WHERE u.orgs ? %(org_text)s OR u.pool) AS uses_set_at,"
+    " l.log_seq AS stored_log_seq, l.platform_seq AS stored_platform_seq, l.uses AS stored_uses,"
+    " l.uses_set_at AS stored_uses_set_at, l.releases AS stored_releases, l.mac AS stored_mac,"
+    " l.key_id AS stored_key_id"
     " FROM (SELECT 1) one LEFT JOIN hub.access_candidate_list l ON l.org_id = %(org)s AND l.platform = %(platform)s"
 )
 """The list's current versions (the organization's log head, the platform log's head in the mode with the verified
 platform state - without it neither the rule nor a verdict depends on that log -, the number and newest `set_at`
-of the uses that name the organization or the pool) and the stored ones (`HEAD_COLUMNS`)."""
-HEAD_COLUMNS = 8
+of the uses that name the organization or the pool) and the stored ones (`stored_...`, none without a list row) with
+the number of rows the list was written with and its MAC (`list_mac_of`)."""
+VERSIONS = ("log_seq", "platform_seq", "uses", "uses_set_at")
+"""The list's versions by their names in `HEAD`; the stored ones are `stored_<name>`."""
 ROWS = (
     "SELECT a.credential_id, a.owner_id, a.named, a.pooled, a.verdict, a.author_key, a.mac,"
     " coalesce(c.kind = 'claude_subscription' AND NOT c.is_primary AND c.version = a.record_version"
     " AND c.updated_at = a.record_updated_at AND c.owner_id = a.owner_id AND u.set_at = a.use_set_at"
-    " AND a.key_id = %(key_id)s, false), "
+    " AND a.key_id = %(key_id)s, false) AS current, "
     + DIGEST.format(c="c")
-    + ", b.basis, q.windows, q.unreadable, q.fetched_at, q.device_id, "
-    + NEEDS.format(c="c")
-    + ", c.updated_at"
+    + " AS digest, b.basis, q.windows, q.unreadable, q.fetched_at, q.device_id, c.updated_at"
     " FROM hub.access_candidate a LEFT JOIN hub.credential c ON c.id = a.credential_id"
     " LEFT JOIN hub.subscription_use u ON u.credential_id = a.credential_id"
     " LEFT JOIN basis b ON b.owner_id = a.owner_id"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = a.credential_id"
     " WHERE a.org_id = %(org)s AND a.platform = %(platform)s"
 )
-"""Each row with whether its record and use are still the versions it was built from under the current key ID, the
-digest of the record's bytes, its owner's basis, the record's newest reading and need mark."""
+"""Each row with whether its record and use are still the versions it was built from under the current key ID
+(`current`), the digest of the record's bytes, its owner's basis and the record's newest reading."""
+COLUMNS = (
+    "credential_id",
+    "owner_id",
+    "named",
+    "pooled",
+    "verdict",
+    "author_key",
+    "mac",
+    "current",
+    "digest",
+    "basis",
+    "windows",
+    "unreadable",
+    "fetched_at",
+    "device_id",
+)
+"""The columns of `ROWS` that `read` takes, by name."""
 READ = (
     "WITH head AS ("
     + HEAD
@@ -135,7 +156,11 @@ READ = (
     )
     + "), found AS ("
     + ROWS
-    + ") SELECT * FROM head LEFT JOIN found ON true ORDER BY found.updated_at DESC, found.credential_id DESC"
+    + ") SELECT "
+    + ", ".join(f"head.{name}, head.stored_{name}" for name in VERSIONS)
+    + ", head.stored_releases, head.stored_mac, head.stored_key_id, "
+    + ", ".join(f"found.{name}" for name in COLUMNS)
+    + " FROM head LEFT JOIN found ON true ORDER BY found.updated_at DESC, found.credential_id DESC"
 )
 """The one statement of `read`: the list's versions (`HEAD`) on every row of the organization's rows of its mode
 (`ROWS`), newest change first as the rule orders its releases, one row of the versions alone without any."""
@@ -146,9 +171,8 @@ JUDGE = (
     + ", ".join(f"c.{name.strip()}" for name in IDENTITY_COLUMNS.split(","))
     + ", u.set_at, "
     + DIGEST.format(c="c")
-    + ", b.basis, b.epochs, q.windows, q.unreadable, q.fetched_at, q.device_id, "
-    + NEEDS.format(c="c")
-    + " FROM hub.credential c JOIN asked USING (id) LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
+    + " AS digest, b.basis, b.epochs, q.windows, q.unreadable, q.fetched_at, q.device_id"
+    " FROM hub.credential c JOIN asked USING (id) LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
     " LEFT JOIN basis b ON b.owner_id = c.owner_id LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " WHERE c.kind = %(kind)s"
 )
@@ -167,11 +191,17 @@ UPSERT = (
 GONE = "DELETE FROM hub.access_candidate WHERE org_id = %s AND platform = %s AND NOT (credential_id = ANY(%s::uuid[]))"
 """The rows of releases the rule no longer gives (derived rows, owner's decision of 2026-12-22)."""
 LIST = (
-    "INSERT INTO hub.access_candidate_list AS l (org_id, platform, log_seq, platform_seq, uses, uses_set_at, built_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, platform) DO UPDATE SET log_seq = EXCLUDED.log_seq,"
-    " platform_seq = EXCLUDED.platform_seq, uses = EXCLUDED.uses, uses_set_at = EXCLUDED.uses_set_at,"
-    " built_at = EXCLUDED.built_at"
+    "INSERT INTO hub.access_candidate_list AS l (org_id, platform, log_seq, platform_seq, uses, uses_set_at,"
+    " releases, mac, key_id, built_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (org_id, platform) DO UPDATE SET log_seq = EXCLUDED.log_seq, platform_seq = EXCLUDED.platform_seq,"
+    " uses = EXCLUDED.uses, uses_set_at = EXCLUDED.uses_set_at, releases = EXCLUDED.releases, mac = EXCLUDED.mac,"
+    " key_id = EXCLUDED.key_id, built_at = EXCLUDED.built_at"
 )
+"""The list row with the versions its release set was read at and the number of its releases, under its MAC
+(`list_mac_of`): written only when every release has a row that holds (`read`)."""
+INCOMPLETE = "DELETE FROM hub.access_candidate_list WHERE org_id = %s AND platform = %s"
+"""The list row of a release set some release of which has no row that holds (derived, owner's decision of
+2026-12-22): without it the next read judges the set again (`read`)."""
 OF_RECORD = (
     "SELECT a.org_id, a.platform FROM hub.access_candidate a WHERE a.credential_id = %(record)s"
     " UNION SELECT l.org_id, l.platform FROM hub.access_candidate_list l"
@@ -237,6 +267,18 @@ def mac_of(  # noqa: PLR0917 - the parts the MAC binds, each named
 _ID_LENGTH = (16).to_bytes(8, "big")
 
 
+def list_mac_of(key: VerdictKey, platform: bool, org: UUID, versions: tuple[Any, ...], releases: int) -> bytes:
+    """The MAC of a list row (ADR-1963 section 2): HMAC-SHA256 under the hub's key over the key ID, the mode, the
+    organization, its versions (`VERSIONS`, each as text, none as empty) and the number of its releases, each prefixed
+    with its length - a database writer cannot change the list's versions or remove one of its rows unseen."""
+    texts = [
+        "" if value is None else value.isoformat() if isinstance(value, datetime) else str(value) for value in versions
+    ]
+    parts = [org.bytes, *(text.encode("ascii") for text in texts), str(releases).encode("ascii")]
+    message = _prefix(key.key_id, platform) + b"".join(_part(part) for part in parts)
+    return hmac.digest(key.secret, b"list" + message, "sha256")
+
+
 @lru_cache(maxsize=8)
 def _prefix(key_id: str, platform: bool) -> bytes:
     """The key ID and the mode of `mac_of`, each prefixed with its length, made once per key and mode."""
@@ -252,20 +294,23 @@ def current(connection: Connection, org: UUID, platform: PlatformState | None) -
     return Prepared(releases, [verdicts[release.id] for release in releases], readings_of(connection, ids), stale)
 
 
-NEEDS_OF = "SELECT c.id::text FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND " + NEEDS.format(c="c")
-
-
 def _needs(connection: Connection, ids: list[UUID]) -> set[str]:
-    """The records among `ids` whose token needs a login (`NEEDS`)."""
+    """The records among `ids` whose token needs a login, by the decision's one rule (`access.NEEDS_LOGIN`)."""
+    from agent_hub.models import access  # noqa: PLC0415 - access imports this module
+
     if not ids:
         return set()
-    return {row[0] for row in connection.execute(NEEDS_OF, (ids,)).fetchall()}
+    return {row[0] for row in connection.execute(access.NEEDS_LOGIN, (ids,)).fetchall()}
 
 
 def platform_granted(platform: PlatformState | None, org: UUID) -> tuple[str, ...]:
     """The organization as `Release.pooled` names it when the verified platform log grants it the operator's
     subscriptions (`released_in`), else none."""
     return (str(org),) if platform is not None and platform.operator_subscribed(str(org)) else ()
+
+
+Held = tuple[Release, str, "dict[str, Any] | None"]
+"""A release whose row holds or was just judged: its verdict and its newest reading."""
 
 
 def read(
@@ -277,40 +322,44 @@ def read(
 ) -> Prepared:
     """The organization's releases with their verdicts, readings and need marks from its prepared rows of the mode of
     `platform` (with the verified platform state or without), every row that does not hold judged again and written
-    (module docstring); without `key` judged in the request (`current`)."""
+    (module docstring); without `key` judged in the request (`current`). The list row is written only when every
+    release of the set has a row that holds afterwards; else it is removed, so the next read judges the set again."""
     if key is None:
         return current(connection, org, platform)
     mode = platform is not None
     params = {"org": org, "org_text": str(org), "platform": mode, "key_id": key.key_id}
-    found = connection.execute(READ, params).fetchall()
+    with connection.cursor(row_factory=dict_row) as cursor:
+        found = cursor.execute(READ, params).fetchall()
     first = found[0]
-    stored = None if first[6] is None else tuple(first[4:HEAD_COLUMNS])
-    versions = tuple(first[:4])
+    versions = tuple(first[name] for name in VERSIONS)
+    stored = None
+    if first["stored_uses"] is not None and first["stored_key_id"] == key.key_id:
+        found_versions = tuple(first[f"stored_{name}"] for name in VERSIONS)
+        expected = list_mac_of(key, mode, org, found_versions, first["stored_releases"])
+        if hmac.compare_digest(expected, bytes(first["stored_mac"])):
+            stored = (*found_versions, first["stored_releases"])
     named, pooled = (str(org),), platform_granted(platform, org)
-    # every row that holds: (release, verdict, reading, needs) in the rule's order; the others by record
-    held: dict[UUID, tuple[Release, str, dict[str, Any] | None, bool]] = {}
+    # every row that holds: (release, verdict, reading) in the rule's order
+    held: dict[UUID, Held] = {}
     order: list[UUID] = []
     broken = False
-    if first[HEAD_COLUMNS] is not None:
-        for row in found:
-            record, owner, row_named, row_pooled, verdict, author_key, mac, current_versions, digest, basis = row[
-                HEAD_COLUMNS : HEAD_COLUMNS + 10
-            ]
-            windows, unreadable, fetched_at, device, needs = row[HEAD_COLUMNS + 10 : HEAD_COLUMNS + 15]
-            order.append(record)
-            if (
-                not current_versions
-                or basis is None
-                or not hmac.compare_digest(
-                    mac_of(key, mode, record, owner, verdict, digest, author_key, basis), bytes(mac)
-                )
-            ):
-                broken = True
-                continue
-            release = Release(record, owner, named if row_named else (), pooled if row_pooled else ())
-            reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
-            held[record] = (release, verdict, reading, bool(needs))
-    moved = broken or stored != versions
+    for row in found if first["credential_id"] is not None else ():
+        record, owner = row["credential_id"], row["owner_id"]
+        order.append(record)
+        if not row["current"] or row["basis"] is None:
+            broken = True
+            continue
+        mac = mac_of(key, mode, record, owner, row["verdict"], row["digest"], row["author_key"], row["basis"])
+        if not hmac.compare_digest(mac, bytes(row["mac"])):
+            broken = True
+            continue
+        release = Release(record, owner, named if row["named"] else (), pooled if row["pooled"] else ())
+        reading = None
+        if row["fetched_at"] is not None:
+            reading = further_reading(row["windows"], row["unreadable"], row["fetched_at"], row["device_id"])
+        held[record] = (release, row["verdict"], reading)
+    rows_found = 0 if first["credential_id"] is None else len(found)
+    moved = broken or stored != (*versions, rows_found)
     releases = released_in(connection, [str(org)], platform) if moved else [held[record][0] for record in order]
     asked = [
         release
@@ -319,22 +368,22 @@ def read(
         or (kept[0].owner, bool(kept[0].named), bool(kept[0].pooled))
         != (release.owner, bool(release.named), bool(release.pooled))
     ]
-    judged = _judge(connection, org, asked, platform=platform, key=key, now=now) if asked else {}
-    verdicts, readings, stale = [], {}, set()
+    judged, written = _judge(connection, org, asked, platform=platform, key=key, now=now) if asked else ({}, set())
+    verdicts, readings = [], {}
     for release in releases:
-        _release, verdict, reading, needs = judged.get(release.id) or held[release.id]
+        _release, verdict, reading = judged.get(release.id) or held[release.id]
         verdicts.append(verdict)
         if reading is not None:
             readings[release.id] = reading
-        if needs:
-            stale.add(str(release.id))
     if moved:
         connection.execute(GONE, (org, mode, [release.id for release in releases]))
-        connection.execute(LIST, (org, mode, *versions, now))
+        if all(release.id in written or release.id not in judged for release in releases):
+            mac = list_mac_of(key, mode, org, versions, len(releases))
+            connection.execute(LIST, (org, mode, *versions, len(releases), mac, key.key_id, now))
+        else:
+            connection.execute(INCOMPLETE, (org, mode))
+    stale = _needs(connection, [release.id for release in releases])
     return Prepared(releases, verdicts, readings, stale)
-
-
-Judged = tuple[Release, str, "dict[str, Any] | None", bool]
 
 
 def _judge(
@@ -345,37 +394,37 @@ def _judge(
     platform: PlatformState | None,
     key: VerdictKey,
     now: datetime,
-) -> dict[UUID, Judged]:
+) -> tuple[dict[UUID, Held], set[UUID]]:
     """The verdicts of `releases` through the current path (`verdict.judged`, the record read once with what its row
-    binds, `JUDGE`), each with its reading and need mark and written as its row under the hub's key. A record the hub
-    does not hold as the release's owner's subscription is `unverifiable` and gets no row. A row is written only when
-    the basis of its owner did not move while its verdict was made (`OWNERS_BASIS` read again): a log entry appended
-    meanwhile leaves it to the next read."""
+    binds, `JUDGE`), each with its reading and written as its row under the hub's key; and the releases whose row was
+    written. A record the hub does not hold as the release's owner's subscription is `unverifiable` and gets no row. A
+    row is written only when the basis of its owner did not move while its verdict was made (`OWNERS_BASIS` read
+    again) and, in the mode with the verified platform state, while that state is the one at the log's head (`_write`):
+    a release without a row leaves its list incomplete (`read`)."""
     asked = {"ids": [release.id for release in releases], "kind": SUBSCRIPTION, "platform": platform is not None}
     rows = connection.execute(JUDGE, asked).fetchall()
     by_id = {row[0]: row for row in rows}
     width = len(IDENTITY_COLUMNS.split(","))
-    found: dict[UUID, Judged] = {}
+    found: dict[UUID, Held] = {}
     writers: dict[UUID, verdict_rule.Writers] = {}
     written = []
     for release in releases:
         row = by_id.get(release.id)
         identity = None if row is None else identity_of(row[:width])
         if row is None or identity is None or identity.owner.id != release.owner:
-            found[release.id] = (release, verdict_rule.UNVERIFIABLE, None, False)
+            found[release.id] = (release, verdict_rule.UNVERIFIABLE, None)
             continue
-        use_set, digest, basis, epochs, windows, unreadable, fetched_at, device, needs = row[width:]
+        use_set, digest, basis, epochs, windows, unreadable, fetched_at, device = row[width:]
         owner = identity.owner.id
         if owner not in writers:
             writers[owner] = verdict_rule.Writers(connection, owner, platform, org=identity.owner.kind == ORG)
         verdict, author_key = verdict_rule.judged(identity, set(epochs or []), writers[owner])
         reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
-        found[release.id] = (release, verdict, reading, bool(needs))
+        found[release.id] = (release, verdict, reading)
         if use_set is not None and basis is not None and (release.named or release.pooled):
             written.append((release, identity, use_set, digest, bytes(basis), verdict, author_key))
-    if written:
-        _write(connection, org, platform, key=key, now=now, written=written)
-    return found
+    stored = _write(connection, org, platform, key=key, now=now, written=written) if written else set()
+    return found, stored
 
 
 PLATFORM_HEAD = "SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1"
@@ -389,14 +438,15 @@ def _write(
     key: VerdictKey,
     now: datetime,
     written: list[Any],
-) -> None:
+) -> set[UUID]:
     """The rows of `_judge`'s verdicts whose owner's basis did not move while they were made; with the verified
-    platform state only while it is the state at the platform log's head (the verdicts of that mode depend on it)."""
+    platform state only while it is the state at the platform log's head (the verdicts of that mode depend on it). The
+    releases whose row was written."""
     mode = platform is not None
     if platform is not None:
         head = connection.execute(PLATFORM_HEAD).fetchone()
         if head is None or (int(head[0]), str(head[1])) != (platform.seq, platform.head):
-            return
+            return set()
     owners = sorted({identity.owner.id for _release, identity, *_rest in written})
     again = {row[0]: bytes(row[1]) for row in connection.execute(OWNERS_BASIS, {"owners": owners, "platform": mode})}
     values = [
@@ -422,6 +472,7 @@ def _write(
     if values:
         with connection.cursor() as cursor:
             cursor.executemany(UPSERT, values)
+    return {value[2] for value in values}
 
 
 OF_OWNERS = (
@@ -466,32 +517,34 @@ def _rebuild(
 
 
 def rebuild_record(connection: Connection, record: UUID, now: datetime) -> int:
-    """The lists a write of `record` or of its use can change (`OF_RECORD`), built again in the writing transaction."""
+    """The lists a write of `record` or of its use can change (`OF_RECORD`), built again in the caller's transaction:
+    the notification worker's after the write's answer (`after_answer`)."""
     return _rebuild(connection, OF_RECORD, {"record": record}, now)
 
 
 def rebuild_owners(connection: Connection, owners: list[UUID], now: datetime) -> int:
     """The lists a new epoch of the owners' `CK` or a rotation of their records moves (`OF_OWNERS`), built again in the
-    writing transaction."""
+    caller's transaction: the notification worker's after the write's answer (`after_answer`)."""
     return _rebuild(connection, OF_OWNERS, {"owners": owners}, now)
 
 
 def rebuild_org_log(connection: Connection, org: UUID, now: datetime) -> int:
-    """The lists an entry of the organization's membership log moves (`OF_ORG_LOG`), built again in the transaction of
-    the append, after its head is stored."""
+    """The lists an entry of the organization's membership log moves (`OF_ORG_LOG`), built again in the caller's
+    transaction: the notification worker's after the append's answer (`after_answer`)."""
     return _rebuild(connection, OF_ORG_LOG, {"org": org}, now)
 
 
 def rebuild_platform(connection: Connection, state: PlatformState, now: datetime) -> int:
-    """The lists a platform log entry moves (`OF_PLATFORM`), built again in the transaction of the append with its new
-    verified state."""
+    """The lists a platform log entry moves (`OF_PLATFORM`), built again in the caller's transaction with the verified
+    state at the log's head: the notification worker's after the append's answer (`after_answer`)."""
     return _rebuild(connection, OF_PLATFORM, {}, now, state)
 
 
 SIGNAL = "access.candidate_rows"
 """The internal signal of a committed write that moved prepared lists (ADR-1963 section 2, decided by the coordinator
-on 2026-12-22): `org` an entry of that organization's membership log, `owner` a new epoch of that owner's `CK` or a
-rotation of its records, `platform` a platform log entry."""
+on 2026-12-22): `record` a write of that subscription record or of its use, `org` an entry of that organization's
+membership log, `owner` a new epoch of that owner's `CK` or a rotation of its records, `platform` a platform log
+entry."""
 
 
 def moved(**ids: UUID | int) -> None:
@@ -525,6 +578,8 @@ def after_answer(ids: Mapping[str, Any], context: Any) -> int:
                 return rebuild_org_log(connection, UUID(str(ids["org"])), now)
             if "owner" in ids:
                 return rebuild_owners(connection, [UUID(str(ids["owner"]))], now)
+            if "record" in ids:
+                return rebuild_record(connection, UUID(str(ids["record"])), now)
             state = platform_state(connection, context.config.platform_root_key)
             return 0 if state is None else rebuild_platform(connection, state, now)
     except Exception as error:  # the job rebuilds what the worker could not
