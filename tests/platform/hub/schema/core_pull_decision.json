@@ -1,0 +1,41 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["head_sha", "text"],
+    ["assessed_sha", "text"],
+    ["verdict", "text"],
+    ["blockers", "ARRAY"],
+    ["rule_version", "text"],
+    ["assessed_at", "timestamp with time zone"],
+    ["facts_built_at", "timestamp with time zone"],
+    ["source_changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "indexes": [
+    "(repo_id, number) WHERE (verdict <> 'ended'::text)"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision)"
+    ],
+    "primary_key": [
+      "E-93, ADR-1869 part 1"
+    ],
+    "plaintext_allowed": [
+      "the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision): the",
+      "repository's row ID, never a name"
+    ],
+    "indexes": [
+      "E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision: the decisions whose pull request may end"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261222132748_e93_pull_decision)"
+    ]
+  }
+}

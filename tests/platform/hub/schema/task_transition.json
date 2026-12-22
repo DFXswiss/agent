@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["seq", "integer"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["at", "timestamp with time zone"],
+    ["by_id", "uuid"]
+  ],
+  "primary_key": ["task_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}
