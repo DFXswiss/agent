@@ -243,7 +243,8 @@ def test_task_start_changes_the_handling_before_the_first_prompt(tool: Tool, on:
 def test_without_handling_nothing_is_sent_or_read(tool: Tool, hub: HubFake, account: User, features: Any) -> None:
     """The hub applies the organization's preselection and role model itself, so without `--handling` the tool sends
     no handling and reads neither the organization's setting nor the switch, whether it is on or off; a handling
-    chosen before a start stays."""
+    chosen before a start stays. (`task create` is given `--no-coordinator`, so it does not read the switch
+    `coordinator_default` either, `test_coordinator_default.py`.)"""
     org = private_org(hub, account)
     wg = default_wg(hub, account)
     hub.features = {"work_management": True, "task_handling": True}
@@ -252,7 +253,7 @@ def test_without_handling_nothing_is_sent_or_read(tool: Tool, hub: HubFake, acco
     assert tool.run("task", "handling", "--task", chosen, "--handling", "session")[0] == 0
     hub.features = features
     seen, sent = len(hub.requests), len(_bodies(hub, "POST", "/v1/tasks"))
-    created = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
+    created = tool.run("task", "create", "--wg", wg, "--text", "Do it", "--no-coordinator")[1]
     todo = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]
     started = tool.run("task", "start", "--task", todo["task_id"])[1]
     kept = tool.run("task", "start", "--task", chosen)[1]

@@ -93,7 +93,7 @@ Three existing forms were considered and are **not** the business agent:
   (the *name* of a mailbox record, never an address), `daily_cap_usd` (default 40, §2.5), `fixed_costs_usd_month`
   (hardware and other costs the platform does not know).
   `needs`: none.
-  As every mode it is never on by default.
+  It is never on by default.
   The
   owner switches it on and off in the web or with the agent tool (ADR-098 §3); the sentence path (`task.mode`) is not
   open to this task's own session, because its profile has no class `write`.
