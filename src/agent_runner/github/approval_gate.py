@@ -22,6 +22,15 @@ ends (`Gate.deferred`); a `status` or `workflow_run` event always wakes it) name
 slow sweep (`SWEEP_S`) reads the list of open pull requests of every repository an event named before and judges
 those whose head it has not judged, or not within `REJUDGE_S`. Nothing polls while nothing changes.
 
+**Attribution patterns** (`patterns_of`, ADR-871 addendum of 2026-12-19): the gate's own A38 assessment scans with the
+trusted patterns derived from the vendor list (`attribution`), with the repository's or organization's Actions variable
+`A38_ATTRIBUTION_PATTERNS` added where the App can read it; an invalid one fails every assessment. A 404 is a variable
+verified absent; a 403 or 401 leaves it unverifiable, and the assessment fails closed (`UNVERIFIABLE`) unless the
+policy's `a38.attribution` acknowledges the organization's variable for exactly the current trusted set. Every
+judgment reads them anew; no version of them is kept with a verdict, so a change of them is noticed like a change of
+any other fact: at the next judgment an event starts for the pull request, or by the sweep after `REJUDGE_S` (+
+`SWEEP_S`).
+
 **What it judges** (`evaluate`, a pure function of `Facts`): the pull request is open and no draft; its base is a base
 of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
 the repository itself, never a fork's branch of that name); into a base that asks reviews, no change below
@@ -83,7 +92,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import app, approval_policy, ops
+from agent_runner.github import app, approval_policy, attribution, ops
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
@@ -387,31 +396,63 @@ def reviews_sync(
 
 
 PATTERNS_VARIABLE = "A38_ATTRIBUTION_PATTERNS"
-"""The Actions variable the guard workflows hand the guard its attribution patterns in; the gate reads the same one."""
+"""The Actions variable the guard workflows hand the guard its attribution patterns in; the gate adds it to its
+trusted patterns where it can read it (`patterns_of`)."""
 _PATTERNS_LOCK = threading.Lock()
 """The guard reads its patterns from the process environment only (legacy code, unchanged): one assessment at a time
 sets them there."""
 
 
-async def patterns_of(client: GitHubClient, repo: str) -> str | None:
-    """The attribution patterns the repository's guard uses: its Actions variable `PATTERNS_VARIABLE`, else the
-    organization's (`GET …/actions/variables/{name}`); None when neither exists or is readable - the guard then fails
-    every assessment, never passes one."""
+UNVERIFIABLE = "the prior attribution policy is unverifiable"
+"""The start of the reason the gate's own A38 assessment fails with when a variable may exist but cannot be read."""
+REFUSED_READS = frozenset({"forbidden", "unauthorized"})
+"""Failures of a variable's read that leave it unverifiable (a 404 is verified absent; anything else is raised)."""
+
+
+def _unverifiable(scope: str, answer: str, why: str = "") -> attribution.Patterns:
+    return attribution.unverified(f"{UNVERIFIABLE}: the {scope} variable {PATTERNS_VARIABLE} answered {answer}{why}")
+
+
+async def patterns_of(client: GitHubClient, repo: str, covered: str | None = None) -> attribution.Patterns:
+    """The attribution patterns of the gate's own assessment (ADR-871, addendum of 2026-12-19): the trusted patterns
+    derived from the vendor list (`attribution.TRUSTED`), with the repository's Actions variable `PATTERNS_VARIABLE`,
+    else the organization's (`GET …/actions/variables/{name}`), as the guard workflows took it. A readable variable is
+    added (`attribution.merged`: an invalid one or a union over the guard's limits fails every assessment with the
+    guard's reason); a 404 is a variable verified absent. A 403 or 401 (`REFUSED_READS`) or an answer without a value
+    leaves the variable unverifiable: the patterns carry the reason (`Patterns.unverifiable`) the assessment fails
+    with - except a 403 of the organization's variable while the policy's acknowledgement `covered`
+    (`a38.attribution`) names the current trusted set (`attribution.TRUSTED_PATTERNS.version`). Any other failure is
+    raised."""
     owner = repo.split("/", 1)[0]
-    for path in (
-        f"/repos/{repo}/actions/variables/{PATTERNS_VARIABLE}",
-        f"/orgs/{owner}/actions/variables/{PATTERNS_VARIABLE}",
+    for scope, path in (
+        ("repository", f"/repos/{repo}/actions/variables/{PATTERNS_VARIABLE}"),
+        ("organization", f"/orgs/{owner}/actions/variables/{PATTERNS_VARIABLE}"),
     ):
         try:
             answer = await client.request("GET", path)
         except GitHubError as error:
-            if error.kind in ("not_found", "forbidden"):
-                continue
-            raise
+            if error.kind == "not_found":
+                continue  # verified absent: the next source, else the trusted patterns alone
+            if error.kind not in REFUSED_READS:
+                raise
+            code = str(error.status) if error.status else error.kind
+            if scope == "repository":
+                return _unverifiable(scope, code)
+            if error.kind == "forbidden" and covered == attribution.TRUSTED_PATTERNS.version:
+                # a person with access verified that the variable the App may not read adds nothing to this set
+                return attribution.acknowledged(covered)
+            if not covered:
+                why = "; no a38.attribution covers it"
+            elif error.kind == "forbidden":
+                why = "; a38.attribution names another trusted set"
+            else:
+                why = "; a38.attribution covers a 403 only"
+            return _unverifiable(scope, code, why)
         value = answer.data.get("value") if isinstance(answer.data, dict) else None
-        if isinstance(value, str):
-            return value
-    return None
+        if not isinstance(value, str):
+            return _unverifiable(scope, "without a value")
+        return attribution.merged(value)
+    return attribution.merged(None)
 
 
 def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> tuple[tuple[str, ...], str | None]:
@@ -508,6 +549,25 @@ async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
     return found
 
 
+async def _assessed(
+    client: GitHubClient, repo: str, number: int, head_sha: str, covered: str | None
+) -> tuple[str, ...]:
+    """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`): its
+    reasons, with the reason of an unverifiable pattern source added (the trusted patterns alone never pass then).
+    `HeadMoved` when the guard judged another head."""
+    patterns = await patterns_of(client, repo, covered)
+    api = GateApi(client, asyncio.get_running_loop())
+    try:
+        a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value)
+    except Transient as transient:
+        raise transient.error from None
+    if assessed is not None and assessed != head_sha:
+        raise HeadMoved
+    if patterns.unverifiable:
+        a38 = (*a38, patterns.unverifiable)
+    return a38
+
+
 async def read_facts(
     client: GitHubClient,
     rule: approval_policy.Rule,
@@ -518,8 +578,10 @@ async def read_facts(
     inline: bool = False,
     guard_removed: bool = False,
     accounts: frozenset[str] = frozenset(),
+    covered: str | None = None,
 ) -> Facts:
-    """The facts of pull request `number` (module docstring, "What it judges")."""
+    """The facts of pull request `number` (module docstring, "What it judges"); `covered`: the policy's
+    acknowledgement of an unreadable organization variable (`patterns_of`)."""
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
     head_sha = ops.text(head.get("sha"), ops.SHA_RE)
@@ -571,16 +633,7 @@ async def read_facts(
             raise transient.error from None
         if judged is not None and judged != head_sha:
             raise HeadMoved
-    a38: tuple[str, ...] = ()
-    if inline:
-        patterns = await patterns_of(client, repo)
-        api = GateApi(client, asyncio.get_running_loop())
-        try:
-            a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns)
-        except Transient as transient:
-            raise transient.error from None
-        if assessed is not None and assessed != head_sha:
-            raise HeadMoved
+    a38 = await _assessed(client, repo, number, head_sha, covered) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
     # while it is still the head after all of them
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -806,6 +859,7 @@ async def judge(
         inline=inline,
         guard_removed=removed,
         accounts=policy.a38_accounts,
+        covered=policy.a38_org_covered,
     )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
     _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))

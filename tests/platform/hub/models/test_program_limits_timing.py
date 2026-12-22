@@ -42,6 +42,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import accounts
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
@@ -589,15 +590,25 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
     return figures
 
 
+@pytest.fixture
+def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> str:
+    """The writer's pinned session over the volume of `_estate`, before the test's call; the load runs as marked
+    fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with
+    the test, not hub work."""
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    with statement_budget.fixture_setup("pinned_estate"):
+        _estate(keys, owner, codex)
+    quiet(migrated_db, *SEEDED)
+    return codex
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    keys: Keys, pinned_estate: str
 ) -> None:
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
-    _estate(keys, owner, codex)
-    quiet(migrated_db, *SEEDED)
+    codex = pinned_estate
     writer = keys.bill.scene.writer.id
     own, api = _own(writer)
     session = UUID(codex)

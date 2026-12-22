@@ -1,0 +1,9 @@
+{
+  "assertion": {
+    "ceremony_id": "0193d5c4-8f00-7000-8000-000000000001",
+    "credential_id": "Y3JlZA",
+    "authenticator_data": "YXV0aA",
+    "client_data_json": "Y2xpZW50",
+    "signature": "c2ln"
+  }
+}

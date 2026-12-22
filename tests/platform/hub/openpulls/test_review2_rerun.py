@@ -1,0 +1,355 @@
+"""U-HUB-openpulls-review2: a head whose Review 2 names another model than the hub decides for its base is brought to a
+new Review 2 by the guard of open pull requests (ADR-1882 decision 8 as amended on 2026-12-21, ADR-1517 section 7;
+`agent_hub.openpulls.store.review2_due`, `agent_hub.notices.pull.text`), against a real PostgreSQL.
+
+Red on the old state: an idle task told once of its head was not told again within the hour, its notice did not name
+Review 2 or its model, and a task whose start for the head had ended got `gave_up` instead of a new session."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub.agents import acceptance
+from agent_hub.automerge.rules import policy
+from agent_hub.crypto.ids import uuid7
+from agent_hub.notices import pull
+from agent_hub.openpulls import jobs, store
+from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import reader as pulls_reader
+from agent_hub.pulls import store as pulls_store
+from agent_hub.sessions.prompts import OPEN_PULL_REASON
+from tests.platform.hub.openpulls.test_openpulls import (
+    HEAD,
+    LATER,
+    NEXT_HEAD,
+    NUMBER,
+    _main_sessions,
+    _notices,
+    _now,
+    _post,
+    _pull,
+    _session,
+    _steps,
+    _sweep,
+)
+from tests.platform.hub.operations.support import Ops
+
+SERVED = "dfxswiss/invented-core"
+"""A repository the shipped approval policy serves (`DFXswiss/*`), whose base `develop` names a preferred model."""
+DEVELOP = policy.load().rule.bases["develop"]
+PREFERRED = str(DEVELOP.review2_preferred)
+OTHER = str(DEVELOP.review2_model)
+
+
+@pytest.fixture(autouse=True)
+def _first_pass() -> None:
+    """Every test starts the sweep at the first pull request (the position is the process's own)."""
+    jobs._after[0] = store.FIRST
+
+
+@pytest.fixture(autouse=True)
+def _accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The release accepts the preferred model's program and every device takes the decision
+    (`policy.gates_take_decision`, ADR-1932 section 2): the hub decides the preferred model for `develop`."""
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == DEVELOP.review2_program)
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
+
+
+def _review2(
+    ops: Ops,
+    repo: str,
+    at: datetime,
+    *,
+    model: str | None,
+    read: bool = True,
+    result: str = "no_defect",
+    head: str = HEAD,
+    author: str = "dev-one",
+    blocks: bool | str | None = "default",
+) -> int:
+    """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947, and whether it
+    blocks the merge, `pulls.store.blocks_merge_of`); by default of the pull request's author (`dev-one`, `_pull`), a
+    record with defects blocking, one without clearing, an invalid one without a flag. Its comment ID."""
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    flag = {"no_defect": False, "defects": True, "invalid": None}[result] if blocks == "default" else blocks
+    comment = int(at.timestamp() * 1000) % 2_000_000_000 + 1
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at, model, model_read, blocks_merge)"
+        " VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        head,
+        result,
+        defects,
+        author,
+        at,
+        at,
+        model,
+        read,
+        flag,
+    )
+    return comment
+
+
+def _orders(ops: Ops, repo: str) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT kind, session_id::text, head_sha, review2_model FROM hub.core_pull_order WHERE repo_id = %s"
+        " ORDER BY ordered_at, id",
+        repo,
+    )
+    return found
+
+
+def _due(ops: Ops, repo: str) -> str | None:
+    with ops.hub.pool.connection() as connection:
+        found = store.read_pull(connection, UUID(repo), NUMBER)
+        assert found is not None
+        return store.review2_due(connection, found)
+
+
+def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -> None:
+    """A finished task whose idle session was handed the guard's notice of the head minutes ago: once the head's
+    Review 2 names another model than the decided one, the next pass tells it at once with a notice that names the
+    model, once per pull request and head; the hourly repeat names it as well, and a new head starts anew."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    [first] = _notices(ops)
+    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD)
+    assert _post(ops, first["id"], session).json() == {"state": "delivered"}
+    _review2(ops, repo, now, model=OTHER)
+    assert _due(ops, repo) == PREFERRED
+    assert _sweep(ops, now + LATER) == {"notice": 1}  # at once, not an hour after the first notice
+    assert _orders(ops, repo) == [("notice", session, HEAD, None), ("notice", session, HEAD, PREFERRED)]
+    [told] = _notices(ops)
+    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
+    assert f"model_id `{PREFERRED}`" in told["text"]
+    assert "new Review 2" in told["text"]
+    assert told["text"].endswith(pull.RULE)
+    assert _sweep(ops, now + LATER) == {"told": 1}  # once per pull request and head
+    assert _post(ops, told["id"], session).json() == {"state": "delivered"}
+    assert _sweep(ops, now + LATER) == {"told": 1}
+    assert _sweep(ops, now + LATER + store.REPEAT_AFTER) == {"notice": 1}
+    assert _orders(ops, repo)[-1] == ("notice", session, HEAD, PREFERRED)  # the repeat names the model too
+    assert _steps(ops, task) == ["notice", "delivered", "notice", "delivered", "notice"]
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, repo)
+    assert _due(ops, repo) is None  # the new head has no Review 2 of another model
+
+
+def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
+    """A task whose session the hub started for the head ended again (`gave_up` would follow): a head whose Review 2
+    names another model gets a new main session at once, once, whose notice names the model."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _session(ops, session, "stopped", now)
+    assert _sweep(ops, now + LATER) == {"start": 1}
+    started = _main_sessions(ops, task)[1][0]
+    _session(ops, started, "failed", now + LATER)
+    _review2(ops, repo, now, model=OTHER)
+    later = now + LATER + LATER
+    assert _sweep(ops, later) == {"start": 1}
+    third = _main_sessions(ops, task)[2]
+    assert third[2] == OPEN_PULL_REASON
+    assert [row[0::3] for row in _orders(ops, repo)] == [("start", None), ("start", PREFERRED)]
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, third[0])
+    _session(ops, third[0], "idle", later)
+    [notice] = _notices(ops)
+    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED)
+    assert "started this session" in notice["text"]
+    _session(ops, third[0], "failed", later)
+    assert _sweep(ops, later + LATER) == {"gave_up": 1}  # told once: the guard's own rule goes on
+    assert _steps(ops, task) == ["start", "start", "gave_up"]
+
+
+def test_a_notice_that_waits_undelivered_is_handed_first(ops: Ops) -> None:
+    """While a notice of the head waits undelivered for the session, no second one is ordered; once it was handed,
+    the next pass tells the session of the new Review 2."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    _review2(ops, repo, now, model=OTHER)
+    assert _sweep(ops, now + LATER) == {"told": 1}
+    [waiting] = _notices(ops)
+    assert _post(ops, waiting["id"], session).json() == {"state": "delivered"}
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    assert [row[3] for row in _orders(ops, repo)] == [None, PREFERRED]
+
+
+def test_a_new_review2_is_due_when_the_gate_refuses_the_heads_own_review2_for_its_model(ops: Ops) -> None:
+    """Due when the merge gate refuses the head's own Review 2 with `review2_model`: the record it counts - the newest
+    valid one of the pull request's author at the head, an invalid one skipped for an older valid one - does not block
+    the merge (no defect, or defects with `blocks_merge` false: the gate checks the model of a clearing record before
+    its defects) and names another model, read by the reader. Never without a Review 2, for a counted record whose
+    model is unread, for one that blocks (the gate's `review2_defects`), for one with defects whose flag is not stored
+    yet, or for one of the decided model (the gate accepts it); a record of another poster counts for nothing."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    assert _due(ops, repo) is None  # no Review 2 yet
+    _review2(ops, repo, now, model=None, read=False)
+    assert _due(ops, repo) is None  # a row from before the reader read models: its model is unknown
+    _review2(ops, repo, now + timedelta(seconds=1), model=None, result="invalid")
+    assert _due(ops, repo) is None  # skipped: the unread one still counts
+    _review2(ops, repo, now + timedelta(seconds=2), model=OTHER, result="defects")
+    assert _due(ops, repo) is None  # it blocks: the gate refuses its defects first
+    _review2(ops, repo, now + timedelta(milliseconds=2500), model=OTHER, result="defects", blocks=None)
+    assert _due(ops, repo) is None  # whether it blocks is not stored yet
+    _review2(ops, repo, now + timedelta(milliseconds=2700), model=OTHER, result="defects", blocks=False)
+    assert _due(ops, repo) == PREFERRED  # defects that do not block: the gate refuses it for its model
+    _review2(ops, repo, now + timedelta(seconds=3), model=PREFERRED)
+    assert _due(ops, repo) is None  # the gate accepts it: no second Review 2
+    _review2(ops, repo, now + timedelta(seconds=4), model=OTHER)
+    assert _due(ops, repo) == PREFERRED  # the newest counts, as the gate refuses it although an older one passed
+    _review2(ops, repo, now + timedelta(seconds=5), model=None, result="invalid")
+    assert _due(ops, repo) == PREFERRED  # an invalid newer record is skipped
+    _review2(ops, repo, now + timedelta(seconds=6), model=PREFERRED, author="someone-else")
+    assert _due(ops, repo) == PREFERRED  # another poster's Review 2 is not the gate's
+    _review2(ops, repo, now + timedelta(seconds=7), model=PREFERRED)
+    assert _due(ops, repo) is None
+
+
+def test_the_base_model_decided_or_no_preferred_model_orders_nothing_new(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the release does not accept the preferred program, the decided model is the base's own: a Review 2 of it
+    is no ground. A repository the policy does not serve, a base without a preferred model and a policy that does not
+    load decide none."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _review2(ops, repo, now, model=OTHER)
+    assert _due(ops, repo) == PREFERRED
+    monkeypatch.setattr(acceptance, "accepted", lambda program: False)
+    assert _due(ops, repo) is None
+    assert store.decided_preferred(SERVED, "develop") is None
+    monkeypatch.setattr(acceptance, "accepted", lambda program: True)
+    assert store.decided_preferred(SERVED, "develop") == PREFERRED
+    assert store.decided_preferred("invented-org/invented-core", "develop") is None
+    assert store.decided_preferred(SERVED, "staging") is None
+    assert store.decided_preferred(SERVED, "feature-base") is None
+
+    def broken(data: Any = None) -> policy.Policy:
+        raise policy.PolicyInvalid("out of form")
+
+    monkeypatch.setattr(policy, "load", broken)
+    assert store.decided_preferred(SERVED, "develop") is None
+
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "a38_review_comments"
+"""The shared review comments of the parsers' parity tests."""
+
+
+@pytest.mark.parametrize(
+    ("name", "flag"),
+    [
+        ("second-blocking", True),
+        ("second-non-blocking", False),
+        ("second-no-defect", False),
+        ("second-v1", False),
+        ("first-no-defect", None),
+        ("second-v1-defects", None),
+    ],
+)
+def test_the_reader_reads_whether_a_review2_blocks_the_merge_as_the_guard_does(name: str, flag: bool | None) -> None:
+    """`pulls.store.blocks_merge_of` gives the guard's own signal of a valid Review 2 record
+    (`guard_copy._second_run_merge_signal`); none for Review 1 and an invalid record."""
+    body = (FIXTURES / f"{name}.txt").read_text(encoding="utf-8")
+    review = a38_reviews.read_comment(body)
+    assert review is not None
+    assert pulls_store.blocks_merge_of(body, review) is flag
+
+
+def _written(ops: Ops, repo: str, comment: int, fixture: str, at: datetime) -> bool | None:
+    """Write the comment `comment` with the body of `fixture` as the reader does (`pulls.store._write_reviews`) and
+    answer its stored `blocks_merge`."""
+    body = (FIXTURES / f"{fixture}.txt").read_text(encoding="utf-8")
+    review = a38_reviews.read_comment(body)
+    assert review is not None
+    read = SimpleNamespace(body=body, comment_id=comment, author="dev-one", at=at)
+    found = SimpleNamespace(id=UUID(repo), org_id=UUID(str(ops.desk.org)))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pulls_store._write_reviews(
+            connection, cast(Any, found), cast(Any, SimpleNamespace(number=NUMBER)), [(read, review)], at
+        )
+    [(flag,)] = ops.desk.rows("SELECT blocks_merge FROM hub.core_review WHERE comment_id = %s", comment)
+    return cast(bool | None, flag)
+
+
+def test_the_reader_writes_the_flag_in_the_rows_own_upsert(ops: Ops) -> None:
+    """`pulls.store._write_reviews` writes `hub.core_review.blocks_merge` in the same upsert as the run and result: a
+    valid Review 2 keeps the guard's signal, and the same comment read again as invalid or as Review 1 is written
+    (the CHECK `core_review_blocks_merge` holds) with its flag cleared."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    comment = 4242
+    assert _written(ops, repo, comment, "second-non-blocking", now) is False
+    assert _written(ops, repo, comment, "second-blocking", now) is True
+    assert _written(ops, repo, comment, "second-v1-defects", now) is None  # now invalid: cleared in the same write
+    assert _written(ops, repo, comment, "second-non-blocking", now) is False
+    assert _written(ops, repo, comment, "first-no-defect", now) is None  # now Review 1: cleared in the same write
+    assert ops.desk.rows("SELECT run, result FROM hub.core_review WHERE comment_id = %s", comment) == [(1, "no_defect")]
+
+
+def _unflagged(ops: Ops, repo: str) -> bool:
+    with ops.hub.pool.connection() as connection:
+        stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))))[NUMBER]
+    if stored.unflagged:
+        # the reconciliation reads it once more, whatever GitHub lists (checked before any listed field)
+        assert pulls_reader._differs(stored, cast(Any, None), None, (), lambda _base: None)
+    return stored.unflagged
+
+
+def test_a_review2_with_defects_and_no_flag_is_read_once_more_and_then_decided(ops: Ops) -> None:
+    """A valid Review 2 row with defects written before the flag existed (`blocks_merge` null, its model read by an
+    earlier release of #1947) is no ground; the reconciliation reads the pull request once more
+    (`Stored.unflagged`, `reader._differs`), whose write gives it the guard's flag, and the head is then decided. A
+    row whose comment GitHub no longer lists is marked blocking by that write (`mark_unlisted`), so the read for the
+    flag ends."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    body = (FIXTURES / "second-non-blocking.txt").read_text(encoding="utf-8")
+    head = cast(a38_reviews.Review, a38_reviews.read_comment(body)).head  # the head the fixture's comment names
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", head, repo)
+    gone = _review2(ops, repo, now, model=OTHER, result="defects", blocks=None, head=str(head))
+    comment = _review2(
+        ops, repo, now + timedelta(seconds=1), model=OTHER, result="defects", blocks=None, head=str(head)
+    )
+    assert _unflagged(ops, repo) is True
+    assert _due(ops, repo) is None  # whether it blocks is not known yet
+    assert _written(ops, repo, comment, "second-non-blocking", now) is False  # the re-read writes the flag
+    assert _unflagged(ops, repo) is True  # the comment GitHub no longer lists still has none
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pulls_store.mark_unlisted(connection, cast(Any, SimpleNamespace(id=UUID(repo))), NUMBER, [comment])
+    assert ops.desk.rows("SELECT blocks_merge FROM hub.core_review WHERE comment_id = %s", gone) == [(True,)]
+    assert _unflagged(ops, repo) is False  # read at most once for it
+    assert _due(ops, repo) == PREFERRED  # decided: defects that do not block, of another model
+
+
+def test_the_notice_text_of_a_new_review2() -> None:
+    """The text names the pull request, its head, the model and the profile, and keeps the person-wait and the rule."""
+    found = pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
+    assert found.startswith(f"Pull request {SERVED}#{NUMBER} (head {HEAD[:12]}) of this task is open and it needs")
+    assert f"`{PREFERRED}`" in found
+    assert "the profile `review`" in found
+    assert "exactly this head" in found
+    assert pull.LABEL in found
+    assert found.endswith(pull.RULE)
+    assert "no session works on it" in pull.text("notice", SERVED, NUMBER, HEAD)
+    assert PREFERRED not in pull.text("start", SERVED, NUMBER, HEAD)
