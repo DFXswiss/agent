@@ -77,7 +77,6 @@ from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from agent_hub.central.store import measuring
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.costs import record as cost_record
 from agent_hub.errors import HubError
@@ -190,7 +189,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
-    central = measuring(item.connection, binding.root_key())
+    central = binding.measuring(item)  # kept on the item context: `quota_read` of the same item reads it no more
     if binding.family_refused(body.family, item.device, central):
         raise HubError("forbidden")  # the second program's quota: a central executor only, nothing read for it
     kinds = subscription_kinds(binding.features())

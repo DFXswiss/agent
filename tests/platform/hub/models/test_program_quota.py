@@ -255,7 +255,9 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     assert _open(keys, key) == []
 
 
-def test_only_the_polling_device_may_report_a_family_reading(keys: Keys) -> None:
+def test_only_the_polling_device_may_report_a_family_reading(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both devices are central executors that take the measurement, so the other one is refused by the election
+    (`polling.reads_family`), not by `binding.family_refused`."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
     body = {
@@ -266,6 +268,8 @@ def test_only_the_polling_device_may_report_a_family_reading(keys: Keys) -> None
     }
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the low device polls the writer: the other one may not report
+    meter.desk.online(meter.high)
+    as_central(keys, monkeypatch, meter.low, meter.high)
     assert meter.status("quota", body, meter.high) == ("rejected", "forbidden")
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
 
@@ -333,7 +337,17 @@ def test_a_family_reading_from_a_central_executor_is_kept_and_another_device_is_
         "forbidden",
     )
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
+    # both handlers of the item judge it with one read of the measuring executors (`binding.measuring`, rule E-87)
+    reads: list[bytes | None] = []
+    measuring = central_store.measuring
+
+    def counted(connection: Any, root: bytes | None) -> list[UUID]:
+        reads.append(root)
+        return measuring(connection, root)
+
+    monkeypatch.setattr(central_store, "measuring", counted)
     assert meter.status("quota", {**body, "fetched_at": format_time(_now(keys))}, meter.high) == ("ok", None)
+    assert len(reads) == 1
     with keys.hub.pool.connection() as connection:
         found = store.family_reading(connection, writer, FAMILY)
     assert found is not None
@@ -362,6 +376,10 @@ def test_the_election_of_a_family_reading_names_no_runner_device(keys: Keys) -> 
         # a central executor: only it is elected
         assert polling.reads_family(connection, meter.high.id, writer, now, window, central=[meter.high.id])
         assert not polling.reads_family(connection, meter.low.id, writer, now, window, central=[meter.high.id])
+        # two central executors: the election among them names the low device, never the other one
+        both = [meter.low.id, meter.high.id]
+        assert polling.reads_family(connection, meter.low.id, writer, now, window, central=both)
+        assert not polling.reads_family(connection, meter.high.id, writer, now, window, central=both)
     assert binding.family_refused(FAMILY, UUID(meter.low.id), [])
     assert binding.family_refused(FAMILY, UUID(meter.low.id), [UUID(meter.high.id)])
     assert not binding.family_refused(FAMILY, UUID(meter.high.id), [UUID(meter.high.id)])

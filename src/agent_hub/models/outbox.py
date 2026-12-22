@@ -225,8 +225,8 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     if binding.family_ignored(body.family):
         return
     if body.family is not None:
-        central = central_store.measuring(item.connection, binding.root_key())
-        if binding.family_refused(body.family, item.device, central):
+        # the list the usage area's handler of this item read already (kept on the item context, read once)
+        if binding.family_refused(body.family, item.device, binding.measuring(item)):
             raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
         key = limits.own_key(body.owner_id, body.family)
     else:

@@ -199,13 +199,41 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
     run(store_dsn, body)
 
 
-def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(store_dsn: str) -> None:
-    """The poller the task `quota` uses (`program_quota.poller`) takes the device's own role check by default."""
+def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The poller the task `quota` uses (`program_quota.poller`, as `quota.tasks.tick` takes it: the context's one
+    poller with the daemon's client) keeps the device's own role check, and its ticks read nothing on a device that is
+    no central executor: no login opened, no record fetched, the endpoint never asked and no outbox item written."""
+    touched: list[str] = []
 
-    async def body(env: Env, _endpoint: Endpoint) -> None:
-        assert program_quota.poller(env.context).central is role.acting
-        assert program_quota.poller(env.context) is program_quota.poller(env.context)
-        assert not role.acting(env.context, desired(ALICE))
+    def opened(*_args: Any, **_kwargs: Any) -> Any:
+        touched.append("opened")
+        raise AssertionError("the login was opened")
+
+    async def fetch(*_args: Any, **_kwargs: Any) -> Any:
+        touched.append("fetch")
+        raise AssertionError("the record was fetched")
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        assert await cache.fetch(env.context, ALICE, KIND) is not None  # cached here, ready to be opened
+        assert not role.acting(env.context, desired(ALICE))  # no central certificate names this device
+        monkeypatch.setattr(cache, "opened", opened)
+        monkeypatch.setattr(cache, "fetch", fetch)
+        endpoint.answers.extend(httpx.Response(200, json=USAGE) for _ in range(3))
+        daemon = program_quota.poller(env.context)  # the task's poller, as `quota.tasks.tick` takes it
+        assert daemon is program_quota.poller(env.context)
+        assert daemon.central is role.acting
+        daemon.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
+        for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
+            await program_quota.poller(env.context).tick(desired(ALICE), at)
+        assert endpoint.seen == []
+        assert touched == []
+        assert daemon.owners == {}
+        assert daemon.fetched == {}
+        assert await quota_items(env) == []
+        await assert_no_secret(env)
 
     run(store_dsn, body)
 

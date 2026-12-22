@@ -23,6 +23,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from agent_hub.central import store as central_store
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, HubConfig
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 
@@ -91,3 +92,15 @@ def family_refused(family: str | None, device: UUID, central: Collection[UUID]) 
     the usage area's handler (`agent_hub.usage.outbox.handle_quota`, nothing stored) and of the models area's
     (`agent_hub.models.outbox.quota_read`, no limit ended and no decision left), so the two cannot drift apart."""
     return family is not None and device not in central
+
+
+def measuring(item: Any) -> list[UUID]:
+    """The central executors that take the measurement for one outbox item (`agent_hub.central.store.measuring` under
+    the bound root key), read once per item: the first handler of the item's chain reads them and keeps them on the
+    item context (`agent_hub.outbox.base.ItemContext.measuring`), every later one takes that list (rule E-87: the usage
+    area's `handle_quota` and the models area's `quota_read` judge `family_refused` with the same list, read once)."""
+    found: list[UUID] | None = getattr(item, "measuring", None)
+    if found is None:
+        found = central_store.measuring(item.connection, root_key())
+        item.measuring = found
+    return found
