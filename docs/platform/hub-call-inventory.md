@@ -1435,6 +1435,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - After, status (completed and reopened) at most 28.6 ms slowest and sprint (into the sprint and back, from 50 tasks the refusal `413`) at most 34.6 ms slowest at every count, none over 100 ms; the read of the follow in [M69](#m69).
 - After, no statement of any cell over 100 ms; 37 statements per request of the topic move and 35 of the parent move at 50 and 500 sub-tasks.
 - After, the job's steps (the story moved 5 times, every step until the follow ended): 50 sub-tasks 30 steps, median 7.1, slowest 17.2 ms; 500 sub-tasks 255 steps, median 7.0, p99 17.1, slowest 18.8 ms; 15 statements per step, the longest 8.3 ms.
+- Measured again on head e3ecad62 (with develop 2f74032b and the watchers of WM-17 in the fields route), same scene and method: 0 of 21,063 requests over 100 ms, no statement over 100 ms (the longest 15.0 ms, the trees' advisory lock beside the job).
+- On e3ecad62, topic move: 0 sub-tasks 3.5, 6.3, 10.6; 50: 4.2, 7.8, 11.6; 500: 4.1, 11.9, 18.9; with the job beside it 8.5, 16.6, 26.8; 5.6, 18.7, 41.6; 6.6, 14.8, 28.3 (0 over 100 ms in each).
+- On e3ecad62, parent move: 0 sub-tasks 4.0, 6.2, 25.6; 50: 3.7, 8.2, 11.1; 500: 5.2, 7.7, 11.7; with the job beside it 6.2, 10.8, 20.7; 4.0, 9.4, 13.3; 8.1, 14.5, 23.5 (0 over 100 ms in each).
+- On e3ecad62, status at most 31.9 ms slowest and sprint at most 12.0 ms slowest at every count; the job's steps: 50 sub-tasks 30 steps, median 4.9, slowest 11.8 ms; 500 sub-tasks 255 steps, median 4.4, p99 6.3, slowest 12.2 ms; 15 statements per step, the longest 5.9 ms.
 - Before these bounds, on the same scene at head b3c266a: a step of 50 sub-tasks held the trees' lock up to 137.3 ms beside the requests (6 of 1,003 topic moves over 100 ms, the longest wait 122.6 ms), and the parent move that read and sent its 500 frames in the request had 3 of 1,003 over 100 ms.
 - At head 3dae1b6, with the frames in the job and a step of 10, still 1 of 1,003 parent moves over 100 ms (105.7 ms) while the job read 500 frames at once beside it; hence the chunks and the pause.
 - Left of this entry after #1957: only the five CI cells of a status change of a supervised task (run 50334678209, above), which no sub-task causes and #1957 does not change (on the work VM the status cell holds at every count); for them alone the state stays `violation V39` by the owner order of 2026-12-19 ([Held](#held)) until a run of CI measures the call within the bound.
@@ -2438,6 +2442,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/tasks/{task}/follow` (#1957, the repair of [V39](#v39)), the state of the sub-tasks that follow a moved task after the request: one read of the follow and two counts of the task's sub-tasks (index `task_parent`).
 - Volume and method of [V39](#v39) (100,000 tasks in the topic, the served hub), 3 first and 1,000 warm requests per cell, warm median, p99 and slowest in ms: a story with 0 sub-tasks 2.0, 5.8, 9.9; 50: 2.3, 3.5, 8.2; 500: 3.0, 7.4, 11.4; 0 of 3,009 over 100 ms, 7 statements per request, the longest 3.0 ms.
 - Measured: 2026-12-22 at the hub's own timing (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16.16, in `tests/platform/hub/volume/test_fields_subtasks_at_volume.py`, which asserts every request and every statement within 100 ms.
+- Measured again on head e3ecad62 by the same test: 0 sub-tasks 1.4, 3.6, 5.6; 50: 1.4, 2.4, 2.9; 500: 1.7, 2.5, 3.6; 0 of 3,009 over 100 ms, 7 statements per request, the longest 1.8 ms.
 - #1957 named it M65, which #1948 took on develop first; the ID is M69.
 
 ## Partly measured
