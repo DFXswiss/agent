@@ -5152,8 +5152,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
     The jobs of a task's open pull requests are listed one after another, each its own prompt (ADR-1417, addendum "Every open pull request").
     The hub gives a task one job at a time, so the listing holds at most one job of a task.
+    The kind `coordinator` also lists the job `hand_back`: once for each open pull request the task takes part in and the hub gives no job for (ADR-1417, addendum "The hand-back").
+    Its text names the pull request by its repository and number, or by the IDs of the task's operations on it when the hub cannot name it.
     `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
     Such an order is listed only while it holds: its pull request is open at the ordered head, carries no label `waits-for:<login>`, and its task is not in the working mode `coordinator`.
+    A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.

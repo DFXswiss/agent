@@ -978,6 +978,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - a kept one closed and one whose link is gone while every kept job holds (the `working` read for each kept one): 5.2, 2.4;
   - the same once the session's `working` came (the read for each, then the closed one's `closed`): 7.4, 3.2;
   - a decision whose wake starts a main session: 39.7, 10.7.
+- #2144 (ADR-1417 addendum "The hand-back") changes the kind `pull`'s listing statement (`_OPEN` of `src/agent_hub/notices/pull.py`): a task in the working mode `coordinator` no longer drops an order of a pull request it handed back (`agent_hub.coordinator.store.handed_back`, read only for a task in the mode).
+  On one 1-core work VM with PostgreSQL 16, `tests/platform/hub/openpulls/test_openpulls_timing.py` with each of the 100 order tasks in the mode and its pull request handed back, beside the volume above.
+  Max, p99 and median in ms: `GET /v1/device/notices` 6.1, 5.9, 3.5; `held` 1.4, 1.4, 1.2; `delivered` 3.0, 2.9, 2.0; its repetition 1.9, 1.8, 1.2.
+  The sweep's decision holds the mode's row that `POST /v1/device/notices/{id}` of the kind `coordinator` waits on, so #2144 also measures the statements the hand-back adds to it and the whole decision (`tests/platform/hub/coordinator/test_hand_back_timing.py`).
+  The scene: a task with 10 places beside 200,000 involvement rows of another task and 50,000 links of other tasks in the repository, 200 calls each on the same work VM; max and median in ms:
+  - the task's newest main session (`newest_main`): 1.1, 0.1;
+  - the open pull requests the task takes part in (`_INVOLVED`): 1.3, 0.3;
+  - the pull requests the machine drives (`_DRIVEN`): 0.8, 0.1;
+  - the reason of one place (`_WHY` narrowed): 0.6, 0.1;
+  - the whole decision with its hand-backs, written: 3.6, 1.6;
+  - a later pass in which the kept job waits and every other place is decided again: 1.0, 0.8.
+  Not measured on CI yet, so the call stays a violation.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.

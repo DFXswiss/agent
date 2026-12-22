@@ -84,7 +84,7 @@ model in `review2_model`, which is the mark of that once, and its notice names t
 (`agent_hub.notices.pull.text`); the repeats of rule "Again" name it as well while the head stays so. It reads only
 stored rows, so the pass that follows a release that changes the decision, and every pass after it, finds the pull
 requests already in that state; a record whose model is unread (`model_read` false) is no ground, and a task in the
-working mode `coordinator` stays its hub's (rule 2).
+working mode `coordinator` stays its hub's (rule 2), unless it handed this pull request back.
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds

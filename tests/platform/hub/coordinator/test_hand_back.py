@@ -24,12 +24,13 @@ from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.coordinator import machine, store, texts
 from agent_hub.db.pool import transaction
 from agent_hub.openpulls import store as openpulls
+from agent_hub.pulls import tasks
 from agent_hub.sessions.effects import Effects
 from agent_hub.supervision import facts as supervision
 from agent_hub.supervision import rules
 from agent_hub.supervision.facts import HEAD_ROLES
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
-from tests.platform.hub.contexts.test_pr_involvement import REPO, TAG, ask, done, involve
+from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, ask, done, involve
 from tests.platform.hub.coordinator.test_coordinator import _driver, _jobs, _now, _on, _post, _session, _sweep
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -89,16 +90,16 @@ OPERATIONS = {
 """How a task takes part in each working role: the operation of a device's row, or a person's row (`asked`)."""
 
 
-def _take_part(ops: Ops, task: str, session: str, role: str, pull: dict[str, Any]) -> str:
-    """The task's row in `role` (`OPERATIONS`), naming `pull` in the clear where a device's row does (a person's row
-    names none); its ID."""
+def _take_part(ops: Ops, task: str, session: str, role: str, pull: dict[str, Any], *, tag: str = TAG) -> str:
+    """The task's row in `role` (`OPERATIONS`) at the place `tag`, naming `pull` in the clear where a device's row does
+    (a person's row names none); its ID."""
     op_type = OPERATIONS[role]
     if op_type is None:
         row = new_id()
-        assert ask(ops, task, id=row)[0] == 201
+        assert ask(ops, task, id=row, tag=tag)[0] == 201
         return row
     operation = done(ops, session, op_type)
-    assert involve(ops, session, operation, role, pull=pull) == (200, {"replayed": False})
+    assert involve(ops, session, operation, role, tag=tag, pull=pull) == (200, {"replayed": False})
     return operation
 
 
@@ -284,6 +285,131 @@ def test_a_hand_back_drops_out_once_its_pull_request_has_an_outcome(ops: Ops, co
     assert store.OTHERS not in _driver(ops, task)
     _sweep(ops, now + timedelta(minutes=2))
     assert _hand_backs(ops) == []
+
+
+def _handed_back(ops: Ops, task: str, repo: str) -> bool:
+    """`store.handed_back` of the pull request, as the guard and the supervision ask it."""
+    named = store.handed_back(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
+    with transaction(ops.hub.pool) as connection:
+        row = connection.execute(
+            "SELECT " + named, {"task": task, "repo": CORE, "repo_id": repo, "number": NUMBER}
+        ).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
+def _stays_handed_back(ops: Ops, task: str, repo: str, at: datetime) -> None:
+    """After the hand-back's delivered turn (`rules.DELIVERY_BOUND`): the machine gives the pull request no job, the
+    hand-back is the only one kept, and the guard and the supervision decide the task as a normal one for it."""
+    _sweep(ops, at)
+    assert _jobs(ops) == []
+    state = _driver(ops, task)
+    assert (state["step"], state["order"], list(state[store.OTHERS])) == ("start", None, [KEY])
+    assert _handed_back(ops, task, repo)
+    assert _guard(ops, repo, at).kind == "notice"
+    assert _supervised(ops, task, at) == [(NUMBER, True)]
+
+
+def test_a_pull_request_handed_back_for_the_reader_stays_handed_back_once_it_is_read(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Defect A of #2144: the task opened the pull request, the reader had not read it within `HAND_BACK_AFTER`, so the
+    hub handed it back; once the reader reads it, the machine still gives it no job (no `review_1`)."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now + LATER)
+    [job] = _hand_backs(ops)
+    assert "(not_read_yet: " in job["text"]
+    assert _post(ops, job["id"], session).status_code == 200
+    _read(ops, repo)
+    _stays_handed_back(ops, task, repo, now + LATER + rules.DELIVERY_BOUND + timedelta(minutes=1))
+
+
+def test_a_pull_request_handed_back_as_not_tied_stays_handed_back_once_a_title_names_the_task(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Defect A of #2144: the task pushed to a read pull request it did not open (`not_tied`); a title link of the task
+    that comes later (the reader's writer, `pulls.tasks.link_title`) gives the machine no job for it."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
+    repo = _repo(ops)
+    _read(ops, repo)
+    _take_part(ops, task, session, "pushed", PULL)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _hand_backs(ops)
+    assert "(not_tied: " in job["text"]
+    assert _post(ops, job["id"], session).status_code == 200
+    with transaction(ops.hub.pool) as connection:
+        linked = tasks.link_title(
+            connection, org_id=UUID(ops.desk.org), pull=(UUID(repo), NUMBER), title=f"{task[:8]} - Change", now=now
+        )
+    assert linked == UUID(task)
+    _stays_handed_back(ops, task, repo, now + rules.DELIVERY_BOUND + timedelta(minutes=1))
+
+
+def test_a_row_that_names_a_handed_back_pull_request_later_names_it_on_the_kept_state(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Defect B of #2144: a person's row names no pull request, so the hand-back is `not_core` and unnamed; a later row
+    of the task names the read core pull request in the clear: the kept state takes its repository and number, without
+    a second job or an audit row, and the guard and the supervision decide it as a normal task's."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
+    repo = _repo(ops)
+    _read(ops, repo)
+    _take_part(ops, task, session, "asked", PULL)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _hand_backs(ops)
+    unnamed = _driver(ops, task)[store.OTHERS][KEY]
+    assert (unnamed["repo"], unnamed["number"], unnamed["order"]["reason"]) == (None, None, "not_core")
+    audited = len(audit_rows(ops.desk, "task.mode_driver"))
+    _take_part(ops, task, session, "pushed", PULL)
+    _sweep(ops, now + timedelta(minutes=1))
+    named = _driver(ops, task)[store.OTHERS][KEY]
+    assert (named["repo"], named["number"], named["order"]) == (CORE, NUMBER, unnamed["order"])
+    assert [item["id"] for item in _hand_backs(ops)] == [job["id"]]
+    assert len(audit_rows(ops.desk, "task.mode_driver")) == audited
+    assert _handed_back(ops, task, repo)
+    assert _guard(ops, repo, now + LATER).kind == "notice"
+    assert _supervised(ops, task, now + LATER) == [(NUMBER, True)]
+
+
+def test_a_hand_back_whose_delivered_turn_may_still_run_holds_after_its_pull_request_drops_out(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Defect E of #2144: the link of a handed-back pull request gets an outcome while its delivered job's turn may
+    still run; the hand-back is kept and holds the task's next job (another place's hand-back) until that turn can no
+    longer run (`rules.DELIVERY_BOUND` without a `working`), then it drops out and the next one comes."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "created", ELSEWHERE)
+    _take_part(ops, task, session, "pushed", {**ELSEWHERE, "number": 8}, tag=OTHER)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _hand_backs(ops)
+    assert list(_driver(ops, task)[store.OTHERS]) == [KEY]  # one job at a time: the other place waits
+    assert _post(ops, job["id"], session).status_code == 200
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
+    )
+    _sweep(ops, now + timedelta(minutes=1))
+    assert list(_driver(ops, task)[store.OTHERS]) == [KEY]
+    assert _hand_backs(ops) == []
+    _sweep(ops, now + rules.DELIVERY_BOUND + timedelta(minutes=2))
+    assert list(_driver(ops, task)[store.OTHERS]) == [store.hand_key(1, OTHER)]
+    assert len(_hand_backs(ops)) == 1
 
 
 def test_the_supervision_decides_only_the_handed_back_pull_requests_of_a_task_in_the_mode() -> None:
