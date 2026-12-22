@@ -168,6 +168,58 @@ def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: dat
     )
 
 
+def _review2(ops: Ops, repo: str, result: str, *, comment: int, at: datetime, model: str | None, read: bool) -> None:
+    """A Review 2 comment of the head as the reader keeps it with its model (`model_read`: the model was read)."""
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, model,"
+        " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        HEAD,
+        result,
+        defects,
+        model,
+        read,
+        at,
+        at,
+    )
+
+
+def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_holds(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1947 on ea74672f, through `store.step` on the stored rows: where the policy names the model of
+    Review 2 for the base, a newest Review 2 row whose model was never read holds the machine (no job on unread data),
+    a newest valid one of another model makes it order Review 2 again, and one of the model counts."""
+    monkeypatch.setattr(texts, "review2_model", lambda repo, base: "model-a" if base == "develop" else None)
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    _review2(ops, repo, "no_defect", comment=502, at=now, model=None, read=False)  # written before the column
+    _sweep(ops, now)
+    held = _state(ops, task)
+    assert (held.step, held.order) == ("observe", None)  # the model is unknown: no Review 2 job yet
+    ops.desk.execute("UPDATE hub.core_review SET model = 'model-b', model_read = true WHERE comment_id = 502")
+    _sweep(ops, now + timedelta(minutes=1))
+    ordered = _state(ops, task)
+    assert ordered.order is not None
+    assert (ordered.step, ordered.order.kind, ordered.order.base) == ("review_2", "review_2", "develop")
+    assert _post(ops, str(ordered.order.id), session).status_code == 200
+    # an older Review 2 of the model does not stand in for a newer one of another model
+    _review2(ops, repo, "no_defect", comment=500, at=now - timedelta(minutes=5), model="model-a", read=True)
+    _sweep(ops, now + timedelta(minutes=2))
+    assert _state(ops, task).step == "review_2"
+    _review2(ops, repo, "no_defect", comment=503, at=now + timedelta(minutes=3), model="model-a", read=True)
+    _sweep(ops, now + timedelta(minutes=4))
+    assert _state(ops, task).step == "checks"  # the newest Review 2 is of the model: both reviews are clean
+
+
 def _state(ops: Ops, task: str) -> machine.State:
     [(value,)] = ops.desk.rows(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
@@ -349,7 +401,8 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     _post(ops, str(closing.id), session)
     assert _sweep(ops, now + timedelta(minutes=20)) == 0
     assert _state(ops, task).step == "done"
-    steps = [(row[0], row[3]["step"]) for row in audit_rows(ops.desk, "task.mode_driver")]
+    rows = audit_rows(ops.desk, "task.mode_driver")
+    steps = [(row[0], row[3]["step"]) for row in rows if "reason" not in row[3]]  # a reason is a row of its own
     hub = [step for actor, step in steps if actor == "hub"]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
@@ -601,6 +654,73 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     assert hub[-2:] == [
         {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD},
         {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": other},
+    ]
+
+
+def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
+    """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
+    re-run still goes is pending, one without is held (Review 2 of #1944)."""
+    nothing = cast(Any, None)  # fresh facts: no statement runs
+    task = UUID(int=1)
+    held = {"checks": "success", "light_missing": False, "triage": {"checks": "failure", "going": False}}
+    assert store.wait_of(nothing, task, held, triage=True) == (machine.CHECKS_HELD, None, ())
+    going = {**held, "triage": {"checks": "failure", "going": True}}
+    assert store.wait_of(nothing, task, going, triage=True) == (machine.CHECKS_PENDING, None, ())
+    assert store.wait_of(nothing, task, held) == (machine.CHECKS_PENDING, None, ())  # without the triage: `checks`
+    assert store.wait_of(nothing, task, {**held, "checks": "failure"}) == (machine.CHECKS_HELD, None, ())
+
+
+def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
+    """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
+    auto-merge's read reason, fresh facts name `light_missing`, `checks_held` or `checks_pending`; each new reason is
+    audited once."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=901, at=now)
+    _review(ops, repo, 2, "no_defect", comment=902, at=now)
+    _sweep(ops, now)  # no facts built for the head yet
+    state = _state(ops, task)
+    assert (state.step, state.wait_reason, state.order) == ("checks", "not_read_yet", None)
+    _sweep(ops, now + timedelta(minutes=1))  # the same reason: nothing written
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    _sweep(ops, now + timedelta(minutes=2))
+    state = _state(ops, task)
+    assert (state.wait_reason, state.wait_code) == ("read_failed", "not_configured")
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60 WHERE id = %s", repo)
+    later = now + timedelta(minutes=3)
+    _checks(ops, repo, "pending", built=later, light_missing=True)
+    _sweep(ops, later)
+    assert _state(ops, task).wait_reason == "light_missing"
+    # failure without a red check (a failed verdict status, a skipped run): held, nothing turns green (#1944, Review 2)
+    # - no check runs any more
+    _checks(ops, repo, "failure", built=later + timedelta(seconds=30))
+    _sweep(ops, later + timedelta(seconds=30))
+    assert _state(ops, task).wait_reason == "checks_held"
+    _checks(ops, repo, "pending", built=later + timedelta(minutes=1))
+    _sweep(ops, later + timedelta(minutes=1))
+    assert _state(ops, task).wait_reason == "checks_pending"
+    _session(ops, session, "working")  # a person prompts the session: its turn runs (Review 1 of #1944)
+    _checks(ops, repo, "success", built=later + timedelta(minutes=2))
+    assert _sweep(ops, later + timedelta(minutes=2)) == 0
+    assert (_state(ops, task).step, _state(ops, task).wait_reason) == ("checks", "turn_open")
+    _session(ops, session, "idle")
+    assert _sweep(ops, later + timedelta(minutes=2)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.step, state.order.kind, state.wait_reason) == ("closing", "closing", None)
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    checks = {"mode": "coordinator", "step": "checks"}
+    assert hub[-8:] == [
+        checks,  # the entry into `checks` is a step row of its own, the measurement counts it (Review 1 of #1944)
+        {**checks, "reason": "not_read_yet"},
+        {**checks, "reason": "read_failed", "read_code": "not_configured"},
+        {**checks, "reason": "light_missing"},
+        {**checks, "reason": "checks_held"},
+        {**checks, "reason": "checks_pending"},
+        {**checks, "reason": "turn_open"},
+        {"mode": "coordinator", "step": "closing", "job": "closing", "head": HEAD},
     ]
 
 

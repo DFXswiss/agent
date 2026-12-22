@@ -1,8 +1,9 @@
 // The addresses of the one page "Pull Requests" (ADR-1516 section 9, the feature `pulls_one_page`): `/o/:org/pulls`
 // with the chosen workgroup in the query `wg` (absent: the default workgroup), the page's other choices in the query
 // as they are (the responsible person, the filters and the order of the list) and the section to show in the
-// fragment (`#list`, `#people`, `#obligations`, `#repos`, `#open`: every open pull request), before the search text the fragment may hold (`q`,
-// D-796-4). The former pages of a workgroup and their sub-pages lead here with their query (`onePageAddress`).
+// fragment (`#list`, `#people`, `#obligations`, `#repos`, `#open`: every open pull request), before the search text
+// the fragment may hold (`q`, D-796-4). The former pages of a workgroup and their sub-pages lead here with their query
+// (`onePageAddress`).
 
 /** The key of the chosen workgroup in the address of the one page. */
 export const WG_KEY = 'wg';

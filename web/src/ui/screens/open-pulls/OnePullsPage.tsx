@@ -31,8 +31,8 @@
 // nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
 // (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
 // windowed with "Load more". An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
-// where the former pages lead, `onePage.ts`) shows that section once the page stands, and so does every new address the
-// person opens; a filter written into the address scrolls nothing.
+// `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does
+// every new address the person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
