@@ -190,6 +190,7 @@ type falls into the roles by its class without a list being edited:
   - Runner checks: allow-list, number ≥ 1
   - Dedupe: –
   - Result: `{number, head_sha, reviews:[{id, author, state, commit_id, submitted_at, body}], verdicts:[{verdict_id, session_id, profile, outcome, head_sha, created_at}]}` – GitHub's reviews (newest 100) and the platform verdicts of §5 the device knows for the pull request
+    - Amended by the ADR-1417 addendum of 2026-12-21: the verdicts also hold every verdict of the session's task for the pull request from another device of its workgroup (`results.task_verdicts`), each once, oldest first; `truncated` says when they could not all be read.
 - Type: `github.get_checks`
   - Class: read
   - Params: `{repo, ref, github_identity?}` (`ref` a sha or branch)
@@ -293,6 +294,7 @@ person's review at GitHub) or uses `human.approval`.
   shown in the session tree of the
   situation view and the sessions tab, and the task's profile in the task facts.
   Changed by [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16): no session merges, also not one with the profile `merge`; the hub refuses every session's `github.merge` and merges itself, else a person.
+  Changed again by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): a session whose profile allows `github.merge` asks the hub's merge request of its task owner, under that person's grant; only the hub's executor merges.
 - **Agents (E-04):** `agent-platform profile list|set|delete`, `task profile --task --profile|--clear`, `wg settings
   --merge-verdicts --merge-verdict-profile --merge-checks-green --separate-duties`, `review verdicts --task`;
   rows in `agent-parity.md`.

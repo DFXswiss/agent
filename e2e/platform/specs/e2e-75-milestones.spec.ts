@@ -5,7 +5,7 @@
 //    page shows it open with the reason that it has nothing to reach yet (`empty`).
 // 3. The pull request is added by its address (the link row of the task), a checklist item is added and ticked: the
 //    milestone is open, one pull request still open (reason `prs_open`), "1 of 1 checklist items done".
-// 4. A person merges the pull request on GitHub (the double's control route; no session merges, ADR-1433); the
+// 4. A person merges the pull request on GitHub (the double's control route; the session asks for no merge here); the
 //    platform learns the merge from what it keeps for the link (the merge watch, ADR-608), and the hub's job turns
 //    the milestone reached.
 // 5. Exactly one notification "reached" reaches the responsible person, its sentence names the sealed title, and the
@@ -62,7 +62,7 @@ const scenario = {
   name: 'e2e-75-milestones',
   description:
     'E2E-75 (ADR-1049): one turn checks the repository out, branches, writes NOTES.md, commits, pushes and opens pull ' +
-    'request #1; no session merges (ADR-1433). Canary texts for the plaintext scan.',
+    'request #1; it asks for no merge. Canary texts for the plaintext scan.',
   steps: [
     {
       id: 'checkout',
@@ -200,7 +200,7 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   // open from the start (an empty milestone is open, reason `empty`): one transition, no notification
   expect(rows.map((row) => row.state)).toEqual(['open']);
 
-  // 4. A person merges the pull request on GitHub (no session merges, ADR-1433); the hub learns it and the milestone
+  // 4. A person merges the pull request on GitHub (the session asks for no merge here); the hub learns it and the milestone
   //    is reached.
   const merged = await orchestrator.doubleRequest('github', 'POST', '/_double/merges', {
     repo: REPO,

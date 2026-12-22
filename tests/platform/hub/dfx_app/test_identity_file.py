@@ -76,6 +76,7 @@ CATALOGUE = {
         "actions": "read",
         "issues": "read",
     },
+    "heads.read": {"metadata": "read", "contents": "read"},
     "merge": {"metadata": "read", "contents": "write", "pull_requests": "write"},
     "merge.read": {"metadata": "read", "pull_requests": "read"},
     "merge.workflows": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},

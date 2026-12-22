@@ -22,6 +22,8 @@ export interface VolumeData {
   /** The deploy target of the volume workgroup and its one open request (ADR-849 section 7). */
   readonly deploy_target: string;
   readonly deploy_request: string;
+  /** The first topic by name (`topics` of the seed: work management, WM-18). */
+  readonly topic: string;
   readonly members: number;
   /** Covered ids the data set could not contain, with the reason (reported by the teardown, not measured). */
   readonly unseedable: Readonly<Record<string, string>>;

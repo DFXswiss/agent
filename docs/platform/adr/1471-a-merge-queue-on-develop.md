@@ -1,17 +1,19 @@
 # ADR-1471: A merge queue on `develop`
 
-Status: Accepted (2026-12-17; the owner decided the merge queue, this ADR prepares the repository, and the owner switches the ruleset on).
+Status: Accepted (2026-12-17; the owner decided the merge queue and this ADR prepares the repository; by the owner's order of 2026-12-21 the queue is not applied, and section 5 keeps only the command that switches it off).
 Amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the hub orders no direct merge on a base with a merge queue) and [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) in three points of its sections 4 and 5.
 In section 4 step 1 the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's.
 In section 4 step 2 the queue and its required check are a ruleset of their own, which can be disabled without touching the existing ruleset of `develop`.
 In sections 4 and 5 the queue takes one entry at a time without batching, with a check timeout of 15 minutes.
 The workflow side - the trigger `merge_group` of `platform-pr-check`, the light jobs' condition and first step, and the canceller that leaves the queue's branches alone - is ADR-1458's, which reached `develop` first; sections 1 and 2 only restate it.
+Section 5 is withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the merge queue ruleset of `develop` is not applied, since it would also block a person's direct merge into `develop`, and no ruleset of `develop` requires a status check.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
 - Summary: Where a ruleset of `develop` requires GitHub's merge queue, the queue merges one pull request at a time, and only after the required check `check` passed on the merge result of `develop` with that pull request.
   The workflows are ready for it through ADR-1458; this ADR adds that the hub orders no merge call that GitHub would refuse, and fixes the queue's settings.
-  The owner switches the ruleset on with one command (section 5) and off with another.
+  ~~The owner switches the ruleset on with one command (section 5) and off with another.~~
+  By the owner's order of 2026-12-21 (correction of ADR-1921) the queue is not applied, and section 5 keeps only the command that switches it off.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -31,8 +33,11 @@ His words: "macht das alles sinn? falls ja dann go".
   GitHub sends `merge_group` only where a ruleset of the base requires a merge queue.
 - Today the hub decides auto-merge and the watching device carries out its merge call with the merge account (`PUT /repos/{r}/pulls/{n}/merge`, ADR-695 §10).
   The hub carries out merges itself only once it holds a write credential (work package P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md); the owner decided D-1 for it on 2026-12-18, and [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4 enqueues).
+  Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries out a merge call any more; the hub's merge executor merges every auto-merge.
 
 ## Decision
+
+Since the owner's order of 2026-12-21 (ADR-1921 correction) no merge queue of `develop` is applied: the sections below describe what holds where a ruleset requires a queue, which no ruleset of `develop` does; the `merge_group` triggers stay dormant, and every sentence about a queue run, a queue entry or its squash describes no current merge.
 
 ### 1. The required light check runs on the merge result (ADR-1458)
 
@@ -40,7 +45,10 @@ His words: "macht das alles sinn? falls ja dann go".
   GitHub sends that event only for the queue of `develop`, so no merge group of another base starts a run, and the required check stays missing there instead of skipped.
 - A merge group is no CI before Review 1: only a pull request whose head already passed Review 1, Review 2 and its light checks enters the queue, so ADR-902's hold stays as it is.
 - The release build checks of the web client run in every merge group run, like in a push run of `develop`: the merge result is the commit `develop` gets.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; a merge group run still does, and the release head gets them in the job `web` of `platform-web`.
 - `platform-static.yml` names no `merge_group` trigger: its check `static` is no required check, the queue waits only for required checks, and the push run of `develop` checks the merged commit anyway; it keeps the same job condition and first step as `platform-pr-check`.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` is a required check of the hub's merges now, so `platform-static.yml` names the same `merge_group` trigger.
+  The queue's ruleset of section 5 is withdrawn (correction of ADR-1921 of 2026-12-21), so the trigger stays dormant.
 - The concurrency group stays `platform-pr-check-${{ github.ref }}`: the ref of a merge group is its own queue branch, so each queue entry has a group of its own.
 
 ### 2. The cancellers leave the queue alone (ADR-1458)
@@ -60,6 +68,7 @@ His words: "macht das alles sinn? falls ja dann go".
 - `github.merge` of a session calls the same merge call on the device; GitHub refuses it on such a base, and the operation reports GitHub's refusal.
 - The hub enqueues by itself (`enqueuePullRequest` with `expectedHeadOid`) once it carries out merges itself (P6 of ADR-1316, D-1 decided on 2026-12-18; the executor of ADR-1660 section 4).
   Building it on the device now would add coordination to the device, which E-88 forbids.
+- Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device makes a merge call any more; the hub's merge executor writes every merge, `github.merge` of a session included (ADR-1905), so the points above about the device's call read for the executor's direct merge call.
 
 ### 4. What stays
 
@@ -68,65 +77,14 @@ His words: "macht das alles sinn? falls ja dann go".
 - The release pull requests (`develop` -> `staging`, `staging` -> `main`) target bases without a merge queue and keep their flow.
 - The queue merges with a squash, the one method the ruleset of `develop` allows.
 
-### 5. The owner's step
+### 5. The owner's step (withdrawn on 2026-12-21)
 
-The order:
+Withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"), in the owner's words: „das will ich nicht, ich habe diese pflicht prüfungen nie entschieden und nie gewollt, sofort entfernen“.
+Nobody creates the ruleset `develop merge queue` or any other ruleset of `develop` that requires a merge queue or a status check: a required merge queue makes GitHub refuse a direct merge into `develop`, also a person's merge by hand.
+The command and the web steps that created it are removed from this ADR; the git history of this file keeps them.
+The queue's settings were one entry at a time without batching (`max_entries_to_build`, `min_entries_to_merge` and `max_entries_to_merge` of 1) and a check timeout of 15 minutes.
 
-1. A person merges this pull request into `develop` (it changes the hub's merge rules and is in no auto-merge class).
-2. The owner creates the ruleset below (an action on GitHub that needs the owner's explicit yes).
-3. The next finished pull request goes into the queue with "Merge when ready"; its run of `check` on `gh-readonly-queue/develop/...` shows that the queue works.
-
-The owner creates the ruleset of step 2 only when ADR-1458 section 4 step 1 holds: once the hub's merge enqueues the pull requests it merges by itself.
-That merge is the hub's own merge of P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), with the one App of DFX Agent through the hub's shared credential provider (D-1, settled by the owner on 2026-12-19, ADR-1660 sections 4 and 7), since the device never enqueues (section 3, E-88).
-The queue is a ruleset of its own, not a change of the existing ruleset of `develop` (ID 21100948, which ADR-1458 section 4 step 2 named): disabling it leaves that ruleset as it is.
-Should the ruleset be on earlier, section 3 keeps the hub from merge calls GitHub would refuse, and those pull requests wait for a person's "Merge when ready".
-
-The command, with an admin's `gh` login:
-
-```sh
-gh api --method POST repos/DFXswiss/agent/rulesets --input - <<'JSON'
-{
-  "name": "develop merge queue",
-  "target": "branch",
-  "enforcement": "active",
-  "conditions": {"ref_name": {"include": ["refs/heads/develop"], "exclude": []}},
-  "rules": [
-    {
-      "type": "merge_queue",
-      "parameters": {
-        "merge_method": "SQUASH",
-        "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 1,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 1,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 15
-      }
-    },
-    {
-      "type": "required_status_checks",
-      "parameters": {
-        "strict_required_status_checks_policy": false,
-        "do_not_enforce_on_create": false,
-        "required_status_checks": [{"context": "check", "integration_id": 15368}]
-      }
-    }
-  ]
-}
-JSON
-```
-
-- `max_entries_to_build`, `min_entries_to_merge` and `max_entries_to_merge` of 1: one entry at a time, no batching (this replaces the group size of 1 to 5 of ADR-1458 section 4).
-- The 15 minutes of `check_response_timeout_minutes` cover the 7-minute limit of `check` on `merge_group` and time waiting for a runner (replacing the 30 minutes of ADR-1458 section 4).
-- `integration_id` 15368 is GitHub Actions, so only the workflow's check run satisfies `check`.
-- `check` is then also required on the head of every pull request into `develop`, which ADR-902 and the hub already require.
-
-The same in the web: Settings -> Rules -> Rulesets -> New ruleset -> New branch ruleset.
-Name `develop merge queue`, enforcement status Active, target branches: Add target -> Include by pattern `develop`.
-Rules: "Require merge queue" with merge method Squash and merge, build concurrency 1, minimum group size 1, maximum group size 1, wait time to meet minimum group size 0 minutes, "Require all queue entries to pass required checks", status check timeout 15 minutes.
-Rules: "Require status checks to pass" -> Add checks -> `check` with the source GitHub Actions; then Create.
-
-Switching it off keeps the ruleset and its history (its ID from `gh api repos/DFXswiss/agent/rulesets`):
+Should such a ruleset exist nevertheless, a person switches it off at once; switching it off keeps the ruleset and its history (its ID from `gh api repos/DFXswiss/agent/rulesets`):
 
 ```sh
 gh api --method PUT repos/DFXswiss/agent/rulesets/<id> -f enforcement=disabled
@@ -137,6 +95,8 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 
 ## Consequences
 
+Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no merge queue of `develop` is applied, so the consequences below do not occur; a pull request waits in no queue, and `develop` gets merges whose merge result no queue checked.
+
 - `develop` gets only merge results whose `check` passed, one at a time; a pull request that would break `develop` with the ones before it leaves the queue instead.
 - A pull request waits for one run of `check` (a few minutes) in the queue after it is finished.
 - The pull requests the hub merges by their class (ADR-1276) wait for a person's "Merge when ready" while the queue is on, until the hub's executor of ADR-1660 runs with the shared credential provider and enqueues them (P6).
@@ -146,5 +106,8 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 
 - **Batching** (several entries per group): faster under load, but a red group hides which pull request broke it; the owner's item names no batching.
 - **A bypass of the queue for the merge account**: the hub's merges would keep their speed, but they would skip the check of the merge result, which this decision is about.
+  Since 2026-12-21 no queue is applied, so nothing is bypassed.
 - **The device enqueues the hub's merge**: forbidden by E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); the hub enqueues itself (ADR-1660 section 4).
 - **`static` as a second required check**: the gate starts it only for its paths, so a pull request without them could never enter the queue.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the gate now starts `static` for every pull request and the hub's merges require it, and `platform-static.yml` names `merge_group`.
+  Since the correction of ADR-1921 of 2026-12-21 no branch rule of `develop` requires a check and the queue is not applied.

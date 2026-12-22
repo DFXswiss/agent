@@ -45,7 +45,9 @@ def guard_answer(body: str) -> Review | None:
     if guard.mixes_report_and_review(body) or guard_reasons(body):
         return Review(run, head, "invalid", None)
     defects = payload["defects"]
-    return Review(run, head, "defects" if defects > 0 else "no_defect", defects)
+    # the model of a valid Review 2 is no answer of the guard: the hub reads it from the same block (`model_of`)
+    model = hub.model_of(payload) if run == 2 else None
+    return Review(run, head, "defects" if defects > 0 else "no_defect", defects, model)
 
 
 def test_the_fixture_set_holds_every_kind_of_comment() -> None:
@@ -130,6 +132,30 @@ def test_a_defect_count_beyond_the_column_is_an_invalid_review() -> None:
     beyond = hub.read_comment(with_defects(body, str(hub.DEFECTS_MAX + 1)))
     assert beyond is not None
     assert (beyond.result, beyond.defects) == ("invalid", None)
+
+
+def test_a_review_2_keeps_the_model_of_its_pass_lanes() -> None:
+    """The coordinator counts only a Review 2 of the base's model (second live test of 2026-12-21, an Opus Review 2
+    moved the driver on where develop requires `claude-fable-5-2`): the reader keeps the model every pass lane names
+    alike, none for Review 1, an invalid record or lanes that differ."""
+    payload = {
+        "schema": "a38-review/v2",
+        "lanes": [
+            {"id": "conformity-b", "result": "pass", "model_number": "claude-fable-5-2"},
+            {"id": "logic-b", "result": "pass", "model_number": "claude-fable-5-2"},
+        ],
+    }
+    assert hub.model_of(payload) == "claude-fable-5-2"
+    mixed = {**payload, "lanes": [payload["lanes"][0], {"id": "logic-b", "result": "pass", "model_number": "other"}]}
+    assert hub.model_of(mixed) is None
+    assert hub.model_of({**payload, "schema": "a38-review/v1"}) is None
+    assert (
+        hub.model_of({**payload, "lanes": [{"id": "logic-b", "result": "pass", "model_number": "bad model"}]}) is None
+    )
+    assert hub.model_of({**payload, "lanes": "none"}) is None
+    answers = [answer for path in BODIES if (answer := hub.read_comment(path.read_text(encoding="utf-8"))) is not None]
+    assert any(answer.model is not None for answer in answers if answer.run == 2)
+    assert all(answer.model is None for answer in answers if answer.run == 1 or answer.result == "invalid")
 
 
 def test_no_body_is_no_review() -> None:

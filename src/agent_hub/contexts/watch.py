@@ -92,12 +92,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   `auto_merge` (`_lock`). A link whose outcome is pending (`automerge.OUTCOME_PENDING`: `merging`) stays assigned and
   its report is found whatever changed since the order - its pull request has an outcome, is reported merged, its task
   is closed, a person's setting restarted it, nothing wants it any more, the workgroup switch is off or the merge
-  account is no longer valid: the device merges right after the report that ordered it, and these may come before its
-  next report. Such an item carries `auto_merge` with `attempt` null unless
-  the link may still carry it out (`automerge.assignment`: a candidate no person's setting restarted since), else
-  `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for an attempt
-  it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state; after a
-  person's setting a refusal or `outdated` starts the link afresh) and orders nothing new for a link that is no
+  account is no longer valid: a device a hub before WP-29a ordered to merge did so right after the report that ordered
+  it, and these may come before its next report. Such an item carries `auto_merge` with `attempt` always null (WP-29a,
+  RG-04: the hub orders no device to merge, `automerge.assignment`) and, unless the hub's merge executor holds the
+  attempt, `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for
+  an attempt it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state;
+  after a person's setting a refusal or `outdated` starts the link afresh) and orders nothing new for a link that is no
   candidate. A link the device cannot open is reported `checking`, with `auto_merge` carrying only that outcome. Which
   of its attempt rows the device may stop reporting - the hub took the outcome, or no link awaits it any more - the hub
   answers on `POST /v1/device/auto-merge-attempts` (`automerge.settled`).
@@ -445,7 +445,7 @@ def assigned(
 def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> str | None:
     """Store the state of the item; the conflict key a session of the watching task `task_id` was told of (None: none,
     also a key a session of another task took, `_TOLD`). `checking` is pending data (GitHub has not computed the
-    state, the device's merge has not confirmed it, or the device could not read the link this round): it only renews
+    state, a merge has not been confirmed yet, or the device could not read the link this round): it only renews
     `polled_at` (the assignment order) and the device's `reason` of a stored state and changes nothing else - a kept
     conflict, its start, its notice and the time it was read (`checked_at`) stay. A first report of a link creates its
     row, also a `checking` one (state `checking`, both times that report's: the link enters the assignment order; `pr
@@ -740,7 +740,8 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
     them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
     (`recovery._applies`: a reason of `recovery.CAUSES`, `model_access_unavailable` only while the owner holds a model
-    credential) and only while HOT-51 has not given up on the task (`recovery.attempt_number` within
+    credential, or a start without a model access because of its device) and only while HOT-51 has not given up on
+    the task (`recovery.attempt_number` within
     `recovery.MAX_ATTEMPTS`: an exhausted task stays `failed` for a person's "Retry") - never for a credit, budget,
     runtime, quota or refusal stop a person must change; a session the closing of its task ended (audit `task.close`
     after the session started) is never started again, also when the task was reopened since without a session (by a

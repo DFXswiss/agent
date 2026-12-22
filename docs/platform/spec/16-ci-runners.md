@@ -2194,6 +2194,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
    `cwd` a relative path without `..`.
+   While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
+   (13-work-vm.md §12.2b, ADR-1849), and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
    code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
    keeps 140 characters), the controller's log the pointer and the code.
@@ -2225,10 +2227,11 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    waits, without attributing it, until the label, ready for review or a command attributes the head again.
    A light check a command names runs also on an unlabelled draft, also one that already waits there.
    A heavy check is never queued by the
-   controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
+   controller itself - not by a Review 1 comment, another release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
+   The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
@@ -2267,7 +2270,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
    A check is never handed to another device: the hub stores no copy of code, and the head archive is one (ADR-631, addendum of 2026-12-12, section 8 withdrawn).
    The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
-   runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
+   runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`; while the switch `run_vm_lifetime` is on also the lifetime of its VM from its allocation, reason `lifetime`, 13-work-vm.md §12.2b),
+   credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
    As for a test run (HOT-45), a poll without an answer does not end the check: the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`), at once when the VM no longer knows the job or its row is no longer `running`.
    Always: the counts of the summary line are read (`testrun.summarize`), the log reference is taken (`{bytes, kept: "nowhere"}`: the complete output goes with the VM, the hub stores no full log, ADR-080 addendum of 2026-12-12) and the VM is deleted (`ci_ended`).
    A check that ended `failed`, `timed_out` or `error` keeps its failure tail before the VM goes: the last 8 KiB of the output, secrets masked (`agent_runner.ci.tail`), for its final `ci.check` event only (ADR-080, clarification of 2026-12-16).
@@ -2337,6 +2341,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4).
+   Since WP-29a (RG-04) and ADR-1905 every merge is written by the hub's merge executor, which no device's
+   `merge_gate` reaches: the gate of every merge the executor writes is decided by the hub's declaration
+   `agent_hub.automerge.hubfacts.MERGE_GATE` (repository and the account whose statuses count; empty by default, like
+   `merge_gate`).
+   For a declared repository the hub's facts build runs the same gate (`agent_hub.automerge.rules.gate`), a head it
+   holds has `checks` `failure` in the kept facts, and the executor's assessment refuses it on every path; a device's
+   `merge_gate` gates only its own pre-check of `github.merge` (ADR-1905).
    `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read.

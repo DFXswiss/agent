@@ -466,9 +466,12 @@ async def put_device_subscription(
     effects = Effects()
 
     def work(connection: Any) -> records.Change:
-        # an organization's subscription (ADR-1892) only while the switch is on; the device holds its key
+        # an organization's subscription (ADR-1892): a new one only while the switch is on; a stored one is renewed
+        # whatever the switch, because the elected device renews it at the provider, which rotates the refresh token,
+        # and a refused write would leave the hub with a dead login; the device holds its key
         org = is_org(connection, owner_id)
-        if org and not enabled:
+        stored = org and records.load_identity(connection, record_id, KIND) is not None
+        if org and not (enabled or stored):
             raise HubError("forbidden")
         if body.request_id is None:
             allowed = _device_write_allowed(connection, record_id, owner_id, device, now, root_key=root)
@@ -482,7 +485,7 @@ async def put_device_subscription(
         change = records.put_identity(
             connection,
             owner=records.Owner(owner_id, records.ORG if org else records.USER),
-            org_subscriptions=enabled,
+            org_subscriptions=enabled or stored,
             record_id=record_id,
             record=body.record,
             expected_version=body.expected_version,
