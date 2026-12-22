@@ -526,6 +526,20 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
         logs.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
         assert logs.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
         assert logs.former(own) == moves.Former("subscription", moves.UNUSABLE)
+        # Review 1 of #1979 at 4387a64: a session that fails whatever is free (`Facts.unavailable`: `_fixed` decides
+        # before `_program_order` reads any step, `Reader.program` stays empty) is not released from either record -
+        # a session the further program cannot run yet, still pinned, and one whose pin is not read while the feature
+        # is off (`facts_of`: no combination, so not the further family's rule either)
+        limited = (combinations.FEATURE_OFF, combinations.SUBAGENTS, combinations.PROFILE, combinations.RESTORE)
+        cases: list[dict[str, Any]] = [{"unavailable": detail} for detail in limited]
+        cases.append({"unavailable": combinations.FEATURE_OFF, "pinned": None, "family": None})
+        for changed in cases:
+            fixed = access.Reader(
+                connection, dataclasses.replace(facts, **changed), keys.hub.config.model_catalog, facts.org
+            )
+            assert fixed.program == {}
+            assert fixed.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
+            assert fixed.former(own) == moves.Former("subscription", moves.UNUSABLE)
         # not a further family's rule: a relayed family and the first program judge by the catalog and the pool
         # (the session is bound to the family `openai`, which no catalog step of the first program serves)
         for pinned in (combinations.find("antigravity-cli", "google", "api_key"), None):
@@ -535,6 +549,27 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
             )
             first.program[access.ORG_PROGRAM] = None
             assert first.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
+
+
+def test_a_session_on_the_organizations_subscription_is_not_released_when_the_feature_is_switched_off(
+    keys: Keys,
+) -> None:
+    """Review 1 of #1979 at 4387a64: the feature switched off while a session runs on the organization's record of the
+    second program: the decision fails it with `combination_unavailable` and `feature_off` (`_fixed`, no step read),
+    and the record it leaves is `unusable` in `cause.former` - never `released`, which the new order does not give."""
+    from agent_hub.features import Switches  # noqa: PLC0415
+    from agent_hub.scheduler import settings  # noqa: PLC0415
+
+    session, _record_id = _pinned_main(keys)
+    hub = keys.hub
+    settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))
+    try:
+        _again(keys, session)
+    finally:
+        settings.bind(hub.config)
+    kind, source, key, cause = _order(keys, session)
+    assert (kind, source, key) == (None, None, None)
+    assert cause["former"] == {"access": "operator", "why": "unusable", "until": None}
 
 
 def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | None]:

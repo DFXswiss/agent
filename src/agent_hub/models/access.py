@@ -306,10 +306,10 @@ REASONS = (
 """Why a candidate is excluded (ADR-818 section 3)."""
 STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOVED}
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
-ORG_PROGRAM, OWN_PROGRAM = "org_program", "own_program"
-"""The steps of a session pinned to a further program's family that `_program_order` keeps (`Reader.program`)."""
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
+ORG_PROGRAM, OWN_PROGRAM = "org_program", "own_program"
+"""The steps of a session pinned to a further program's family that `_program_order` keeps (`Reader.program`)."""
 WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED, RATE_LIMITED})
 """The reasons with a release time a session without any other access waits for: a used-up subscription, one that
 refuses the session's model until the refusal's time has passed, one that is deferred for new placements until
@@ -1766,10 +1766,15 @@ class Reader:
         decision read it - a step the walk did not reach is free for the session (an access before it in the order of
         the kinds serves it now, or the owner's preference no longer names it), and a step whose catalog does not
         allow a required model cannot be used. A session pinned to a further program's family is judged by the step of
-        its own program the decision read (`_former_program`), never by the first program's catalog or pool."""
+        its own program the decision read (`_former_program`), never by the first program's catalog or pool. A session
+        that fails whatever is free (`Facts.unavailable`: `_fixed` decides before any step is read - `feature_off`,
+        where the pin itself is not read, or a session the further program cannot run yet) leaves every access as
+        `unusable`, never `released`: the new order gives none."""
         if current is None or current[0] is None or not current[4]:
             return None
         kind, source, key = current[0], current[1], current[2]
+        if self.facts.unavailable is not None:
+            return moves.Former(OPERATOR if source in (SHARED, FILE) else kind, moves.UNUSABLE)
         pinned = self.facts.pinned
         if pinned is not None and pinned.further and not pinned.relayed:
             return self._former_program(kind, source, key)
@@ -1795,8 +1800,9 @@ class Reader:
         (`shared`, `ORG_PROGRAM`) or the owner's own one (`OWN_PROGRAM`). Used up: `exhausted` with its release (none
         for the next try of a time nobody knows, `Step.probe`); refused by its provider (`REFUSED`) or not usable:
         `unusable`; free: `released`; the record gone, or the organization's record replaced by another one: `removed`.
-        A step the decision did not read is free for the session (the organization's record serves it before the own
-        one), except while the task has read production logs: then its step is left out, fail closed (`unusable`)."""
+        A step the decision did not read is free for the session only once `_program_order` read the other step (the
+        organization's record serves it before the own one); a session that fails whatever is free never gets here
+        (`former`). While the task has read production logs its step is left out, fail closed (`unusable`)."""
         if self.facts.logs:
             return moves.Former(OPERATOR if source == SHARED else kind, moves.UNUSABLE)
         label, step = kind, self.program.get(OWN_PROGRAM)
