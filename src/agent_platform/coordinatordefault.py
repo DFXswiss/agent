@@ -8,27 +8,23 @@ The hub switches it on as that person's choice (way `tool`, ADR-098 sections 2 a
 by the hub. While the switch is off, or the hub is older than it, only the modes given are named. A failure of the
 request stays what it is (an unreachable hub is not a switched-off one).
 
-The default never makes a `task create` fail that succeeds without it (`create`): an agent that acts as a platform
+The default never makes a `task create` fail that succeeds without it (`optional`): an agent that acts as a platform
 session - a main orchestrator made from a session, ADR-082 section 6 - may not choose a mode, and the hub refuses the
 whole creation with `mode_needs_instruction` (`agent_hub.modes.choice.person_choice`); only the hub knows whether an
-agent's pairing belongs to a session (the user's hosted orchestrator, which runs in a session too, may choose). On that
-refusal of a creation whose `coordinator` only the default named, the task is created once more with the modes given;
-the refused request created nothing. A `coordinator` the person named is the person's own and stays refused.
+agent's pairing belongs to a session (the user's hosted orchestrator, which runs in a session too, may choose). A
+`coordinator` only the default named is passed to `tasks.task_create` as its `optional_mode`: on that refusal the same
+request - its task ID, its sealed events and its files, sealed, uploaded and committed once before it - is sent once
+more without it; the refused request created no task. A `coordinator` the person named is the person's own and stays
+refused.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
-
 from agent_platform import work
 from agent_platform.account import Account
-from agent_platform.errors import PlatformError
 
 FEATURE = "coordinator_default"
 MODE = "coordinator"
-REFUSED = "mode_needs_instruction"
-"""The hub's refusal of a mode chosen by an agent that acts as a platform session (ADR-098 section 3)."""
 
 
 def enabled(account: Account) -> bool:
@@ -46,19 +42,7 @@ def with_coordinator(account: Account, modes: list[str] | None, declined: bool) 
     return chosen if MODE in chosen else [*chosen, MODE]
 
 
-def create(
-    account: Account,
-    modes: list[str] | None,
-    declined: bool,
-    attempt: Callable[[list[str] | None], dict[str, Any]],
-) -> dict[str, Any]:
-    """`attempt` (the creation with the modes it is given) with the default's modes; on the hub's refusal of a mode
-    for an agent that acts as a session, once more with `modes` alone when only the default named `coordinator`
-    (module docstring)."""
-    named = with_coordinator(account, modes, declined)
-    try:
-        return attempt(named)
-    except PlatformError as error:
-        if named == modes or error.fields.get("hub_error") != REFUSED:
-            raise
-    return attempt(modes)
+def optional(given: list[str] | None, named: list[str] | None) -> str | None:
+    """The mode only the default named (`coordinator` in `named`, not among the modes the person `given`), which the
+    creation may drop on the hub's refusal for an agent that acts as a session (module docstring); else None."""
+    return MODE if MODE in (named or []) and MODE not in (given or []) else None

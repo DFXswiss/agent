@@ -210,8 +210,8 @@ def test_a_sessions_agent_needs_an_instruction(ops: Ops) -> None:
 def test_a_sessions_agent_creating_a_task_with_a_mode_is_refused_and_nothing_is_created(ops: Ops) -> None:
     """COORDINATOR-DEFAULT: a main orchestrator made from a session that names a mode with a new task - the coordinator
     the agent tool's default names - is refused the whole creation (`mode_needs_instruction`, `person_choice`), and
-    the refused request leaves no task, so the tool creates the same task once more without the default's mode
-    (`agent_platform.coordinatordefault.create`)."""
+    the refused request leaves no task, so the tool sends the same request once more without the default's mode
+    (`agent_platform.tasks.task_create`, its `optional_mode`)."""
     scene = ops.scene
     _origin, session = ops.session()
     own = own_agent(ops.hub, scene.writer, [scene.draft])

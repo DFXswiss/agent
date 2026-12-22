@@ -10,9 +10,12 @@ from typing import Any
 
 import pytest
 
+from agent_platform import attachments, tasks
+
 from .conftest import Tool
 from .hubfake import HubFake, User
 from .seeding import default_wg
+from .test_attachments import Store
 
 
 def _created_modes(hub: HubFake) -> Any:
@@ -96,6 +99,40 @@ def test_the_default_never_fails_a_creation_of_an_agent_that_acts_as_a_session(
     failed = tool.run("task", "create", "--wg", wg, "--text", "x")[1]
     assert failed["hub_error"] == "unavailable"
     assert _posts(hub, seen) == 1  # another failure is not repeated
+
+
+def test_the_default_s_second_request_uploads_no_file_twice(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2041 at f2abe19: on the session agent's refusal the task is sent once more with the same task ID,
+    the same sealed events and the same files - each file sealed, uploaded and committed once, before the first
+    request, and named by the prompt of the task that is created."""
+    hub.features = {"work_management": True, "coordinator_default": True}
+    store = Store(hub)
+    wg = default_wg(hub, account)
+    files = [
+        attachments.Blob("a.txt", "text/plain", b"first file", "a.txt"),
+        attachments.Blob("b.txt", "text/plain", b"two", "b.txt"),
+    ]
+    monkeypatch.setattr(tasks, "attached", lambda _account, _references: files)
+    original = hub.r_task_create
+
+    def as_session(request: Any, body: Any) -> tuple[int, Any]:
+        if "modes" in body:
+            return 403, {"error": "mode_needs_instruction"}
+        return original(request, body)
+
+    hub.override("r_task_create", as_session)
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "Look", "--attach", "ref")
+    assert code == 0, created
+    assert len(store.commits) == 2  # each file once
+    assert len(store.chunks) == 2
+    first, second = [json.loads(r.raw) for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")]
+    assert first["modes"] == ["coordinator"]
+    assert "modes" not in second
+    assert (first["task_id"], first["events"]) == (second["task_id"], second["events"])  # the same sealed request
+    assert created["task_id"] == second["task_id"]
+    assert "modes" not in created
 
 
 def test_a_hub_that_cannot_be_asked_is_no_switched_off_one(tool: Tool, hub: HubFake, account: User) -> None:

@@ -539,29 +539,25 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
         modes = monitors.with_monitor(args.mode)
         interval = monitors.interval_seconds(args.monitor) if args.monitor else None
     chosen = handling.chosen(account, args.handling, handling.STARTED)
+    given = automerge.with_auto_merge(modes, args.auto_merge)
     try:
-        text = text_argument(args, context)
-        blobs = tasks.attached(account, args.attach) if args.attach else None
-
-        def attempt(named: list[str] | None) -> dict[str, Any]:
-            return tasks.task_create(
-                account,
-                args.wg,
-                text,
-                args.device,
-                args.vm,
-                auto=args.auto,
-                github_identity=args.github_identity,
-                modes=named,
-                task=args.id,
-                model_id=args.model,
-                blobs=blobs,
-                handling=chosen,
-            )
-
-        # the coordinator default never fails a creation that succeeds without it (`coordinatordefault.create`)
-        given = automerge.with_auto_merge(modes, args.auto_merge)
-        created = coordinatordefault.create(account, given, args.no_coordinator, attempt)
+        named = coordinatordefault.with_coordinator(account, given, args.no_coordinator)
+        created = tasks.task_create(
+            account,
+            args.wg,
+            text_argument(args, context),
+            args.device,
+            args.vm,
+            auto=args.auto,
+            github_identity=args.github_identity,
+            modes=named,
+            task=args.id,
+            model_id=args.model,
+            blobs=tasks.attached(account, args.attach) if args.attach else None,
+            handling=chosen,
+            # the coordinator default never fails a creation that succeeds without it (`coordinatordefault`)
+            optional_mode=coordinatordefault.optional(given, named),
+        )
     except PlatformError as error:
         created = _created_before(account, args, error)
     return created if interval is None else monitors.set_interval(account, created, interval)

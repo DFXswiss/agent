@@ -20,16 +20,22 @@ While the switch is off the web client and the agent tool behave exactly as befo
 
 - The web client reads the switch from `GET /v1/config` (`coordinatorDefaultOn`, `web/src/core/work/features.ts`).
 - On, the field "Working modes" of the composer starts with `coordinator` ticked while the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`); the person may untick it, and the first change makes the field the person's own.
-- What is ticked is what is sent (`Composer.fieldModes`: the person's pick, else the modes of a request kept after a failure that may pass, else the default); every path of the composer with the modes it sends, each a test of `web/tests/ui/modes.test.tsx`:
-  1. First send with the catalogue read: `coordinator` ticked and sent.
-  2. First send before the catalogue was read: no field, no `modes`.
-  3. Retry after a lost answer (a failure that may pass), field untouched: the same request (its `task_id`), `coordinator` still ticked and sent.
-  4. The same retry when the first send went before the catalogue was read: the field shows the kept request's modes (none), not the default, and the same request without `modes` is repeated - never a second task.
-  5. Retry after the person changed the field: a new request with what is ticked.
-  6. After a failure that cannot pass: the request is dropped, the field shows the default again, and a new request sends it.
-  7. Mode unticked: no `modes`, and the pick stays the person's.
-  8. Switch off, or no `coordinator` in the catalogue: nothing ticked, no `modes`.
+- What is ticked is what is sent (`Composer.fieldModes`: the person's pick, else the modes of a request kept after a failure that may pass, else the default).
 - The agent tool asks the switch at `task create` (`src/agent_platform/coordinatordefault.py`); on, it names `coordinator` with the task unless `--no-coordinator` is given, which asks the hub nothing.
-- The default never makes a `task create` fail that succeeds without it (`coordinatordefault.create`): on the hub's `mode_needs_instruction` for an agent that acts as a session, the tool creates the task once more without the `coordinator` only the default named; a `coordinator` the person named stays refused.
+- The default never makes a `task create` fail that succeeds without it: on the hub's `mode_needs_instruction` for an agent that acts as a session, `tasks.task_create` sends the same request once more without the `coordinator` only the default named (`optional_mode`); a `coordinator` the person named stays refused.
+- Every path with the modes and the files it sends; the files of a send are uploaded once per workgroup (web `Attachments.upload`, tool `tasks.task_create`):
+
+| Path | Request | Modes sent | Files uploaded | Test |
+| --- | --- | --- | --- | --- |
+| W1 first send, catalogue read | new | `coordinator` | once | `modes.test.tsx` path 1 |
+| W2 first send before the catalogue | new | none | once | `modes.test.tsx` path 2 |
+| W3 retry after a lost answer | the same | `coordinator` | none again | `modes.test.tsx` path 3, `attachments.test.tsx` |
+| W4 the same retry, catalogue read late | the same | none | none again | `modes.test.tsx` path 4, `attachments.test.tsx` |
+| W5 retry after a change of the person | new | what is ticked | none again | `modes.test.tsx` path 5, `attachments.test.tsx` |
+| W6 after a failure that cannot pass | new | the default | none again | `modes.test.tsx` path 6, `attachments.test.tsx` |
+| W7 mode unticked | new | none | once | `modes.test.tsx` path 7 |
+| W8 switch off or no `coordinator` offered | new | none | once | `modes.test.tsx` path 8 |
+| T1 `task create`, switch on | new | the given and `coordinator` | once | `test_coordinator_default.py` |
+| T2 T1 refused for a session's agent | the same, sent again | the given | none again | `test_coordinator_default.py` |
 - Off, or on a hub before the switch (no `features.coordinator_default`), the field starts empty and the tool names only the modes given.
 - Tests: `web/tests/ui/modes.test.tsx` (the coordinator as the chosen default), `tests/platform/tool/test_coordinator_default.py`, `tests/platform/hub/modes/test_routes.py` (the refused creation of a session's agent).
