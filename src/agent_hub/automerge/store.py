@@ -455,6 +455,19 @@ class Link:
         return self.state is not None and self.state.state == MERGING
 
 
+PULL_OFF = (
+    "EXISTS (SELECT 1 FROM hub.pr_involvement mi JOIN hub.core_pull_task mct ON mct.id = mi.id"
+    " JOIN hub.core_pull_task oct ON oct.repo_id = mct.repo_id AND oct.number = mct.number"
+    " JOIN hub.pr_involvement oi ON oi.id = oct.id"
+    " JOIN hub.pr_link_auto_merge os ON os.wg_id = oi.wg_id AND os.epoch = oi.epoch AND os.tag = oi.tag"
+    " AND os.setting = 'off'"
+    " WHERE mi.wg_id = {link}.wg_id AND mi.epoch = {link}.epoch AND mi.tag = {link}.tag)"
+)
+"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
+`WAITING_SQL`): every link of every session and task the hub keeps for the same core pull request, under every key epoch
+(the pull request's side of `merging.requests.PULL_OFF`). An opt-out holds for the pull request, the strictest setting
+wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left
+`inherit` while the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -465,6 +478,8 @@ _LINKS = (
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed, "
     + orders.COVERING.format(link="l", task="t")
+    + ", "
+    + PULL_OFF.format(link="l")
     + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -501,7 +516,8 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order, pull_off) = row  # fmt: skip
+    own = INHERIT if setting is None else cast(str, setting)
     return Link(
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
@@ -511,7 +527,8 @@ def _link(row: tuple[Any, ...]) -> Link:
         org_id=cast(UUID, org_id),
         task_open=bool(task_open),
         ended=bool(ended),
-        setting=INHERIT if setting is None else cast(str, setting),
+        # an `off` of any link of the pull request holds for this one too (`PULL_OFF`): the strictest setting wins
+        setting=OFF if pull_off else own,
         conditions=replace(conditions_of(stored), merge_order=merge_order is not None),
         mode_on=bool(mode_on),
         enabled=bool(enabled),
@@ -622,10 +639,11 @@ workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,32
 22-30 ms of the first page of `GET .../pr-links?state=open`)."""
 WAITING_SQL = (
     f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
-    f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"
+    f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
 )
 """SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off` (else `gone`: the
+watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off`, neither the link's
+own nor that of any other link of its pull request (`PULL_OFF`) (else `gone`: the
 setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
 (a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
 a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
@@ -1180,7 +1198,7 @@ _EXECUTED = (
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
-STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
+STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
 HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own

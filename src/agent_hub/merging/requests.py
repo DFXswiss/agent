@@ -31,9 +31,9 @@ acts for (KONZEPT E-72), and admits only what an authorized integration-branch m
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
   a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
   registration); the session's rights profile allows `github.merge` (H2b);
-- the person's opt-outs hold: the pull request's link is not set `off` (`opt_out`, `hub.pr_link_auto_merge`, the
-  link the registration names by its tag) and the workgroup's auto-merge switch is not switched off (`switch_off`,
-  the emergency stop of ADR-695);
+- the person's opt-outs hold: no link of the pull request is set `off` (`opt_out`, `hub.pr_link_auto_merge`: the link
+  the registration names by its tag, and every link of every session and task the hub keeps for the pull request,
+  `PULL_OFF`) and the workgroup's auto-merge switch is not switched off (`switch_off`, the emergency stop of ADR-695);
 - the organization is not frozen, the head is the hub's, no request of the pull request is live, as for every request.
 
 Its answer is pinned once (`hub.merge_operation`, `pin`): a repetition of the registration answers it (`pinned`) and
@@ -87,6 +87,7 @@ REASON_TEXTS: dict[str, str] = {
     "grant_revoked": "The merge grant that covered the request was revoked or ended.",
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
+    "opt_out": "A link of the pull request is set off for auto-merge.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -416,20 +417,26 @@ pushed, rebased, resolved its conflicts, or a person asked the task to work on i
 the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
 `merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
 it the task's own (Review 2 of 1dc41ba)."""
-OPT_OUT = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r"
-    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s AND ct.task_id = %(task)s"
+PULL_OFF = (
+    "EXISTS (SELECT 1 FROM hub.core_repo r"
+    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s"
     " JOIN hub.pr_involvement i ON i.id = ct.id"
     " JOIN hub.pr_link_auto_merge s ON s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag AND s.setting = 'off'"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s)"
+)
+"""Whether any link the hub keeps for the pull request `repo` (its full name as the hub keeps it) `number` of the
+organization `org` is set `off`: of every session and task, under every key epoch it was tagged with (a key rotation
+never re-tags a link) - an opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22:
+DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest one was
+`off`)."""
+OPT_OUT = (
+    f"SELECT {PULL_OFF}"
     " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
     " AND setting = 'off'),"
     " (SELECT enabled FROM hub.auto_merge_release WHERE wg_id = %(wg)s)"
 )
-"""The person's opt-outs `for_task` honours, in one statement: a link of the session's task that names the pull request
-and is set `off`, read from the hub's own links under every key epoch they were tagged with (as
-`agent_hub.automerge.hubfacts._CANDIDATE` reads them; a key rotation never re-tags a link), or the link the
-registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
+"""The person's opt-outs `for_task` honours, in one statement: any link of the pull request set `off` (`PULL_OFF`), or
+the link the registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
 PIN = (
     "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha, epoch, tag,"
     " answer, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
