@@ -308,8 +308,9 @@ def test_a_workflow_dispatch_needs_each_permission_of_its_set(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """`github.workflow_dispatch` reads the open pull requests of the branch (`pull_requests`; the hub decides which is
-    the task's) and the workflow file on its head and on the default branch (`contents`; `feature` takes it unchanged
-    from `main`) and starts the workflow with `actions: write` (ADR-1259, ADR-681 section 2)."""
+    the task's), the workflow file on its head and the comparison of the default branch with it (`contents`; `feature`
+    takes the file unchanged from `main`) and starts the workflow with `actions: write` (ADR-1259, ADR-681
+    section 2)."""
     allow(monkeypatch, tmp_path_factory.mktemp("contract"), {REPO: frozenset({"visual-update.yml"})})
     data = world_with()
     main = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "main")

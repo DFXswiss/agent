@@ -36,8 +36,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 1
-"""The version of `RULE`: raised with every change of a pattern (module docstring)."""
+VERSION = 2
+"""The version of `RULE`: raised with every change of a pattern (module docstring). 2: `_DEFER` is one group (a
+pattern of `CAUSES` matched one of its alternatives alone)."""
 
 # -- detection (moved from `agent_runner.github.moved_target`, ADR-497) ---------------------------------------------
 
@@ -139,10 +140,13 @@ _WAIT += r"aufhören|am\s+ende)"
 I'll wait for CI", "so I'm waiting for the owner's decision"), a pause or stop of another thing ("so I paused the
 watcher") or a "later" that already happened is none."""
 _DEFER = (
-    r"(?:\bnot|n't)\s+(?:yet\s+)?(?:tested|run|reviewed)\b|\b(?:untested|defer\w*|postpone\w*|nicht\s+getestet|"
-    r"ungetestet|zurückgestellt|aufgeschoben|leave\s+(?:\w+\s+){0,3}?unfinished)\b"
+    r"(?:(?:\bnot|n't)\s+(?:yet\s+)?(?:tested|run|reviewed)\b|\b(?:untested|defer\w*|postpone\w*|nicht\s+getestet|"
+    r"ungetestet|zurückgestellt|aufgeschoben|leave\s+(?:\w+\s+){0,3}?unfinished)\b)"
 )
-"""Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word."""
+"""Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word. One group, so
+a pattern that joins it to the moving (`CAUSES`) never matches one of its alternatives alone: on 2026-12-21 at 07:36Z
+"The pull request's own GitHub checks have not run yet: they wait for Review 1." was answered as a moved target branch
+although it names none (the runner's fix of the ADR-1417 addendum, #1948, ported with version 2)."""
 _UNSETTLED = (
     _TARGET + r"\W+(?:\w+\W+){0,2}?(?:is\s+not|isn't|has\s+not|hasn't|ist\s+(?:noch\s+)?nicht)\s+(?:yet\s+|noch\s+)?"
     r"(?:stable|settled|stabil)\b(?:\s+yet)?"

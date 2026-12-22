@@ -325,6 +325,15 @@ def test_the_excuse_is_found(text: str) -> None:
         "Summary: develop moved three times during this task, so the keeper stayed quiet as designed until a conflict"
         " appeared.",
         "",
+        # tests or reviews not run yet, with no moved target branch anywhere (2026-12-21 07:36Z, task 01a2977e: the
+        # first of these sentences was answered because `_DEFER` matched alone inside `CAUSES`; rule version 2, the
+        # runner's fix of #1948 ported)
+        "The pull request's own GitHub checks have not run yet: they wait for Review 1.",
+        "The light checks have not run yet; the hub starts them with Review 1.",
+        "The heavy suites are not run yet, since a person starts them by hand.",
+        "The change is untested on GitHub so far because its checks start after Review 1.",
+        "The heavy suite is deferred by the repository's rule until a person starts it.",
+        "Nothing was reviewed yet, since the hub orders Review 1 next.",
     ],
 )
 def test_legitimate_ends_are_no_excuse(text: str) -> None:

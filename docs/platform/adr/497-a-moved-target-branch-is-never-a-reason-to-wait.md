@@ -9,6 +9,8 @@ last turn is the answer's attribution in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P9; ADR-538 §4b point 7, pull request #1320): the keeper's reads and the moved-target check leave the central executor for the hub; who writes the keeper's merge commit is ADR-1316 D-4, where the moved-target check runs is its D-5.
 Amended 2026-12-19 by the owner's correction (pull request #1785, [amendment below](#amendment-2026-12-19-the-merge-restriction-is-deleted)): the restriction that a session merges its base into its own branch only on a conflict, a migration number or the owner's order is deleted; the rest of this decision stands.
+Amended 2026-12-21 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "fewer GitHub reads and no turn that only holds a job back"): tests or reviews named as undone count only next to a moved target branch, as decided here (the check had taken "the checks have not run yet" alone for the excuse).
+The same addendum leaves the answer to the hub's next job where the turn rules the hub sends with a mode say so (`answer_turn_end` false, the working mode `coordinator`); such a case is still counted and reported.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -261,4 +263,6 @@ That sender line is now the hub's own sentence (`agent_hub.movedtarget.texts.LIN
 An answer counts toward the row only when it was delivered and the next case's turn is the first turn after it, started by the platform's prompt; any other turn between the two cases - a person's prompt, typed text or a turn that ended without a case - starts the row anew, as before.
 A case past the bound carries the count on, without a delivery: the next case of a platform prompt's turn right after it stays past the bound with the next count, until another turn comes between.
 Each case and its outcome are in the session's audit (`session.target_moved`, `session.moved_target`) instead of `runner.alert` `target_moved_idle` and the metric `agent_runner_device_target_moved_idle_total`, which are gone.
-A runner before version 8 keeps its own check and is listed no such answer, so no session is answered twice.
+Where a mode on for the task says through the hub's turn rules that no turn end is answered (`answer_turn_end` false, the coordinator mode, ADR-1417 addendum of 2026-12-21), the hub decides a case to answer `final` `unanswered`: it is counted and audited, and the mode's next job continues the session.
+Rule version 2 carries the runner's fix of 2026-12-21 (#1948): the deferred-work part of a cause is one group, so a sentence that only says checks have not run yet is no case.
+A runner before version 9 keeps its own check and is listed no such answer, so no session is answered twice.

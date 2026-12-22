@@ -64,6 +64,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["agent"],
     },
+    "agent.takeover": {
+        "properties": {
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["parked", "taken", "dropped"]}],
+            "from_session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["agent", "step"],
+    },
     "agent_profile.delete": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],
@@ -2792,6 +2807,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "executor_unavailable",
+                        "out_of_scope",
+                        "constraints_unjudged",
                         "refused",
                         "outdated",
                         "stopped",
@@ -3031,6 +3049,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
+    "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
@@ -4414,6 +4433,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_read_yet",
                         "undelivered",
                         "session_ended",
+                        "checks_pending",
+                        "checks_held",
+                        "light_missing",
+                        "auto_fix",
+                        "conflict_list",
+                        "rerun_pending",
+                        "turn_open",
                     ],
                 }
             ],

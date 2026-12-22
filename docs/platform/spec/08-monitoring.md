@@ -328,7 +328,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one)
   - Type: gauge
   - Labels: `state` / –
-- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt` (an auto-merge attempt: its reads under `github.merge`'s lock and the merge call, read lane), `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
+- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `other`; `auto_merge_attempt` is gone since WP-29a, as no device carries out an attempt -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
     Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
@@ -350,7 +350,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `event`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
-  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
+  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
+  and sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they ever worked
+  whose access decision on the device excluded a subscription as `runner_refused` for a reason of the device (`missing`, `unreadable`, `record_invalid`) and held none eligible
+  (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
   - Labels: `device`

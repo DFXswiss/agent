@@ -3,7 +3,7 @@
 
 The guest of a main session reports a turn end whose final text matched the hub's rule (`session.target_moved`); the
 hub decides it from its own state - the session, its operations and the task's pull requests in the hub's pull request
-state - and answers through its notices, only to a runner of version 8 or later. Red on the old state: the hub knew
+state - and answers through its notices, only to a runner of version 9 or later. Red on the old state: the hub knew
 nothing of such a turn end, and the runner read the text and GitHub itself.
 """
 
@@ -253,7 +253,7 @@ def test_an_outcome_that_changes_nothing_writes_nothing(ops: Ops) -> None:
 
 
 def test_an_older_runner_is_listed_no_answer(ops: Ops) -> None:
-    """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to version 8 or later, and
+    """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to version 9 or later, and
     the minimum runner version does not rise for it."""
     _runner(ops, moved_target.MOVED_TARGET_RUNNER - 1)
     _case(ops)
@@ -281,6 +281,48 @@ def test_what_the_hubs_pull_request_state_says_decides_the_case(ops: Ops, facts:
     assert _decide(ops, _now(ops)) == {reason: 1}
     assert _events(ops, session)[-1] == ("final", reason, None)
     assert _notices(ops) == []
+
+
+def _mode(ops: Ops, task: str, mode: str, state: str = "on") -> None:
+    """A working mode of the task in `state` (`hub.task_mode`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " VALUES (%s, %s, 1, %s, %s, 'web', now())",
+        task,
+        mode,
+        state,
+        ops.desk.scene.writer.id,
+    )
+
+
+@pytest.mark.parametrize(
+    ("modes", "outcome"),
+    [
+        ([("coordinator", "on")], store.UNANSWERED),
+        ([("coordinator", "off")], "ordered"),
+        ([("auto_merge", "on")], "ordered"),
+        ([("auto_merge", "on"), ("coordinator", "on")], store.UNANSWERED),
+    ],
+    ids=["coordinator-on", "coordinator-off", "other-mode", "both"],
+)
+def test_a_mode_that_answers_no_turn_end_leaves_the_case_counted_but_unanswered(
+    ops: Ops, modes: list[tuple[str, str]], outcome: str
+) -> None:
+    """ADR-1417 addendum of 2026-12-21, carried out by the runner's check before P9b (`UNANSWERED` of #1948): where the
+    hub's turn rules of a mode on for the task say `answer_turn_end` false (the coordinator mode), a case to answer is
+    counted and audited, but the session gets no answer - the mode's next job continues it."""
+    assert store.UNANSWERED_MODES == ("coordinator",)
+    _runner(ops)
+    task, session, _ended = _case(ops)
+    for mode, state in modes:
+        _mode(ops, task, mode, state)
+    assert _decide(ops, _now(ops)) == {outcome: 1}
+    if outcome == store.UNANSWERED:
+        assert _events(ops, session)[-1] == ("final", store.UNANSWERED, None)
+        assert _notices(ops) == []
+        assert [row[3] for row in audit_rows(ops.desk, store.AUDIT)][-1]["reason"] == store.UNANSWERED
+    else:
+        assert len(_notices(ops)) == 1
 
 
 def test_a_title_link_is_the_tasks_own_pull_request(ops: Ops) -> None:

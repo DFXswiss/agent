@@ -9,7 +9,9 @@ about 1.2 million rows of a table that is never pruned, E-66). The merged shape 
 sessions (`session_device_live`) and reads each one's answers in a lateral subquery kept by `OFFSET 0`
 (`moved_target_event_session`), whatever the planner estimates.
 
-The scene (`_seed`): `TASKS` tasks with one main session each on `DEVICES` other devices, a third of them closed;
+The scene (`_seed`): `TASKS` tasks with one main session and one working mode each (the coordinator mode on every
+second one, which step 1's `store._SESSION` reads by `task_mode_pkey`) on `DEVICES` other devices, a third of them
+closed;
 `CASES` cases of those sessions in `hub.moved_target_event` (found and ordered, every second one delivered: more than
 600,000 rows), half of them within `LIST_WINDOW`; `TRANSITIONS` transitions and `OPERATIONS` operations of the other
 sessions; and `LISTED` idle main sessions on the measured device, each with an answer ordered a minute ago.
@@ -59,8 +61,15 @@ EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 BOUND_MS = 100.0
 UNDECIDED_COND = "Index Cond: (ROW(at, id) > ROW($1, $2))"
-_SEEDED = ("hub.task", "hub.session", "hub.moved_target_event", "hub.session_transition", "hub.operation")
-_SCANNED = re.compile(r"Seq Scan on (moved_target_event|task|session|session_transition|operation)\b")
+_SEEDED = (
+    "hub.task",
+    "hub.task_mode",
+    "hub.session",
+    "hub.moved_target_event",
+    "hub.session_transition",
+    "hub.operation",
+)
+_SCANNED = re.compile(r"Seq Scan on (moved_target_event|task|task_mode|session|session_transition|operation)\b")
 _SEED = (
     # tasks of the other devices in 30,000 organizations, a third closed (the task number and rank triggers update
     # their organization's counter row per task: in one statement its row versions would pile up per organization)
@@ -69,6 +78,10 @@ _SEED = (
     " md5('owner-' || (g %% 500))::uuid, (ARRAY['idle', 'closed', 'working'])[1 + g %% 3],"
     " %(now)s - make_interval(secs => g), %(now)s, %(now)s,"
     " CASE WHEN g %% 3 = 1 THEN %(now)s END FROM generate_series(1, %(tasks)s) g",
+    # one working mode per task, the coordinator mode on every second one, on or off (step 1 reads it, ADR-1417)
+    "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+    " SELECT md5('t' || g)::uuid, (ARRAY['coordinator', 'auto_merge'])[1 + g %% 2], 1,"
+    " (ARRAY['on', 'off'])[1 + (g / 2) %% 2], %(owner)s, 'web', %(now)s FROM generate_series(1, %(tasks)s) g",
     # one main session per task on one of the other devices
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
     " SELECT md5('s' || g)::uuid, md5('t' || g)::uuid, %(org)s, %(wg)s, %(owner)s,"
@@ -165,7 +178,7 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             # the cursor at the start of the window, as `store.undecided` moves it there (all ~43,000 cases in reach)
             {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
-        "store._SESSION": (store._SESSION, (session,)),
+        "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), session)),
         "store._TURN_START": (store._TURN_START, (session, now)),
         "store._TURN_BEFORE": (store._TURN_BEFORE, (session, now)),
         "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),

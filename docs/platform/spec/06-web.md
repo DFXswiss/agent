@@ -272,6 +272,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (fix: wg:write)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
+  - One page: while the feature `pulls_one_page` is on, these addresses and the four routes of `/o/:org/w/:wg/pulls` above lead to `/o/:org/pulls?wg=<wg>` instead, query kept, with the fragment of their section (`#list`, `#people`, `#obligations`; the landing page none), ADR-1516 section 9
   - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
@@ -285,7 +286,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-  - Right: org:member
+  - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
+    - top to bottom: the heading; the filter "Responsible person" of the whole page, its choices with each person's open and old pull requests (`#people`) and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
+    - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
+    - then the whole list (`#list`) with search, filters, orders, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md); `/o/:org/pulls/repos` leads to `#repos`, query kept
+  - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
@@ -2193,6 +2199,21 @@ The stored situation choice and grouping remain unchanged while board mode suppr
 them, and apply again after another mode is chosen.
 The board and list cards share the bounded `WindowedList`.
 
+**The query field** (work package WM-11a, [ADR-906](../adr/906-work-management.md) §6) stands under the filter card while the hub has work management on, and nowhere while it is off.
+Its text is a query of the query language and stays in the address's fragment (`#query=`), as the search text does (D-796-4): it names sealed names and title words, and a browser never sends the fragment; "Reset" of the filter card clears it with every other filter, and a saved view keeps none.
+While the field or one of its controls has the focus, it offers what may stand at the caret (`query.suggestion`): a field, an operator the field takes, a code, a name of the organization's sealed profiles or a function of the field's kind, at most 20 at once.
+After `IN` it offers only the list's `(` and the functions that give a list, inside the list the values of the field; at rest the page shows no options (ADR-796, C3 and C8).
+Applying the query (Enter or "Apply query") and Escape close the options, so nothing covers a refusal; the next input or move of the caret opens them again.
+"Apply query" sends the hub part as the list key's filter `query`, with the reader's zone, to the list and to the counters, and the browser evaluates the rest over the loaded rows in the bounded scan of the title search; an order of the query orders the loaded rows.
+The browser evaluates its part for the day the hub answered for: the reader's zone, or UTC once the hub refused that zone and the page read again without it.
+A text that is no query applies nothing, and the field says why, with the character or the field it concerns (`query.problem`); on a phone the field has a row of its own above its buttons.
+Rows a lock passed over - a field the query reads that the browser cannot open - are counted above the list and the table (`query.locked`), because they may belong to the result.
+Below the field stand the saved filters of the organization (`filter.profile`): the reader's own ones and those other members share, by name, in the shared `Picker`.
+Choosing one applies its query; "Save query as filter" saves the applied query under a name, private or shared with the organization.
+It is offered only for a query without a refusal whose keys the hub has resolved (anything else is refused `query_invalid`, as by the agent tool); the reader's own applied filter can be renamed, shared or made private and deleted after a confirmation, a named alert dialog.
+A name is 1-100 characters on one line, and one person's filters never share a name in the rule of case of the query language.
+The query in the header search follows with WM-11b.
+
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
 Below the task header, `ContextNotice` reads `context_restore`/`context_reason` of the task's current main session
@@ -3356,6 +3377,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   commits.
   Read from the same operation events as the feedback, no further hub request.
 - **Where.**
+  While the feature `pulls_one_page` is on, every view named here stands on the one page `/o/:org/pulls` with its workgroup tabs (ADR-1516 section 9), and the workgroup's addresses lead there.
   The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who

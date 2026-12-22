@@ -30,9 +30,13 @@ request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
    `final` `exhausted` with the count - the case stays in the audit (the device's `session.target_moved`) for the
    people of the workgroup. A case past the bound carries the count on to the next case of the same kind (without a
    delivery, as none was made): the session stays past the bound until another turn comes between.
-5. **The answer**: `ordered` with the rows of the open pull requests (`heads`) and the count, listed to the session's
-   device by the notices of kind `moved_target` (`agent_hub.notices.moved_target`), which name them by repository and
-   number; the device gets the hint `notice_now` after the commit.
+5. **The answer**: where a mode on for the task answers no turn end (the hub's turn rule `answer_turn_end` false of
+   `agent_hub.coordinator.turns`, the coordinator mode; ADR-1417 addendum of 2026-12-21, which the runner's check
+   carried out before P9b), `final` `unanswered`: the case is counted and audited, and the mode's next job continues
+   the session; read in step 1's statement, so it costs none of its own. Else `ordered` with the rows of the open
+   pull requests (`heads`) and the count, listed to the session's device by the notices of kind `moved_target`
+   (`agent_hub.notices.moved_target`), which name them by repository and number; the device gets the hint
+   `notice_now` after the commit.
 
 Every decision is audited `session.moved_target {case_id, step, reason, answers}` on the session with the hub as actor
 (`audit`), the delivery with the device as actor, so the people of the workgroup see each case's outcome - also a
@@ -54,6 +58,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 
 Connection = psycopg.Connection[Any]
@@ -90,6 +95,7 @@ TURN_ENDED = ("idle", "suspended")
 PLATFORM_TURN = "platform_prompt"
 FOUND, FINAL, ORDERED, DELIVERED = "found", "final", "ordered", "delivered"
 UNKNOWN = "unknown"
+UNANSWERED = "unanswered"
 """The hub's pull request state cannot say yet: the case stays undecided (step 3)."""
 
 
@@ -141,9 +147,16 @@ _INSERT = (
 _DECISION = _INSERT + " ON CONFLICT (case_id) WHERE event IN ('final', 'ordered') DO NOTHING RETURNING id"
 _SESSION = (
     "SELECT s.state, s.device_id, s.depth, t.state, (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id"
-    " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) FROM hub.session s JOIN hub.task t"
+    " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1), EXISTS (SELECT 1 FROM hub.task_mode m"
+    " WHERE m.task_id = s.task_id AND m.mode = ANY(%s) AND m.state = 'on') FROM hub.session s JOIN hub.task t"
     " ON t.id = s.task_id WHERE s.id = %s"
 )
+"""Step 1 in one statement: the session, its task's state, the task's newest main session, and whether a mode on for
+the task answers no turn end (`UNANSWERED_MODES`, step 5)."""
+UNANSWERED_MODES = tuple(mode for mode in (turns.MODE,) if (turns.of(mode) or {}).get("answer_turn_end") is False)
+"""The modes whose hub turn rules say no turn end of the task is answered (`agent_hub.coordinator.turns`,
+`answer_turn_end` false, ADR-1417 addendum of 2026-12-21): the coordinator mode, whose next job continues the session,
+so an answer would only start a turn that holds that job back (task 01a2977e, 2026-12-21 07:36Z)."""
 _TURN_START = (
     "SELECT at, reason FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND at <= %s"
     " ORDER BY seq DESC LIMIT 1"
@@ -316,24 +329,34 @@ def _write(connection: Connection, case: Case, event: str, now: datetime, **valu
     return True
 
 
-def _session_reason(connection: Connection, case: Case) -> tuple[str | None, UUID | None]:
+@dataclass(frozen=True)
+class _Session:
+    """What step 1 read: the reason the case is past (None: it is the session's turn end), the session's device and
+    whether a mode on for the task answers no turn end (`UNANSWERED_MODES`)."""
+
+    reason: str | None
+    device: UUID | None
+    unanswered: bool = False
+
+
+def _session_reason(connection: Connection, case: Case) -> _Session:
     """Step 1: the reason the case is no longer the session's turn end (None: it is), with the session's device."""
-    row = connection.execute(_SESSION, (case.session_id,)).fetchone()
+    row = connection.execute(_SESSION, (list(UNANSWERED_MODES), case.session_id)).fetchone()
     if row is None:
-        return "superseded", None
-    state, device, depth, task_state, newest = row
+        return _Session("superseded", None)
+    state, device, depth, task_state, newest, unanswered = row
     if task_state == "closed":
-        return "task_closed", device
+        return _Session("task_closed", device)
     if depth != 0 or newest != case.session_id:
-        return "superseded", device
+        return _Session("superseded", device)
     if state not in TURN_ENDED:
-        return "newer_turn", device
+        return _Session("newer_turn", device)
     newest = connection.execute(_NEWEST_TURN, (case.session_id,)).fetchone()
     if newest is not None and newest[0] > case.turn_at:
         # a turn began after the reported one ended (a person's prompt, or a later turn of its own): the case is
         # past, and of several cases of one session only the newest stays answerable
-        return "newer_turn", device
-    return None, device
+        return _Session("newer_turn", device)
+    return _Session(None, device, bool(unanswered))
 
 
 def legitimate(connection: Connection, case: Case, turn_start: datetime | None, now: datetime) -> bool:
@@ -394,7 +417,8 @@ def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str
 
 def decide(connection: Connection, case: Case, now: datetime) -> Decided:
     """Decide one case (module docstring); what was written."""
-    reason, device = _session_reason(connection, case)
+    session = _session_reason(connection, case)
+    reason = session.reason
     if reason is not None:
         return Decided(FINAL if _write(connection, case, FINAL, now, reason=reason) else None, reason)
     turn = connection.execute(_TURN_START, (case.session_id, case.turn_at)).fetchone()
@@ -407,9 +431,27 @@ def decide(connection: Connection, case: Case, now: datetime) -> Decided:
         outcome = "expired"
     if outcome != "answer":
         return Decided(FINAL if _write(connection, case, FINAL, now, reason=outcome) else None, outcome)
-    answers = answers_in_row(connection, case, None if turn is None else (turn[0], turn[1]))
+    return _answer(connection, case, now, session, (None if turn is None else (turn[0], turn[1]), pulls))
+
+
+def _answer(
+    connection: Connection,
+    case: Case,
+    now: datetime,
+    session: _Session,
+    facts: tuple[tuple[datetime, str | None] | None, list[dict[str, Any]]],
+) -> Decided:
+    """Steps 4 and 5 of a case to answer: `facts` are the reported turn's start with its reason and the open pull
+    requests."""
+    turn, pulls = facts
+    if session.unanswered:
+        # a case to answer, counted and audited, but the task's mode answers no turn end: its next job continues the
+        # session (step 5, `UNANSWERED_MODES`)
+        written = _write(connection, case, FINAL, now, reason=UNANSWERED)
+        return Decided(FINAL if written else None, UNANSWERED)
+    answers = answers_in_row(connection, case, turn)
     if answers > MAX_ANSWERS:
         written = _write(connection, case, FINAL, now, reason="exhausted", answers=answers)
         return Decided(FINAL if written else None, "exhausted")
     written = _write(connection, case, ORDERED, now, answers=answers, heads=Jsonb(pulls))
-    return Decided(ORDERED if written else None, None, device if written else None)
+    return Decided(ORDERED if written else None, None, session.device if written else None)

@@ -34,6 +34,10 @@ export interface HubFilter {
    * `done_today`: only the tasks closed since the start of that day, exactly those `done_today` of the counters
    * counts in the same zone (`withDoneToday` of `./workStates`). */
   readonly done_today?: string | null;
+  /** The hub part of a query of the query language (ADR-906 section 6, WM-11): the JSON text `{"where": …}` of IDs,
+   * codes, numbers and days (`core/query/search.ts`), never the text of the query; with "only open tasks" the hub gets
+   * both as one tree (`filterParams`). Only the hub knows which rows such a list holds (`hubDecides`). */
+  readonly query?: string | null;
   readonly order?: string | null;
 }
 
@@ -48,6 +52,7 @@ const NAMES = [
   'open',
   'work_state',
   'done_today',
+  'query',
   'order',
 ] as const;
 
@@ -63,6 +68,10 @@ export const OPEN_QUERY = JSON.stringify({ where: { field: 'status', op: 'in', v
 /** The list key `key` with "only open tasks" set (`open`) or as it is. */
 export const withOpen = (key: string | null, open: boolean): string | null =>
   open ? filterKey({ ...parseFilter(key), open: OPEN }) : key;
+
+/** The list key `key` with the hub part of a query (`query`, the JSON text of its tree; null: as it is). */
+export const withQuery = (key: string | null, query: string | null): string | null =>
+  query === null ? key : filterKey({ ...parseFilter(key), query });
 
 /** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
 export const OVERVIEWS = [
@@ -94,7 +103,13 @@ export const COARSE = ['waiting', 'no_agent'] as const;
  */
 export const hubDecides = (key: string | null): boolean => {
   const filter = parseFilter(key);
-  return filter.overview != null || filter.mine != null || filter.work_state != null || filter.done_today != null;
+  return (
+    filter.overview != null ||
+    filter.mine != null ||
+    filter.work_state != null ||
+    filter.done_today != null ||
+    filter.query != null
+  );
 };
 
 /** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list
@@ -173,10 +188,41 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
     // view may keep (the agent tool's `--overview waiting|no-agent`, `view_filters.overview`) its parameter `overview`
     const hub =
       name !== 'overview' ? name : (COARSE as readonly string[]).includes(value ?? '') ? 'overview' : 'situation';
-    // "only open tasks" is the hub's query of the open statuses (no simple parameter of the hub names it)
-    if (value != null && name === 'open') params.set('query', OPEN_QUERY);
-    else if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
+    // "only open tasks" and the hub part of a query are the hub's one parameter `query` (`hubQueryOf`)
+    if (name === 'open' || name === 'query') continue;
+    if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
   }
+  const query = hubQueryOf(filter);
+  if (query !== null) params.set('query', query);
+}
+
+/** The value of a JSON text, null for a text that is none. */
+function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The hub's parameter `query` of a filter: "only open tasks" (`OPEN_QUERY`), the hub part of a query, or both as one
+ * tree (`AND` of the two conditions); null for neither. A query part that is no tree of a condition is left out (the
+ * key is the page's own writing, `core/query/search.ts`).
+ */
+export function hubQueryOf(filter: HubFilter): string | null {
+  const parts: unknown[] = [];
+  if (filter.open != null) parts.push(JSON.parse(OPEN_QUERY).where);
+  if (filter.query != null) {
+    const tree = jsonOf(filter.query);
+    const where = typeof tree === 'object' && tree !== null ? (tree as { where?: unknown }).where : undefined;
+    // the parts of a top-level `AND` stand beside "only open tasks": the tree gets no level deeper than the query's
+    const and = typeof where === 'object' && where !== null ? (where as { and?: unknown }).and : undefined;
+    if (Array.isArray(and)) parts.push(...(and as unknown[]));
+    else if (where !== undefined && where !== null) parts.push(where);
+  }
+  if (parts.length === 0) return null;
+  return JSON.stringify({ where: parts.length === 1 ? parts[0] : { and: parts } });
 }
 
 const URGENCY_RANK: Readonly<Record<string, number>> = { low: 0, normal: 1, high: 2, urgent: 3 };

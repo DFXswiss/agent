@@ -1448,6 +1448,14 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    Every transition of the session into `stopped`, `failed` (any reason: VM reset, device unassignment, …)
    or `suspended` (a suspended VM holds no keys) revokes its confirmed or active orchestrator in the same transaction
    (`revoked_reason` `session_ended`, its open streams closed after the commit) and deletes an open pairing of it.
+   Exceptions for the hosted orchestrator: its suspend keeps it (ADR-320 §4).
+   Since the owner's decision of 2026-12-22 ([ADR-940 §7](../adr/940-monitor-mode.md) amendment), a `stopped` or
+   `failed` of its main session that is neither a person's stop nor the end of a closed task parks it (active, claim
+   `missing`).
+   The next main session of the same task and owner on the same device takes it over without a new approval
+   (`agent.takeover`).
+   A parked one that is not taken over within 24 hours (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one on another
+   device, one the owner paired anew, and one whose task is closed after the park.
    The
    same revocation follows, in the transaction of the change, when the session stops fitting while it runs: another
    user becomes a member of the private organization (an org log append) or the device is decertified (a

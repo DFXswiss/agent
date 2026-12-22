@@ -83,8 +83,10 @@ Decision for [E-72](../KONZEPT.md#e-72).
    and their stand-in `Reader` are removed; the path of a person's own read without a release (`own_read`) was
    removed with its last producer.
    The background reads of a task (branch
-   keeper, moved target, pull-request outcomes) act with the task owner's records like its operations
+   keeper, pull-request outcomes) act with the task owner's records like its operations
    (`acting.task_owner`); before, they used the person of the last turn and did nothing without one.
+   The moved-target check reads no GitHub on the runner since ADR-1316 P9b (the hub runs it,
+   `agent_hub.movedtarget`).
    The hub's H2a
    checks the chosen `github_identity` against the task owner (`agent_hub.operations.register`); a `triggered_by` that
    names no active member is no refusal any more, the audit then names nobody.

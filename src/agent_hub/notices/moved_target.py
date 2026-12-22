@@ -33,9 +33,9 @@ from agent_hub.movedtarget import store, texts
 
 KIND = "moved_target"
 LINE = texts.LINE
-MOVED_TARGET_RUNNER = 8
+MOVED_TARGET_RUNNER = 9
 """The first runner version that hands notices of this kind and no longer checks its sessions itself
-(`agent_hub.device.runner_version.RAISES`)."""
+(`agent_hub.device.runner_version.RAISES`; 8 is the ADR-1417 addendum's, whose runner still checks them)."""
 LIST_WINDOW = timedelta(hours=6)
 """How old an ordered answer the devices are still listed: one that waited longer is stale."""
 _RUNNER = "SELECT COALESCE(runner_version >= %s, false) FROM hub.device WHERE id = %s"
