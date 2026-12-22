@@ -274,6 +274,55 @@ def test_a_pass_over_its_budget_leaves_the_first_fills_to_the_next(keys: Keys, m
     assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
 
 
+def test_a_statement_reads_at_most_four_records_of_a_week() -> None:
+    """An advance after a backlog is sized like a first fill (records times seconds, `RECORD_SECONDS`)."""
+    day = 86_400
+    assert [prepared.batch_size(seconds) for seconds in (300, 2 * day, 3 * day, 7 * day, 90 * day)] == [50, 14, 9, 4, 4]
+
+
+def test_an_old_series_is_advanced_over_its_backlog_and_filled_when_older_than_the_window(keys: Keys) -> None:
+    """Three days without a pass: the series of the 6-hour step is advanced over three days (a backlog in batches of
+    `batch_size`), the series of the 5-minute step is older than its window of a day and filled again; both courses
+    then equal the ones computed from every sample."""
+    user, _records_of, _query = _records(keys)
+    run_pass(keys.hub)
+    keys.hub.clock.advance(3 * 86_400)
+    later = run_pass(keys.hub)
+    assert later.left == 0
+    for step in (300, 21_600):
+        window = courses.window(step, keys.hub.clock())
+        since = window.until - timedelta(seconds=courses.STEPS[step])
+        query = {"since": format_time(since), "until": format_time(window.until), "step": str(step)}
+        assert _without_time(_answered(keys, user, query)) == _computed(keys, user, query)[False]
+
+
+def _answered(keys: Keys, user: str, query: dict[str, str]) -> dict[str, Any]:
+    """The course of the answer as the route computes it (`summary.read`, `summary.compute`), without the browser's
+    session (which a test that moves the clock by days outlives)."""
+    now = keys.hub.clock()
+    span = history.checked(query["since"], query["until"], query["step"], now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        inputs = summary.read(connection, UUID(user), summary.Query({}, span), platform, now)
+    course: dict[str, Any] = summary.compute(inputs, summary.Query({}, span), now)["general"]["history"]
+    return course
+
+
+def test_an_older_pass_never_replaces_a_newer_series(keys: Keys) -> None:
+    """`STORE` replaces a series only by a preparation at least as new (a pass that took longer)."""
+    now = keys.hub.clock()
+    window = courses.window(300, now)
+    count = int((window.until - window.since).total_seconds()) // 300
+    newer = courses.encode(bytes([summary.FRESH]) * count, [70.0] * count, [70.0] * count)
+    older = courses.encode(bytes([summary.SAMPLED]) * count, [10.0] * count, [10.0] * count)
+    key = courses.record_series(new_id())
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(prepared.STORE, (key, 300, window.since, now, *newer))
+        connection.execute(prepared.STORE, (key, 300, window.since, now - timedelta(minutes=5), *older))
+        stored = courses.read(connection, [key], history.Query(window.since, window.until, 300))[key]
+    assert (stored.prepared_at, stored.codes[0], stored.general[0]) == (now, summary.FRESH, 70.0)
+
+
 def test_pieces_cover_a_span_on_the_grid() -> None:
     span = courses.window(21_600, bucket_start(parse_time("2026-12-01T12:00:00.000Z")))
     found = list(prepared.pieces(span.since, span.until, 21_600))

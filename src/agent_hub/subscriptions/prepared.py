@@ -45,6 +45,9 @@ BATCH = 50
 """The most records one statement of an advance reads (the samples of a few minutes each)."""
 FILL_BATCH = 4
 """The most records one statement of a first fill reads (a week of samples each, `PIECE_SECONDS`)."""
+RECORD_SECONDS = FILL_BATCH * PIECE_SECONDS
+"""What one statement reads at most, in records times seconds of their span (`batch_size`): 4 records of a week, the
+same for an advance after a backlog of days as for a first fill."""
 WRITE_BATCH = 20
 """The most series one statement writes."""
 LATE_SECONDS = 2 * history.SAMPLE_SECONDS
@@ -144,6 +147,13 @@ class _Parts:
 
 def _parts() -> _Parts:
     return _Parts(bytearray(), [], [])
+
+
+def batch_size(seconds: float) -> int:
+    """How many records one statement reads over a span of `seconds` (each piece at most `PIECE_SECONDS`): at most
+    `RECORD_SECONDS` records times seconds, at least one record, at most `BATCH`."""
+    piece = min(max(seconds, 1.0), float(PIECE_SECONDS))
+    return max(1, min(BATCH, int(RECORD_SECONDS // piece)))
 
 
 def _record_steps(context: Any, ids: list[str], span: history.Query, now: int) -> dict[str, _Parts]:
@@ -251,10 +261,12 @@ def _advance_records(context: Any, scope: _Scope, records: dict[str, datetime | 
     for record in sorted(records):
         known = scope.known.get((courses.record_series(record), window.step))
         by_start.setdefault(_start(known, records[record], window), []).append(record)
-    for start in sorted(by_start, key=lambda moment: (moment == window.since, -moment.timestamp())):
+    # the shortest spans first; a span longer than a piece (a first fill, a backlog, a late old sample) under the budget
+    for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
         group = by_start[start]
-        fill = start == window.since
-        size = FILL_BATCH if fill else BATCH
+        seconds = (window.until - start).total_seconds()
+        fill = start == window.since or seconds > PIECE_SECONDS
+        size = batch_size(seconds)
         for first in range(0, len(group), size):
             if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
                 scope.done.left += len(group) - first
