@@ -643,6 +643,148 @@ def test_the_cluster_script_creates_main_only_when_the_vm_has_none(
         assert made.read_text(encoding="utf-8").split() == ["16", "main", "--port", "5432"]
 
 
+def test_the_platform_check_keeps_its_database_in_a_tmpfs(root: Path) -> None:
+    """#2117: the check `platform` moves its cluster's data directory and WAL into a tmpfs before the server starts,
+    as the workflows' service containers keep theirs, and prints how full it is after the platform tests."""
+    recorder = Recorder(plan="targets=tests/platform\nguest_linux=true\n")
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    done = recorder.done
+    commands = {what: argv for what, (argv, _env) in zip(done, recorder.ran, strict=True)}
+    assert commands["PostgreSQL data in a tmpfs"] == [
+        "bash",
+        "-c",
+        ci.PG_TMPFS_SCRIPT,
+        "pg-tmpfs",
+        "16",
+        ci.PG_TMPFS_SIZE,
+        str(ci.PG_TMPFS_MIN_GIB),
+    ]
+    assert done.index("PostgreSQL cluster of this job") < done.index("PostgreSQL data in a tmpfs")
+    assert done.index("PostgreSQL data in a tmpfs") + 1 == done.index("PostgreSQL 5432")
+    assert commands["the test database's tmpfs"] == ["bash", "-c", ci.PG_DF_SCRIPT, "pg-df", "16"]
+    assert done.index("platform tests (1 targets)") + 1 == done.index("the test database's tmpfs")
+    assert done.index("the test database's tmpfs") < done.index("Linux guest tests (root)")
+    assert (ci.PG_TMPFS_SIZE, ci.PG_TMPFS_MIN_GIB) == ("10G", 15)
+
+
+def test_the_legacy_check_keeps_its_clusters_as_before(root: Path) -> None:
+    recorder = Recorder(files=["src/agent_cli/main.py"])
+    assert ci.main(["legacy"], ENV, recorder.steps) == 0
+    assert "PostgreSQL data in a tmpfs" not in recorder.done
+    assert "the test database's tmpfs" not in recorder.done
+
+
+def _pg_stubs(tmp_path: Path, clusters: str, mounted: bool, stop: int = 0) -> tuple[Path, Path]:
+    """Doubles of the cluster and mount commands on PATH, each recording its arguments in `calls`; `install` and `id`
+    stand in for the account `postgres`, which the test's machine need not have. The real `mv`, `cp`, `rm` and `awk`
+    run."""
+    bin_dir, calls = tmp_path / "bin", tmp_path / "calls"
+    bin_dir.mkdir()
+    record = f'echo "$(basename "$0") $*" >>"{calls}"'
+    stubs = {
+        "pg_lsclusters": f"printf '{clusters}'",
+        "mountpoint": f"{record}\nexit {0 if mounted else 1}",
+        "mount": record,
+        "pg_ctlcluster": f'{record}\n[ "$3" = stop ] && exit {stop}\nexit 0',
+        "install": f'{record}\nfor last in "$@"; do :; done\nmkdir -p "$last"',
+        "id": "echo 4242",
+        "df": record,
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    return bin_dir, calls
+
+
+def _tmpfs_script(bin_dir: Path, least: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-c", ci.PG_TMPFS_SCRIPT, "pg-tmpfs", "16", "10G", str(least)],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _calls(calls: Path) -> list[str]:
+    return calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+
+
+@pytest.mark.parametrize("stop", [0, 1])
+def test_the_tmpfs_script_moves_the_cluster_into_a_tmpfs(tmp_path: Path, stop: int) -> None:
+    """The cluster is stopped (a stop that fails, of a server that does not run, is no failure), its data directory
+    moved aside, a tmpfs of the size mounted in its place, its files copied in, the old directory removed, the server
+    started and `df` printed."""
+    data = tmp_path / "16" / "main"
+    (data / "pg_wal").mkdir(parents=True)
+    (data / "PG_VERSION").write_text("16\n", encoding="utf-8")
+    (data / "pg_wal" / "000000010000000000000001").write_text("wal", encoding="utf-8")
+    bin_dir, calls = _pg_stubs(
+        tmp_path, f"16 main 5432 down postgres {data} /var/log/x.log\n", mounted=False, stop=stop
+    )
+    done = _tmpfs_script(bin_dir, least=0)
+    assert done.returncode == 0, done.stderr
+    assert _calls(calls) == [
+        f"mountpoint -q {data}",
+        "pg_ctlcluster 16 main stop",
+        f"install -d -o postgres -g postgres -m 0700 {data}",
+        f"mount -t tmpfs -o size=10G,mode=0700,uid=4242,gid=4242 tmpfs {data}",
+        "pg_ctlcluster 16 main start",
+        f"df -h {data}",
+    ]
+    assert (data / "PG_VERSION").read_text(encoding="utf-8") == "16\n"
+    assert (data / "pg_wal" / "000000010000000000000001").read_text(encoding="utf-8") == "wal"
+    assert not (tmp_path / "16" / "main.disk").exists()
+
+
+def test_the_tmpfs_script_keeps_the_cluster_on_disk_below_the_memory(tmp_path: Path) -> None:
+    """A VM with less memory than the least asked keeps the cluster where it is, mounts nothing and says why."""
+    data = tmp_path / "16" / "main"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("16\n", encoding="utf-8")
+    bin_dir, calls = _pg_stubs(tmp_path, f"16 main 5432 down postgres {data} /var/log/x.log\n", mounted=False)
+    done = _tmpfs_script(bin_dir, least=1_000_000)
+    assert done.returncode == 0, done.stderr
+    assert "below 1000000 GiB: the data directory and WAL stay on disk" in done.stdout
+    assert f"({data})" in done.stdout
+    assert _calls(calls) == []
+    assert sorted(path.name for path in data.iterdir()) == ["PG_VERSION"]
+    assert not (tmp_path / "16" / "main.disk").exists()
+
+
+def test_the_tmpfs_script_fails_without_the_cluster(tmp_path: Path) -> None:
+    bin_dir, calls = _pg_stubs(tmp_path, "", mounted=False)
+    done = _tmpfs_script(bin_dir, least=0)
+    assert done.returncode == 1
+    assert "agent-ci: no cluster main of PostgreSQL 16" in done.stderr
+    assert _calls(calls) == []
+
+
+def test_the_tmpfs_script_only_prints_a_tmpfs_already_mounted(tmp_path: Path) -> None:
+    data = tmp_path / "16" / "main"
+    data.mkdir(parents=True)
+    bin_dir, calls = _pg_stubs(tmp_path, f"16 main 5432 online postgres {data} /var/log/x.log\n", mounted=True)
+    done = _tmpfs_script(bin_dir, least=0)
+    assert done.returncode == 0, done.stderr
+    assert _calls(calls) == [f"mountpoint -q {data}", f"df -h {data}"]
+
+
+def test_the_df_script_prints_the_clusters_file_system(tmp_path: Path) -> None:
+    data = tmp_path / "16" / "main"
+    bin_dir, calls = _pg_stubs(
+        tmp_path, f"15 main 5433 down postgres /x /y\n16 main 5432 online postgres {data} /z\n", False
+    )
+    done = subprocess.run(
+        ["bash", "-c", ci.PG_DF_SCRIPT, "pg-df", "16"],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert _calls(calls) == [f"df -h {data}"]
+
+
 @pytest.mark.parametrize(("offline", "calls"), [(0, 1), (1, 2)])
 def test_the_wheels_step_falls_back_to_the_index(
     root: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, offline: int, calls: int
