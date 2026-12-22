@@ -158,20 +158,17 @@ OTHER_PROGRAM = (
 """The session's task is pinned to another agent program than the first (`hub.task_combination`, ADR-1027): its access
 kinds `api_key` and `subscription` have the first program's names but are not Anthropic's (owner decision of
 2026-12-14), so such a session counts as outside. A task without a row runs the first program."""
-OUTSIDE = (
-    "SELECT 1 FROM hub.session s WHERE s.task_id = %s AND s.state <> ALL(%s)"
-    f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}"
-    f" OR {OTHER_PROGRAM}) LIMIT 1"
-)
 OUTSIDE_KIND = (
     f"SELECT bool_or((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})"
     " FROM hub.session s WHERE s.task_id = %(task)s AND s.state <> ALL(%(ended)s)"
     f" AND (s.state = %(resuming)s OR s.model_access IS NULL OR s.model_access <> ALL(%(anthropic)s) OR {CLAIM_OPEN}"
     f" OR {OTHER_PROGRAM})"
 )
-"""The sessions of `OUTSIDE` in one statement, with whether one of them is outside in a way a later report cannot lift:
-a known access outside, an open claim or another program. NULL: none is outside; false: only sessions whose access is
-not known yet (none reported, or `resuming`); true: one is really outside."""
+"""The one check of the task's sessions (step 4 of the module docstring, also `outside_anthropic`): the sessions that
+have not ended and are outside - resuming, on no known access, on another access, with an open claim or of another
+program -, with whether one of them is outside in a way a later report cannot lift: a known access outside, an open
+claim or another program. NULL: none is outside; false: only sessions whose access is not known yet (none reported, or
+`resuming`); true: one is really outside."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
@@ -214,9 +211,8 @@ def released(connection: Connection, wg_id: UUID) -> bool:
 
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
-    open claim of a start outside (`CLAIM_OPEN`)."""
-    found = connection.execute(OUTSIDE, (task_id, list(ENDED), RESUMING, list(ANTHROPIC))).fetchone()
-    return found is not None
+    open claim of a start outside (`CLAIM_OPEN`): the same check as the admission's (`outside_kind`)."""
+    return outside_kind(connection, task_id) is not None
 
 
 def outside_kind(connection: Connection, task_id: UUID) -> bool | None:
