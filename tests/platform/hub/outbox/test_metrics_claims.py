@@ -2,7 +2,7 @@
 
 A push locks the work VM IDs of its metrics items before any other step (`process.claim_workvms`, WORKVM-CAP), so a
 second push waits before its checks and then drops what the first one stored; two pushes of the same new work VMs in
-opposite item order wait instead of deadlocking; a push ends before an item that takes it over 128 work VMs. Behind
+opposite item order wait instead of deadlocking; a push ends before an item that takes it over 256 work VMs. Behind
 the lock the upsert of the newest rows still claims every fresh work VM (`handlers_metrics.LATEST`); the tests marked
 `no_claim` take the lock away to show what that claim decides alone.
 
@@ -341,21 +341,19 @@ def test_two_items_in_opposite_order_wait_instead_of_deadlocking(
 
 
 def test_a_push_ends_before_the_item_that_takes_it_over_the_cap(outbox: Outbox, gates: Gates) -> None:
-    """WORKVM-CAP: items of 100 distinct work VMs each; the second would take the push to 200 of 128, so the push ends
-    after the first (`acked_through` 1) and the next push carries it. An item of 129 work VMs is refused."""
+    """WORKVM-CAP: items of 200 distinct work VMs each; the second would take the push to 400 of 256, so the push ends
+    after the first (`acked_through` 1) and the next push carries it. An item of 257 work VMs is refused."""
     _task, session = outbox.session()
-    one = [f"wvm-0001{index:04x}" for index in range(100)]
-    two = [f"wvm-0002{index:04x}" for index in range(100)]
+    one = [f"wvm-0001{index:04x}" for index in range(200)]
+    two = [f"wvm-0002{index:04x}" for index in range(200)]
     pushed = outbox.ok(
         item(1, "metrics", {"samples": first_samples(outbox, session, 0, one)}),
         item(2, "metrics", {"samples": first_samples(outbox, session, 0, two)}),
     )
     assert pushed == {"acked_through": 1, "results": [{"origin_seq": 1, "status": "ok"}]}
-    assert outbox.statuses(item(2, "metrics", {"samples": first_samples(outbox, session, 0, two)})) == [
-        (2, "ok", None)
-    ]
-    assert outbox.desk.rows("SELECT count(DISTINCT entity_id) FROM hub.metric_sample") == [(200,)]
-    many = [f"wvm-0003{index:04x}" for index in range(129)]
+    assert outbox.statuses(item(2, "metrics", {"samples": first_samples(outbox, session, 0, two)})) == [(2, "ok", None)]
+    assert outbox.desk.rows("SELECT count(DISTINCT entity_id) FROM hub.metric_sample") == [(400,)]
+    many = [f"wvm-0003{index:04x}" for index in range(257)]
     response = outbox.push(
         item(3, "metrics", {"samples": first_samples(outbox, session, 0, many)}), extensions=NOT_CONTRACT
     )

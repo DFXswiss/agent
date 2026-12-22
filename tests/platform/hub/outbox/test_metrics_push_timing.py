@@ -1,8 +1,9 @@
 """U-HUB-outbox-timing (rule E-87, ADR-1191 sections 2 and 6) for task 01a298c9: a `metrics` item of `SAMPLES` work VM
-samples of `WORKVMS` work VMs of one session (8 rounds; WORKVM-CAP allows 128), pushed with `POST /v1/device/outbox`, as
-a runner pushes them, against `GROUPS` x `WORKVMS` work VMs with `HISTORY` stored samples each (the steady case: every work VM has a newest sample),
-against new work VM IDs (their first samples), and against work VMs whose samples are gone but whose newest row is
-another device's (every sample a claim compared against that row, `handlers_metrics.LATEST`).
+samples of `WORKVMS` work VMs of one session (4 rounds; WORKVM-CAP allows 256), pushed with `POST /v1/device/outbox`,
+as a runner pushes them, against `GROUPS` x `WORKVMS` work VMs with `HISTORY` stored samples each (the steady case:
+every work VM has a newest sample), against new work VM IDs (their first samples), and against work VMs whose
+samples are gone but whose newest row is another device's (every sample a claim compared against that row,
+`handlers_metrics.LATEST`).
 
 Every request is measured at the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2), the first push of
 each case apart; every statement the route ran is read from the hub's own figures (`agent_hub.http.timing.TIMINGS`,
@@ -29,8 +30,8 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 SAMPLES, CALLS, HISTORY = 1_000, 10, 20
-WORKVMS = 125
-"""The work VMs of one push: at most 128 (WORKVM-CAP), so a push's 1,000 samples are 8 rounds of 125 work VMs."""
+WORKVMS = 250
+"""The work VMs of one push: at most 256 (WORKVM-CAP), so a push's 1,000 samples are 4 rounds of 250 work VMs."""
 GROUPS = CALLS + 2
 BOUND_SECONDS = 0.100
 ROUTE = "POST /v1/device/outbox"

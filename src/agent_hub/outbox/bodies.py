@@ -954,7 +954,7 @@ class MetricsBody(Strict):
         return self
 
 
-METRICS_WORKVMS = 128
+METRICS_WORKVMS = 256
 """The most distinct work VMs one `metrics` item names (`agent_hub.outbox.process.WORKVM_CAP`, the same number)."""
 
 

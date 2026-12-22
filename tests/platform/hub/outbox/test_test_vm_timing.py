@@ -23,8 +23,8 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 SAMPLES, CALLS = 1_000, 10
-WORKVMS = 125
-"""The work VMs of one item: at most 128 (WORKVM-CAP), so the item's 1,000 samples are 8 rounds of 125 work VMs."""
+WORKVMS = 250
+"""The work VMs of one item: at most 256 (WORKVM-CAP), so the item's 1,000 samples are 4 rounds of 250 work VMs."""
 OTHER_TEST_VMS = 200_000
 BOUND_SECONDS = 0.100
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"

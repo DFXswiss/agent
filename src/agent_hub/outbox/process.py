@@ -230,9 +230,10 @@ def _content_refusal(error: HubError) -> str:
 WORKVM_CAP = METRICS_WORKVMS
 """The most distinct work VM IDs the `metrics` items of one push may name (task 01a298c9, owner decision of
 2026-12-22): the push takes one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes each one
-(`handlers_metrics.NEWEST_WORKVM`). At most 128 locks a push, and with the hub's 10 device connections at most 1,280
-of the database's shared lock table (64 per connection by default); 128 probes stay far below 100 ms also at
-production's row counts (`tests/platform/hub/outbox/test_metrics_push_timing.py`)."""
+(`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at most 2,560
+of the database's shared lock table (64 per connection by default, 6,400 at 100 connections). The largest value
+measured within 100 ms with that room left (#1912, at production's row counts on 1 core): 256 work VMs a push took at
+most 58.4 ms and their owner read 7.7 ms; 512 took 93.8 ms and would fill 5,120 of the 6,400 slots."""
 CLAIM = (
     "SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT DISTINCT hashtextextended('hub.workvm:' || id, 0) AS k"
     " FROM unnest(%s::text[]) AS id ORDER BY k OFFSET 0) AS s"
