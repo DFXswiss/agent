@@ -1358,6 +1358,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On a work VM with 1 core (2026-12-21, three runs, the third with the count of `untold` moved out of `watch.py`): 60 pages of 3 persons (the opener, the assignee, a user without a task), slowest 24.5, 28.1 and 20.5 ms; 20 pages without `person`, slowest 25.8, 27.6 and 22.5 ms; 840 statements each run, the longest 9.4, 16.2 and 9.4 ms (the list's read of the links).
 - The same runs' `state=open&person`: 140 first pages, slowest 27.2, 28.2 and 27.7 ms; 28 pages of 25, slowest 19.3, 19.6 and 19.6 ms; without `person` slowest 12.8, 15.9 and 13.7 ms; 2401 statements each run, the longest 8.3, 10.2 and 8.3 ms.
 - These are no figures of a CI run, so the call stays a violation until a run of CI records it within the bound.
+- #1968 (ADR-1316 P3) changed `contexts.watch._UNTOLD`, which this call reads for `untold` (`watch.untold`), the job's scan reads over every link (`watch.untold_scan`) and the attention reads for its tasks (`watch.tasks_untold_sent`, scope `watch.TASKS_SCOPE`).
+- It joins each link's kept core pull request to `hub.core_pull_task` and `hub.core_repo` (`_COVERED`, one probe of each per link that names one).
+- The post-merge Review 1 of #1968 measured `_UNTOLD` at 167fc934, 16 executions each: a page 1.1 to 5.1 ms, the scan 4.1 to 17.7 ms, the scope of `tasks_untold` 10.1 to 27.1 ms.
+- The follow-up #2084 adds the column `UNTIED_COLUMN` (the reason `untied`) and probes `hub.core_repo` also for an untied link; `test_pr_watch_pull_timing.py` measures every scope with about half of the links untied and a third in a conflict nobody was told of (6,000 links, 609 past the bound).
+- #2084 on a work VM with 1 core (PostgreSQL 16, 2026-12-22), 16 executions each, with the hub's defaults and under `force_generic_plan`: a page of 200 links 1.0 to 13.7 and 1.5 to 4.4 ms, the scan 3.7 to 7.7 and 3.6 to 6.9 ms, `tasks_untold` over the 41 tasks of the workgroup's links 3.2 to 6.6 and 3.1 to 6.3 ms.
+- The same run, slowest / p99 / median per request: `GET .../pr-links` 10.3 / 10.2 / 5.7 ms, `?state=open&limit=200` 31.2 / 28.6 / 20.0 ms, the single read 6.1 / 4.8 / 3.5 ms; these are work VM figures, so the call stays a violation as above.
 
 ### V37
 

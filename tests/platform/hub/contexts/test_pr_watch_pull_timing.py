@@ -139,12 +139,11 @@ is `untold` with the hub's reason `reader` and its `read` (`watch._reader`)."""
 UNTIE = """
 UPDATE hub.pr_link_watch SET state = 'conflict', conflict_key = repeat('A', 43), conflict_since = now()
   WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 3 = 0;
-DELETE FROM hub.core_pull_task x USING hub.pr_link_watch w WHERE w.wg_id = %(wg)s AND x.repo_id = w.repo_id
-  AND x.number = w.number AND ascii(right(w.tag, 1)) %% 2 = 0;
-ANALYZE hub.core_pull_task
+UPDATE hub.pr_link_watch SET number = number + 1000000 WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 2 = 0
 """
-"""D2 and D3 of the post-merge Review 1 of #1968: about every second link's kept pull request is one the hub's records
-no longer tie to the link's task, so it is `untold` with the hub's reason `untied` (`watch._UNTOLD`, `UNTIED_COLUMN`),
+"""D2 and D3 of the post-merge Review 1 of #1968: about every second link names a pull request of its repository that
+the hub's records do not tie to the link's task (`hub.core_pull_task` is append-only, so the link's kept number moves
+instead), so it is `untold` with the hub's reason `untied` (`watch._UNTOLD`, `UNTIED_COLUMN`),
 and about every third link is in a conflict nobody was told of, which the attention's scope (`watch.TASKS_SCOPE`)
 reads; run before `FAILING`, which counts each conflict from its time."""
 UNTOLD_ROUTES = (

@@ -196,10 +196,14 @@ def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> N
     rule or the Review 2 decision, or reads a Review 2 model key (module docstring): which reviews and light checks a
     merge or Ready needs, and with which model, is the hub's decision alone, so no business rule needs a runner
     release (ADR-1932). The approval gate's review judgement (`agent_runner.github.approval_gate` through
-    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope."""
-    found = {name: why for name, package, tree in _modules() if (why := reads(name, tree, package))}
+    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope. A module of `GATES`
+    counts only while another scanned module uses it (`reading`, as in `test_the_allowed_readers_only_shrink`): a gate
+    no module calls any more decides nothing, so its entry leaves `ALLOWED` instead of staying there unused."""
+    modules = list(_modules())
+    found = {name: why for name, package, tree in modules if (why := reads(name, tree, package))}
     assert found, "the scan finds nothing at all: check SRC"
-    outside = {name: why for name, why in found.items() if name not in ALLOWED and name not in PENDING}
+    used = reading(modules)
+    outside = {name: why for name, why in found.items() if name in used and name not in ALLOWED and name not in PENDING}
     assert not outside, outside
 
 
