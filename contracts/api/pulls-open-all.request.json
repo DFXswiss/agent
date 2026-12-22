@@ -22,8 +22,9 @@
       "pattern": "^(none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
     },
     "age": {
+      "description": "day, week or month: open for longer than 24 hours, 7 days or 30 days; 24h, 3d or 7d (only while the feature pulls_age_filter is on, else 400 request_invalid at /age): the choices of the age filter at the top of the page, open for longer than 24 hours, 3 days or 7 days (ADR-1516 section 11)",
       "type": "string",
-      "enum": ["day", "week", "month"]
+      "enum": ["day", "week", "month", "24h", "3d", "7d"]
     },
     "sort": {
       "type": "string",
