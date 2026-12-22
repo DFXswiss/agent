@@ -360,6 +360,183 @@ def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_f
     ]
 
 
+def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(keys: Keys) -> None:
+    """Review 2 of #1979 at 56955b9: the log row of a second-program session on its organization's record keeps no
+    `source` (the end of an outage never counts it), yet `GET /v1/sessions/{session}` reports it as that subscription
+    of the organization - `source` `shared`, `chosen` the record without a figure - and never as the owner's own
+    subscription (`kind` `subscription`, `source` null, `chosen` null). The record carries its ID only where the
+    reader may see it (`explain.Shown`): the task's owner holds no such record and the list of "My subscriptions"
+    shows none of the organization's records of the second program."""
+    session, record = _pinned_main(keys)
+    assert keys.rows("SELECT source, chosen FROM hub.access_decision WHERE session_id = %s", session) == [
+        (None, record)
+    ]
+    response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
+    assert response.status_code == 200, response.text
+    found = response.json()["subscriptions"]["decision"]
+    assert (found["kind"], found["source"], found["wait"], found["reason"]) == ("subscription", "shared", None, None)
+    assert found["chosen"] == {
+        "source": "shared",
+        "eligible": True,
+        "reason": None,
+        "free_percent": None,
+        "measured_at": None,
+        "placements": 0,
+        "rank": None,
+        "until": None,
+    }
+    # no figure: it is not called the freest, and nothing else was compared
+    assert (found["most_free"], found["in_flight"], found["candidates"]) == (False, False, [])
+
+
+def test_a_session_on_the_organizations_subscription_is_named_where_the_reader_may_see_it(keys: Keys) -> None:
+    """The record of the organization's subscription is named exactly as every other one (`explain.Shown.named`): by
+    its ID for a reader who may see it - here a reader the decision of `explain.shown` names it to."""
+    from agent_hub.log.platform import PlatformState  # noqa: PLC0415
+    from agent_hub.models import explain  # noqa: PLC0415
+
+    session, record = _pinned_main(keys)
+    hub = keys.hub
+    with pytest.MonkeyPatch.context() as patch, hub.pool.connection() as connection:
+        patch.setattr(explain, "shown", lambda *_args: explain.Shown(frozenset({record}), False))
+        platform: PlatformState | None = None
+        found = explain.decision(connection, UUID(session), UUID(_desk(keys).org), UUID(new_id()), platform)
+    assert found is not None
+    assert (found["source"], found["chosen"]["subscription_id"]) == ("shared", record)
+
+
+def _former_of(keys: Keys, session: str) -> tuple[dict[str, Any], list[Any]]:
+    """`cause.former` of the session's current order and the details of its audit rows `session.model_switched`."""
+    from agent_hub.models import moves  # noqa: PLC0415
+
+    cause = _order(keys, session)[3]
+    rows = keys.rows(
+        "SELECT detail FROM hub.audit WHERE action = %s AND session_id = %s ORDER BY seq", moves.ACTION, session
+    )
+    return cause["former"], [row[0] for row in rows]
+
+
+def _switch(former: str, to: str, cause: str, until: str | None) -> dict[str, Any]:
+    return {"from_access": former, "to_access": to, "cause": cause, "until": until}
+
+
+def _shown(rows: list[Any]) -> list[dict[str, Any]]:
+    return [{key: row[key] for key in ("from_access", "to_access", "cause", "until")} for row in rows]
+
+
+def test_leaving_a_used_up_organization_subscription_names_its_release(keys: Keys) -> None:
+    """Review 2 of #1979 at 56955b9: the former access of a session pinned to the second program's family is judged by
+    the step the decision read (`Reader._former_program`), never by the first program's catalog: leaving the
+    organization's record used up by a limit the hub keeps under its ID writes `exhausted` with the release, in
+    `cause.former` and in the audit row `session.model_switched`."""
+    from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
+
+    session, record = _pinned_main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    now = _desk(keys).hub.clock()
+    until = (now + timedelta(hours=1)).replace(microsecond=0)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+        new_id(), record, now - timedelta(minutes=1), until, _desk(keys).org, session, keys.device.id, now,
+    )  # fmt: skip
+    _again(keys, session)
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    former, rows = _former_of(keys, session)
+    assert former == {"access": "operator", "why": "exhausted", "until": format_time(until)}
+    assert _shown(rows) == [_switch("operator", "subscription", "exhausted", format_time(until))]
+
+
+def test_leaving_a_refused_organization_subscription_and_coming_back_once_it_is_released(keys: Keys) -> None:
+    """The organization's record its provider refused (`REFUSED`): the session moves to its owner's free own record
+    with `unusable` and no release; once the block is gone, the organization's record serves it again before the own
+    one, and the own record it leaves is `released` (the decision did not read it: free for the session)."""
+    session, record = _pinned_main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    _block(keys, record, session)
+    _again(keys, session)
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    former, rows = _former_of(keys, session)
+    assert former == {"access": "operator", "why": "unusable", "until": None}
+    assert _shown(rows) == [_switch("operator", "subscription", "unusable", None)]
+    # a newer fact ended the block (a readable reading of the record, `limits.ENDED_BY_READING`)
+    keys.execute(
+        "UPDATE hub.access_limit SET ended_at = %s, ended_by = 'reading' WHERE access_key = %s",
+        _desk(keys).hub.clock(),
+        record,
+    )
+    _again(keys, session)
+    assert _order(keys, session)[:3] == ("subscription", "shared", record)
+    former, rows = _former_of(keys, session)
+    assert former == {"access": "subscription", "why": "released", "until": None}
+    assert _shown(rows)[1:] == [_switch("subscription", "operator", "released", None)]
+
+
+def test_leaving_an_organization_subscription_that_is_gone_or_replaced(keys: Keys) -> None:
+    """The organization's record the order names is gone (`removed`, audited as `unusable`), or replaced by a new login
+    of the organization - another record ID than the order's: the session takes the new record, and the former one is
+    `removed` as well (the same access label, so no audit row)."""
+    session, record = _pinned_main(keys)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    replaced = _org_record(keys)
+    _again(keys, session)
+    assert _order(keys, session)[:3] == ("subscription", "shared", replaced)
+    former, rows = _former_of(keys, session)
+    assert (former, rows) == ({"access": "operator", "why": "removed", "until": None}, [])
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", replaced)
+    _again(keys, session)
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    former, rows = _former_of(keys, session)
+    assert former == {"access": "operator", "why": "removed", "until": None}
+    assert _shown(rows) == [_switch("operator", "subscription", "unusable", None)]
+
+
+def test_the_former_access_of_a_further_family_follows_the_step_the_decision_read(keys: Keys) -> None:
+    """Every branch of `Reader._former_program` on the steps a decision keeps (`Reader.program`): the own record used up
+    with its release, used up for a time nobody knows (`probe`: no release), not usable, missing; a step the decision
+    did not read; a task that read production logs (fail closed, nothing read); and the first program's rule for a
+    session of a relayed family and one without a further pin."""
+    from agent_hub.agents import combinations  # noqa: PLC0415
+    from agent_hub.models import moves  # noqa: PLC0415
+
+    session, record = _pinned_main(keys)
+    facts = _facts(keys, session)
+    later = facts.now + timedelta(hours=2)
+    own, shared = ("subscription", "own", None, None, True), ("subscription", "shared", record, None, True)
+    with keys.hub.pool.connection() as connection:
+        reader = access.Reader(connection, facts, keys.hub.config.model_catalog, facts.org)
+        assert reader.former(own) == moves.Former("subscription", moves.RELEASED)
+        assert reader.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
+        reader.program[access.OWN_PROGRAM] = access.Step(access.USED_UP, until=later)
+        assert reader.former(own) == moves.Former("subscription", moves.EXHAUSTED, later)
+        reader.program[access.OWN_PROGRAM] = access.Step(access.USED_UP, until=later, probe=True)
+        assert reader.former(own) == moves.Former("subscription", moves.EXHAUSTED)
+        reader.program[access.OWN_PROGRAM] = access.Step(access.UNUSABLE, until=later)
+        assert reader.former(own) == moves.Former("subscription", moves.UNUSABLE)
+        reader.program[access.OWN_PROGRAM] = access.Step(access.MISSING)
+        assert reader.former(own) == moves.Former("subscription", moves.REMOVED)
+        reader.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
+        assert reader.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
+        reader.program[access.ORG_PROGRAM] = None
+        assert reader.former(shared) == moves.Former(access.OPERATOR, moves.REMOVED)
+        logs = access.Reader(
+            connection, dataclasses.replace(facts, logs=True), keys.hub.config.model_catalog, facts.org
+        )
+        logs.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
+        assert logs.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
+        assert logs.former(own) == moves.Former("subscription", moves.UNUSABLE)
+        # not a further family's rule: a relayed family and the first program judge by the catalog and the pool
+        # (the session is bound to the family `openai`, which no catalog step of the first program serves)
+        for pinned in (combinations.find("antigravity-cli", "google", "api_key"), None):
+            assert pinned is None or pinned.relayed
+            first = access.Reader(
+                connection, dataclasses.replace(facts, pinned=pinned), keys.hub.config.model_catalog, facts.org
+            )
+            first.program[access.ORG_PROGRAM] = None
+            assert first.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
+
+
 def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | None]:
     """The organization's reading of the second program's family, pushed by the device that holds its key (its
     measuring device, `polling.poll_owners` of an organization) as `quota` with `family` and the organization as

@@ -306,6 +306,8 @@ REASONS = (
 """Why a candidate is excluded (ADR-818 section 3)."""
 STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOVED}
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
+ORG_PROGRAM, OWN_PROGRAM = "org_program", "own_program"
+"""The steps of a session pinned to a further program's family that `_program_order` keeps (`Reader.program`)."""
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
 WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED, RATE_LIMITED})
@@ -1689,6 +1691,10 @@ class Reader:
     session: a step of another upstream does not serve it, because its runner could not carry such an order out -
     nothing suspends and resumes a child. With nothing free on its upstream it waits for the earliest release there
     (`order_of`), and fails only without any."""
+    program: dict[str, Step | None] = field(default_factory=dict)
+    """The steps `_program_order` read for a session pinned to a further program's family: `ORG_PROGRAM` the
+    organization's record of the family (`org_program_step`, None without one), `OWN_PROGRAM` the owner's own record
+    (`program_step`); a step it did not read is absent."""
 
     def serves(self, step: str) -> bool:
         """The step can serve the session: its access kind is of the provider family the session is bound to
@@ -1759,10 +1765,14 @@ class Reader:
         (`agent_hub.models.moves`), None without an order a runner carried out: by the access of its step as this
         decision read it - a step the walk did not reach is free for the session (an access before it in the order of
         the kinds serves it now, or the owner's preference no longer names it), and a step whose catalog does not
-        allow a required model cannot be used."""
+        allow a required model cannot be used. A session pinned to a further program's family is judged by the step of
+        its own program the decision read (`_former_program`), never by the first program's catalog or pool."""
         if current is None or current[0] is None or not current[4]:
             return None
         kind, source, key = current[0], current[1], current[2]
+        pinned = self.facts.pinned
+        if pinned is not None and pinned.further and not pinned.relayed:
+            return self._former_program(kind, source, key)
         pooled = source in (SHARED, FILE)
         if not self.serves(OPERATOR if pooled else kind):
             # the catalog of the former access does not allow the model the session must run now
@@ -1778,6 +1788,26 @@ class Reader:
             why = moves.RELEASED if reason is None else REASON_WHY.get(reason, moves.UNUSABLE)
         # only a used-up access names its release
         return moves.Former(kind, why, until if why == moves.EXHAUSTED else None)
+
+    def _former_program(self, kind: str, source: str | None, key: str | None) -> moves.Former:
+        """`former` of a session pinned to a further program's family (not relayed, `_program_order`): by the step of
+        the record its current order names as this decision read it - the organization's record of the family
+        (`shared`, `ORG_PROGRAM`) or the owner's own one (`OWN_PROGRAM`). Used up: `exhausted` with its release (none
+        for the next try of a time nobody knows, `Step.probe`); refused by its provider (`REFUSED`) or not usable:
+        `unusable`; free: `released`; the record gone, or the organization's record replaced by another one: `removed`.
+        A step the decision did not read is free for the session (the organization's record serves it before the own
+        one), except while the task has read production logs: then its step is left out, fail closed (`unusable`)."""
+        if self.facts.logs:
+            return moves.Former(OPERATOR if source == SHARED else kind, moves.UNUSABLE)
+        label, step = kind, self.program.get(OWN_PROGRAM)
+        if source == SHARED:
+            label, step = OPERATOR, self.program.get(ORG_PROGRAM)
+            if ORG_PROGRAM in self.program and (step is None or step.key != key):
+                return moves.Former(label, moves.REMOVED)
+        if step is None:
+            return moves.Former(label, moves.RELEASED)
+        why = STEP_WHY.get(step.state, moves.UNUSABLE)
+        return moves.Former(label, why, None if why != moves.EXHAUSTED or step.probe else step.until)
 
 
 # --- the decision ---
@@ -2255,7 +2285,7 @@ def _judge(
         gateway=_gateway(connection, facts),
     )
     fixed = _fixed(facts)
-    walked = fixed or _program_order(connection, facts) or _walked(connection, facts, reader, hosted, runs)
+    walked = fixed or _program_order(connection, facts, reader) or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
     held_now = current is not None and current[REASON_AT] == urgency.REASON
@@ -2318,7 +2348,7 @@ def _fixed(facts: Facts) -> Order | None:
     return _pinned_order(facts, Order(reason=UNAVAILABLE))
 
 
-def _program_order(connection: Connection, facts: Facts) -> Order | None:
+def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Order | None:
     """The order of a session pinned to the second agent program's family (module docstring): the organization's
     record of the pinned subscription kind first (`org_program_step`, ADR-1882 as amended on 2026-12-21; free: the
     order `SHARED` with the record's ID), and only when it is missing, not usable, used up or refused the one own step
@@ -2345,10 +2375,12 @@ def _program_order(connection: Connection, facts: Facts) -> Order | None:
     # held like its Claude subscriptions, it serves every session of the organization; the owner's own record of the
     # same family and model only when it is missing, not usable or used up - never another model or family
     held = org_program_step(connection, facts)
+    reader.program[ORG_PROGRAM] = held
     if held is not None and held.state not in (MISSING, REFUSED):
         _take(out, OPERATOR, held)
     if out.found is None:
         found = program_step(connection, facts)
+        reader.program[OWN_PROGRAM] = found
         # a subscription its provider refused is no access for any session and names no release, as the first
         # program's (`walk`): the session fails with `combination_unavailable` (`_pinned_order`) - one that runs on it
         # keeps its order (`_holds`)
