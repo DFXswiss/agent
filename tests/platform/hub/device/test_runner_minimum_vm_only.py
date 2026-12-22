@@ -28,8 +28,9 @@ Not in this scan's scope: the approval gate's review judgement (`agent_runner.gi
 The pin of the Review 2 decision holds while `policy.gates_take_decision` is false; it ends once WP-29a (#1938) and
 WP-29b (#1939) have removed the last gate from the runner and the hub gives no runner below `policy.GATE_WORK_MINIMUM`
 gate work (`tests/platform/hub/automerge/rules/test_review2_gates_central.py`). The pre-check of `github.merge` on a
-runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938);
-only the Ready rule still does, until #1939 (WP-29b).
+runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938,
+so `automerge` and `checks_rule` left `PENDING` and `ALLOWED`), and since WP-29b (#1939) the Ready rule judges none
+either, so `PENDING` is empty.
 """
 
 from __future__ import annotations
@@ -199,18 +200,13 @@ def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> N
     merge or Ready needs, and with which model, is the hub's decision alone, so no business rule needs a runner
     release (ADR-1932). The approval gate's review judgement (`agent_runner.github.approval_gate` through
     `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope. A module of `GATES`
-    counts only while another scanned module uses it (`reading`, as for the shrinking lists): one without any caller
-    decides nothing on the runner (`checks_rule` once WP-29a and WP-29b removed its last callers, before #2106 removed
-    the module; the hub's parity tests keep its frozen copy `checks_rule_original`)."""
+    counts only while another scanned module uses it (`reading`, as in `test_the_allowed_readers_only_shrink`): a gate
+    no module calls any more decides nothing, so its entry leaves `ALLOWED` instead of staying there unused."""
     modules = list(_modules())
     found = {name: why for name, package, tree in modules if (why := reads(name, tree, package))}
     assert found, "the scan finds nothing at all: check SRC"
-    readers = reading(modules)
-    outside = {
-        name: why
-        for name, why in found.items()
-        if name not in ALLOWED and name not in PENDING and (not _gate(name) or name in readers)
-    }
+    used = reading(modules)
+    outside = {name: why for name, why in found.items() if name in used and name not in ALLOWED and name not in PENDING}
     assert not outside, outside
 
 

@@ -1512,7 +1512,9 @@ def test_the_hubs_dispatch_order_reads_in_the_write_lane(monkeypatch: pytest.Mon
     a failed read. Only the dispatch is left on the device: the hub marks a draft ready itself (WP-29b of ADR-1932)."""
     merger = dispatcher(monkeypatch)
     if failing:
-        merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("server_error", status=503)
+        # a 503 as the client classifies it (`client.KINDS` is closed; `unavailable` is none of its kinds)
+        pulls = f"/repos/{REPO}/pulls/5"
+        merger.client.routes[("GET", pulls)] = GitHubError("server_error", status=503, retryable=True)
     seen = _lanes(merger)
     env: Any = SimpleNamespace(log=lambda _line: None)
 

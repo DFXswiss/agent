@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch.response.json",
   "title": "GET /v1/device/pr-watch response",
-  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; the least recently reported first, never reported before all), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (those of links read with their last report first, then oldest first). contracts/changes/ADR-695.md: an item of a candidate link for auto-merge, and of a link whose auto-merge outcome is pending, carries auto_merge (absent otherwise). contracts/changes/PR-AUTO-FIX.md: while the feature auto_fix_conflicts is on every item carries auto_fix {open, fixing}. ADR-1316 P3 (contracts/changes/ADR-608.md, \"The state from the hub's reader\"): every item carries core (its workgroup belongs to the core organization), an item whose core pull request the hub's records tie to its task and whose reader keeps it current carries pull with the hub's state of it and whether its text is due, an item whose named pull request they do not tie carries unbound, and core_repos lists the core repositories whose pull request a report names in the clear (empty for a device outside the core organization).",
+  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; the least recently reported first, never reported before all), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (those of links read with their last report first, then oldest first). contracts/changes/ADR-695.md: an item of a candidate link for auto-merge, and of a link whose auto-merge outcome is pending, carries auto_merge (absent otherwise). contracts/changes/PR-AUTO-FIX.md: while the feature auto_fix_conflicts is on every item carries auto_fix {open, fixing}. ADR-1316 P3 (contracts/changes/ADR-608.md, \"The state from the hub's reader\"): every item carries core (its workgroup belongs to the core organization), an item whose core pull request the hub's records tie to its task and whose reader keeps it current carries pull with the hub's state of it and whether its text is due (an item whose named pull request they do not tie carries none and is read by no device; the unbound of #1968 is gone), and core_repos lists the core repositories whose pull request a report names in the clear (empty for a device outside the core organization).",
   "type": "object",
   "properties": {
     "items": {
@@ -160,10 +160,6 @@
               "text_mark"
             ],
             "additionalProperties": false
-          },
-          "unbound": {
-            "description": "ADR-1316 P3: present (true) while the pull request a report named for the link is none the hub's records tie to the link's watching task (hub.core_pull_task): the hub's reader does not cover the link, which the device reads at GitHub as a link of a repository the reader does not read",
-            "const": true
           }
         },
         "required": [
