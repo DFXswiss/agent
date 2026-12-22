@@ -788,6 +788,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - A start whose task or session row another writer holds answers `503` at once (`errors.busy`, `Retry-After: 1`) instead of waiting under the audit lock.
 - State: a violation, because requests over 100 ms were measured on the release runners (above); the figures of #1615, #1624 and #1650 are from work VMs, so the entry stays until a run on the release runners shows that the call holds.
 - Repair: in part #1615 (the workgroup's candidates read once per admission) and #1624 (the partial indexes of the pending and release marks); a run on the release runners decides.
+- Production 2026-12-19, 17:34-17:38 UTC (live commit 0ebd5e0): 6,090 of 6,093 requests over 100 ms, slowest 9,410.9 ms; the wait for the global audit lock (`occupancy.lock`, statement a7d32fa8d7cc) 2,890 times over 100 ms, slowest 2,911.6 ms: every poll took that lock, also one that judges nothing, and queued behind every audit writer.
+- #1850 takes the audit lock only for a judgement that may grant (`starts._unjudged`): a `close`, the renewal of a live grant, a poll before its retry time and a poll of a held task answer without it; a new ticket and one the unlocked read finds due go to the judgement at once.
+- With a writer holding the audit lock 300 ms (`test_work_start_locks.py`, work VM with 1 core, 10 polls each), the slowest renewal 306.9 ms and waiting poll 312.7 ms on develop, 4.2 and 3.7 ms with #1850.
+- Its test adds the path `due poll` (a waiting ticket whose retry time passed, judged in full).
+- The volume test on a work VM with 1 core, develop (549ec89's `dispatch`) and #1850 interleaved, two runs each, the slowest at the hub, develop then #1850: renewal 10.4, 4.6 and 5.0, 4.7 ms; waiting poll 2.7, 3.8 and 3.2, 3.6 ms; due poll 24.2, 24.1 and 22.2, 25.1 ms.
+- The same runs: admission with grant 51.3, 67.9 and 70.0, 53.6 ms; with move 66.3, 67.5 and 66.9, 71.5 ms; booked full 56.9, 59.9 and 55.9, 62.4 ms; the three disk paths 22.9 to 28.3 and 24.4 to 29.7 ms; medians within 4 ms of each other; 0 of 720 over 100 ms.
+- The VM's speed drifted between runs by up to three times (earlier runs of both sides had admissions over 100 ms); only runs back to back are compared.
+- Measured: 2026-12-22 by #1850; the call stays a violation until a run of CI measures it within the bound.
 
 ### V24
 

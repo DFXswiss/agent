@@ -18,13 +18,15 @@ it only ends the caller's own ticket.
 
 Without the placement lock (`_unjudged`, ADR-1191): only a judgement may give a grant, so only a judgement takes the
 placement lock. A `close`, and a `poll` that renews a live grant, waits out its retry time or waits for the release of
-its task, never counts a device and never writes a target: it takes the task and session rows (`SKIP LOCKED`, as above)
-and its own ticket, and answers without the global audit lock. The release mark it reads is serialized by the session
-row it holds, as in the judged path, and a grant is still only written under the placement lock, so the one open grant
-of a device and the order of its tickets hold. A ticket whose retry time passed after the unlocked read is handed to
-the judged path: the savepoint of `_unjudged` is rolled back first, so the request takes the placement lock while it
-holds no row. Before this, every poll queued behind every audit writer (production 2026-12-19: 6090 of 6093 work
-starts over 100 ms in four minutes, the advisory lock their slowest statement).
+its task, never counts a device and never sets a target (it only voids one): it takes the task and session rows
+(`SKIP LOCKED`, as above) and its own ticket, and answers without the global audit lock. The release mark it reads
+is serialized by the session row it holds, as in the judged path, and a grant is still only written under the
+placement lock, so the one open grant of a device and the order of its tickets hold. A new ticket and a ticket the
+unlocked read finds due (no live grant, no release asked, its retry time passed) go to the judged path at once,
+which reads every row again under the lock; one that became due after that read is handed over as well, after the
+savepoint of `_unjudged` is rolled back, so the request takes the placement lock while it holds no row. Before this,
+every poll queued behind every audit writer (production 2026-12-19: 6090 of 6093 work starts over 100 ms in four
+minutes, the advisory lock their slowest statement).
 
 The disk decides like the RAM (contracts/changes/WORK-DISK.md, `agent_hub.capacity.disk`): the caller's own device
 gets no grant while the disk of the VM does not fit there now (the ticket waits with the reason `disk` and holds
@@ -375,12 +377,20 @@ def _unjudged(
     if req.action != "poll":
         return None
     peek = db.execute(
-        "SELECT closed_at FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s", key
+        f"SELECT w.closed_at, w.target IS NOT NULL AND w.expires_at > %s, w.retry_at <= %s, {marks.OPEN_SQL}"
+        " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
+        " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s",
+        (now, now, *key),
     ).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    if peek[0] is not None:
+    closed, live, due, held = peek
+    if closed is not None:
         return {"state": "closed"}  # a closed ticket never opens again
+    if due and not live and not held:
+        # due by the unlocked read: judged at once, without taking its rows first; the judged path reads them all
+        # again under the placement lock, so a change since this read is decided there
+        return None
     # whether it is due depends on its task's release mark as well (a held ticket answers `moving` whatever its retry
     # time, and the backstop ends it there): decided under the row locks, handed to the judged path when it is due
     try:
@@ -425,7 +435,8 @@ def _unjudged_locked(
         db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
         return {"state": GRANT_YIELD if yielding else "grant"}
     if not held and retry <= now:
-        raise _Judge  # its retry time passed: it is judged under the placement lock
+        # due after all (another request of the ticket changed it since the unlocked read): judged under the lock
+        raise _Judge
     # as in the judged path: a grant it held is void, and so is its time (`disk.reservations` counts a grant by it)
     db.execute(
         "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
