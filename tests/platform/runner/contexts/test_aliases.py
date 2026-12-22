@@ -73,7 +73,7 @@ def test_an_older_hub_gets_the_registration_without_the_aliases(rig: Rig) -> Non
         await succeeded_pull(env)
         resolved = await op(ck, "github.merge_base", pull(), {"branch": "feature/x", "up_to_date": False})
         assert await prlinks.round(ck.contexts) == 1
-        assert await involvement.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 2  # the creation's row and the merge preparation's
         assert [sorted(link) for link in ck.store.links] == [["epoch", "sealed", "session_id", "tag"]]
         assert "aliases" not in ck.store.involved[resolved]
         assert any("pr_link_registered" in line for line in ck.lines)

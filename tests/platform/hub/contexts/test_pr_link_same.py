@@ -73,6 +73,17 @@ def rotate(ops: Ops, epoch: int) -> None:
     )
 
 
+def made(ops: Ops, epoch: int, seconds: float) -> None:
+    """The link of `epoch` was made `seconds` before the hub's time (a moved clock would end the browser sessions)."""
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET created_at = %s - make_interval(secs => %s) WHERE wg_id = %s AND epoch = %s",
+        ops.hub.clock(),
+        seconds,
+        ops.scene.wg,
+        epoch,
+    )
+
+
 def link(ops: Ops, session: str, epoch: int, number: int = 4212, **changes: Any) -> tuple[int, Any]:
     """The device registers the pull request its session created (`POST /v1/device/pr-links`)."""
     task, wg = ops.scene.sessions[session]
@@ -126,14 +137,15 @@ def test_a_pull_request_linked_again_after_a_key_rotation_counts_once(ops: Ops) 
     its conflicts an hour ago and its device registered the pull request again under the new epoch. One open pull
     request is one row, older than 24 hours from its first link, counted once in `open`, `stale`, `conflict`,
     `stale_people` and `open_people`; both links, their tasks and their facts stay."""
-    scene, desk, hub = ops.scene, ops.desk, ops.hub
+    scene, desk = ops.scene, ops.desk
     first, creator = ops.session()
     assert link(ops, creator, 1) == (200, {"replayed": False})
-    hub.clock.advance(5 * DAY)
+    made(ops, 1, 5 * DAY)
     rotate(ops, 2)
     second, continuer = ops.session()
     # the updated runner names the tag of the pull request under the other epoch it holds
     assert resolve(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    made(ops, 2, 3600)
     # both links are stored: the second one is task B's link (ADR-608 amendment of 2026-12-12), marked with the first
     assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
     # both are in conflict as the watch read them: the figure counts the pull request once
@@ -181,14 +193,14 @@ def test_links_stored_twice_before_are_counted_once_once_a_member_names_their_ta
     """The links an older runner stored without `aliases` count twice - the defect, shown here - until a member's
     client names the tags of the pull request (`POST .../pr-links/same`, `agent-platform pr same`); the same request
     again changes nothing."""
-    scene, desk, hub = ops.scene, ops.desk, ops.hub
+    scene, desk = ops.scene, ops.desk
     first, creator = ops.session()
     assert link(ops, creator, 1) == (200, {"replayed": False})
-    hub.clock.advance(3 * DAY)
     rotate(ops, 2)
     second, continuer = ops.session()
     assert resolve(ops, continuer, 2) == (200, {"replayed": False})
-    hub.clock.advance(3600)
+    made(ops, 1, 3 * DAY)
+    made(ops, 2, 3600)
     # the defect: two rows of one pull request, `open` and `stale` doubled, one of them "opened an hour ago"
     before = first_page(ops)
     assert [(row["epoch"], row["stale"]) for row in before["items"]] == [(2, False), (1, True)]
