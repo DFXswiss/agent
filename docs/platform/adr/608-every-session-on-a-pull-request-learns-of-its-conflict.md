@@ -20,12 +20,12 @@ functions of #433, #524 and #608 to the central executor"); that finding is hand
 Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 6 decide that for a pull request of a core repository a device's involvement row (ADR-650 section 1) also carries `pull: {repo, number}` in the clear and that the hub reads that pull request's merge state itself;
 by that decision the links, their tags and the conflict watch of this ADR stay as they are for every pull request, and the watch's reports remain the source of the notices to sessions.
 Amended 2026-12-22 (merged and closed pull requests counted as open on the "Pull requests" page): a closed task's link
-that the hub keeps as open, whose watch row names a pull request the hub's records tie to the task and the hub's
-reader keeps ended in a repository it keeps current, gets that end (`merged` or `closed`) on its watch row from the
-hub itself (`watch.reader_ended`, the job `contexts.pr_watch_outcomes`) - no device is asked and nothing is read at
-GitHub (KONZEPT E-88, E-93), the task stays closed; a stored `closed` the reader keeps open again (reopened) becomes
-`checking`, open again, and a stored `merged` is final; every other link of a closed task keeps its last state and
-stays open (§4).
+without an outcome, whose watch row names a pull request the hub's records tie to the link's own task in a repository
+the hub's reader keeps current, gets the reader's state on its watch row from the hub itself (`watch.reader_ended`, the
+job `contexts.pr_watch_outcomes`) - `merged` or `closed` when the reader keeps it ended, `checking` (open again) when
+the stored state is `closed` and the reader keeps it open again (reopened); a stored `merged` is final.
+No device is asked and nothing is read at GitHub (KONZEPT E-88, E-93), the task stays closed; every other link of a
+closed task keeps its last state and stays open (§4).
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): behind the feature switch `auto_fix_conflicts` the hub orders the fix of a conflict of a task's pull request as priority 1 (its sections 4 to 6), and the assignment item carries `auto_fix {open, fixing}`, whose pull requests get no conflict notice of the device's own (its sections 6 and 13).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
@@ -246,15 +246,17 @@ a link whose auto-merge outcome is pending (§1, ADR-695), which stays assigned 
 report renews only the link's place in the assignment order (`polled_at`) and stores no merge state, keeps no notice,
 starts no session and audits no `pr.conflict`, so a reopened task's next report detects such a conflict as new.
 Its
-conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
-the hub no longer calls current (older than 15 minutes) fresh through a device.
+conflict stays visible as the last stored `watch` of the link - until the hub stores its reader's state over it
+(below) - and in `pr list`/`pr show`, which read a stored state the hub no longer calls current (older than 15
+minutes) fresh through a device.
 A person who writes into the task reopens it as always; its next session
 is told by the watch.
-A closed task's link without an outcome whose pull request the hub's reader keeps ended gets that end from the hub
-(amendment of 2026-12-22, `watch.reader_ended`): only for a pull request its watch row names, the hub's records tie to
-the task and the reader keeps current; a stored `closed` becomes open again (`checking`) once the reader keeps the
-pull request open again (reopened), a stored `merged` is final; any other such link keeps its last state and stays
-open, never dropped as finished.
+A closed task's link without an outcome gets its reader's state from the hub (amendment of 2026-12-22,
+`watch.reader_ended`), only for a pull request its watch row names, the hub's records tie to the link's own task and
+the reader keeps current, and only while the stored state is not `merged` and differs from the reader's: the reader's
+`merged` or `closed`, or `checking` (open again) when the stored state is `closed` and the reader keeps the pull
+request open again (reopened); the conflict columns and the reason are cleared.
+A stored `merged` is final; any other such link keeps its last state and stays open, never dropped as finished.
 
 ### 5. Visibility
 
