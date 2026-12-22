@@ -453,6 +453,37 @@ def test_every_slow_statement_names_where_it_ran(slow_statements: statement_budg
     assert statement_budget.origin(None).text() == "[hub none; test none]"
 
 
+def test_every_slow_statement_names_the_pressure_of_the_machine(
+    slow_statements: statement_budget.SlowStatements, tmp_path: Path
+) -> None:
+    """The line of a slow statement carries the machine's pressure when its record was made, read once; it decides
+    nothing (the statement fails as before)."""
+    _slow("SELECT pressed")
+    (record,) = slow_statements.records
+    found: statement_budget.Origin = getattr(record, statement_budget.ORIGIN)
+    assert re.fullmatch(
+        r"cpu_some_avg10=(\d+\.\d%|n/a) io_some_avg10=(\d+\.\d%|n/a) io_full_avg10=(\d+\.\d%|n/a)"
+        r" load1=(\d+\.\d\d|n/a)",
+        found.machine or "",
+    ), found
+    with pytest.raises(pytest.fail.Exception, match=r"sql=\"SELECT pressed\" \[hub none; test .*; machine cpu_some"):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("SELECT pressed"))
+    # the figures of the files, and `n/a` for what cannot be read
+    (tmp_path / "cpu").write_text("some avg10=61.25 avg60=40.00 avg300=12.00 total=123\n", encoding="ascii")
+    (tmp_path / "io").write_text(
+        "some avg10=3.50 avg60=1.00 avg300=0.20 total=9\nfull avg10=1.04 avg60=0.50 avg300=0.10 total=4\n",
+        encoding="ascii",
+    )
+    assert statement_budget.pressure(tmp_path).startswith(
+        "cpu_some_avg10=61.2% io_some_avg10=3.5% io_full_avg10=1.0% load1="
+    )
+    assert statement_budget.pressure(tmp_path / "absent").startswith(
+        "cpu_some_avg10=n/a io_some_avg10=n/a io_full_avg10=n/a load1="
+    )
+    assert statement_budget.Origin(None, (), "x").text() == "[hub none; test none; machine x]"
+
+
 def _record(message: str) -> logging.LogRecord:
     return logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, message, None, None)
 
