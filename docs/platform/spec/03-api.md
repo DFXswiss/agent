@@ -1678,6 +1678,7 @@ prompt again), except that a session whose first transition names one of `agent_
 takes them over: the hub's attempt after a refusal for lack of capacity (§4.6.2), after the owner connected model
 access (ADR-079) and after a failure the platform is responsible for (HOT-51, §4.6.6), the successor after a device failure (ADR-087 section 3), the successor of a start the hub ended `model_outdated` (first transition `requested` with `model_outdated`, ADR-641 §2 as amended) and the session the conflict watch starts
 (`platform_branch`, ADR-608, `POST /v1/device/pr-watch`); the next session of a move (below) takes them over as well.
+The successor of a resting session the hub moved off a device not updated in time takes them over too (first transition `requested` with `runner_not_updated`, §4.6.5).
 When the device itself ends the newest main session of an open task `stopped` after it delivered a prompt and prompts
 are still pending there, the hub creates the next main session at once, placed like a
 follow-up's, without a new prompt; after a user's "Stop" or on a closed task they wait for the next follow-up
@@ -1798,7 +1799,8 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
-The code `device_failed` names both triggers: the device failed (below), or it runs a runner below the minimum version (KONZEPT E-89, the point "Device below the minimum runner version").
+The code `device_failed` names a device that failed (below).
+A device whose runner stays below the minimum version (KONZEPT E-89) is the point "Device below the minimum runner version", whose sessions end with the code `runner_not_updated`.
 
 - **Failed device.**
   Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
@@ -1835,9 +1837,14 @@ The code `device_failed` names both triggers: the device failed (below), or it r
   For new instructions an online device whose runner is below the minimum version counts as offline: its device state lists no `pending_prompts` of a session that has started and no open `child_prompts`, and a follow-up prompt to such a main session sends no hint and notifies its author `prompt.waiting_for_device`.
   The same job `failover.sweep` takes each task whose sessions there rest (`idle`, `suspended`) while one holds a pending prompt, an open instruction or monitor work (an undelivered wake, a due run; such a device gets no run, wake or notice in its device state); nothing is interrupted, a running turn is never ended.
   It judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`).
-  It ends them as for a failed device, with the same code: sessions `stopped` (`device_failed`), operations `failed` (`device_failed`), and the successor (`failover_of`, first transition `requested` with `device_failed`).
+  It takes such a task only once the device has been below the minimum for `agent_hub.failover.outdated.GRACE` (two hours), counted from the first connection the hub judged below (`device.runner_below_since`, kept across reconnects with the same old runner, cleared once it meets the minimum).
+  Within that grace a hub release or a runner rollout ends nothing: the resting session keeps its withheld instruction and takes it in place once its runner reports the minimum.
+  Monitor work (an undelivered wake, a due run, a notice or open message to the owner's hosted orchestrator) does not wait for the grace: a resting session with such work moves at once, with `runner_not_updated`.
+  After it the sweep ends the sessions there `stopped` with `runner_not_updated` (the device did not fail), their operations `failed` (`device_failed`), and the successor's first transition is `requested` with `runner_not_updated` (`failover_of` set, a reason of `agent_hub.sessions.prompts.RETRY_REASONS`, so it takes over the pending prompts).
+  The successor's session row says `runner_not_updated: true`, and the device state lists no `failovers` entry for it: the session it continues rested and accepted no instruction.
+  The successor pins the task's newest complete checkpoint like every successor, so the sweep moves such a session only once the checkpoint of its last turn is complete (a checkpoint of the session from its newest rest on), or once it has rested for `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) without one (`outdated.checkpointed`).
+  A session ended `runner_not_updated` before it ever worked is skipped as the previous session like one ended `device_failed` (`agent_hub.sessions.derive.NO_AGENT_REASONS`).
   The successor goes to a device that meets the minimum, or waits with `device_outdated` until the rescheduling places it; a child there whose main session runs elsewhere ends without a successor.
-  `device_failed` therefore means: the device failed or runs a runner below the minimum version; the code is kept, so an older guest needs no new text.
 - **Lost device.**
   Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
@@ -2111,7 +2118,8 @@ names its own in `combination_detail` (below).
   combination.
   The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
-  (`hub.session_combination`); it is refused `combination_unavailable` when the task read production logs or the owner
+  (`hub.session_combination`) while that model is in effect (every device the hub gives work takes the decision,
+  ADR-1932 section 2, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
   holds no own record of the family, and its child registers only its review scope (else `rights_denied`).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
@@ -2828,6 +2836,8 @@ The workgroups are those of every task count of the start page (`wg:read`, `agen
 An organization without such a held task is left out, so the list stays as short as the page's line; the most held come first, then by organization ID.
 The figures are those the hub keeps (`hub.urgency_figure`: both variants computed every 60 s by the job `urgency.sweep`, the only writer), the ones the rule judges by, never computed at the request, so each is at most about a minute old.
 The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`); every member sees it, also one without the platform role `operator`.
+Amended on 2026-12-21 ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), section "Amendment of 2026-12-21"): while the organization has a live main session on a device, a further subscription counts only when its owner's records one of those devices opens (`urgency.rule.DEVICES`, `summary.org_rows` with `devices`).
+Without such a session every further subscription counts as before.
 While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
@@ -4469,6 +4479,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     ADR-087 (KOR-58, §4.6.5): `failover_seconds` (the hub's deadline) and `failovers:[{session_id,from_session,cancelled_runs}]` (this device's live main sessions that continue a session of a failed device, or the hub's attempt after a failure of its own that repeats the interrupted instruction of `from_session`, also through a chain of attempts that delivered nothing (ADR-371);
     never the successor of a start the hub ended `model_outdated` - no device failed and that start ran no agent, ADR-641 §2 as amended - unless that start itself continued an earlier session: its successor takes over the start's marks and is listed with `from_session` = that session: the accepted instruction of `from_session` is handed over once more;
     when `from_session` is the session it continues, no wait for its final checkpoint and the failover notice); such a session's `context` is the checkpoint pinned at the move while it is complete.
+    Never listed either: the successor of a resting session the hub ended `runner_not_updated` (§4.6.5), which accepted no instruction to hand over.
     GitHub identities (KOR-47, ADR-078 §3): `github_identity` = the session's own, `task_github_identity` = the task's, `github_defaults` = the defaults of the organizations and workgroups the device is assigned to; `github_enablement` = the workgroups among them each company record is enabled for (ADR-113; a runner keeps the rule of ADR-078 while a hub never sent it);
     `credentials_changed` also names organizations whose company records changed.
     `subscriptions:{api:8,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
@@ -4940,8 +4951,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
     `kind` `moved_target` (ADR-1316 P9b): the hub's answer to a main session whose turn ended with a moved target branch as its reason (ADR-497), ordered by the job `movedtarget.decide` (`hub.moved_target_event`), listed only to a runner of version 8 or later.
     It is listed while the session is its open task's newest main session on the device, has ended its turn and began no turn after the reported turn ended, for six hours: one prompt per case with the hub's text naming the open pull requests, `id` and `covers` the case's ID, `prompt_id` derived from the case and the session.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
+    Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
   - Right: device:any
   - Request → Response: `{kind,outcome,session_id,covers,code?}` → `{state}`: `delivered` delivers the notices of `covers` with the older undelivered notices of their tasks they superseded (audit `monitor.notice {notice_id, event, delivery_id, superseded}` per notice of `covers`).
@@ -6001,7 +6013,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
-    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
+    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
     otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
