@@ -165,6 +165,9 @@
     "agent_runner.orchestrator.journal": {
       "ANSWER_ATTEMPTS": "MI-23"
     },
+    "agent_runner.orchestrator.work": {
+      "TAKEOVER_SECONDS": "MI-20"
+    },
     "agent_runner.prompts.deliver": {
       "BACKOFF_MAX_S": "SE-29",
       "BACKOFF_MIN_S": "SE-29",

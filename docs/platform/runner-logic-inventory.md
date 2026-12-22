@@ -3094,8 +3094,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/orchestrator/work.py` `fit` (111), `_shape` (92), `_org` (100), `org_reason` (106), `keys` (147), `handover` (207), `_verified` (230)
-  - Decides: Whether the device draws and signs orchestrator keys and passes the handover: only for a running main session on a platform device, in a private organization whose owner is its only active user, with a handover signed by the task owner's key from the verified log.
+  - Where: `src/agent_runner/orchestrator/work.py` `fit` (111), `_shape` (92), `_org` (100), `org_reason` (106), `keys` (147), `handover` (207), `_verified` (230), `TAKEOVER_SECONDS` (74); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249)
+  - Decides: Whether the device draws and signs orchestrator keys and passes the handover: only for a running main session on a platform device, in a private organization whose owner is its only active user, with a handover signed by the task owner's key from the verified log. Whether the sealed state of an ended main session goes over to the next main session of the same task and owner (ADR-940 section 7): only within `TAKEOVER_SECONDS` of its end. The hub orders the takeover within its own bound, but it is untrusted (00-overview.md section 3) and cannot open the sealed state, so the device that holds the state bounds how long it hands it on; the bound decides no placement or schedule.
   - Package: -
 - ID: MI-40
   - Risk: medium
@@ -5873,7 +5873,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/journal.py`
   - Items: MI-23
 - Module: `src/agent_runner/orchestrator/moves.py`
-  - Items: MI-22
+  - Items: MI-20, MI-22
 - Module: `src/agent_runner/orchestrator/reconcile.py`
   - Items: none - runs hub's items in order
 - Module: `src/agent_runner/orchestrator/store.py`
