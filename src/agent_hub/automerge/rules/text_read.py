@@ -22,12 +22,39 @@ from agent_hub.automerge.rules import pull_text
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
 
+GITHUB_DIR = ".github"
+"""The directory of the first of `pull_text.CONTRIBUTING`, whose listing is read before that path is asked
+(`_named`)."""
+LISTING_MAX = 1000
+"""GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
+
+
+async def _named(read: GitHubRead, repo: str, params: Mapping[str, str]) -> bool:
+    """Whether `.github/CONTRIBUTING.md` is to be asked at all: the listing of `.github` at the same ref
+    (`GET /repos/{r}/contents/.github`, conditional through the ETag cache, so a listing that did not change since the
+    last read is GitHub's `304`, which counts against no budget) names an entry `CONTRIBUTING.md`, the name compared
+    exactly as GitHub's contents API compares a path. Without a `.github` directory (`404`) the path cannot exist,
+    and the one counted `404` is the listing's instead of the file's. Any other answer - another failure, an answer
+    that is no listing, a listing that may be cut - names the file, so the path is asked as before."""
+    try:
+        listing = await read.get(f"/repos/{repo}/contents/{GITHUB_DIR}", params)
+    except GitHubAppError as error:
+        return error.code != "not_found"
+    if not isinstance(listing, list) or len(listing) >= LISTING_MAX:
+        return True
+    name = pull_text.CONTRIBUTING[0].rsplit("/", 1)[1]
+    return any(isinstance(entry, dict) and entry.get("name") == name for entry in listing)
+
 
 async def contributing(read: GitHubRead, repo: str, ref: str | None) -> tuple[str, str] | None:
     """The text and path of the repository's `CONTRIBUTING.md` at `ref` (`pull_text.contributing`), None when it has
-    none or its answer is no file."""
+    none or its answer is no file. The paths are asked in GitHub's order; `.github/CONTRIBUTING.md` only when the
+    listing of `.github` names it (`_named`): before, every read of a repository that keeps the file elsewhere began
+    with a counted `404` (ADR-2032, owner's order of 2026-12-22)."""
     params = {} if ref is None else {"ref": ref}
     for path in pull_text.CONTRIBUTING:
+        if path.startswith(f"{GITHUB_DIR}/") and not await _named(read, repo, params):
+            continue
         try:
             data = await read.get(f"/repos/{repo}/contents/{path}", params)
         except GitHubAppError as error:

@@ -67,7 +67,13 @@ class World:
     def get(self, path: str, params: Mapping[str, Any] | None) -> Any:
         marker = f"/repos/{REPO}/contents/"
         if path.startswith(marker):
-            text = self.files.get((path.removeprefix(marker), str((params or {}).get("ref"))))
+            name, ref = path.removeprefix(marker), str((params or {}).get("ref"))
+            text = self.files.get((name, ref))
+            if text is None and name == ".github":
+                # the listing of `.github` as GitHub's contents API answers it (the text rule reads it, ADR-2032)
+                below = sorted({p.split("/")[1] for p, r in self.files if r == ref and p.startswith(".github/")})
+                if below:
+                    return [{"name": entry, "path": f".github/{entry}"} for entry in below]
             if text is None:
                 raise Missing(path)
             return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
