@@ -267,14 +267,12 @@ The gate reads the repository's variable `A38_ATTRIBUTION_PATTERNS`, else the or
   A readable variable is always added, also with the entry.
 - Any other failure of the read fails the judgment of the pull request, which withdraws an earlier success.
 
-The entry is recorded by a person with access, in a reviewed pull request, with the evidence of `agent a38 attribution-parity --org <org>`.
-That command reads the organization's variable and the variables of the repositories the policy names in `a38.inline` (or `--repo owner/name`) with the caller's own token (`GH_TOKEN` or `GITHUB_TOKEN`, read only).
-It parses each with the guard's parser and checks that the derived lists cover every entry as the guard matches it: a token that contains a derived token bounded on each side by its start or end or by an ASCII character that is no word character, a header equal to a derived header, an address equal to a derived address.
-A non-ASCII neighbour of a token never counts as a boundary (the combining character U+0345, for example, which the guard's case-insensitive matching also reads as a letter), so such an entry is uncovered.
-It prints only the state of each source (read, absent, invalid, unreadable with its HTTP status), the number of entries and of uncovered entries per key, the digest of the derived lists and `result: pass` or `result: fail`; it never prints an entry or any part of a variable, also not on an error.
-It exits 0 only when every source was read or is absent, each parses and nothing is uncovered; the digest it prints on a pass is the `verified_digest` of the entry.
+The evidence for that entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet; the gate's App also lacks the permission Variables read.
+Every GitHub read outside the hub's central synchronizer is excluded (KONZEPT E-93), so until that synchronization exists no entry can be recorded, the shipped policy carries none, and a 403 of the organization's variable fails closed.
 
-The gate keeps the SHA-256 of the patterns it used, with the state of an unverifiable or acknowledged source, with each verdict, and judges a head again when they change.
+The gate keeps the SHA-256 of the patterns it used, with the state of an unverifiable or acknowledged source, with each verdict.
+Every judgment reads the patterns anew, and the sweep reads no variable itself: it judges a head again when its head changed, after `REJUDGE_S`, or when its verdict used other patterns than the newest judgment of the repository.
+A change of the patterns is therefore noticed at the next judgment an event starts in the repository or after `REJUDGE_S` (plus at most one `SWEEP_S`).
 The composite action and the example workflow are unchanged: an adopter's guard still takes its patterns from the input `attribution_patterns`, and the action ships no tool names.
 
 ### Company accounts need a human co-author

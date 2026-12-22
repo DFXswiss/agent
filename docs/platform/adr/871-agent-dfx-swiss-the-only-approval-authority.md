@@ -925,13 +925,13 @@ The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBU
   Any change of the trusted set re-opens the question and fails closed until a person verifies again; a 401 and a repository's variable are never covered; a readable variable is always added.
   Without the entry (the shipped policy) a 403 fails closed.
   This pull request does not set it: it is the decision of a person with access.
-- Evidence: `agent a38 attribution-parity --org DFXswiss` (`agent_cli.a38_attribution_parity`), run by an organization admin with the admin's own token, reads the organization's variable and the variables of the repositories of `a38.inline`, parses each with the guard's parser and counts per key the entries the trusted set does not cover as the guard matches them (`attribution.uncovered`).
-  A token counts as covered only where a trusted token inside it is bounded by the entry's start or end or by an ASCII character that is no word character, so coverage that is not proved fails closed.
-  It prints only counts, the state of each source and the trusted digest, never an entry or part of a variable, and exits 0 only on full coverage.
-  The owner step is now: an organization admin runs it and, on a pass, records the entry with the printed digest in a reviewed pull request of `approval-policy.json` and the hub's copy.
-- No stale verdict: the gate keeps the SHA-256 of the exact pattern value, with the state of an unverifiable or acknowledged source, with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
-  A sweep reads the repository's patterns once and judges again every open pull request whose last verdict used other ones, also within `REJUDGE_S`; when the variable cannot be read, it judges every one again, and those judgments fail closed.
-  A new daemon (a new build may derive other patterns) puts every repository of `a38.inline` into the sweep from its start, so its first sweep (at most `SWEEP_S` after the start) judges every open pull request there, also without an event.
+- Evidence (decision of 2026-12-22): the evidence for the entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet, and the App lacks the permission Variables read.
+  KONZEPT E-93 allows no GitHub read outside the hub's central synchronizer and knows no exception, so this pull request adds no command or sweep that reads the variable on its own.
+  Until that synchronization exists no entry can be recorded, and a 403 of the organization's variable fails closed.
+- Verdicts and patterns: the gate keeps the SHA-256 of the exact pattern value, with the state of an unverifiable or acknowledged source, with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
+  Every judgment reads the patterns anew; the sweep reads no variable and covers only repositories an event named, as before.
+  It judges a head again when the head changed, after `REJUDGE_S`, or when its verdict used other patterns than the newest judgment of the repository (`_newest_patterns`, no extra read).
+  A change of the patterns is noticed at the next judgment an event starts or after `REJUDGE_S` (plus at most one `SWEEP_S`), never later than without the version.
   A verdict that changes publishes a new check run as before; one that stays the same is not posted again.
 - The guard action, its example workflow and `agent_cli.a38_guard` are unchanged; an adopter's guard still takes `attribution_patterns` from its own variable.
 - A pull request of the seven repositories whose title, body or commits carry a co-author, session header, banner, author or committer name or login that names one of the listed vendors or models, or uses one of the derived addresses, is red with the guard's reason, as the guard workflows judged it before.

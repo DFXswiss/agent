@@ -19,9 +19,9 @@ for the environment of the device's hub (`approval_policy.environment_of`).
 suite's event follows them; a `check_suite` event of a commit the gate published on within `QUIET_S` - most likely
 the suite of its own check run, but agent CI posts through the same App - is not dropped but judged when that window
 ends (`Gate.deferred`); a `status` or `workflow_run` event always wakes it) names the pull request or the commit; a
-slow sweep (`SWEEP_S`) reads the list of open pull requests of every repository an event named before (and of every
-repository `a38.inline` names, from the daemon's start) and judges those whose head it has not judged, not within
-`REJUDGE_S`, or with other attribution patterns than the repository's now (`Gate.judged`, `_patterns_now`). Nothing
+slow sweep (`SWEEP_S`) reads the list of open pull requests of every repository an event named before and judges
+those whose head it has not judged, not within `REJUDGE_S`, or with other attribution patterns than the newest
+judgment of that repository read (`Gate.judged`, `_newest_patterns`; the sweep reads no variable itself). Nothing
 polls while nothing changes.
 
 **Attribution patterns** (`patterns_of`, ADR-871 addendum of 2026-12-19): the gate's own A38 assessment scans with the
@@ -29,7 +29,9 @@ trusted patterns derived from the vendor list (`attribution`), with the reposito
 `A38_ATTRIBUTION_PATTERNS` added where the App can read it; an invalid one fails every assessment. A 404 is a variable
 verified absent; a 403 or 401 leaves it unverifiable, and the assessment fails closed (`UNVERIFIABLE`) unless the
 policy's `a38.attribution` acknowledges the organization's variable for exactly the current trusted set. Their version
-is kept with each verdict, so no verdict outlives a change of them.
+is kept with each verdict: a change of them is noticed at the next judgment an event starts in the repository (the
+next sweep then judges its other pull requests again) or after `REJUDGE_S` (+ `SWEEP_S`), never later than without
+the version.
 
 **What it judges** (`evaluate`, a pure function of `Facts`): the pull request is open and no draft; its base is a base
 of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
@@ -161,7 +163,8 @@ class Facts:
     """`owner/name` of the head's repository (a fork's for a fork's pull request)."""
     patterns_version: str = ""
     """The version of the attribution patterns the gate's own assessment used (`attribution.Patterns.version`); empty
-    without that assessment. Kept with the verdict (`Gate.judged`), so a change of the patterns judges again."""
+    without that assessment. Kept with the verdict (`Gate.judged`): a sweep judges again the pull requests judged with
+    other patterns than the repository's newest judgment (`_newest_patterns`)."""
 
 
 class HeadMoved(Exception):
@@ -966,28 +969,25 @@ def targets_of(
     return numbers, commits
 
 
-async def _swept(client: GitHubClient, gate: Gate, repo: str, version: str | None = "") -> set[int]:
+def _newest_patterns(gate: Gate, repo: str) -> str | None:
+    """The attribution patterns' version of the newest judgment of `repo` this daemon made (`Gate.judged`), None
+    without one; it reads nothing."""
+    key = repo.lower()
+    found = [last for (name, _number), last in gate.judged.items() if name == key]
+    return max(found, key=lambda last: last[1])[2] if found else None
+
+
+async def _swept(client: GitHubClient, gate: Gate, repo: str) -> set[int]:
     """The open pull requests a sweep judges: a head not judged yet, judged longer than `REJUDGE_S` ago, or judged with
-    other attribution patterns than `version`, the repository's now (`_patterns_now`; None: unknown, so every one)."""
+    other attribution patterns than the newest judgment of the repository read (`_newest_patterns`)."""
     now = gate.clock()
+    newest = _newest_patterns(gate, repo)
     chosen: set[int] = set()
     for number, head in (await _open_numbers(client, f"/repos/{repo}/pulls")).items():  # GitHub lists open ones
         last = gate.judged.get((repo.lower(), number))
-        if last is None or last[0] != head or now - last[1] >= REJUDGE_S or last[2] != version:
+        if last is None or last[0] != head or now - last[1] >= REJUDGE_S or last[2] != newest:
             chosen.add(number)
     return chosen
-
-
-async def _patterns_now(client: GitHubClient, policy: approval_policy.Policy, repo: str) -> str | None:
-    """The version of the attribution patterns a judgment of `repo` would use now (`Facts.patterns_version`): empty
-    where the gate makes no A38 assessment of its own, None when the variable could not be read (a judgment then fails
-    on the same read and withdraws a success)."""
-    if not policy.a38_for(repo)[0]:
-        return ""
-    try:
-        return (await patterns_of(client, repo, policy.a38_org_covered)).version
-    except GitHubError:
-        return None
 
 
 async def judge_repo(
@@ -1017,7 +1017,7 @@ async def judge_repo(
             {known} if known is not None else set(await _open_numbers(client, f"/repos/{repo}/commits/{sha}/pulls"))
         )
     if sweep:
-        targets |= await _swept(client, gate, repo, await _patterns_now(client, policy, repo))
+        targets |= await _swept(client, gate, repo)
     judged = 0
     for number in sorted(targets):
         try:
@@ -1108,11 +1108,6 @@ async def run(context: Any) -> None:
     _line(context, f"on environment={environment}")
     gate = gate_for(context)
     gate.active = True
-    for repo in policy.a38_inline:
-        # a new daemon judged nothing yet, and a new build may derive other attribution patterns: the first sweep
-        # judges every open pull request of the repositories it assesses itself, also without an event of them
-        if not any(char in repo for char in "*?["):
-            _keep(gate.known, repo.lower(), None)
     swept = gate.clock()
     while not context.stopping.is_set():
         woke = await events.until(context, gate.wake, pause(gate, swept))

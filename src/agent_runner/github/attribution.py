@@ -21,12 +21,14 @@ nothing passes on a pattern source the guard refuses.
 **Unverifiable** (`unverified`, `acknowledged`): a variable that may exist but cannot be read (403, 401) is no absent
 variable. The gate then fails closed with the reason `Patterns.unverifiable`, unless the approval policy records that
 a person with access verified the organization's variable is covered by exactly this trusted set (`a38.attribution`,
-`verified_digest` equal to `TRUSTED_PATTERNS.version`). The evidence for that record is a passing run of `agent a38
-attribution-parity`, which counts what `uncovered` finds and never shows an entry.
+`verified_digest` equal to `TRUSTED_PATTERNS.version`). The evidence for that record needs a central synchronization
+of the organization's variable into the Agent DB by the hub (KONZEPT E-93: no GitHub read outside the hub's central
+synchronizer), which does not exist yet, and the App lacks the permission Variables read; until both exist no
+acknowledgement can be recorded, and an unreadable organization variable fails closed.
 
 **Version** (`Patterns.version`): the SHA-256 of the exact value handed to the guard, with the state of an unverifiable
-or acknowledged source. The gate keeps it with every verdict (`approval_gate.Facts.patterns_version`, `Gate.judged`),
-so a verdict never outlives a change of its patterns.
+or acknowledged source. The gate keeps it with every verdict (`approval_gate.Facts.patterns_version`, `Gate.judged`):
+once one judgment of a repository read other patterns, the next sweep judges its other pull requests again.
 """
 
 from __future__ import annotations
@@ -36,7 +38,6 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from agent_runner.github import vendor_names
 
@@ -122,33 +123,3 @@ def acknowledged(digest: str) -> Patterns:
     trusted set of `digest` (the caller checked that it is the current one)."""
     value = TRUSTED_PATTERNS.value
     return Patterns(value, version_of(f"{value}\nacknowledged: {digest}"))
-
-
-_TRUSTED_TOKENS = "|".join(re.escape(token) for token in TRUSTED["tool_tokens"])
-_COVERED_TOKEN = re.compile(rf"(?i)(?<![^\x00-\x7f]|\w)(?:{_TRUSTED_TOKENS})(?![^\x00-\x7f]|\w)")
-"""A trusted token inside a token entry, bounded on each side by the entry's start or end or by an ASCII character that
-is no word character. Never the guard's `\\b`: a non-ASCII character that is no word character (the combining
-character U+0345) is a boundary for `\\b`, yet the guard's case-insensitive `re` also matches it as a letter (U+0399,
-U+03B9, U+1FBE), so the entry would match text the trusted tokens do not. Coverage that is not proved fails closed."""
-
-
-def uncovered(variable: Mapping[str, Any]) -> dict[str, tuple[int, int]]:
-    """Per key of a variable the guard accepts (`parse_attribution_patterns`, the caller's check): how many entries it
-    has and how many of them the trusted set does not cover, as the guard matches them - a token whose every match
-    the trusted `tool_tokens` also match (a trusted token inside it, bounded on each side by the entry's start or end
-    or by an ASCII character that is no word character; a non-ASCII neighbour never counts as a boundary), a header
-    the trusted headers match, an address the trusted addresses match as a whole. Counts only: no entry leaves this
-    function."""
-    from agent_cli.a38_guard import parse_attribution_patterns  # noqa: PLC0415
-
-    trusted = parse_attribution_patterns(TRUSTED_PATTERNS.value)
-    checks = {
-        "tool_tokens": lambda entry: _COVERED_TOKEN.search(entry) is not None,
-        "session_headers": lambda entry: trusted.session_header.search(f"{entry}:") is not None,
-        "noreply_emails": lambda entry: trusted.noreply_email.fullmatch(entry) is not None,
-    }
-    found: dict[str, tuple[int, int]] = {}
-    for key in KEYS:
-        entries = [entry for entry in variable[key] if isinstance(entry, str)]
-        found[key] = (len(entries), sum(1 for entry in entries if not checks[key](entry)))
-    return found

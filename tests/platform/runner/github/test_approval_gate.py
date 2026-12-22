@@ -671,9 +671,9 @@ def test_the_facts_of_an_inline_assessment_name_the_patterns_it_used(monkeypatch
     assert not approval_gate.evaluate(RULE, inline("0" * 64)).approve
 
 
-def test_a_change_of_the_attribution_patterns_judges_a_head_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A verdict is kept with the version of its patterns (`Gate.judged`): the sweep judges a head again as soon as the
-    patterns of its repository are other ones, also within `REJUDGE_S`, so no success outlives a change of them."""
+def _sweep_of(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    """A gate at 10'000 s whose `judge` only records the numbers, and a sweep of `REPO` on a fake client with the
+    open pull requests 5 and 6 and no other route: the judged numbers and the client's calls."""
     judged: list[int] = []
 
     async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
@@ -684,68 +684,55 @@ def test_a_change_of_the_attribution_patterns_judges_a_head_again(monkeypatch: p
     context = round_context()
     gate = approval_gate.gate_for(context)
     gate.clock = lambda: 10_000.0
-    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_900.0, attribution.TRUSTED_PATTERNS.version)  # judged lately
-    variable = f"/repos/{REPO}/actions/variables/{approval_gate.PATTERNS_VARIABLE}"
     routes: dict[tuple[str, str], Any] = {
         ("GET", f"/repos/{REPO}"): {"default_branch": "develop"},
-        ("ITEMS", f"/repos/{REPO}/pulls"): [listed(5)],
+        ("ITEMS", f"/repos/{REPO}/pulls"): [listed(5), listed(6)],
     }
 
-    def sweep() -> list[int]:
+    def sweep() -> tuple[list[int], list[tuple[str, str, Any]]]:
         judged.clear()
         fake: Any = FakeClient(routes)
         asyncio.run(approval_gate.judge_repo(context, fake, POLICY, REPO, numbers=set(), commits=set(), sweep=True))
-        return judged
+        return sorted(judged), fake.calls
 
-    assert sweep() == []  # the same patterns: left until `REJUDGE_S`
-    routes[("GET", variable)] = {"value": PATTERNS}  # a variable becomes readable: other patterns
-    assert sweep() == [5]
-    routes[("GET", variable)] = GitHubError("server_error", status=502, retryable=True)
-    assert sweep() == [5]  # the patterns cannot be read: judged again (and that judgment fails closed)
-    # a repository without an assessment of its own keeps its verdicts with no version
-    other = "DFXswiss/other"
-    assert not POLICY.a38_for(other)[0]
-    assert asyncio.run(approval_gate._patterns_now(FakeClient(), POLICY, other)) == ""  # type: ignore[arg-type]
+    return gate, sweep
 
 
-def test_the_sweep_compares_with_the_patterns_of_the_policys_acknowledgement(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The sweep computes the patterns now as a judgment would (`_patterns_now`), with the policy's acknowledgement of
-    an organization 403: a head judged with the acknowledged patterns is not judged again, and without the
-    acknowledgement in the policy the same head is (its patterns would be unverifiable ones)."""
-    judged: list[int] = []
+def test_the_sweep_judges_again_a_head_judged_with_other_patterns_than_the_repositorys_newest_judgment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A verdict is kept with the version of its patterns (`Gate.judged`). Once a judgment of the repository (one an
+    event started) read other patterns, the next sweep judges the repository's other heads again, also within
+    `REJUDGE_S`; with the same patterns it leaves them until `REJUDGE_S`, as without the version."""
+    gate, sweep = _sweep_of(monkeypatch)
+    trusted = attribution.TRUSTED_PATTERNS.version
+    other = attribution.merged(PATTERNS).version
+    assert other != trusted
+    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_900.0, trusted)
+    gate.judged[(REPO.lower(), 6)] = (HEAD, 9_950.0, trusted)
+    assert sweep()[0] == []  # the same patterns, judged lately: left until `REJUDGE_S`
+    gate.judged[(REPO.lower(), 6)] = (HEAD, 9_950.0, other)  # an event's judgment read other patterns
+    assert sweep()[0] == [5]  # the older verdict is judged again; the newest one is left
+    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_990.0, trusted)  # the patterns went back: the newest judgment says so
+    assert sweep()[0] == [6]
+    # a judgment of another repository never counts for this one
+    gate.judged[(REPO.lower(), 6)] = (HEAD, 9_950.0, trusted)
+    gate.judged[("dfxswiss/other", 1)] = (HEAD, 9_999.0, other)
+    assert sweep()[0] == []
 
-    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
-        judged.append(number)
-        return approval_gate.Decision(True, (), False, "agent")
 
-    monkeypatch.setattr(approval_gate, "judge", judge)
-    context = round_context()
-    gate = approval_gate.gate_for(context)
-    gate.clock = lambda: 10_000.0
-    acknowledged = attribution.acknowledged(attribution.TRUSTED_PATTERNS.version).version
-    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_900.0, acknowledged)  # judged lately with the acknowledged patterns
-    owner = REPO.split("/", maxsplit=1)[0]
-    routes: dict[tuple[str, str], Any] = {
-        ("GET", f"/repos/{REPO}"): {"default_branch": "develop"},
-        ("ITEMS", f"/repos/{REPO}/pulls"): [listed(5)],
-        ("GET", f"/repos/{REPO}/actions/variables/{approval_gate.PATTERNS_VARIABLE}"): GitHubError(
-            "not_found", status=404
-        ),
-        ("GET", f"/orgs/{owner}/actions/variables/{approval_gate.PATTERNS_VARIABLE}"): GitHubError(
-            "forbidden", status=403
-        ),
-    }
-
-    def sweep(policy: approval_policy.Policy) -> list[int]:
-        judged.clear()
-        fake: Any = FakeClient(routes)
-        asyncio.run(approval_gate.judge_repo(context, fake, policy, REPO, numbers=set(), commits=set(), sweep=True))
-        return judged
-
-    covered = replace(POLICY, a38_org_covered=attribution.TRUSTED_PATTERNS.version)
-    assert covered.a38_for(REPO)[0]
-    assert sweep(covered) == []  # the same, acknowledged patterns: left until `REJUDGE_S`
-    assert sweep(replace(POLICY, a38_org_covered=None)) == [5]  # control: unverifiable patterns judge it again
+def test_the_sweep_reads_no_attribution_variable_and_rejudges_after_rejudge_s(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-93: the sweep reads only the list of open pull requests, never a variable; a change of the patterns no
+    judgment read yet is noticed after `REJUDGE_S` at the latest, the rule without the version."""
+    gate, sweep = _sweep_of(monkeypatch)
+    trusted = attribution.TRUSTED_PATTERNS.version
+    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_900.0, trusted)
+    gate.judged[(REPO.lower(), 6)] = (HEAD, 10_000.0 - approval_gate.REJUDGE_S, trusted)
+    judged, calls = sweep()
+    assert judged == [6]  # only the verdict older than `REJUDGE_S`
+    assert not [path for _method, path, _ in calls if "/actions/variables/" in path]
+    gate.judged.clear()
+    assert sweep()[0] == [5, 6]  # never judged: judged
 
 
 def test_the_guards_status_counts_only_from_the_guards_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1265,7 +1252,7 @@ def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: p
     gate = approval_gate.gate_for(context)
     gate.clock = lambda: 10_000.0
     gate.heads[(REPO.lower(), OTHER)] = 4
-    trusted = attribution.TRUSTED_PATTERNS.version  # no variable readable: the patterns of the repository now
+    trusted = attribution.TRUSTED_PATTERNS.version  # the patterns of the repository's newest judgment (10)
     gate.judged[(REPO.lower(), 11)] = (HEAD, 9_000.0, trusted)  # judged on this head lately: the sweep leaves it
     gate.judged[(REPO.lower(), 12)] = (HEAD, 1_000.0, trusted)  # long ago: judged again
     gate.judged[(REPO.lower(), 10)] = (OTHER, 9_500.0, trusted)  # another head: judged again
@@ -1510,8 +1497,6 @@ def test_the_task_runs_rounds_on_events_and_sweeps_where_its_switch_is_on(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     switched(monkeypatch, environment)
-    own = replace(approval_policy.load(), a38_inline=("DFXswiss/*", "DFXswiss/agent"))
-    monkeypatch.setattr(approval_policy, "load", lambda: own)
     sweeps: list[bool] = []
 
     async def run_once(context: Any, policy: Any, *, sweep: bool) -> int:
@@ -1537,11 +1522,6 @@ def test_the_task_runs_rounds_on_events_and_sweeps_where_its_switch_is_on(
     asyncio.run(approval_gate.run(context))
     assert sweeps == [False, True]
     assert approval_gate.gate_for(context).active is True
-    # the repositories it assesses itself are swept from the start: a new build may bring other attribution patterns
-    # an exact name only: a pattern names no repository the sweep could list
-    known = set(approval_gate.gate_for(context).known)
-    assert "dfxswiss/agent" in known
-    assert "dfxswiss/*" not in known
     log = context.log.getvalue()
     assert f"approval_gate on environment={environment}" in log
     assert "round_crashed error=RuntimeError" in log

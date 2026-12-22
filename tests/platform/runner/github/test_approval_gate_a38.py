@@ -742,8 +742,9 @@ def test_an_invalid_variable_or_a_union_over_the_limits_fails_closed(variable: s
 
 
 def test_a_verdict_does_not_outlive_a_change_of_the_patterns() -> None:
-    """The same daemon judges the same head again once its patterns changed: the success on the old patterns is
-    replaced by the verdict on the new ones, and the kept verdict names the version it was judged with."""
+    """Every judgment reads the patterns anew: a judgment of the same head after a change of them (an event's, or the
+    sweep's after `REJUDGE_S`) replaces the success on the old patterns by the verdict on the new ones, and the kept
+    verdict names the version it was judged with."""
     world = meeting_a38()
     world.statuses = []
     world.patterns = None

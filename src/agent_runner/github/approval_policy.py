@@ -163,8 +163,10 @@ class Policy:
     a38_org_covered: str | None = None
     """`a38.attribution.verified_digest` with `org_variable` `covered`: a person with access verified that the
     organization's variable `A38_ATTRIBUTION_PATTERNS`, which the gate cannot read, is covered by the trusted set of
-    this digest (`agent a38 attribution-parity`). The gate honours it only while that is the current trusted set
-    (`approval_gate.patterns_of`); None: no acknowledgement, an unreadable organization variable fails closed."""
+    this digest. The gate honours it only while that is the current trusted set (`approval_gate.patterns_of`); None:
+    no acknowledgement, an unreadable organization variable fails closed. Its evidence needs a central synchronization
+    of the variable into the Agent DB by the hub, which does not exist yet (KONZEPT E-93), so the shipped policy sets
+    none."""
 
     def a38_for(self, repo: str) -> tuple[bool, bool]:
         """`(inline, guard_removed)` of `owner/name`."""
