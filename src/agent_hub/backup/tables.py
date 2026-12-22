@@ -466,6 +466,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
+    # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
+    # 20261222201830_launcher_orders): never deleted; the boot data of a queued start carry a single-use enrollment code
+    # (D-2020-9) and never leave the hub
+    TableRule("launcher_order", DEVICE_ROWS, columns={"boot": "NULL::bytea"}),
+    TableRule("launcher_report", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -698,6 +703,10 @@ EXCLUDED: Mapping[str, str] = {
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
     ),
+    "hub_start": (
+        "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
+        " starts its own record anew; the hub's backup of its database holds them"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
@@ -753,7 +762,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start"}
+)
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 

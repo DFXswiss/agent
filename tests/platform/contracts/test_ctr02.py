@@ -236,7 +236,8 @@ SPEC_JOURNAL = {
 }
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
-    "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
+    # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended)
+    "session.state": "harness_version stop_error details",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",

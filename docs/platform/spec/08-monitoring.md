@@ -363,6 +363,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_starts` (starts of the hub process in the window, this one included) / `agent_hub_unclean_starts` (starts of the window whose process before ended without its orderly stop) / `agent_hub_memory_events_total` (the container's cgroup v2 `memory.events` since its cgroup was created;
+  counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
+  - Type: gauge / gauge / counter
+  - Labels: `window` (`1h`, `24h`) / `window` (`24h`) / `event` (`max`, `oom`, `oom_kill`)
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -565,9 +569,26 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
 - **The release of freed memory** (`agent_hub.health.memory`, the job `health.memory_release` every 30 s): one INFO line per pass on the logger `agent_hub.memory`, not passed on to the root logger.
-  - `hub.memory resident_mib= released_mib= malloc_in_use_mib= malloc_free_mib= ms=`
-  - `resident_mib` is the process's resident memory after the pass (`/proc/self/statm`), `released_mib` what the pass gave back to the system with glibc's `malloc_trim(0)`, `malloc_in_use_mib` and `malloc_free_mib` what glibc then holds in use and free (`mallinfo2`), and `ms` the time of the pass; a figure the process cannot read is `-`.
-  - The line carries only these figures; where the C library is no glibc the job writes none.
+  - `hub.memory resident_mib= released_mib= malloc_in_use_mib= malloc_free_mib= ms= anon_mib= file_mib= threads= etag_answers= etag_mib= read_windows= read_ended=`
+  - `resident_mib` is the process's resident memory after the pass (`/proc/self/statm`), `released_mib` what the pass gave back to the system with glibc's `malloc_trim(0)`, `malloc_in_use_mib` and `malloc_free_mib` what glibc then holds in use and free (`mallinfo2`), and `ms` the time of the trim; a figure the process cannot read is `-`.
+  - `anon_mib` and `file_mib` split the resident memory (`/proc/self/smaps_rollup`: `Anonymous` and the rest of `Rss`): the anonymous part holds glibc's arenas, Python's own small-object arenas, the large allocations glibc maps by itself and the threads' stacks, the rest the mapped files (interpreter, libraries).
+  - `threads` counts the threads of the process (`/proc/self/status`), also those Python did not start.
+  - `etag_answers` and `etag_mib` are the addresses and the bytes (the JSON as GitHub sent it) the ETag caches of the hub's GitHub clients keep together (`agent_hub.pulls.github_app.KeptAnswers`; four clients: the pull reader, the glance and the central builds' two).
+    Each client keeps at most `ETAGS_MAX` (4096) addresses and `ETAGS_MAX_BYTES` (32 MiB), no answer over `ETAGS_MAX_ANSWER_BYTES` (1 MiB) and no answer that carries code (`carries_code`: a comparison, a pull request's files, a commit with its files, a git blob).
+    Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
+  - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
+  - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
+- **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
+  - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
+  - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
+  - `starts_1h` and `starts_24h` count the starts of the last hour and 24 hours with this one, `unclean_24h` those of the 24 hours whose process before ended without its orderly stop, from `hub.hub_start` (one row per start and per orderly stop, hub migration `20261222203500_hub_start`).
+  - `clean=no`: the process before wrote no stop row, so it ended without its shutdown - killed for memory, killed after the stop timeout, or the host went down; `first` for the first row of the database.
+  - The stop row is the first step of the orderly shutdown, before the jobs are stopped, so Docker's stop timeout of 10 s does not turn a deploy into `clean=no`.
+  - The gap: the start is recorded by the job's first pass right after the start, so a process killed before that pass leaves no row, and the next start reads the stop before it as `clean=yes`.
+  - `oom_kill` is the count of the container's cgroup v2 `memory.events` at the start, `-` where the file cannot be read.
+    Docker starts a container whose main process ended in a new cgroup, whose counters start at 0 (checked with Docker on cgroup v2 and the systemd cgroup driver), so a kill of the hub process itself shows as `clean=no`, not in `oom_kill`; `oom_kill` above 0 names a kill of another process of the same container since it was created.
+  - The same counts stand in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom` (`agent_hub_starts`, `agent_hub_unclean_starts`, `agent_hub_memory_events_total`, §3), counted from the memory of the process without a statement; `memory.events` is read again every 60 s.
+  - The alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours followed a process that ended without its orderly stop.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
@@ -837,6 +858,9 @@ The rules:
   - For: 60m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
+  - For: 0m
+- Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
+  - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m
 - Rule: `agent-hub-github-budget-low` (warning, ADR-1051)
   - Expression (sketch): `min by (server, identity, resource) (agent_hub_github_budget_remaining / agent_hub_github_budget_limit and on (server, identity, resource) (agent_hub_github_budget_reset_timestamp_seconds - time()) > 900) < 0.3` - the hub's view across the central executors; background work already waits (`GET /v1/platform/github-budgets` names rates and floors)
