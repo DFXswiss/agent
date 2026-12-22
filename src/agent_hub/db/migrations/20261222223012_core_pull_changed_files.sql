@@ -8,7 +8,9 @@
 --
 -- `hub.core_pull.changed_files`: GitHub's `changedFiles` of the pull request (the files of the diff between the merge
 -- base with the base branch and the head), read by the reader with the pull request itself (`pulls.graphql.PULL_QUERY`,
--- `pulls.store.write_pull`); `changed_files_head`: the head SHA of the same answer. The webhook hand-off writes the
+-- `pulls.store.write_pull`); `changed_files_head`: the head SHA of the same answer. Only an answer in which GitHub had
+-- computed the merge state of the head writes them (`pulls.store.changed_files_of`): GitHub may answer the count of a
+-- new head as 0 before it computed its diff. The webhook hand-off writes the
 -- head without the count, so the count stands only for `changed_files_head`; the coordinator reads a head as one
 -- without change only while `changed_files` is 0 and `changed_files_head` is the row's `head_sha`
 -- (`agent_hub.coordinator.store._facts_of`, `machine.Facts.unchanged`). Null for every existing row until its next

@@ -62,7 +62,8 @@ is empty - the reader's count of the pull request's changed files is 0 for exact
 gets no job: a review would judge nothing and the first real commit voids it, and no check job either. The step stays
 `observe` with the reason `no_change_yet`, before the conflict, the reviews and the checks; a new head with a change
 starts the steps as before. While the reader has not counted the changed files of a newly observed head yet
-(`Facts.change_read` false; the webhook hand-off moves the head before the reader's read of it), the head waits at
+(`Facts.change_read` false; the webhook hand-off moves the head before the reader's read of it, and the reader keeps no
+count of an answer whose merge state GitHub had not computed, `pulls.store.changed_files_of`), the head waits at
 most `CARRY_WAIT` for the count, without a reason, as for a carry-over judgement; after it the steps decide as before.
 Only `observe` waits so: a head that got a job keeps it.
 
