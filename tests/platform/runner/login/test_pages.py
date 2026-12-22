@@ -169,8 +169,11 @@ def test_the_email_page_keeps_its_challenge_until_the_owner_solved_it() -> None:
 def test_the_view_is_the_area_of_the_picture_without_the_scrollbar() -> None:
     """A click into the owner's picture is scaled to `view`: the visual viewport the picture shows, never the window
     with its scrollbar (a page that scrolls has one)."""
-    # a styled scrollbar takes its width out of the layout in every Chromium (no overlay scrollbar)
-    bar = "<style>::-webkit-scrollbar { width: 20px; height: 20px }</style>"
-    tall = EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET + bar + '<div style="height:3000px"></div>')
-    found = classify(tall)
-    assert (found.kind, found.width, found.height) == ("challenge", 1260, 800)
+    # the headless test browser draws no scrollbar, so the window is made wider than the visual viewport by hand: the
+    # window's size (with a scrollbar, the headful login VM's) is never the view
+    wider = (
+        "Object.defineProperty(window, 'innerWidth', {value: 1295});"
+        "Object.defineProperty(window, 'innerHeight', {value: 815});"
+    )
+    found = classify(EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET), wider)
+    assert (found.kind, found.width, found.height) == ("challenge", 1280, 800)
