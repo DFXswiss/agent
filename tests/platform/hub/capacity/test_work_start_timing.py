@@ -25,8 +25,8 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   (`_BOOKED_FULL`): the admission weighs at most `starts.WEIGHED` targets with their bookings and grants the start on
   the caller's device.
 - `admission, refused by the cap of every work VM` (ADR-2054): a new ticket of the kind `work` above one core while the
-  switch `work_vm_one_core_all` is on: the session check, the placement lock and the close of the caller's own ticket,
-  then the answer `impossible` with the reason `cap`.
+  switch `work_vm_one_core_all` is on: the session check and the close of the caller's own ticket, with no placement
+  lock and no task or session row lock, then the answer `impossible` with the reason `cap`.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live

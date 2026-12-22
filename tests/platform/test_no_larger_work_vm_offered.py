@@ -33,10 +33,14 @@ WORK = re.compile(r"work VM|workvm|test\.run|test run|test VM", re.IGNORECASE)
 """A sentence about a work VM."""
 OFFER = re.compile(
     r"\b1, 2, 4, 8\b|\bcpus=(?:[2-9]|1[0-9])\b|\"cpus\": ?(?:[2-9]|1[0-9])\b|\bcpus (?:[2-9]|1[0-9])\b(?! asks)"
-    r"|keeps its sizes|keep their sizes|need more cores|name more cores|\b(?:2|4|8|12|16)(?: CPU)? cores\b"
-    r"|largest work VM",
+    r"|keeps its sizes|keep their sizes|need more cores|name more cores"
+    r"|(?<![\u2013-])\b(?:2|4|8|12|16)(?: CPU)? cores\b|largest work VM",
 )
-"""A size above 1 core named as something to get (a refusal that quotes what was asked says `cpus N asks for N`)."""
+"""A size above 1 core named as something to get (a refusal that quotes what was asked says `cpus N asks for N`; a
+range such as the host's reserve of about 1 to 2 cores, written with a dash, is no size)."""
+SPECS = ("13-work-vm.md", "03-api.md", "05-runner.md")
+"""The specs that describe the work-VM requests; the CI spec (16-ci-runners.md) describes CI VMs, which keep their
+cores."""
 SENTENCE_END = re.compile(r"(?<=[.;])\s+")
 WORK_TOOLS = ("workvm_exec", "workvm_browse")
 LARGER = (2, 4, 8, 12, 16)
@@ -109,6 +113,14 @@ def test_the_harness_rules_and_the_agent_tool_offer_no_larger_work_vm() -> None:
     assert offers("\n".join(help_texts(cli.build_parser()))) == []
 
 
+@pytest.mark.parametrize("name", SPECS)
+def test_the_specs_offer_no_larger_work_vm(name: str) -> None:
+    """The specs of the work-VM requests: their sentences about a work VM name 1 core only; the session VM of a
+    workgroup, the CI VMs and history are named in sentences without a work VM and stay as they are."""
+    text = (REPO_ROOT / "docs" / "platform" / "spec" / name).read_text(encoding="utf-8")
+    assert offers(text) == [], name
+
+
 def test_no_refusal_of_a_work_vm_size_offers_a_larger_one() -> None:
     """The sentences a session reads when a work VM size is refused, on the guest, the runner and the hub."""
     sentences = [
@@ -145,6 +157,8 @@ def test_the_scan_finds_an_offer() -> None:
     assert offers('{"type": "test.run", "params": {"kind": "unit", "cpus": 4}}')
     assert offers("The session VM of a workgroup has one of 1, 2, 4, 8 or 12 cores.") == []
     assert offers("A work VM has exactly 1 CPU core; cpus 4 asks for 4.") == []
+    assert offers("A work VM waits above the host's reserve of about 1\N{EN DASH}2 cores.") == []
+    assert offers("The work VM pool starts clones of 4 cores.")
 
 
 # -- the rule does not touch the session VM and the CI checks ---------------------------------------------------------

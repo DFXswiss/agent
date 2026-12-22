@@ -1780,7 +1780,7 @@ def test_a_test_run_without_a_size_gets_the_hubs_default_through_the_real_test_r
     found = world.run(body)
     if expected is None:
         assert isinstance(found, OperationFailed)
-        assert (found.code, found.message) == (vm_size.CODE, vm_size.message(vm_size.DEFAULT_MISSING))
+        assert (found.code, found.message) == (vm_size.CODE, vm_size.work_message(vm_size.DEFAULT_MISSING))
     else:
         assert isinstance(found, resources.Choice)
         assert (found.cpus, found.memory_mib) == (expected, expected * 2048)
@@ -1823,7 +1823,7 @@ def test_without_the_hubs_default_a_request_without_a_size_fails_visibly(world: 
         return caught.value
 
     failed = world.run(body)
-    assert (failed.code, failed.message) == ("vm_size_invalid", vm_size.message(vm_size.DEFAULT_MISSING))
+    assert (failed.code, failed.message) == ("vm_size_invalid", vm_size.work_message(vm_size.DEFAULT_MISSING))
     assert rows(world) == []
 
 
