@@ -448,7 +448,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # 20261215193222_minted_handover);
     # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
     # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
-    # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
+    # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
+    # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
+    # (E-66; inventory V39, migration 20261222125420_task_follow);
     # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
     # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
     # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
@@ -592,6 +594,17 @@ def test_every_table_has_one_file_and_every_file_reads() -> None:
         ("Event.json", GOOD, "not <table>.json"),
         ("event.json", "[1]", "not an object"),
         ("event.json", "{", "Expecting"),
+        # a clean merge of two pull requests that each added the same key
+        (
+            "event.json",
+            '{"columns": [["id", "uuid"]], "writer": ["SELECT"], "indexes": ["(a)"], "indexes": ["(b)"]}',
+            "key 'indexes' twice",
+        ),
+        (
+            "event.json",
+            '{"columns": [["id", "uuid"]], "writer": ["SELECT"], "notes": {"columns": ["a"], "columns": ["b"]}}',
+            "key 'columns' twice",
+        ),
         ("event.json", {**GOOD, "indexs": ["(id)"]}, "unknown keys"),
         ("event.json", {"writer": ["SELECT"]}, "no columns"),
         ("event.json", {"columns": [["id", "uuid"]]}, "no writer"),

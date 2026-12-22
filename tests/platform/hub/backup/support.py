@@ -397,6 +397,12 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
             ),
+            (
+                # a finished follow of the sub-tasks of the captured task (ADR-906 section 2)
+                "INSERT INTO hub.task_follow (task_id, org_id, wg_id, requested_by, requested_at, state, next_at,"
+                " finished_at) SELECT id, org_id, wg_id, %s, %s, 'done', %s, %s FROM hub.task WHERE id = %s",
+                (writer.id, now, now, now, captured),
+            ),
             # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
             # (ADR-906 section 1)
             (

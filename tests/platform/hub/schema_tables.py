@@ -106,8 +106,18 @@ def read_table(path: Path) -> Table:
     name = path.name.removesuffix(".json")
     if not path.name.endswith(".json") or NAME.fullmatch(name) is None:
         raise TableFileError(f"{path.name}: not <table>.json")
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # a key twice - two lists of a clean merge of two pull requests - is refused, never one of them kept
+        found: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in found:
+                raise TableFileError(f"{path.name}: key {key!r} twice")
+            found[key] = value
+        return found
+
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     except json.JSONDecodeError as error:
         raise TableFileError(f"{path.name}: {error}") from None
     if not isinstance(data, dict):
