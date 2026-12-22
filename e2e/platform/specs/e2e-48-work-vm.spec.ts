@@ -113,7 +113,7 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   const repo = await githubRepo(orchestrator, REPO);
   expect(repo.pulls.map((pull) => [pull.number, pull.draft, pull.head])).toEqual([[1, true, 'e2e48/fix']]);
 
-  // 2. The follow-up uses the same VM: a service, the browser, the status, and the size limit of the device.
+  // 2. The follow-up uses the same VM: a service, the browser, the status, and a work VM of 4 cores, offered nowhere.
   await page.getByTestId('chat.composer.prompt').fill(FOLLOW_UP);
   await page.getByTestId('chat.composer.send').click();
   await expectAnswerInChat(
@@ -123,7 +123,7 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const [session] = await mainSessions(orchestrator, task);
 
-  // The request was answered from the pool; the operations as the user decrypts them.
+  // The request was answered with a VM cloned on demand; the operations as the user decrypts them.
   const results = await taskBodies(page, orchestrator, onboarded, task, 'operation.result');
   const requested = results.filter(
     (body) => (body.result as { workvm_id?: string } | null)?.workvm_id !== undefined,

@@ -713,8 +713,8 @@ def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str)
 
 def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
     """The size the rules offer a session is the work-VM view of `contracts/vm/packages.json` (owner decision of
-    2026-12-22, ADR-2054): exactly 1 core with its RAM and disk, and the sizes of the class table, which only the session
-    VM of a workgroup and CI have, are offered nowhere."""
+    2026-12-22, ADR-2054): exactly 1 core with its RAM and disk, and the sizes of the class table, which this rule
+    does not touch for the session VM of a workgroup and CI, are offered to no work VM."""
     catalogue = json.loads((REPO_ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
     assert catalogue["work_vm"]["cpus"] == [1]
     [sold] = [found for found in catalogue["classes"].values() if found["sold"]]

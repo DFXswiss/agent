@@ -119,6 +119,7 @@ def test_no_refusal_of_a_work_vm_size_offers_a_larger_one() -> None:
         work_cap.refusal(1, "cpus 4 asks for 4"),
         work_cap.drain(1, "wvm-0123abcd", 4),
         harness_line(1),
+        harness_line(1, run=True),
         hub_work_cap.start_refused(4, 1)["message"],
         str(resources.DeclarationError("ci.sh", 2, "cores not offered: 3", code=runner_vm_size.CODE)),
         hub_vm_size.WORK_SENTENCE,
@@ -158,9 +159,15 @@ def test_the_session_vm_and_ci_keep_their_sizes() -> None:
     common = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))["$defs"]
     assert common["vm_cpus"]["enum"] == [1, 2, 4, 8, 12, 16]
     assert common["vm_cpus_sold"]["enum"] == [1, 2, 4, 8, 12]
-    ci = json.loads((REPO_ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))
-    assert [check["cpus"] for check in ci["checks"]] == [8, 8, 4, 8]
+    # the CI path is uncapped with both switches on: the hub admits a larger start of the kind `ci`, names no scope
+    # `ci`, and the runner's cap, read from that device state, holds no CI VM
     every = Switches("local", frozenset({WORK_VM_ONE_CORE, WORK_VM_ONE_CORE_ALL}))
     assert hub_work_cap.start_cap(every, "ci") is None
     assert "ci" not in (hub_work_cap.work_cap_scopes(every) or [])
+    cap = work_cap.of(
+        {"work_max_cpus": hub_work_cap.work_max_cpus(every), "work_cap_scopes": hub_work_cap.work_cap_scopes(every)}
+    )
+    assert cap is not None
+    assert cap.holds("run")
+    assert not cap.holds("ci")
     assert "1, 2, 4, 8, 12" in cli.SESSION_VM_CPUS_HELP

@@ -34,7 +34,9 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
 3. **The hub decides (rule E-76).**
    `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`) answers a ticket of the kind `work` above the cap with the final answer `impossible` and the reason `cap`, the cores asked (`cpus`) and allowed (`max_cpus`) and a message that names the rule and what to do (`work_cap.start_refused`).
    The check comes after the session check (a device that may not start work for the session still gets `403`) and the placement lock, and before any row of the task or session is taken.
-   It is a constant comparison; the only statement it adds is the close of the caller's own open ticket of that size, the same `UPDATE` a `close` makes, so the call stays within 100 ms (rule E-87).
+   On a grant path it adds a comparison in memory and no statement; a refusal runs the session check, the audit lock and the close of the caller's own ticket (the same `UPDATE` a `close` makes) and nothing else.
+   Measured (rule E-87, ADR-1191 section 6) in `tests/platform/hub/capacity/test_work_start_timing.py` at the hub's own recording, 20 requests per path, on a work VM with 1 core and 2 GiB, before (develop 6019ed73) and after (this change with that develop merged).
+   Max / median in ms: the refusal by the cap 3.0/1.9 (new), admission with grant 55.0/47.6 and 55.1/47.8, with move 65.7/50.8 and 63.8/48.4, renewal 4.2/2.7 and 4.6/3.3; every path within 100 ms (inventory V23).
    It writes no ticket: nothing waits, nothing is granted, and a ticket of a larger size from before the switch ends with the refusal, so it no longer holds the device's one grant.
    A ticket of the kind `ci` is judged as before.
    The runner shows the answer as it shows every `impossible` answer since WORK-DISK: `workvm_unavailable` with the hub's message, not retryable.
@@ -53,7 +55,7 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
    `RUNNER_VERSION` rises to 9 with the kind `rule` (`runner_version.RAISES`): a runner of version 8 sizes correctly but its sentences still offer larger work VMs (`test.run` keeps its sizes, the sizes of a class in a refusal).
    `MINIMUM` does not rise (ADR-1932): no runner of the minimum or later starts a larger VM of the scope `run` once the hub names it, and the hub's refusal in `work_start` holds whatever a runner asks.
 7. **What a session sees.**
-   The context line `Work VM size: ...` names the rule and the open decision whenever the hub caps the work VMs; the harness rules (`images/harness/RULES.md`) and the descriptions of `workvm_exec` and `workvm_browse` offer 1 core only (section "No larger work VM is offered").
+   The context line `Work VM size: ...` names `test.run`, the rule and the open decision only while the hub names the scope `run`, else the ordinary work VMs alone as ADR-1836 did, without offering a larger test VM; the harness rules (`images/harness/RULES.md`) and the descriptions of `workvm_exec` and `workvm_browse` offer 1 core only (section "No larger work VM is offered").
    The guest's texts are static, since one golden serves every environment; they name the rule and point to the context line, never to an environment.
    The Agent API names the switch in `GET /v1/config` (`features.work_vm_one_core_all`), the scopes in the device state and the reason `cap` in the answer of `POST /v1/device/work-start` (`contracts/changes/ADR-2054.md`).
 
@@ -102,5 +104,19 @@ The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and th
 
 ## Reused and added
 
-- Reused: `agent_hub.sessions.work_cap` and `agent_runner.workvm.work_cap` of ADR-1836, `WorkVms.size_for`, `within_cap` and `drained`, the answer `impossible` of WORK-DISK and the runner's handling of it (`agent_runner.workvm.service.HubLink.start_request`).
-- Added: `work_cap.all_work`, `ALL_WORK_SCOPES`, `start_cap` and `start_refused` at the hub, the third answer of `contracts/api/device-work-start.response.json`, and `work_cap.tests` and `all_tests` at the runner.
+- Reused:
+  - the hub's cap of ADR-1836: `work_max_cpus` (`src/agent_hub/sessions/work_cap.py:61`) and `work_cap_scopes` (`:69`), named in the device state (`src/agent_hub/sessions/device_state.py:462`);
+  - the runner's reader `work_cap.of` (`src/agent_runner/workvm/work_cap.py:70`) and `WorkVms.size_for` (`src/agent_runner/workvm/manager.py:1461`), `within_cap` (`:1501`), `cores_for` (`:1512`), `drained` (`:1518`) and `requested_cpus` (`:5582`);
+  - the test run's sizing with its scope `RUN_SCOPE` (`src/agent_runner/workvm/manager.py:399`, `src/agent_runner/workvm/testrun.py:422`);
+  - the admission `starts.dispatch` (`src/agent_hub/capacity/starts.py:357`) and its `_close` (`:307`), the answer `impossible` of WORK-DISK and the runner's handling of it (`src/agent_runner/workvm/service.py:220`).
+- Added:
+  - the switch `work_vm_one_core_all` (`src/agent_hub/features.json:236`, `src/agent_hub/features.py:180`);
+  - at the hub `ALL_WORK_SCOPES` (`src/agent_hub/sessions/work_cap.py:45`), `CAP` (`:50`), `all_work` (`:56`), `start_cap` (`:77`) and `start_refused` (`:87`), the check in `starts.dispatch` (`src/agent_hub/capacity/starts.py:372`) and the switches it takes (`src/agent_hub/device/routes.py:342`);
+  - the work-VM view of the catalogue `work_vm` (`contracts/vm/packages.json:31`, `src/agent_hub/vm_packages.json:31`, `src/agent_runner/vm_packages.json:31`), read as `WORK_CPUS` and `WORK_SENTENCE` (`src/agent_hub/vm_size.py:156`, `:161`; `src/agent_runner/vm_size.py:126`, `:129`);
+  - `VmSizeInvalid.work_reason` (`src/agent_runner/vm_size.py:165`) with `work_message` (`:170`, `:180`), used by `requested_cpus`, `size_for`, the default refusal, the pre-check (`src/agent_runner/operations/checks.py:928`) and the declaration errors and limit sentence (`src/agent_runner/workvm/resources.py:177`, `:996`);
+  - `common.json#/$defs/work_vm_cpus` (`contracts/common.json:274`), taken by `params_workvm_request` and `params_test_run` (`contracts/ops/objects.json:1305`, `:1763`) and by `input_workvm_exec` and `input_workvm_browse` (`contracts/mcp/objects.json:1950`, `:2647`);
+  - the answer of the reason `cap` (`contracts/api/device-work-start.response.json:79`);
+  - the runner's sentences `work_cap.tests` (`src/agent_runner/workvm/work_cap.py:61`), `refusal` (`:104`) and `drain` (`:114`), and the context line `session_request.harness_line` (`src/agent_runner/workvm/session_request.py:24`);
+  - the runner version 9 (`src/agent_runner/sync/ws.py:76`, `src/agent_hub/device/runner_version.py:95`);
+  - the guest's work-VM size `SIZES` and `SENTENCE` (`src/agent_guest/vmsize.py:33`, `:36`), the descriptions of `workvm_exec` and `workvm_browse` (`src/agent_guest/mcp_tools/workvm_exec.py:33`, `src/agent_guest/mcp_tools/workvm_browse.py:21`) and the contract change `src/agent_guest/contract_changes/ADR-2054-WORK-VM-ONE-CORE.json`;
+  - the tests `tests/platform/test_no_larger_work_vm_offered.py` (the offer scan, `offers` at `:45`), `tests/platform/hub/capacity/test_work_start_cap.py` and the measured path of `tests/platform/hub/capacity/test_work_start_timing.py:317`.

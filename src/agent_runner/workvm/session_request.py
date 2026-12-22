@@ -2,12 +2,13 @@
 
 While the hub caps ordinary work VMs (`work_max_cpus` of the device state, the switch `work_vm_one_core`), a session
 learns it at every start, also a resumed one: one line of the harness context says that its work VMs - `workvm_exec`,
-`workvm_browse`, `workvm.request` and the platform browser - have exactly that many cores, that a larger `cpus` or
-resource declaration is refused, and that no larger work VM is offered, `test.run` included (the owner's decision of
+`workvm_browse`, `workvm.request` and the platform browser - have exactly that many cores and that a larger `cpus` or
+resource declaration is refused. The line names `test.run` as held to the same cap only while the hub names the scope
+`run` among the capped scopes (`work_cap_scopes`; ADR-2054, the switch `work_vm_one_core_all`); the runner names only
+what the hub named (rule E-76). Neither line offers a larger work VM, since none is offered (the owner's decision of
 2026-12-22, ADR-2054: "grössere arbeits vm dürfen gar nicht angeboten werden"). The tool descriptions and the rules
-name the rule
-and point to this line; without a cap nothing is added and a session works as before. An unreadable cap adds nothing:
-the runner then refuses every ordinary start and job with `work_cap.MISSING`, which says why.
+name the rule and point to this line; without a cap nothing is added and a session works as before. An unreadable cap
+adds nothing: the runner then refuses every ordinary start and job with `work_cap.MISSING`, which says why.
 """
 
 from __future__ import annotations
@@ -17,11 +18,19 @@ from typing import Any
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import work_cap
+from agent_runner.workvm.manager import RUN_SCOPE
 
 
-def harness_line(cap: int) -> str:
-    """The line of the harness context while the hub caps the work VMs at `cap` cores: no larger work VM is offered,
-    `test.run` included (owner decision of 2026-12-22, ADR-2054)."""
+def harness_line(cap: int, *, run: bool = False) -> str:
+    """The line of the harness context while the hub caps the work VMs at `cap` cores; `run`: the hub names the scope
+    `run` among the capped scopes, so `test.run` is held to the cap as well (ADR-2054)."""
+    if not run:
+        return (
+            f"Work VM size: every work VM of this session (workvm_exec, workvm_browse, workvm.request and the platform"
+            f" browser) has exactly {cap} CPU core; a cpus or resource declaration (agent-resources) above {cap} is"
+            f" refused (params_invalid of workvm_exec and workvm_browse, vm_size_invalid of workvm.request), so name no"
+            f" size."
+        )
     return (
         f"Work VM size: every work VM of this session (workvm_exec, workvm_browse, workvm.request, test.run and the"
         f" platform browser) has exactly {cap} CPU core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22,"
@@ -46,7 +55,8 @@ async def amend(context: Any, _session: LocalSession, request: dict[str, Any]) -
     if cap is None or not cap.holds("task"):
         return
     harness = request["harness"]
-    harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + harness_line(cap.cpus)
+    line = harness_line(cap.cpus, run=cap.holds(RUN_SCOPE))
+    harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + line
 
 
 AMENDERS = [RequestAmender("workvm.size", amend, on_resume=True)]

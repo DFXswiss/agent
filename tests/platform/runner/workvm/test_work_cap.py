@@ -340,23 +340,35 @@ def test_no_sentence_offers_a_larger_work_vm() -> None:
     and the open decision."""
     refused = work_cap.refusal(1, "cpus 4 asks for 4")
     drain = work_cap.drain(1, "wvm-0123abcd", 4)
-    line = harness_line(1)
-    for text in (refused, drain, line):
-        assert RULE in text
+    line = harness_line(1, run=True)
+    for text in (refused, drain, line, harness_line(1)):
         assert "keeps its sizes" not in text
         assert "need more cores" not in text
-        assert "open decision of the owner" in text
         assert text.isascii()
         assert text.isprintable()
         assert len(text) <= 1024
+    for text in (refused, drain, line):
+        assert RULE in text
+        assert "open decision of the owner" in text
     assert "cpus 4 asks for 4" in refused
     assert "test.run" in line
     assert "cpus=1" in line
     assert work_cap.tests(1) in refused
 
 
-@pytest.mark.parametrize("cap", [ONE, ALL], ids=["ordinary", "every"])
-def test_a_session_learns_the_one_rule_from_its_context(world: World, cap: work_cap.Cap) -> None:
+def test_the_line_names_test_run_only_while_the_hub_caps_it() -> None:
+    """Review 1 of 90ebe23: the context line names `test.run` as capped only while the hub names the scope `run`;
+    without it the line names the ordinary work VMs alone, as ADR-1836 did, and still offers no larger VM."""
+    ordinary, every = harness_line(1), harness_line(1, run=True)
+    assert "test.run" not in ordinary
+    assert "workvm.request and the platform browser) has exactly 1 CPU core" in ordinary
+    assert "workvm.request, test.run and the platform browser) has exactly 1 CPU core" in every
+    assert RULE not in ordinary
+    assert RULE in every
+
+
+@pytest.mark.parametrize(("cap", "run"), [(ONE, False), (ALL, True)], ids=["ordinary", "every"])
+def test_a_session_learns_the_rule_the_hub_names(world: World, cap: work_cap.Cap, run: bool) -> None:
     async def body(vms: WorkVms) -> str:
         context = SimpleNamespace()
         install(context, vms)
@@ -365,7 +377,7 @@ def test_a_session_learns_the_one_rule_from_its_context(world: World, cap: work_
         await amender.amend(context, session(), request)
         return str(request["harness"]["context_markdown"])
 
-    assert world.run(body) == "Context.\n" + harness_line(1)
+    assert world.run(body) == "Context.\n" + harness_line(1, run=run)
 
 
 @pytest.mark.parametrize("cpus", [2, 4, 8, 12])

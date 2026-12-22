@@ -56,9 +56,6 @@ MISSING = (
     " VM and no new job starts now. Try again in a minute; when it stays, tell the person."
 )
 """The sentence of the refusal while the cap is unreadable (printable ASCII)."""
-RUN = "run"
-"""The scope of the test VM of one `test.run`: the hub names it among the capped scopes while every work VM has one core
-(ADR-2054, the switch `work_vm_one_core_all`)."""
 
 
 def tests(cap: int) -> str:
