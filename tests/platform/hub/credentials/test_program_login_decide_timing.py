@@ -15,7 +15,6 @@ import psycopg
 import pytest
 
 from agent_hub.agents import programs
-from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
@@ -36,11 +35,9 @@ from tests.platform.hub.subscriptions import test_records as further
 
 @pytest.fixture
 def pinned(desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase) -> str:
-    """The pinned session of `placed` over its volume, before the test's call; the load runs as marked fixture setup
-    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test, not
-    hub work."""
-    with statement_budget.fixture_setup("pinned"):
-        _first, session = placed(desk, owner)
+    """The pinned session of `placed` over its volume, before the test's call; only its bulk loads run as marked
+    fixture setup (`placed`, `tests/platform/hub/statement_budget.py`)."""
+    _first, session = placed(desk, owner)
     quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return session
 

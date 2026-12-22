@@ -214,6 +214,15 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
         ops.fleet.platform_device()
     found = sorted([scene.executor] + [scene.central() for _ in range(EXECUTORS - 1)], key=lambda actor: actor.id)
     executors = [actor.id for actor in found]
+    # the enrollments above are requests of the hub and count as always; only the bulk inserts below run as marked
+    # fixture setup (`tests/platform/hub/statement_budget.py`)
+    with statement_budget.fixture_setup("seeded"):
+        _routing_bulk(ops, executors)
+    return found
+
+
+def _routing_bulk(ops: Ops, executors: list[str]) -> None:
+    """The membership entries and the archive channels of `seed_routing` at volume, then `ANALYZE`."""
     ops.desk.execute(
         "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id, received_at)"
         " SELECT md5('org-' || (n %% %s))::uuid, n, '{}', md5('entry-' || n),"
@@ -237,7 +246,6 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
         CHANNELS,
     )
     ops.desk.execute("ANALYZE hub.central_channel")
-    return found
 
 
 def figures(name: str, seconds: list[float]) -> dict[str, Any]:
@@ -321,7 +329,7 @@ Seeded = tuple[Scene, str, list[Actor]]
 @pytest.fixture
 def seeded(ops: Ops) -> Seeded:
     """The scene, its session and the executors over the seeded estate, before the test's call. The bulk inserts of
-    `seed` and `seed_routing` and the counts of the seed run as marked fixture setup
+    `seed` and `seed_routing` (its `_routing_bulk`) and the counts of the seed run as marked fixture setup
     (`tests/platform/hub/statement_budget.py`): the test's own SQL, reported with the test, not hub work; the
     enrollments of `seed_routing` are requests of the hub and count as always."""
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced

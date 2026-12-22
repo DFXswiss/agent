@@ -58,13 +58,16 @@ def _open(desk: Desk, key: str) -> int:
 
 @pytest.fixture
 def volume(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, bound: None) -> None:
-    """The volume of `placed` and the namings of `_NAMINGS`, before the test's call; the load runs as marked fixture
-    setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test,
-    not hub work."""
-    with statement_budget.fixture_setup("volume"):
-        placed(desk, owner)
-        with desk.hub.pool.connection() as connection, connection.transaction():
-            connection.execute(_NAMINGS)
+    """The volume of `placed` and the namings of `_NAMINGS`, before the test's call; only the bulk loads (those of
+    `placed` and `_NAMINGS`) run as marked fixture setup (`tests/platform/hub/statement_budget.py`): they are the test's
+    own SQL, reported with the test, not hub work."""
+    placed(desk, owner)
+    with (
+        statement_budget.fixture_setup("volume"),
+        desk.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        connection.execute(_NAMINGS)
     quiet(migrated_db, *SEEDED)
 
 

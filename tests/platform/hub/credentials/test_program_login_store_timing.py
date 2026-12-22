@@ -14,7 +14,6 @@ import psycopg
 import pytest
 
 from agent_hub.models import limits
-from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
@@ -38,11 +37,9 @@ from tests.platform.hub.quiet import quiet
 
 @pytest.fixture
 def first(desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase) -> Json:
-    """The stored record of the second program of `placed` over its volume, before the test's call; the load runs as
-    marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported
-    with the test, not hub work."""
-    with statement_budget.fixture_setup("first"):
-        record, _pinned = placed(desk, owner)
+    """The stored record of the second program of `placed` over its volume, before the test's call; only its bulk
+    loads run as marked fixture setup (`placed`, `tests/platform/hub/statement_budget.py`)."""
+    record, _pinned = placed(desk, owner)
     quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return record
 
