@@ -338,8 +338,7 @@ def failed(connection: Connection, follow: Follow, now: datetime, reason: str | 
     a move of the parent that replaced it meanwhile started a new follow, which this failure does not touch. The
     failed steps in a row are read under the row's lock and raised in the statement itself."""
     found = connection.execute(
-        "SELECT attempts FROM hub.task_follow WHERE task_id = %s AND state = 'running' AND generation = %s"
-        " FOR UPDATE",
+        "SELECT attempts FROM hub.task_follow WHERE task_id = %s AND state = 'running' AND generation = %s FOR UPDATE",
         (follow.task_id, follow.generation),
     ).fetchone()
     if found is None:

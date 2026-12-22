@@ -119,7 +119,7 @@
   "page.children.follow-running": "The sub-tasks are being moved to this task's topic: {count} of {total} still to go.",
   "page.children.follow-failed": "{count} sub-tasks could not be moved to this task's topic: {reason} Moving the task again tries once more.",
   "page.children.follow-left": "{count} of {total} sub-tasks do not have this task's topic. Moving the task again moves them.",
-  "page.children.follow-reason.keys_exhausted":"the topic has no key numbers left for them.",
+  "page.children.follow-reason.keys_exhausted": "the topic has no key numbers left for them.",
   "page.children.follow-reason.attempts_exhausted": "the hub could not write them.",
   "page.children.up": "Move {task} up",
   "page.children.down": "Move {task} down",
