@@ -57,8 +57,6 @@ def _write(ctx: Context, values: dict[str, Any], device: str | None) -> None:
     hub = ctx.hub
     if hub is None:
         raise ServiceError("no hub to write the decisions to")
-    if not values:
-        return
     done = hub.node.run(
         [hub.python, "-c", WRITE, json.dumps(values, sort_keys=True), device or ""], env=hub.env, timeout=TIMEOUT_S
     )

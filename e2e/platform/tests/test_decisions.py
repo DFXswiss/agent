@@ -29,6 +29,7 @@ class DecisionNode(Node):
         self.alive_names: set[str] = set()
         self.enrolled = False
         self.write_rc = 0
+        self.stops: list[str] = []
 
     def call(self, op: str, /, **args: Any) -> Any:  # noqa: PLR0911 - one answer per device method
         if op == "run":
@@ -46,6 +47,7 @@ class DecisionNode(Node):
         if op == "log_tail":
             return "runner.run tasks=2 enrolled=yes"
         if op == "stop":
+            self.stops.append(args["name"])
             self.alive_names.discard(args["name"])
             return -15
         if op == "spawn":
@@ -127,6 +129,13 @@ def test_restart_forgets_the_values_the_runner_kept(ctx: Context) -> None:
     argvs = [argv for argv, _ in node.runs]
     assert argvs == [["rm", "-f", f"{HOME}/decisions.json"]]
     assert runner.state() == "running"
+    assert node.stops == ["runner-1"]  # a running runner is stopped first
+    # a runner that is stopped already is not stopped again: forgotten and started
+    node.alive_names.clear()
+    node.runs.clear()
+    decisions.restart(runner)
+    assert [argv for argv, _ in node.runs] == [["rm", "-f", f"{HOME}/decisions.json"]]
+    assert (node.stops, runner.state()) == (["runner-1"], "running")
     node.alive_names.clear()  # a stopped runner forgets them with the change itself
     node.runs.clear()
     decisions.override(ctx, runner, {"pool.session": 1})
