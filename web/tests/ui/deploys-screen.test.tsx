@@ -1,18 +1,21 @@
 // Every open deploy request of the user on the sub-page `/o/:org/deploys` (ADR-849 section 7, `DeploysScreen.tsx`):
 // the full list in the shared shell and windowed list, each row with its workgroup and the link to its approval page;
-// the empty sentence while none waits, and a neutral workgroup name while the organization is not read yet. A list a
+// the empty sentence while none waits, a failed read with "Try again" that keeps the rows of the last good read, and a
+// neutral workgroup name while the organization is not read yet. A list a
 // deploy request leads counts it as an entry (`onCount` of `DeployApprovalList`).
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
+import { putPage } from '../../src/core/store/slices/notifications';
 import type { Store } from '../../src/core/store/store';
 import { I18nProvider } from '../../src/ui/i18n';
 import { DeployApprovalList } from '../../src/ui/screens/home/DeployApprovals';
 import { DeploysScreen } from '../../src/ui/screens/home/DeploysScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { notification } from '../core/notifications/rows';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -33,8 +36,15 @@ const ITEM = {
   not_after: '2026-12-22T09:00:00.000Z',
 };
 
-function mount(store: Store, org: string, items: readonly unknown[], element: ReactNode, path: string) {
-  const client = { request: () => Promise.resolve({ items, next_before: null }) };
+function mount(
+  store: Store,
+  org: string,
+  items: readonly unknown[],
+  element: ReactNode,
+  path: string,
+  request: () => Promise<unknown> = () => Promise.resolve({ items, next_before: null }),
+) {
+  const client = { request };
   const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
   const router = createMemoryRouter([{ path, element }], { initialEntries: [path.replace(':org', org)] });
   render(
@@ -60,6 +70,34 @@ describe('the sub-page of the open deploy requests', () => {
     cleanup();
     mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [ITEM], <DeploysScreen />, '/o/:org/deploys');
     await waitFor(() => expect(screen.getByText('Workgroup “a workgroup”')).toBeVisible());
+  });
+
+  it('says that a failed first read failed, never that none waits, and reads again on "Try again"', async () => {
+    let fail = true;
+    const request = () =>
+      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
+    mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
+    expect(await screen.findByTestId('home.deploys.error')).toHaveTextContent('The deploy requests could not be read.');
+    expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('home.deploys.reload'));
+    await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
+    expect(screen.queryByTestId('home.deploys.error')).toBeNull();
+  });
+
+  it('keeps the rows of the last good read when a read again fails, and says that it failed', async () => {
+    const store = createStore();
+    let fail = false;
+    const request = () =>
+      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
+    mount(store, '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
+    await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
+    fail = true;
+    // a new deploy.attention notice reads the list again
+    act(() => putPage(store, [notification('n1', { kind: 'deploy.attention' })], null));
+    expect(await screen.findByTestId('home.deploys.error')).toBeVisible();
+    expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link);
+    expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
 
   it('tells a list it leads how many requests it read', async () => {

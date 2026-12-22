@@ -3,9 +3,10 @@
 // the lists "Needs a decision" and "Waiting for me" at most the first ten (C3), each with its workgroup, since when it
 // waits and until when it is valid (`TimeLabel`, C7) and the way to its approval page `/deploy/<target>/<request ID>`;
 // "Show all {n}" leads to the one sub-page of the full list (`DeploysScreen.tsx`, the shared windowed list, C4). The hub
-// counts them in "Waiting for me" (rule E-58); nothing is shown while there is none or the read failed. A new
-// `deploy.attention` notification reads them again.
-import { useEffect, useMemo, useState } from 'react';
+// counts them in "Waiting for me" (rule E-58); nothing is shown here while there is none or no read answered yet. A new
+// `deploy.attention` notification reads them again; a failed read keeps the rows of the last good one, and the full
+// list says that it failed, with a way to read again.
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type DeployApproval, loadDeployApprovals } from '../../../core/deploy/attention';
 import { DEPLOY_ATTENTION_KIND } from '../../../core/notifications/text';
@@ -34,25 +35,41 @@ function deployNotices(rows: Readonly<Record<string, { readonly kind: string }>>
   return count;
 }
 
-/** The signed-in person's records of the organization with their workgroup names; null until the first read. */
-export function useDeployEntries(org: string, wgName: (wg: string) => string): readonly DeployEntry[] | null {
+/** The read of the signed-in person's records: `entries` null until a read answered; `failed` while the newest read
+ *  failed, which keeps the rows of the last good read (a failure is never an empty answer); `again` reads once more. */
+export interface DeployRead {
+  readonly entries: readonly DeployEntry[] | null;
+  readonly failed: boolean;
+  readonly again: () => void;
+}
+
+/** The signed-in person's records of the organization with their workgroup names (`DeployRead`). */
+export function useDeployEntries(org: string, wgName: (wg: string) => string): DeployRead {
   const { app } = useAppEnv();
   const notices = useStore((store) => deployNotices(store.notifications.rows), app.store);
+  const [reload, setReload] = useState(0);
+  const again = useCallback(() => setReload((n) => n + 1), []);
   const [records, setRecords] = useState<readonly DeployApproval[] | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
     loadDeployApprovals(app.tasks, org).then(
-      (found) => live && setRecords(found),
-      () => live && setRecords([]),
+      (found) => {
+        if (!live) return;
+        setRecords(found);
+        setFailed(false);
+      },
+      () => live && setFailed(true),
     );
     return () => {
       live = false;
     };
-  }, [app, org, notices]);
-  return useMemo(
+  }, [app, org, notices, reload]);
+  const entries = useMemo(
     () => (records === null ? null : records.map((record) => ({ record, wgName: wgName(record.wg) }))),
     [records, wgName],
   );
+  return { entries, failed, again };
 }
 
 /** One open deploy request: its workgroup, since when it waits, until when it is valid and its approval page. */
@@ -88,7 +105,7 @@ export interface DeployApprovalListProps {
 
 export function DeployApprovalList({ org, wgName, onCount, testId = 'home.deploys' }: DeployApprovalListProps) {
   const { t } = useI18n();
-  const entries = useDeployEntries(org, wgName);
+  const { entries } = useDeployEntries(org, wgName);
   const count = entries?.length ?? 0;
   useEffect(() => onCount?.(count), [onCount, count]);
   if (entries === null || entries.length === 0) return null;

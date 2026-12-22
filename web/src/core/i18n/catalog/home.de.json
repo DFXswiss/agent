@@ -49,5 +49,7 @@
   "deploys.valid": "gültig",
   "deploys.empty": "Kein Produktions-Deploy wartet auf deine Freigabe.",
   "deploys.search": "Nach Workgroup suchen",
-  "deploys.wg.unnamed": "eine Workgroup"
+  "deploys.wg.unnamed": "eine Workgroup",
+  "deploys.failed": "Die Deploy-Anfragen konnten nicht gelesen werden.",
+  "deploys.reload": "Erneut versuchen"
 }

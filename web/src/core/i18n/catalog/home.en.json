@@ -49,5 +49,7 @@
   "deploys.valid": "valid",
   "deploys.empty": "No production deploy waits for your approval.",
   "deploys.search": "Search by workgroup",
-  "deploys.wg.unnamed": "a workgroup"
+  "deploys.wg.unnamed": "a workgroup",
+  "deploys.failed": "The deploy requests could not be read.",
+  "deploys.reload": "Try again"
 }
