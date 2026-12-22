@@ -51,8 +51,10 @@ tied to the parent's device is protocol or ownership, never the order:
 "the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
 for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.move` - because the parent's runner
 starts a kept child from the registration answer, which names no program. Only another candidate that announced the
-program's runtime and `capacity.move`; without a candidate that runs it `device_for` answers None and the registration
-denies the request (`model_not_allowed`).
+program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a parent
+without `capacity.move`, `device_for` answers None and the registration denies the request (`model_not_allowed`); with
+one that runs it but none usable with room now it answers `Waits` with `routable` False, denied `workvm_unavailable`.
+No child exists in either case.
 
 **Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
 the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
