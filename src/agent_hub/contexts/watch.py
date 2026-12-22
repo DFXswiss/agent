@@ -22,7 +22,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   `conflict` with its opaque `conflict_key`, `checking` (GitHub has not computed it, or the device could not read the
   link this round), `merged` or `closed` - and, when it told a session of the conflict, that session
   (`told_session_id`). An item of a link the device does not watch (unknown link, another device's task, a closed task
-  whose link has an outcome, or a session that is no longer the newest) answers `found: false` and changes nothing.
+  whose link has an outcome and no pending auto-merge outcome, or a session that is no longer the newest) answers
+  `found: false` and changes nothing.
   The hub keeps the state in `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which
   `GET /v1/workgroups/{wg}/pr-links`, the single link read and the `link` of the involvement answer (ADR-650, `pr
   show`) show as `watch`; `checked_at` is the time of the newest report that read the pull request (for a link whose

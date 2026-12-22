@@ -332,10 +332,11 @@ of workgroups the reader cannot read left out (section 5), so a list never names
   person later edits its checklist, and makes the one notification of "reached" final.
 
 **Known limit.**
-The watch reads the links of open tasks only (ADR-608).
-A pull request a person linked to a task
-(`linked_by`) that was closed before the pull request ended has no reported outcome and keeps its last watch state;
-the milestone shows it `open` until the task is reopened or the pull request is linked to an open task.
+The watch reads the links of a closed task until their pull request ended (ADR-608 amendment of 2026-12-22), so a
+pull request a person linked to a task (`linked_by`) that was closed before the pull request ended gets its `merged`
+or `closed` from the watch like one of an open task.
+A link no device can read any more (the device that holds the task's records is gone) keeps its last watch state, and
+the milestone shows it `open` until a person unlinks it or links the pull request to an open task.
 A pull
 request a device registered keeps getting its outcome from that device (`POST /v1/device/pr-outcomes`).
 
