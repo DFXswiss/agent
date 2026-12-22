@@ -362,7 +362,7 @@ def test_an_app_hook_stores_a_delivery_for_an_owner_without_an_own_hook(watch: W
         ("refused", "installation"): 4,
         ("handoff_skipped", "app_hook"): 1,
     }
-    # the list names no kind until the repair of its statement (V65, DFXswiss/agent#2114) is on develop
+    # the list names no kind until the repair of its statement (V66, DFXswiss/agent#2114) is on develop
     listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
     assert [(item["id"], item["deliveries"], "kind" in item) for item in listed] == [(hook["id"], 1, False)]
 

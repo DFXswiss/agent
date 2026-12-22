@@ -31,7 +31,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   migration `20261222181539_github_hook_kind`).
 - `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads the row.
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
-- `hooks`: the list for an operator (never the secret); its statement stays develop's until the repair of V65
+- `hooks`: the list for an operator (never the secret); its statement stays develop's until the repair of V66
   (DFXswiss/agent#2114) is on develop, so it names no kind yet (Review 1 of #2092).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
 """

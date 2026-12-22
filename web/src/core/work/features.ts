@@ -181,6 +181,15 @@ export const pullsAgeFilterOn = (state: StoreState): boolean => featureOn(state.
  *  no `age`, whatever the address says (ADR-1516 section 11). */
 export const pullsAgeFilterActive = (state: StoreState): boolean => pullsOnePageOn(state) && pullsAgeFilterOn(state);
 
+/** The working mode `coordinator` as the chosen default of a new task (ADR-1417 addendum "The chosen default",
+ *  contracts/changes/COORDINATOR-DEFAULT.md): on, the field "Working modes" of the composer starts with `coordinator`
+ *  ticked while the hub offers it, the person may untick it, and the ticked mode goes with the task as that person's
+ *  choice (`ui/composer/Composer.tsx`). Off, the field starts empty. */
+export const COORDINATOR_DEFAULT = 'coordinator_default';
+
+/** Whether this hub has the coordinator as the chosen default of a new task switched on. */
+export const coordinatorDefaultOn = (state: StoreState): boolean => featureOn(state.config.config, COORDINATOR_DEFAULT);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

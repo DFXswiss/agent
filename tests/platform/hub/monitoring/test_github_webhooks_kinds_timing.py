@@ -21,7 +21,7 @@ read) and one more, the count of the skipped hand-off.
 `POST /v1/device/github-budgets` and `GET /v1/platform/github-budgets` (`github_budgets.store.ACTIVE_HOOKS` and
 `owners`) and `POST /v1/platform/github-hooks` (`store.ROTATES`, the insert) at 400 hooks and `FEED_ROWS` rows of the
 feed spread over them, 200 owners' words of 5 devices. `GET /v1/platform/github-hooks` is not measured here: this
-pull request leaves its statement as develop has it until its repair (V65, DFXswiss/agent#2114) is on develop.
+pull request leaves its statement as develop has it until its repair (V66, DFXswiss/agent#2114) is on develop.
 
 Each request is timed as ADR-1191 section 2 says (`Timer` around the app's whole stack), each statement by the hub's
 own figures (`agent_hub.http.timing.TIMINGS`); the bound holds for every single request and statement."""

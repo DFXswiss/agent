@@ -361,6 +361,14 @@
         "local": true
       }
     },
+    "coordinator_default": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "github_hook_kinds": {
       "environments": {
         "dev": true,
