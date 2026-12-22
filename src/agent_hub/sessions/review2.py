@@ -29,7 +29,8 @@ from agent_hub.automerge.rules import policy
 
 FIELD = "review2_models"
 _DECIDED: dict[tuple[int, Callable[[str], bool], bool], Mapping[str, str]] = {}
-"""The decision per shipped policy, acceptance and whether every device takes it (module docstring)."""
+"""The decision per shipped policy, acceptance and whether every device the hub gives gate work takes it
+(`policy.gates_take_decision`, module docstring)."""
 
 
 def models() -> dict[str, str]:

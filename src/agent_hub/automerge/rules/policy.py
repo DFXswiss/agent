@@ -64,7 +64,8 @@ ACCEPTANCE = "acceptance"
 """Why a preferred Review 2 model is pending (`decide`): the acceptance artifact does not name its program."""
 GATES = "gates_on_device"
 """Why a preferred Review 2 model of an accepted program is pending (`decide`, ADR-1932 section 2): a device the hub
-gives work may still run GitHub gates that ignore `review2_models` and take the base's `review2_model` themselves."""
+gives gate work (a runner below `GATE_WORK_MINIMUM`) may still run GitHub gates that ignore `review2_models` and take
+the base's `review2_model` themselves."""
 REVIEW2_MODELS_RUNNER = 7
 """The runner version from which a device's GitHub gates take the hub's `review2_models` (ADR-1882,
 `agent_hub.device.runner_version.RAISES`)."""
@@ -188,8 +189,9 @@ def gates_take_decision() -> bool:
 
 def in_effect(program: str) -> bool:
     """Whether the preferred Review 2 model of `program` applies now: its program is accepted
-    (`agent_hub.agents.acceptance.accepted`) and every device takes the decision (`gates_take_decision`). The one
-    condition of `decide` and of the review subagent of the accepted program (`agent_hub.agents.review_child`)."""
+    (`agent_hub.agents.acceptance.accepted`) and every device the hub gives gate work takes the decision (ADR-1932
+    section 2 as amended on 2026-12-22, `gates_take_decision`). The one condition of `decide` and of the review
+    subagent of the accepted program (`agent_hub.agents.review_child`)."""
     return _pending(program, None) is None
 
 
@@ -205,8 +207,8 @@ def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | Non
     """`(model, pending)`: the model Review 2 into `base` must name now and why the preferred one does not apply
     (ADR-1882 section 1 as amended by ADR-1932 section 2, module docstring): the preferred model while it is in effect
     (`in_effect`), else the base's `review2_model` with the reason `ACCEPTANCE` (its program is not accepted) or
-    `GATES` (a device the hub gives work does not take the decision); never both, so a Review 2 of the other model
-    never counts at the same time."""
+    `GATES` (a device the hub gives gate work does not take the decision); never both, so a Review 2 of the other
+    model never counts at the same time."""
     if base.review2_preferred is None or base.review2_program is None:
         return base.review2_model, None
     pending = _pending(base.review2_program, accepted)
