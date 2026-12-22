@@ -2963,6 +2963,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_away",
                         "session_ended",
                         "reader",
+                        "untied",
                         "unreported",
                         "untold",
                         "unread",
