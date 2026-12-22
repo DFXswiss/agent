@@ -3,15 +3,17 @@
 This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md) and the plan [github-request-inventory.md](../github-request-inventory.md).
 It was read from the code at commit `a3896471`.
 The function of every row was checked again after WP-29a (RG-04) removed the device's merge attempt, and rows B-023 to B-027 name no call site since then.
+Since ADR-1316 P9a (pull request #1965) the branch keeper (`github/keeper.py`, `github/keeper_migrations.py`, the task `github_branch_keeper`) is gone: rows B-005 to B-018 name no call site of the background work any more, and their IDs stay so that no other row is renumbered.
+The tick is `github/tasks.py:run_watch` (task `github_pr_watch`, every `events.TICK_S`), which runs `watch.run_once`, then `moved_target.run_once`.
 
-It lists every request to GitHub that the runner sends outside the session operations `github.*`: the branch keeper, the conflict watch, the moved-target check, the device's auto-merge orders, the approval gate, the outcome reads, the CI controller, the central builds, the skill fetch and the leftovers.
+It lists every request to GitHub that the runner sends outside the session operations `github.*`: the branch keeper (until P9a), the conflict watch, the moved-target check, the device's auto-merge orders, the approval gate, the outcome reads, the CI controller, the central builds, the skill fetch and the leftovers.
 The session operations and the client core (`github/client.py`, `github/quota.py`) are the subject of the sibling document of this inventory.
 Paths are below `src/agent_runner` unless a path names its package.
 
 Two things are not fully verified here.
 
 - The A38 guard's own reads live in `src/agent_cli` and are grouped in notes 6 and 7 instead of one row per endpoint.
-- Whether `identity.resolve` sends a request in a keeper round was not traced: its stand-in operation names no repository, so none is expected.
+- Whether `identity.resolve` sends a request in a watch round was not traced: its stand-in operation names no repository, so none is expected.
 
 ## 1. Exit functions and completeness
 
@@ -75,7 +77,7 @@ The patterns ran over all of `src/agent_runner` and `src/agent_guest`.
 
 Mine, with rows below:
 
-- `github/keeper.py`, `github/keeper_migrations.py`, `github/watch.py`, `github/automerge.py`, `github/moved_target.py`
+- `github/watch.py`, `github/automerge.py`, `github/moved_target.py` (`github/keeper.py` and `github/keeper_migrations.py` until ADR-1316 P9a)
 - `github/approval_gate.py`, `github/budgets.py`, `github/pullbatch.py`, `github/archives.py`, `github/app.py`
 - `contexts/outcomes.py`, `contexts/obligations.py`
 - `ci/github.py`, `ci/controller.py`, `ci/migrations.py`, `ci/budgets.py`, `ci/setup.py`
@@ -124,7 +126,8 @@ No request to GitHub:
 ## 2. The inventory table
 
 `{r}` stands for `/repos/{owner}/{repo}`.
-A "tick" is one pass of `github/tasks.py:run_keeper`, which runs `watch.run_once`, then `keeper.run_once`, then `moved_target.run_once`.
+A "tick" is one pass of `github/tasks.py:run_watch` (task `github_pr_watch`), which runs `watch.run_once`, then `moved_target.run_once`; until ADR-1316 P9a `run_keeper` also ran `keeper.run_once` between them.
+The class `keeper` below is the name of the request type (`quota.CALLER`), which the watch and the moved-target check still set.
 
 The identity of a row is named by a letter.
 
@@ -138,24 +141,24 @@ The identity of a row is named by a letter.
 
 | ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
 |---|---|---|---|---|---|---|---|---|---|
-| B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | keeper tick, first read of a repository in a round | 2 batches per tick x repositories x cache keys x ceil(pulls/50) | background, `keeper`, graphql, T | state, head, base and both branch tips for keeper and watch | one tick of 120 s, early after `push` or `pull_request` |
+| B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | watch tick, first read of a repository in a round | 1 batch per tick x repositories x cache keys x ceil(pulls/50) (2 until ADR-1316 P9a) | background, `keeper`, graphql, T | state, head, base and both branch tips for the watch | one tick of 120 s, early after `push` or `pull_request` |
 | B-002 | src/agent_runner/github/pullbatch.py | `Batch._settle` | GraphQL | `BackgroundPulls` again for open pulls with `mergeable` UNKNOWN | watch round, after B-001 | up to 2 more per repository and key, after 1 s and 2 s | background, `keeper`, graphql, T | `mergeable` for the watch's conflict state | settled value of the current base tip |
-| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | keeper tick, REST fallback of B-001 (note 2) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
-| B-004 | src/agent_runner/github/merge_base.py | `_tip` | REST | `GET {r}/git/ref/heads/{branch}` | keeper tick, REST fallback of the batch | 1 to 2 per candidate per round (base tip, quiet head) | background, `keeper`, core, T | whether the base or the head moved since the last round | one tick, `304` while unchanged |
-| B-005 | src/agent_runner/github/merge_base.py | `_merge_base` | REST | `GET {r}/compare/{base_tip}...{head}` | `keeper.read`, when a tip moved | per candidate per move of base or head | background, `keeper`, core, T | the merge base, so whether the branch is up to date | per base tip and head, immutable per SHA pair |
-| B-006 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/commits/{sha}` | `keeper.act`, `keeper.compute`, `keeper.recall`, `watch._paths` | 3 commits per candidate that left the quiet path | background, `keeper`, core, T | the tree of head, base tip and merge base for the 3-way merge | immutable per SHA |
-| B-007 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/trees/{tree}?recursive=1` | as B-006 | 3 trees per such candidate | background, `keeper`, core, T | file lists for the conflict and migration check | immutable per SHA |
-| B-008 | src/agent_runner/github/merge_base.py | `blob` | REST | `GET {r}/git/blobs/{sha}` | `merge_base.fill`, `keeper_migrations.declared`, `rivals` | up to `BLOB_READS_CHEAP` 20, at most `MAX_BLOB_READS` 1000 | background, `keeper`, core, T | file contents both sides changed, migration declarations | immutable per SHA |
-| B-009 | src/agent_runner/github/archives.py | `plain` | REST | `GET {r}/tarball/{sha}` with a redirect to codeload | `merge_base.fill`, more than 20 contents missing | once per commit and cache key, then kept on disk | background, `keeper`, core, T | contents of the base tip for the merge | immutable per SHA |
-| B-010 | src/agent_runner/github/merge_base.py | `_contains` | REST | `GET {r}/compare/{merge_sha}...{head}` | `keeper._open`, `keeper._moved` | per leftover `merging` row or failed ref update | background, `keeper`, core, T | whether the branch holds the keeper's merge commit | current head |
-| B-011 | src/agent_runner/github/keeper_migrations.py | `rivals` | REST | `GET {r}/pulls?state=open&base={base}` | `keeper.act`, branch adds an ID migration | pages up to `OTHERS_MAX_PAGES` 10 per such candidate | background, `keeper`, core, T | other open pulls for the ID tie-break | current open list at the round |
-| B-012 | src/agent_runner/github/migration_numbers.py | `read_changes` | REST | `GET {r}/pulls/{n}/files` | `rivals`, per other open pull on the base | up to 30 pages x other open pulls | background, `keeper`, core, T | migration IDs other pulls add | current heads of the other pulls |
-| B-013 | src/agent_runner/github/keeper.py | `merge_commit` | REST | `GET {r}/git/commits/{head}` | keeper merges itself (it renames migrations) | once per merge | background, `keeper`, core, T | the head's tree as base of the new tree | immutable per SHA |
-| B-014 | src/agent_runner/github/push.py | `workflows_between` | REST | `GET {r}/compare/{head}...{base_tip}` | `keeper._write`, company App only | once per merge | background, `keeper`, core, T | whether the merge brings workflow files (token widening) | immutable per SHA pair |
-| B-015 | src/agent_runner/github/commit.py | `upload_tree` | REST | `POST {r}/git/trees` and `POST {r}/git/blobs` WRITE | keeper merge | 1 tree per merge, blobs only for non-text content | write method under `keeper`, core, T | the merged tree | not applicable |
-| B-016 | src/agent_runner/github/keeper.py | `merge_commit` | REST | `POST {r}/git/commits` WRITE | keeper merge | once per merge | write method under `keeper`, core, T | the signed merge commit | not applicable |
-| B-017 | src/agent_runner/github/keeper.py | `_merged` | REST | `PATCH {r}/git/refs/heads/{branch}` force false WRITE | keeper merge, under the session lock | once per merge | write method under `keeper`, core, T | moves the branch to the merge commit | not applicable |
-| B-018 | src/agent_runner/github/keeper.py | `merge_note` | REST | `GET {r}/git/commits/{merge_sha}` | a late notice of a keeper merge | per untold merge row per round | background, `keeper`, core, T | migration note of the merge commit message | immutable per SHA |
+| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (note 2) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
+| B-004 | src/agent_runner/github/merge_base.py | `_tip` | REST | `GET {r}/git/ref/heads/{branch}` | watch tick, the base tip of a conflict of a link the hub's reader does not cover (`watch._github_round`), REST fallback of the batch (`pullbatch.ref`) | at most 1 per such link per round, none when the batch answered | background, `keeper`, core, T | the base tip the conflict is told on | one tick, `304` while unchanged (not counted) |
+| B-005 | src/agent_runner/github/merge_base.py | `_merge_base` | REST | `GET {r}/compare/{base_tip}...{head}` | removed with the keeper (ADR-1316 P9a); was `keeper.read`, when a tip moved | per candidate per move of base or head | background, `keeper`, core, T | the merge base, so whether the branch is up to date | per base tip and head, immutable per SHA pair |
+| B-006 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/commits/{sha}` | removed with the keeper (ADR-1316 P9a); was `keeper.act`, `keeper.compute`, `keeper.recall`, `watch._paths` | 3 commits per candidate that left the quiet path | background, `keeper`, core, T | the tree of head, base tip and merge base for the 3-way merge | immutable per SHA |
+| B-007 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/trees/{tree}?recursive=1` | removed with the keeper (ADR-1316 P9a); was as B-006 | 3 trees per such candidate | background, `keeper`, core, T | file lists for the conflict and migration check | immutable per SHA |
+| B-008 | src/agent_runner/github/merge_base.py | `blob` | REST | `GET {r}/git/blobs/{sha}` | removed with the keeper (ADR-1316 P9a); was `merge_base.fill`, `keeper_migrations.declared`, `rivals` | up to `BLOB_READS_CHEAP` 20, at most `MAX_BLOB_READS` 1000 | background, `keeper`, core, T | file contents both sides changed, migration declarations | immutable per SHA |
+| B-009 | src/agent_runner/github/archives.py | `plain` | REST | `GET {r}/tarball/{sha}` with a redirect to codeload | removed with the keeper (ADR-1316 P9a); was `merge_base.fill`, more than 20 contents missing | once per commit and cache key, then kept on disk | background, `keeper`, core, T | contents of the base tip for the merge | immutable per SHA |
+| B-010 | src/agent_runner/github/merge_base.py | `_contains` | REST | `GET {r}/compare/{merge_sha}...{head}` | removed with the keeper (ADR-1316 P9a); was `keeper._open`, `keeper._moved` | per leftover `merging` row or failed ref update | background, `keeper`, core, T | whether the branch holds the keeper's merge commit | current head |
+| B-011 | src/agent_runner/github/keeper_migrations.py | `rivals` | REST | `GET {r}/pulls?state=open&base={base}` | removed with the keeper (ADR-1316 P9a); was `keeper.act`, branch adds an ID migration | pages up to `OTHERS_MAX_PAGES` 10 per such candidate | background, `keeper`, core, T | other open pulls for the ID tie-break | current open list at the round |
+| B-012 | src/agent_runner/github/migration_numbers.py | `read_changes` | REST | `GET {r}/pulls/{n}/files` | removed from the background with the keeper (ADR-1316 P9a); was `rivals`, per other open pull on the base | up to 30 pages x other open pulls | background, `keeper`, core, T | migration IDs other pulls add | current heads of the other pulls |
+| B-013 | src/agent_runner/github/keeper.py | `merge_commit` | REST | `GET {r}/git/commits/{head}` | removed with the keeper (ADR-1316 P9a); was the keeper's own merge (it renamed migrations) | once per merge | background, `keeper`, core, T | the head's tree as base of the new tree | immutable per SHA |
+| B-014 | src/agent_runner/github/push.py | `workflows_between` | REST | `GET {r}/compare/{head}...{base_tip}` | removed from the background with the keeper (ADR-1316 P9a); was `keeper._write`, company App only | once per merge | background, `keeper`, core, T | whether the merge brings workflow files (token widening) | immutable per SHA pair |
+| B-015 | src/agent_runner/github/commit.py | `upload_tree` | REST | `POST {r}/git/trees` and `POST {r}/git/blobs` WRITE | removed from the background with the keeper (ADR-1316 P9a); was the keeper's merge | 1 tree per merge, blobs only for non-text content | write method under `keeper`, core, T | the merged tree | not applicable |
+| B-016 | src/agent_runner/github/keeper.py | `merge_commit` | REST | `POST {r}/git/commits` WRITE | removed with the keeper (ADR-1316 P9a); was the keeper's merge | once per merge | write method under `keeper`, core, T | the signed merge commit | not applicable |
+| B-017 | src/agent_runner/github/keeper.py | `_merged` | REST | `PATCH {r}/git/refs/heads/{branch}` force false WRITE | removed with the keeper (ADR-1316 P9a); was the keeper's merge, under the session lock | once per merge | write method under `keeper`, core, T | moves the branch to the merge commit | not applicable |
+| B-018 | src/agent_runner/github/keeper.py | `merge_note` | REST | `GET {r}/git/commits/{merge_sha}` | removed with the keeper (ADR-1316 P9a); was a late notice of a keeper merge | per untold merge row per round | background, `keeper`, core, T | migration note of the merge commit message | immutable per SHA |
 | B-019 | src/agent_runner/github/pull_text.py | `contributing` | REST | `GET {r}/contents/{CONTRIBUTING path}?ref={base}` | `watch._rule_of`, base tip moved | up to 3 paths per base, tip and cache key | background, `keeper`, core, T | the pull request text rule of the repository | per base tip |
 | B-020 | src/agent_runner/github/pull_text.py | `markdown_only` | REST | `GET {r}/pulls/{n}/files` | `watch._text_round`, text key changed | per pull per change of head, title, text or rule | background, `keeper`, core, T | whether the pull is Markdown-only (sections rule) | per head |
 | B-021 | src/agent_runner/github/moved_target.py | `conflicted` | REST | `GET {r}/pulls/{n}` through `read_pull`, never batched | tick, session with a detected case not final | 1 to 3 per open pull of that session per tick | background, `keeper`, core, T | conflict or draft, so whether the turn end is a case | current `mergeable` |
@@ -189,7 +192,7 @@ The identity of a row is named by a letter.
 | B-049 | src/agent_runner/github/budgets.py | `read_apps` | REST | `GET /app` | task `github_budgets`: start, then `APPS_S` 3600 s | per App the daemon acted through, at most 20 | read, `other`, App's own gate, J | the webhook events the App sends (alarm) | hourly |
 | B-050 | src/agent_runner/github/app.py | `mint` | REST | `POST /app/installations/{id}/access_tokens` WRITE | first use of a token key, and renewal | about hourly per App, installation, repository and permission set | App's own gate, J | the installation token of every App identity | token valid 1 h, margin 300 s |
 | B-051 | src/agent_runner/github/app.py | `AppTokens.installation`, `_granted`, `first` | REST | `GET {r}/installation`, `GET /app/installations/{n}`, `GET /app/installations` | before a mint | per repository per `INSTALLATION_TTL_S` 3600 s | App's own gate, J | installation ID and granted permissions | 1 h |
-| B-052 | src/agent_runner/github/people.py | `operator_account_id` | REST | `GET /user` | first use on a platform device (`keeper._person`) | once per daemon start | read, `other`, core, operator token | whether the owner equals the committing account | static |
+| B-052 | src/agent_runner/github/people.py | `operator_account_id` | REST | `GET /user` | first use on a platform device (`people` attribution; `keeper._person` until ADR-1316 P9a) | once per daemon start | read, `other`, core, operator token | whether the owner equals the committing account | static |
 | B-053 | src/agent_runner/github/revoke.py | `revoke` | REST | `POST /credentials/revoke` WRITE, unauthenticated | owner disconnects GitHub (credential purge) | once per purged token this device minted | no identity | revokes the token | not applicable |
 | B-054 | src/agent_runner/ci/github.py | `open_pulls_query` | GraphQL | `query CiOpenPulls` (note 3) | CI `poll`, every `poll_seconds` (default 60) | 1 per 100 open pulls per repository per poll, at most 10 | read, `ci`, graphql, C | open pulls, heads, draft, labels: start, supersede, close | one poll, and each change is an event |
 | B-055 | src/agent_runner/ci/github.py | `AppGitHub.open_pulls` | REST | `GET {r}/pulls?state=open` | fallback of B-054 | up to `PULL_PAGES` 10 per repository per poll | read, `ci`, core, C | as B-054 | one poll |
@@ -238,7 +241,7 @@ The identity of a row is named by a letter.
 Notes:
 
 1. `BackgroundPulls` asks per pull: `number state merged mergeable headRefName headRefOid headRepository{nameWithOwner} headRef{target{oid}} baseRefName baseRefOid baseRef{target{oid}} title body changedFiles author{__typename}`.
-2. The callers of `read_pull` in the tick are `keeper.read` (`settled` False), `keeper.watch` (fork pulls), `watch._link_round` and `moved_target.conflicted`.
+2. The callers of `read_pull` in the tick are `watch._github_round`, `watch._hub_text` and `moved_target.conflicted` (`keeper.read` and `keeper.watch` until ADR-1316 P9a).
 3. `CiOpenPulls` asks: `repository{databaseId pullRequests(states: OPEN, first: 100){pageInfo nodes{number title isDraft createdAt headRefName headRefOid baseRefName headRepository{databaseId} labels(first: 100)}}}`.
 4. The approval gate (B-036 to B-048) sends nothing while it is switched off: its switch is the key `environments` of `src/agent_runner/github/approval-policy.json`.
    `approval_gate.run` also returns at once unless the device is a platform device with `APPROVAL_GATE=on` (`placed`).
@@ -251,8 +254,8 @@ Notes:
 9. `ready_rule.check` reads `GET {r}` (the default branch), `GET {r}/issues/{n}/timeline` and the review facts of note 6.
 10. `moved_target.run_once` runs after `pullbatch.running` has ended, so its reads never use the batch.
 11. `approval_gate.py` sets no `quota.CALLER`, so its requests count as type `other` in the read lane.
-12. `watch.run_once` and `keeper.run_once` each build their own `pullbatch.Batch`, so a pull that is in both is asked twice per tick.
-13. A candidate with unchanged base tip and head costs only B-004 (1 or 2 ref reads), and those come from the batch when B-001 answered.
+12. Only `watch.run_once` builds a `pullbatch.Batch` since ADR-1316 P9a; until then `keeper.run_once` built a second one, so a pull in both was asked twice per tick.
+13. A conflicting link the hub's reader does not cover costs only B-004 for its base tip, and that comes from the batch when B-001 answered (`pullbatch.ref`); a `304` of an unchanged ref is not counted.
 14. Of the device-side auto-merge code, B-022 and B-028 to B-031 are live at this commit: `agent_hub/contexts/watch.py` still sets `auto_merge` on assignment items.
     The hub's own merge executor merges, and an attempt an older hub still orders is recorded as `outdated` with no GitHub read or write.
     Whether the hub still orders `ready` and `dispatch` in production was not measured.
@@ -263,7 +266,7 @@ Notes:
 
 | Name | File | Value | What it paces |
 |---|---|---|---|
-| `TICK_S` | `github/keeper.py` | 120 s | pause after a tick ends, before watch, keeper and moved target run again |
+| `TICK_S` | `github/events.py` (in `github/keeper.py` until ADR-1316 P9a) | 120 s | pause after a tick ends, before the watch and the moved-target check run again |
 | `KEEPER_MIN_S` | `github/events.py` | 15 s | pause after a `push` or `pull_request` event before the early tick |
 | `PULL_S` | `github/events.py` | 60 s | the feed is pulled at least this often (a hub call) |
 | `LIVE_S` | `github/events.py` | 180 s | how long an owner's hook counts as live after a feed answer |
@@ -274,9 +277,8 @@ Notes:
 | `REHAND_S` | `github/watch.py` | 600 s | a notice not taken is handed again |
 | `MAX_PULLS` | `github/pullbatch.py` | 50 | pulls per `BackgroundPulls` query |
 | `REREAD_DELAYS` | `github/pulls.py` | 1 s, 2 s | re-reads while `mergeable` is unknown |
-| `BLOB_READS_CHEAP` | `github/merge_base.py` | 20 | blobs read one by one before the archive is taken |
-| `MAX_BLOB_READS` | `github/merge_base.py` | 1000 | blob reads per merge |
-| `OTHERS_MAX_PAGES` | `github/keeper_migrations.py` | 10 | pages of open pulls for the ID tie-break |
+| `BLOB_READS_CHEAP` | `github/merge_base.py` | 20 | blobs read one by one before the archive is taken (a session's `github.merge_base` only since ADR-1316 P9a) |
+| `MAX_BLOB_READS` | `github/merge_base.py` | 1000 | blob reads per merge (as above) |
 | `MAX_FILE_PAGES` | `github/migration_numbers.py` | 30 | pages of a pull's files |
 | `MAX_ANSWERS` | `github/moved_target.py` | 2 | answers in a row per session |
 | `ROUND_S` | `contexts/outcomes.py` | 300 s | outcome rounds |
@@ -310,8 +312,8 @@ Notes:
 
 Starts early after an event:
 
-- `github/events.py:apply` answers "wake the keeper" for `push` and `pull_request`, and `route` sets `Feed.keeper`.
-  `keeper_pause` then waits `KEEPER_MIN_S` and the whole tick runs: watch, keeper and moved target.
+- `github/events.py:apply` answers "wake the tick" for `push` and `pull_request`, and `route` sets `Feed.keeper` (the name stays from the keeper).
+  `keeper_pause` then waits `KEEPER_MIN_S` and the whole tick of `github_pr_watch` runs: the watch and the moved-target check.
 - `github/approval_gate.py:wake` is called from `events.route` for `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`, `workflow_run` and `status`.
   The gate has no poll besides the `SWEEP_S` sweep, and it sends nothing while it is switched off (note 4).
 
@@ -329,37 +331,32 @@ Takes no delivery at all:
 - `contexts/outcomes.py` and `contexts/obligations.py`.
 - `github/moved_target.py`, which only shares the tick.
 - `github/budgets.read_apps`, the central builds and `skills/fetch.py`.
-- The keeper and the watch use an event only to start early: the event's content (which pull, which head) is not used to narrow the round.
+- The watch uses an event only to start early: the event's content (which pull, which head) is not used to narrow the round.
 
 ## 5. Requests per hour
 
-### What one keeper tick sends, and why `keeper` is the largest type
+### What one tick sends, and why `keeper` was the largest type
 
-The type `keeper` is set by three callers: `watch._link_round`, `keeper.keep` and `moved_target._github`.
-So the counter `type="keeper"` is the sum of the conflict watch, the branch keeper and the moved-target check.
+The type `keeper` is set by the callers `watch._github_round`, `watch._hub_text` and `moved_target._github`; until ADR-1316 P9a also `keeper.keep`.
+So the counter `type="keeper"` is now the sum of the conflict watch and the moved-target check.
 
-Per tick, in this order:
+Per tick of `github_pr_watch`, in this order:
 
 1. The watch (`watch.run_once`) runs for every link the hub assigns plus up to 200 local links.
-   - It sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
+   - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`).
+   - For the other links it sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
    - With the batch answered, a clean link costs no `core` request.
    - A base whose tip moved costs up to 3 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
-   - A link GitHub reports as conflicting costs `keeper.read` (B-005) and the merge (B-006 to B-009).
-2. The keeper (`keeper.run_once`) runs for every pull a task opened here plus the watch's links.
-   - It sends a second `BackgroundPulls` query per repository and key (note 12).
-   - With unchanged base tip and head it reads only the refs, from the batch.
-   - Any moved base tip or head costs one compare (B-005) per candidate on `core`, because GraphQL has no merge base.
-   - A candidate that is not up to date and not acted on costs 3 commit and 3 tree reads (B-006, B-007), then blobs or one tarball, then the migration reads (B-008, B-011, B-012).
-3. The moved-target check reads `GET {r}/pulls/{n}` with REST, 1 to 3 times per pull, only for sessions with a detected case that is not final (B-021).
+   - A link GitHub reports as conflicting costs its base tip (B-004), from the batch when it answered; no merge and no compare.
+2. The moved-target check reads `GET {r}/pulls/{n}` with REST, 1 to 3 times per pull, only for sessions with a detected case that is not final (B-021).
 
-Why it is the largest, from the code:
+Until ADR-1316 P9a the branch keeper ran between them for every pull a task opened here plus the watch's links: a second `BackgroundPulls` query per repository and key (note 12), one compare (B-005) per candidate whose base tip or head moved, and for a candidate that was behind 3 commit and 3 tree reads (B-006, B-007), blobs or one tarball and the migration reads (B-008, B-011, B-012).
+That is why `keeper` was the largest type:
 
-- It is the only reader that runs for every open pull of every live task every 120 s, whether or not anything changed.
-- It runs early after every `push` and `pull_request` event, at most one tick per 15 s.
-- Each move of a base branch invalidates the base tip of every candidate on it, so every candidate pays B-005 again.
-- Every candidate that is behind pays the tree reads again unless its row says the tip was acted on.
-- Session operations are counted under their own operation types and spread over many `type` labels, while three loops share `keeper`.
-- After a restart `Seen`, `quiet_heads`, `Memory.rules`, `Memory.texts` and the response cache are empty, so the first rounds read everything again.
+- It was the only reader that ran for every open pull of every live task every 120 s, whether or not anything changed, early after every `push` and `pull_request` event, at most one tick per 15 s.
+- Each move of a base branch invalidated the base tip of every candidate on it, so every candidate paid B-005 again, and every candidate that was behind paid the tree reads again unless its row said the tip was acted on.
+- Session operations are counted under their own operation types and spread over many `type` labels, while the loops share `keeper`.
+- After a restart `Memory.rules`, `Memory.texts` and the response cache are empty, so the first rounds read everything again.
 
 ### Formulas
 
@@ -368,13 +365,10 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 
 | Rows | Formula per hour |
 |---|---|
-| B-001 | T x 2 x R x K x ceil(P/50) GraphQL points |
+| B-001 | T x R x K x ceil(P/50) GraphQL points, P the links the hub's reader does not cover (T x 2 x ... until ADR-1316 P9a) |
 | B-002 | up to 2 x R x K per tick with unknown `mergeable` |
-| B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x P x (1 to 2) |
-| B-005 | M x (pulls on that base) plus head moves |
-| B-006 to B-009 | 6 plus blobs (at most 20, else 1 tarball) per candidate and round that reaches `act` or `_paths` |
-| B-011, B-012 | per candidate with a new ID migration: pages of open pulls plus the files of every other open pull |
-| B-013 to B-018 | per keeper merge: 1 read, 1 compare (App), 3 writes, plus 1 read per late notice |
+| B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x (conflicting uncovered links) x 1 |
+| B-005 to B-018 | 0 since ADR-1316 P9a (the keeper's compare, merge, migration reads and writes) |
 | B-019, B-020 | M x up to 3 per base and key, plus 1 per pull whose text key changed |
 | B-021 | T x (1 to 3) x open pulls of sessions with a non-final case |
 | B-022, B-028 to B-031 | per attempt row without outcome or order of the hub, no timer |
@@ -457,11 +451,10 @@ The packages are those of [runner-coordination-inventory.md](../runner-coordinat
 
 | Rows | Package | What the document says |
 |---|---|---|
-| B-001, B-002 (`pullbatch.py`) | P9 | listed with the keeper |
-| B-003 to B-010 (`pulls.py`, `merge_base.py`, `archives.py`) | none by module | counted as `execution:session`, reached through P9 and P3 |
-| B-011, B-013, B-016 to B-018 (`keeper.py`, `keeper_migrations.py`) | P9 | the hub only detects and instructs, the session makes every commit (D-4) |
-| B-012, B-014, B-015 (`migration_numbers.py`, `push.py`, `commit.py`) | none by module | session modules, and the keeper's use goes with P9 |
-| the watch's callers of B-001 to B-010 in `watch.py` | P3 | the state comes from the hub's reader of ADR-1137 |
+| B-001, B-002 (`pullbatch.py`) | P9 | listed with the moved-target check (P9b) |
+| B-003, B-004 (`pulls.py`, `merge_base.py`) | none by module | counted as `execution:session`, reached through P3 |
+| B-005 to B-018 (`merge_base.py`, `archives.py`, `keeper.py`, `keeper_migrations.py`, `migration_numbers.py`, `push.py`, `commit.py`) | P9a, done | the background use left with the keeper (#1965): the hub only detects and instructs, the session makes every commit (D-4) |
+| the watch's callers of B-001 to B-004 in `watch.py` | P3 | the state comes from the hub's reader of ADR-1137 |
 | B-019, B-020 (`pull_text.py`) | P7 | the text rule runs on the hub |
 | B-021 (`moved_target.py`) | P9 | the rule is applied by the guest from a rule the hub sends (D-5) |
 | B-022, B-028 to B-031 (`automerge.py`) | P5 (module), P6 (route) | facts already on the hub, Ready and dispatch move with P6 |
@@ -485,15 +478,15 @@ The packages are those of [runner-coordination-inventory.md](../runner-coordinat
 The CI job queue is P11b and sends no GitHub request of its own in this part.
 P1 and P2 are done and have no rows here.
 P4 (notices) sends no GitHub request.
-[github-events.md](../github-events.md), "What still asks GitHub on a timer", already maps the CI poll to P11a, keeper and watch to P9, and outcomes to P8.
+[github-events.md](../github-events.md), "What still asks GitHub on a timer", already maps the CI poll to P11a, the watch and the moved-target check to P9, and outcomes to P8.
 
 ## 7. Writes
 
 | ID | Write | Who |
 |---|---|---|
-| B-015 | `POST {r}/git/trees`, `POST {r}/git/blobs` | the keeper's merge |
-| B-016 | `POST {r}/git/commits`, the signed merge commit | the keeper's merge |
-| B-017 | `PATCH {r}/git/refs/heads/{branch}` | the keeper's merge |
+| B-015 | `POST {r}/git/trees`, `POST {r}/git/blobs` | the keeper's merge, removed with ADR-1316 P9a |
+| B-016 | `POST {r}/git/commits`, the signed merge commit | the keeper's merge, removed with ADR-1316 P9a |
+| B-017 | `PATCH {r}/git/refs/heads/{branch}` | the keeper's merge, removed with ADR-1316 P9a |
 | B-029 | `POST {r}/actions/workflows/{w}/dispatches` | the device's auto-merge, gate dispatch |
 | B-031 | GraphQL mutation `TO_READY` | the device's auto-merge, Ready |
 | B-046 | `POST {r}/check-runs` (`agent/approval`) | the approval gate, while its switch is on |

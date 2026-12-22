@@ -400,7 +400,7 @@ The review does not change files.
   Refer to a migration everywhere by its full stem.
   A numbered series takes the next free number `NNNN_<name>.sql`.
   A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`.
-  The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
+  The status `agent/migrations` and the refusal of `github.merge` name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
   A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
 
 ## Internal content belongs in DFXswiss/intern

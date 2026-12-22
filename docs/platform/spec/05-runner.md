@@ -2531,8 +2531,9 @@ Deltas of different subscriptions are not merged.
   does not run, or the guest did not answer) is tried again by the idle rule's next round.
   The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
   task's model as a required model (ADR-641).
-- Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
-  over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
+- Prompts of the platform (PROMPT-UNDELIVERED): the conflict watch (`github.watch`, task `github_pr_watch`) and the
+  instruction of a merge obligation (`contexts.obligations.notify`) never resume a session or hand over their notice
+  while a prompt of a person waits for it - routed, or stored for the task and still on its way
   (60 s); the delivery resumes the session for the instruction and hands it over first.
   The wake of a working mode's
   driver (`modes.drivers.wake`) does the same: a waiting instruction is handed over first, and a wake that must wait
@@ -2540,7 +2541,7 @@ Deltas of different subscriptions are not merged.
   The wake for a subagent or an
   operation a main session waits for (§9 "Wake") is not handed over while such an instruction waits: its turn shows
   the ping.
-  The acceptance of a prompt the runner wrote itself (`runner.platform_prompt`: a keeper notice, a
+  The acceptance of a prompt the runner wrote itself (`runner.platform_prompt`: a conflict notice of the watch, a
   continuation, a mode's wake with the cause `mode`, a wake with the cause `wait`) moves the session to `working`
   with the reason `platform_prompt`, which the hub does not count as a delivered prompt of a person.
   A delivery row
@@ -3275,7 +3276,7 @@ the feature `model.access_order`.
   (`ordered.attempt`, `Pending`); a start tries again in the session's own task (`ordered.resolve`, every 0.2 s), and
   a resume - which the steps `model_fallback` and `billing` run - answers `retry` before anything went to the guest
   (`resume_deferred ... reason=order_pending`), puts a session it took out of `suspended` back to `suspended` (so
-  every caller that resumes suspended sessions - also the continuation after a rate limit and the GitHub keeper -
+  every caller that resumes suspended sessions - also the continuation after a rate limit and the conflict watch -
   tries it again), keeps an open pause open and is tried again by the next run with the order the device state
   names then.
   A session without an order starts on no model access and fails with
@@ -4034,8 +4035,8 @@ what the runner does: it carries the order out and reports facts.
   stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a person whom the verified log still gives
   `wg:write` on the session's workgroup - or a support person while the workgroup is released to support with
   `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL).
-  The same check applies to the branch keeper's
-  notice and its rounds, the moved-target check and the read of a pull request's outcome (`contexts.outcomes`), and to
+  The same check applies to the conflict watch's
+  notice and its rounds, the instruction of a merge obligation, the moved-target check and the read of a pull request's outcome (`contexts.outcomes`), and to
   the person who chose a working mode: its driver holds the mode - no step, no operation, no
   wake - until the hub switches it off (`chooser_left`).
   The sender line stays the platform's
@@ -4546,6 +4547,7 @@ The hub keeps the state of the pull requests of the core repositories itself (AD
 The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3, HOT-43) left the runner with ADR-1316 work package P9a (pull request #1965): the device merges no base into a branch, renames no migration and writes no branch keeper notice; the hub detects a conflict and orders its fix (ADR-1088, decision D-4: the session makes every commit itself).
 The daemon task `github_branch_keeper` is replaced by `github_pr_watch`, which runs the conflict watch and then the moved-target check every `events.TICK_S` (120 s).
 The text of `github.merge`'s migration refusal (ADR-855), formerly the keeper's note, is `github.migration_note.merge_refusal`; it reads nothing.
+The keeper's migration notice to an idle or suspended session (the base took its migration number, or its migrations must be renumbered) has no counterpart yet: no hub code tells it, and a session learns of such a finding only from the status `agent/migrations` and the refusal of `github.merge` (open, ADR-1316 status of P9a).
 An older runner keeps its keeper; its rows in `runner.branch_keeper` of another outcome than `conflict` are replaced by a newer runner's conflict on the same tip.
 
 **The central conflict watch** (`github.watch`, ADR-608) runs first in each tick.
@@ -4767,9 +4769,8 @@ Logged:
 > §12.3) is executed by the central executor for sessions on platform devices, never with a credential opened on a
 > runner device of the platform; the runner keeps the operations that act on VMs and carries only ciphertext for the
 > workspace transfers of `github.checkout`, `github.bundle` and `github.merge_base` (central executor to the guest's
-> boot key) and of `github.commit`, also with `merge: true` (guest to the central executor), and the branch keeper's
-> merge commit for a migration renumbering (export and import sealed the same way; the central executor signs and
-> pushes); a guest without a boot key
+> boot key) and of `github.commit`, also with `merge: true` (guest to the central executor); the branch keeper, which
+> had a merge commit of its own, left the runner with ADR-1316 P9a; a guest without a boot key
 > keeps the old path until its VM moves to a golden of P3 or later (ADR-538 §4).
 > Devices of an organization are the recorded exception
 > of ADR-538 §6 until open decision D-538-1.
@@ -4926,8 +4927,7 @@ Pipeline for every `request_operation`:
    permissions of the operation's type (`app.WANTED`, exactly those of the endpoints its path calls, pre-check
    included, as GitHub enforces them on a private repository; `metadata` read always): branch writes `contents`
    write; `github.merge_base` `contents` write and `pull_requests` read (`app.ON_BRANCH`: it reads the pull request
-   first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
-   (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
+   first, which GitHub refuses to `contents` alone on a private repository); `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
    and approvals, `checks` and `statuses` for green checks and agent CI's gate);
    since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check reads no review comments and no workflow runs - the light-check and review rules of ADR-1153 are the hub's, judged by its merge executor;
@@ -4951,11 +4951,11 @@ Pipeline for every `request_operation`:
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
    (the task's pull requests, the workflow file on the head, the comparisons with the default branch, the dispatch;
    ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
-   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
-   central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
+   check, `pull_requests` read; `ops.READ_CONTENTS`: the conflict watch (`github_pr_watch`) of a linked pull
+   request the hub's reader does not cover (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
-   new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
+   new branch, a merge of a pull request and the forced move of a rebase, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
    tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
    for any other commit or tree),
@@ -4977,11 +4977,6 @@ Pipeline for every `request_operation`:
    repository (`ops.on_repo`).
    Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do.
-   The branch
-   keeper merges with an App without author, committer and signature (GitHub signs); a keeper merge that needs
-   `workflows` the installation does not grant writes nothing and ends `behind` with the path `.github/workflows/`; its
-   notice gives that reason (an admin grants the App Workflows read and write, or the task merges the base itself with
-   an identity that may).
    A retried
    `github.rebase` of an App takes the commits an earlier attempt wrote onto the branch (by parent, tree and message),
    and an App not installed on the upstream reads the upstream's tip with the operation's own token.
@@ -5065,7 +5060,6 @@ Pipeline for every `request_operation`:
     and the query and the variables of a GraphQL request except its node IDs (`clientMutationId` is a free text and is judged), judged by the path of GraphQL's absolute URL; a path that is not in the list is not judged;
     tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable),
     which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged.
-    The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded
 - Type: comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`)
   - Steps: first, for an A38 review comment with a pass lane, its model (KONZEPT E-80, `github.a38_models`): `GET /v1/device/tasks/{task}` of the session's own task at the hub (`device_api.session_models`:
     the `model_id` of every subagent session) → every pass lane's `model_number` one of them, `model` its label in the packaged model catalog, `provider` its family's provider (`PROVIDERS`), else `params_invalid` `a38_models: …`; a hub that cannot be read `upstream_error`;
@@ -5166,7 +5160,7 @@ Pipeline for every `request_operation`:
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
 Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-holds-up-work.md) admits every request by
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
-not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
+not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own operation requests; background work for it is not counted); a held request
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again, below a
@@ -5181,8 +5175,7 @@ of the kept answers is the token's digest, for a GitHub App's installation token
 repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
 operation type the one permission set of the read token, so they share one key per installation and repository
 (ADR-1052 section 1).
-The branch
-keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
+The conflict watch's rounds (`github_pr_watch`) read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
 GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) addendum 1, `github.events`, platform devices only): the
@@ -5194,7 +5187,7 @@ waits for the checks of its commit; while the feed names a hook of the repositor
 (three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
-event starts the branch keeper's next round early (at least 15 s after the last).
+event starts the next tick of `github_pr_watch` (every `events.TICK_S`, 120 s) early (at least 15 s after the last).
 `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
@@ -5734,7 +5727,7 @@ The note that a copy's post is no longer due changes only the copy that was post
   The executor gives a result's parts only to the device that registered the operation or to the device that asked for its re-delivery; after a move of the session, the new device asks with `redeliver` first and then fetches the parts.
 - **Outcome reads and the branch keeper.**
   They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
-  Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
+  The branch keeper left the runner with ADR-1316 P9a (#1965, decision D-4: the hub detects a conflict and orders its fix, the session makes every commit itself), so the runner carries no keeper export or import; until P8 is built, the runner reports outcomes as today.
 
 The session device's side of the points above is built in `agent_runner.central.session` (part 4 of P4) and not wired yet, since nothing calls it.
 It covers the route with the device's own check of the named executor at its `seq`, the hand-over of its key, the guest's `params` item with the runner's `gitstate` item and the pre-check answer.
