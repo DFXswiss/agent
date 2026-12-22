@@ -220,7 +220,7 @@ Notes:
 1. `BackgroundPulls` asks per pull: `number state merged mergeable headRefName headRefOid headRepository{nameWithOwner} headRef{target{oid}} baseRefName baseRefOid baseRef{target{oid}} title body changedFiles author{__typename}`.
 2. The callers of `read_pull` in the tick are `keeper.read` (`settled` False), `keeper.watch` (fork pulls), `watch._link_round` and `moved_target.conflicted`.
 3. `CiOpenPulls` asks: `repository{databaseId pullRequests(states: OPEN, first: 100){pageInfo nodes{number title isDraft createdAt headRefName headRefOid baseRefName headRepository{databaseId} labels(first: 100)}}}`.
-4. The approval gate (B-036 to B-048) is off in the shipped policy: `src/agent_runner/github/approval-policy.json` has `"environments": {"dev": false, "stg": false, "prd": false}`.
+4. The approval gate (B-036 to B-048) sends nothing while it is switched off: its switch is the key `environments` of `src/agent_runner/github/approval-policy.json`.
    `approval_gate.run` also returns at once unless the device is a platform device with `APPROVAL_GATE=on` (`placed`).
 5. `Controller._definition` is called from `_waiting_version`, `_followed` (line 2159) and `_accept` (line 2214); how often each runs for a pull that is already followed was not traced.
 6. The review facts (`review_rule.read_sync`, `agent_cli.a38_review.check_comment`) read through `GuardApi`: `GET {r}/pulls/{n}`, `GET {r}/issues/{n}/comments`, `GET {r}/pulls/{n}/files`, `GET {r}/commits/{head}`, compare reads for covering heads, and `REVIEW.md` at the base.
@@ -290,7 +290,7 @@ Starts early after an event:
 - `github/events.py:apply` answers "wake the keeper" for `push` and `pull_request`, and `route` sets `Feed.keeper`.
   `keeper_pause` then waits `KEEPER_MIN_S` and the whole tick runs: watch, keeper and moved target.
 - `github/approval_gate.py:wake` is called from `events.route` for `pull_request`, `pull_request_review`, `issue_comment`, `check_suite`, `workflow_run` and `status`.
-  The gate has no poll besides the `SWEEP_S` sweep, and it is switched off (note 4).
+  The gate has no poll besides the `SWEEP_S` sweep, and it sends nothing while it is switched off (note 4).
 
 Skips work after an event, through the response cache only:
 
@@ -357,7 +357,7 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-022 to B-031 | per attempt or order of the hub, no timer |
 | B-032 | at most 12 rounds x 20 = 240, and each open pull at most 4 |
 | B-033 to B-035 | per merged pull the hub asks facts for |
-| B-036 to B-048 | 0 in production as shipped (note 4) |
+| B-036 to B-048 | 0 while the gate is switched off (note 4) |
 | B-049, B-081 | 1 per App per hour, plus starts |
 | B-050, B-051, B-082 | about 1 mint per token key per hour, 1 installation read per repository per hour |
 | B-054, B-055 | 60 x repositories x ceil(open pulls/100) GraphQL points, REST only as fallback |
@@ -468,8 +468,8 @@ P4 (notices) sends no GitHub request.
 | B-027 | `POST {r}/issues/{n}/comments` | the device's auto-merge, class comment |
 | B-029 | `POST {r}/actions/workflows/{w}/dispatches` | the device's auto-merge, gate dispatch |
 | B-031 | GraphQL mutation `TO_READY` | the device's auto-merge, Ready |
-| B-046 | `POST {r}/check-runs` (`agent/approval`) | the approval gate (off) |
-| B-048 | `POST {r}/actions/runs/{id}/approve` | the approval gate (off) |
+| B-046 | `POST {r}/check-runs` (`agent/approval`) | the approval gate, while its switch is on |
+| B-048 | `POST {r}/actions/runs/{id}/approve` | the approval gate, while its switch is on |
 | B-050, B-082, B-084 | `POST /app/installations/{id}/access_tokens` | token mints with an App JWT |
 | B-053 | `POST /credentials/revoke` | disconnect of a GitHub connection |
 | B-066 | `POST {r}/actions/workflows/ci-after-review-1.yml/dispatches` | the CI controller, gate |
@@ -504,7 +504,7 @@ The verdict codes:
 | B-002 | `c-event` | the hub's mirror of the merge state | one batched read per pair of head and base commit after a `push` | S11 |
 | B-003 | `a + c-event` | `pull_request` every action | the hub's merge-state read per pair of head and base commit | S11 |
 | B-004 | `a` | `push`, `create`, `delete` | none | S11 |
-| B-005 | `a + c-key` | the commit lists of `push` to the base and to the head | the kept compare per pair of commits where the lists are capped or broken | S11 |
+| B-005 | `a + c-key` | the commit lists of `push` to the base and to the head | the kept compare per pair of commits, by the rule of note V-1 | S11 |
 | B-006 | `c-content` | no delivery, the commit object names the tree of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
 | B-007 | `c-content` | no delivery, the tree lists the files of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
 | B-008 | `c-content` | no delivery, file contents of the merge | the read, at most 20 blobs per merge before the archive | - |
@@ -523,31 +523,31 @@ The verdict codes:
 | B-021 | `a + c-event` | `pull_request` every action (state and draft) | the hub's merge-state read per pair of head and base commit | S11 |
 | B-022 | `a` | `pull_request` `closed` with `merged` and `merge_commit_sha` | none | S11 |
 | B-023 | `a + c-event` | `pull_request` every action (state, head, base) | the hub's merge-state read per pair of head and base commit | S11 |
-| B-024 | `a + c-key` | `pull_request_review`, `issue_comment`, `pull_request` | the kept commit list per head | S11 |
-| B-025 | `a + c-event + c-key` | `pull_request`, `pull_request_review`, `check_run`, `check_suite`, `status`, `workflow_run` | the kept files per head and base, and the parsed base files after a `push` | S11 |
+| B-024 | `a + c-key` | `pull_request_review`, `issue_comment`, `pull_request` | one read of the hub when the head moves, kept; the import as note V-4 | S11 |
+| B-025 | `a (conditional) + c-event + c-key` | `pull_request`, `pull_request_review`, `check_run`, `check_suite`, `status`, `workflow_run` | the reads of B-039 and B-041 while conditional, the kept files, the parsed base files | S11 |
 | B-026 | `write` | `pull_request` `closed` with `merged` confirms it | the write | - |
 | B-027 | `write` | `issue_comment` `created` confirms it | the write | - |
 | B-028 | `a` | `pull_request` `synchronize` and `opened` (the head) | none | S11 |
 | B-029 | `write` | `workflow_run` `requested` confirms it | the write | - |
-| B-030 | `a + c-key` | `pull_request` actions with their sender, `issue_comment`, `repository` | the kept files and compares of the review facts | S11 |
+| B-030 | `a + c-key` | `pull_request` actions with their sender, `issue_comment`, `repository` | kept files and compares; the import reads the timeline of every open pull request once | S11 |
 | B-031 | `write` | `pull_request` `ready_for_review` confirms it | the write | - |
 | B-032 | `a` | `pull_request` `closed` with `merged`, `merged_by`, `merge_commit_sha` | none | S11 |
 | B-033 | `a` | `pull_request` `closed` with the head and the base | none | S11 |
 | B-034 | `a + c-event` | `repository` for the default branch, `push` that names the override path | one read of the override per such `push`, the parsed rule kept | S11 |
-| B-035 | `a + c-key + c-event` | `issue_comment`, `pull_request`, `push` that names `REVIEW.md` | the kept files, commit and compares per head, the parsed rules per `push` | S11 |
-| B-036 | `none` | switched off, else `pull_request` every action | none | S11 |
-| B-037 | `none` | switched off, else `pull_request` (the head of each open pull) | none | S11 |
-| B-038 | `none` | switched off, else `pull_request` and the hub's merge state | none | S11 |
-| B-039 | `a` | `check_run`, `check_suite`, `status` | none | S11 |
-| B-040 | `none` | switched off, else the rules kept after `repository_ruleset` | none | S11 |
-| B-041 | `a` | `status` with its `sender` | none | S11 |
-| B-042 | `none` | switched off, else the kept file list per head and base | none | S11 |
-| B-043 | `none` | switched off, else the facts of B-035 and `pull_request_review_thread` | none | S11 |
-| B-044 | `none` | switched off, else the facts of B-035 and kept trees per commit | none | S11 |
-| B-045 | `none` | switched off, no delivery carries an Actions variable | none | S11 |
-| B-046 | `none` | switched off, else a write confirmed by `check_run` | none | S11 |
-| B-047 | `none` | switched off, else `workflow_run` `requested` with its status | none | S11 |
-| B-048 | `none` | switched off, else a write confirmed by `workflow_run` | none | S11 |
+| B-035 | `a + c-key + c-event` | `issue_comment`, `pull_request`, `push` that names `REVIEW.md` | kept files, commit, compares, parsed rules; the import parses the comments of every open pull request once | S11 |
+| B-036 | `none` | with the gate's switch on: `pull_request` every action | none while the gate's switch is off | S11 |
+| B-037 | `none` | with the gate's switch on: `pull_request` (the head of each open pull) | none while the gate's switch is off | S11 |
+| B-038 | `none` | with the gate's switch on: `pull_request` and the hub's merge state | none while the gate's switch is off | S11 |
+| B-039 | `a (conditional)` | `check_run`, `check_suite`, `status` | stays until the comparison of S4 shows V1 of webhook-facts.md holds | S11 |
+| B-040 | `none` | with the gate's switch on: the rules kept after `repository_ruleset` | none while the gate's switch is off | S11 |
+| B-041 | `a (conditional)` | `status` with its `sender` | stays until the comparison of S4 shows the sender equals the creator (F9) | S11 |
+| B-042 | `none` | with the gate's switch on: the kept file list per head and base | none while the gate's switch is off | S11 |
+| B-043 | `none` | with the gate's switch on: the facts of B-035 and `pull_request_review_thread` | none while the gate's switch is off | S11 |
+| B-044 | `none` | with the gate's switch on: the facts of B-035 and kept trees per commit | none while the gate's switch is off | S11 |
+| B-045 | `none` | no delivery carries an Actions variable | none while the gate's switch is off | S11 |
+| B-046 | `none` | with the gate's switch on: a write confirmed by `check_run` | none while the gate's switch is off | S11 |
+| B-047 | `none` | with the gate's switch on: `workflow_run` `requested` with its status | none while the gate's switch is off | S11 |
+| B-048 | `none` | with the gate's switch on: a write confirmed by `workflow_run` | none while the gate's switch is off | S11 |
 | B-049 | `b` | `installation` with its `events` and `permissions` | one read of the hub per App per hour | S5 |
 | B-050 | `c-token` | no delivery, a token is issued | one exchange per token lifetime | - |
 | B-051 | `b` | `installation`, `installation_repositories` | one reconciliation read of the hub per hour | S5 |
@@ -555,15 +555,15 @@ The verdict codes:
 | B-053 | `c-token` | no delivery, the revocation of a token | the call, once per disconnected token | - |
 | B-054 | `a` | `pull_request` every action (state, head, base, draft, labels, title) | none | S10 |
 | B-055 | `a` | `pull_request` every action | none | S10 |
-| B-056 | `a` | `issue_comment` `created`, the command parsed at projection | none | S10 |
+| B-056 | `a` | `issue_comment` `created`, the command parsed at projection | the import parses the comments of every open pull request once | S10 |
 | B-057 | `b` | kept until `member`, `team`, `membership` or `organization` | one read per author, again at most hourly | S10 |
 | B-058 | `c-event` | `push` to the base that names `.agent/ci.json` | one read per such `push`, the parsed definition kept | S10 |
 | B-059 | `c-content` | no delivery, the code the checks run on | one tarball per accepted head | - |
-| B-060 | `a` | `issue_comment`, the A38 review record parsed at projection | none | S10 |
+| B-060 | `a` | `issue_comment`, the A38 review record parsed at projection | the import parses the comments of every open pull request once | S10 |
 | B-061 | `a` | `pull_request` `opened` with the author's ID | none | S10 |
-| B-062 | `a + c-key` | `issue_comment`, `pull_request` | the kept commit and compares per head | S10 |
+| B-062 | `a + c-key` | `issue_comment`, `pull_request` | kept commit and compares; the import parses the comments of every open pull request once | S10 |
 | B-063 | `a` | `workflow_run` with `head_sha` and the workflow's path | none | S10 |
-| B-064 | `a` | `issue_comment`, `pull_request` `labeled` with its time | none | S10 |
+| B-064 | `a` | `issue_comment`, `pull_request` `labeled` with its time | the import, once per open pull request, as notes V-3 and V-4 say | S10 |
 | B-065 | `a` | `workflow_run` with its event, name, status and creation time | none | S10 |
 | B-066 | `write` | `workflow_run` `requested` confirms it | the write | - |
 | B-067 | `a + c-event` | `repository` for the default branch, `push` that names `pr-guard.json` | one read per such `push`, the parsed list kept | S10 |
@@ -576,7 +576,7 @@ The verdict codes:
 | B-074 | `c-key` | the hub's kept file list per head and base | one read per head and base, kept | S10 |
 | B-075 | `c-key` | the hub's kept requirement lines per blob | one read per new ID migration and blob, the parsed lines kept | S10 |
 | B-076 | `c-event` | `push` to the base that names `released.txt` | one read per such `push`, the parsed list kept | S10 |
-| B-077 | `a + c-key` | the commit lists of `push` to the release head and base | the kept compare per pair of commits where the lists are capped | S10 |
+| B-077 | `a + c-key` | the commit lists of `push` to the release head and base | the kept compare per pair of commits, by the rule of note V-1 | S10 |
 | B-078 | `write` | `pull_request` `opened` confirms it | the write | - |
 | B-079 | `write` | `status` confirms it | the write | - |
 | B-080 | `write` | `check_run` `created` and `completed` confirm it | the write | - |
@@ -585,13 +585,23 @@ The verdict codes:
 | B-083 | `c-token + b` | no delivery for the manifest exchange, `installation` for the installations | the operator's setup calls, once per setup | - |
 | B-084 | `c-token` | no delivery, a token is issued | one exchange per build step | - |
 | B-085 | `a` | `push`, `create`, `delete` for the branch head | none | S8 |
-| B-086 | `a + c-key` | the commit lists of `push` to the branch | the kept compare per pair of commits where the lists are capped | S8 |
+| B-086 | `a + c-key` | the commit lists of `push` to the branch | the kept compare per pair of commits, by the rule of note V-1 | S8 |
 | B-087 | `c-content` | no delivery, the recipe files of the build | the read, 2 files per fetch step | - |
 | B-088 | `c-content` | no delivery, the head archive of the build | one tarball per build | - |
 | B-089 | `c-content` | no delivery, the source of an external image | the git transfer, once per build | - |
 | B-090 | `c-token` | no delivery proves that the owner's own token reads the commit | one read per session start with a skill source | - |
 | B-091 | `c-content` | no delivery, the tree of the skill set | one read per commit not kept on disk | - |
 | B-092 | `c-content` | no delivery, the skill files | one read per file of a commit not kept on disk | - |
+
+Notes on the verdicts:
+
+- V-1 (B-005, B-077, B-086): membership of the base tip in the head's known commits proves not behind; every other case, a count and each new branch's first decision use the kept compare.
+- V-2 (B-001 to B-021): a pull request whose repository belongs to an owner without a hook, such as a person's fork, sends no delivery, so the keeper's and the watch's reads of it stay as they are.
+  The share of such reads is production figure F11, the background lane's requests by hooked and unhooked owner.
+- V-3 (B-030, B-064): the import reads the timeline of every open pull request once.
+- V-4 (B-024, B-025, B-035, B-056, B-060, B-062, B-064): the import parses the comments of every open pull request once.
+- V-5 (B-036 to B-038, B-040, B-042 to B-048): the approval gate sends nothing while it is switched off (`src/agent_runner/github/approval-policy.json`, key `environments`, and the device setting `APPROVAL_GATE`).
+- V-6: no row of this part is a tip read that guards a forced ref update, so none carries `c-guard`; the keeper's ref update B-017 sends `force: false`, and the fork sync is a session operation.
 
 ### Rows that needed judgement
 
@@ -601,9 +611,12 @@ The verdict codes:
 - B-023 and B-025: an attempt must ask GitHub today (`UNFRESH_KINDS`); the verdict takes the mirror as that fresh source once its comparison passed, and the merge call itself refuses a moved head.
 - B-024: no rule names `pulls/{n}/commits`; the list is fixed per head, so `c-key`, beside the reviews and comments from deliveries.
 - B-030, B-034 and B-067: `GET {r}` is read only for the default branch, which the `repository` event carries, so that part is `a`.
-- B-036 to B-038, B-040 and B-042 to B-048: the approval gate is switched off in every environment of the shipped policy, so `none`, also for its two writes.
-- B-039 and B-041: helpers the gate shares with the auto-merge attempt, which is live, so they keep the verdict of their facts.
-- B-045: an Actions variable is carried by no delivery and fits no rule; the row is `none` only because the gate is off, and it would need a kept read by event if the gate is switched on.
+- B-036 to B-038, B-040 and B-042 to B-048: the approval gate sends nothing while it is switched off (note V-5), so `none`, also for its two writes.
+- B-039: `checks_of` and `app_runs_of` read check runs and check suites that other Apps created, so `a (conditional)` on V1 of webhook-facts.md; the read stays until the comparison of S4 shows it holds.
+- B-041: `statuses_of` keeps the `creator` of each status and the merge gate trusts it (`status.creator == login`), while the `status` payload has `sender` and no `creator`, so `a (conditional)` on F9.
+- B-025: `merge._decide` uses both `statuses_of` and `app_runs_of`, so its `a` part is conditional as B-039 and B-041.
+- B-039 and B-041 are helpers the gate shares with the auto-merge attempt, so they are not `none`.
+- B-045: an Actions variable is carried by no delivery and fits no rule; it would need a kept read by event once the gate sends requests.
 - B-053: a `POST`, but it is a token revocation, so rule 15 and `c-token`, not `write`.
 - B-062: the guard's check of a comment also reads the head commit and compares for covering heads, so `c-key` beside the facts from deliveries.
 - B-069: contents at a commit, not at a branch head, so immutable per key and `c-key` instead of `c-event`.
@@ -614,10 +627,12 @@ The verdict codes:
 
 ### Counts
 
-- `a`: 20 rows.
+- `a`: 18 rows.
+- `a (conditional)`: 2 rows.
 - `a + c-event`: 6 rows.
 - `a + c-key`: 6 rows.
-- `a + c-event + c-key`, in either order: 2 rows.
+- `a + c-key + c-event`: 1 row.
+- `a (conditional) + c-event + c-key`: 1 row.
 - `c-event`: 6 rows.
 - `c-key`: 7 rows.
 - `c-content`: 11 rows.
@@ -630,12 +645,14 @@ The verdict codes:
 
 ### Per loop after the plan
 
-- Branch keeper: the tick and its two GraphQL batches end; what remains is, per pull the mirror shows as conflicting or with a migration finding, up to 6 git reads plus blobs or one tarball, and 3 writes per merge.
+- Branch keeper: the tick and its two GraphQL batches end, but the compare per moved base and pull does not end: it is kept per pair of commits and asked once (note V-1).
+  What also remains is, per pull the mirror shows as conflicting or with a migration finding, up to 6 git reads plus blobs or one tarball, and 3 writes per merge.
+  For a pull request of an owner without a hook every read of the round stays (note V-2).
 - Conflict watch: every request of its round ends; the hub keeps one `contents` read per `push` that names `CONTRIBUTING.md` and one file list per head and base.
 - Moved target: its REST reads end; the check reads the mirror's state, draft and merge state.
 - Auto-merge facts: the reads of an unsettled attempt, of a dispatch and of a Ready order end; the dispatch and the Ready mutation stay as writes.
 - Auto-merge attempt: its reads end once the mirror is its source; the merge call and the class comment stay, 2 writes per attempt.
-- Approval gate: nothing is sent today; switched on, it would read the mirror and keep 1 check-run write per changed verdict.
+- Approval gate: it sends nothing while it is switched off; switched on, it would read the mirror and keep 1 check-run write per changed verdict.
 - Outcomes: the round and its up to 240 reads per hour end; `pull_request` `closed` books the outcome.
 - Obligations: the reads per merged pull end; the hub keeps the files, commit and compares per head of the review facts.
 - App events read: the device's hourly `GET /app` ends; the hub keeps 1 read per App per hour.
