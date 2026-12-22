@@ -27,11 +27,13 @@
 # change does not build.
 #
 # No concurrency group: GitHub cancels no run of this workflow. With one group per pull request and
-# `cancel-in-progress`, a second run for the same head - another event of the pull request or a re-run of an older
-# run - cancelled the running one, and its cancelled check run stayed on the head and turned the release pull request
-# red although the other run passed (run 51043233105 of #1997, cancelled by attempt 2 of run 51037535471). Without a
-# group every run ends by itself within its one minute and reports on the head it started on: a run of an older head
-# reports on that older head only, a failed run stays red, and no run replaces the result of another.
+# `cancel-in-progress`, a second run for the same head - another event of the pull request, a re-run, or the approval
+# of a run that waited for approval, which GitHub records as its next attempt - cancelled the other one, and the
+# cancelled check run stayed on the head and turned the release pull request red although the other run passed (#1997:
+# the `opened` run 51037535471 waited for approval from 10:45; its approval at 11:14:37 and the `ready_for_review` run
+# 51043233105 at 11:14:38 met in one group, and the latter was cancelled). Without a group every run ends by itself
+# within its one minute and reports on the head it started on: a run of an older head reports on that older head only,
+# a failed run stays red, and no run replaces the result of another.
 name: platform-release-source
 
 on:

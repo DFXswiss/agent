@@ -167,7 +167,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "b0d304253df8108e1f7a28633ea809f51c651859d11f09e1cbef3be525f13f1d",
+    f"{WF}platform-release-source.yml": "116ca6551fb25cbcc6775bad86620c93d3884d70ed26c53030702968c7d60a65",
     f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -263,8 +263,9 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # script keeps the order itself and a superseded run ends green
     RELEASE_GATE_FILE: None,
     # the release source check has no group either: a second run for the same head (another event of the release pull
-    # request or a re-run) cancelled the running one, whose cancelled check run turned the release pull request red
-    # (run 51043233105 of #1997); every run ends within its minute and reports on its own head
+    # request, a re-run, or the approval of a run that waited for approval) cancelled the other one, whose cancelled
+    # check run turned the release pull request red (run 51043233105 of #1997, `ready_for_review`, cancelled by the
+    # approved attempt 2 of the `opened` run 51037535471); every run ends within its minute and reports on its own head
     "platform-release-source.yml": None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
@@ -890,8 +891,9 @@ def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer
     merge conflict (`RELEASE_CONFLICT_RULE`) -, and no concurrency group at the workflow or the job level, so GitHub
     cancels no run and no cancelled check run stays on a release head. The release gate's script keeps the order of
     its runs, and a run that finds a newer judging run ends green (`tests/platform/test_release_gate.py`); a run of the
-    release source check ends within its minute and reports on the head it started on (run 51043233105 of #1997 was
-    cancelled by a second run for the same head and turned the release pull request red)."""
+    release source check ends within its minute and reports on the head it started on (the `ready_for_review` run
+    51043233105 of #1997 was cancelled by the approved attempt 2 of the `opened` run 51037535471 for the same head and
+    turned the release pull request red)."""
     data = load(WORKFLOWS / name)
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
