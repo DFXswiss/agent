@@ -4972,12 +4972,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{session_id, cpus, ticket, epoch, order_sealed}` → `{id, state, reason, target_id, result_sealed}` or `{state: "no_room"}`: the controller's device hands a CI check to the hub, which places it on the first eligible device with room in the same call (ADR-1452 order); `no_room` writes nothing.
-    `ticket` is the digest of the check's key, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB); a repeated ticket answers its placement.
+    `ticket` is the digest of the check's key, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB); a repeated ticket answers its placement, so a device whose answer was lost asks again with the same ticket.
     The target is told `reconcile {}`.
 - Endpoint: `POST /v1/device/ci-placements/poll` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{ids}` (1 to 50) → `{placements}`: the states of the caller's placements, `result_sealed` only with `ended`; another device's ID is left out.
-    A `placed` check whose target was offline for 120 s is placed anew (or `gone` with `lost`), a `running` one whose target was offline for 900 s ends `gone` with `vm_lost`.
+    A `placed` check whose target has been offline for 120 s is placed anew (or `gone` with `lost`), a `running` one whose target has been offline for 900 s ends `gone` with `vm_lost`; both counted from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age.
+    One request places at most one check anew (the next request the next one), and every change is conditional on the state it read, so a report that came in between is never overwritten.
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.

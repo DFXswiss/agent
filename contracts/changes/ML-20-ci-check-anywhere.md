@@ -39,6 +39,13 @@ that is not the caller's.
 - Op `check` takes the optional `fetch: {url}`, the head's short-lived codeload link; with it and without room on the
   device the area hands the check to the hub.
   `result`, `cancel` and `report` answer as for a check of the device.
+- The device a check is placed on passes the order's link into its CI VM, which downloads the head itself (the link
+  on stdin, `area.FETCH_SCRIPT`); its runner downloads nothing and keeps no spool for it (D-2020-14).
+
+## Behaviour of `poll` (no change of a message)
+
+- The offline bounds (120 s placed, 900 s running) count from the time the target went offline, never from the
+  placement's age; one request places at most one check anew; every change is conditional on the state it read.
 
 ## Sealed parts
 

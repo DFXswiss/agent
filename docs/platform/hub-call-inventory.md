@@ -2460,6 +2460,11 @@ A call measured per request only on an older version of its code, only on a smal
 - `device_orders` 0.1, 0.6, 0.2; 0.1; 0.3; one statement; `occupancy.counts` head 1.8, 1.9, 2.1; 1.7; 1.8, base 2.0, 2.2, 2.0; 1.7; 2.2.
 - The second count of statements is the first request of a key in its window, which also writes the generic audit row `request.write` (`agent_hub.http.writelog`).
 - 0 of 630 requests and 0 statements over 100 ms.
+- Measured again by #2098 on 2026-12-22 after its Review 1, on the code of head 7e39bff7 (the statements of `poll` and of the placement anew changed: offline time from `device_presence`, conditional updates, at most one placement anew per request), the same estate, script, work VM and PostgreSQL 16; only the paths whose statements changed.
+- `poll` of one placement 2.4, 1.7, 1.6; 1.4; 4.2; 13 or 19; 0.4.
+- The worst `poll`: `POLL_MAX` (50) IDs of placements on one device offline for an hour, 20 running and 30 placed, each request ending the running ones `vm_lost` in one statement and placing one placed check anew (21 per run, exactly one per request): 29.1, 25.6, 64.9; 24.2; 29.8; 31 to 35; 5.2.
+- `report` `refused` (the placement anew, now conditional) 22.5, 25.8, 67.4; 22.0; 23.5; 29 or 35; 6.1.
+- 0 of 189 requests and 0 statements over 100 ms; `tests/platform/hub/ciplace/test_routes_timing.py` measures the worst `poll` as the path `poll, lost targets`.
 
 ### P2
 

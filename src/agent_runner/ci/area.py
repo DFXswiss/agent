@@ -123,8 +123,9 @@ the admission would start a CI VM now, and otherwise what keeps it (`reason`: no
 admission's reason or the disk room). While the hub names `ci_placements` (the switch `ci_check_anywhere`) and the
 controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room
 and answers `elsewhere`; the controller then names the head's download link (`fetch`), and `check` hands the check to
-the hub (`_remote`), which places it on a device with room. That device fetches the head from GitHub itself and runs
-the check (`placed_check`): the hub stores no copy of code (ADR-631, addendum of 2026-12-12). Without room anywhere,
+the hub (`_remote`), which places it on a device with room. That device runs the check (`placed_check`), and its CI VM
+downloads the head from GitHub itself (`FETCH_SCRIPT`): the hub stores no copy of code (ADR-631, addendum of
+2026-12-12), and the device's runner none either (D-2020-14). Without room anywhere,
 and while the switch is off, the controller keeps the check queued here and names the reason in its status. A
 controller before the reason reads only `fits`.
 

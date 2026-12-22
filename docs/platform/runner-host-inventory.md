@@ -407,10 +407,12 @@ No package introduces or keeps a start that is possible only on the caller's own
 - Package: ML-20
   - Title: A CI check starts on any eligible device with room, never only on its controller's device (ADR-1774 V6)
   - Covered by: pull request #2098 (open, draft), spec 16 §18.1a: the hub places a check its controller's device has no room for on an eligible device of the workgroup with room (`agent_hub.ciplace`, `hub.ci_placement`, behind the switch `ci_check_anywhere`).
-    That device fetches the head from GitHub itself through the short-lived codeload link the controller names (sealed under the workgroup key, no code at the hub) and runs the whole check in its own CI VM, so neither the stream of ML-19 nor the remote shell of ML-18 is needed; the result comes back sealed through the hub
+    That device's CI VM fetches the head from GitHub itself, from inside the VM, through the short-lived codeload link the controller names (sealed under the workgroup key, no code at the hub), and runs the whole check, so neither the stream of ML-19 nor the remote shell of ML-18 is needed; the result comes back sealed through the hub
+  - Decision D-2020-14 of the task (2026-12-22): macOS gets nothing new; the runner on macOS neither downloads the archive nor creates a spool directory for it; it passes the sealed order's link into the CI VM's start, the VM (inside Lima) downloads it with the network it has for everything else, and the runner relays the reports over its existing connection
+  - Note of 2026-12-22: the package's text above named the stream of ML-19 for the head archive; ML-20 no longer needs it, because the target's CI VM downloads the archive itself (the package itself is unchanged)
   - Left: the room is judged by the room rules of the central builds (a free slot and 2 GiB per core) until ML-21 (#2059) and ML-22 bring the free figure; only a device with a CI area announces `ci.placed_check`; the kind `ci` of `agent_hub/capacity/starts.py` stays pinned, now to the device the hub placed the check on
   - Depends on: none on the base branch; with P11a and P11b, which take the controller off the devices
-  - Release first: yes, the hub first (the routes behind the switch), then the runners (runner version 12); the switch is switched on after both
+  - Release first: yes, the hub first (the routes behind the switch), then the runners (one raise file of the runner version, `PR-2098.json`); the switch is switched on after both
   - Owner: no
 
 - Package: ML-21

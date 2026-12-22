@@ -215,7 +215,8 @@ LOST_RUNNING = 20
 _LOST = """
 INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
   target_id, state, created_at, placed_at, started_at)
-SELECT gen_random_uuid(), %(caller)s, 'e' || lpad(to_hex(i), 31, '0'), (%(sessions)s::uuid[])[1 + i %% %(count)s],
+SELECT ('0e' || lpad(to_hex(i), 6, '0') || '-0000-7000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, %(caller)s,
+  'e' || lpad(to_hex(i), 31, '0'), (%(sessions)s::uuid[])[1 + i %% %(count)s],
   %(wg)s, 1, 2, 4096, repeat('o', 2048), %(lost)s, CASE WHEN i <= %(running)s THEN 'running' ELSE 'placed' END,
   %(now)s - interval '2 hours', %(now)s - interval '2 hours',
   CASE WHEN i <= %(running)s THEN %(now)s - interval '2 hours' END
