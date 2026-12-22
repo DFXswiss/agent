@@ -72,7 +72,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import pending
+from agent_hub.models import candidate_rows, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -373,6 +373,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
+        # the prepared candidate lists that hold the record, in this transaction (ADR-1963 section 2)
+        candidate_rows.rebuild_record(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, owner.id, record_id, now)
         return change, account, owner.id
@@ -394,6 +396,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
+        # the record's rows go with the release that ended (ADR-1963 section 6)
+        candidate_rows.rebuild_record(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, identity.owner.id, record_id, now)
         return change, account, identity.owner.id

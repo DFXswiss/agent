@@ -5,8 +5,8 @@ Builds on [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-73](../KONZEPT.md#e-73)
 - Deviates from DESIGN.md: no
-- Summary: The hub keeps one derived row per organization and released subscription with everything the access decision computes for that subscription that does not depend on the session, rebuilt in the transaction of every write that changes it and by a job for rows whose time has passed.
-  The decision reads an organization's rows in one statement, checks in the same statement that every row was built from the current data, and judges a row that was not through the current path; it never trusts a stale row.
+- Summary: The hub keeps one derived row per organization and released subscription with what the access decision judged of that subscription that does not depend on the session and does not change by itself - the release and the record's verdict -, rebuilt in the transaction of a write of the record and by a job right after the start and every minute.
+  The decision reads an organization's rows in one statement together with the readings and need marks it reads anyway, checks in the same statement that every row was built from the current data, and judges a row that was not through the current path; it never trusts a stale row.
   The result of a record's signature check is stored in its row under a MAC with a key only the hub process holds, so a restart leaves nothing to check.
   Membership, the admin role and the device's eligibility are read at selection time, never taken from a row.
 
@@ -28,38 +28,44 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 
 ### 1. The derived table
 
-`hub.access_candidate` holds one row per organization and released further subscription (`org_id`, `credential_id`), with only IDs, flags, figures and times:
+`hub.access_candidate` holds one row per organization, mode and released further subscription (`org_id`, `platform`, `credential_id`; migration `20261222133005_access_candidate`), with only IDs, flags, versions and times:
 
+- the mode: built for a decision with the verified platform state (a platform device's, or the outage check of an organization) or without it - the release rule and the verdict depend on it, so each mode has rows of its own;
 - the release: the owner, whether the use names the organization (`named`) and whether the operator's pool reaches it (`pooled`);
-- the record's verdict (`verified` or `unverifiable`) with its MAC (section 3);
-- the need mark: the measuring device reported the token expired or refused since the record's newest version (`NEEDS_LOGIN` of `agent_hub.models.access`);
-- the limit the hub keeps for it (`exhausted`, `blocked`, `deferred` or none) and its end;
-- the newest reading's windows, each with its used share and its reset as integer milliseconds, whether the reading is readable, and its time;
-- `valid_until`: the earliest time at which the row's content changes by time alone (the end of its limit), None without one;
+- the record's verdict (`verified` or `unverifiable`) with the author's signing key and its MAC (section 3) and the key ID;
 - the versions it was built from (section 2) and the time it was built.
 
-No name, no reading's device, no text of a record and no secret is stored.
-`hub.access_candidate_list` holds one row per organization with the versions of the organization's release set (section 2), so a release that is missing from the table is seen as well.
+No name, no reading, no text of a record and no secret is stored.
+`hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set (section 2), so a release that is missing from the table is seen as well.
 An organization that #1907 adds as a source of releases (an admin's private organization taking the releases of its admin organizations) gets its rows the same way: one more row per organization and release, built by the same rule the decision uses.
+
+What changes by itself or with every reading is not stored: the newest reading and the need mark of every record (`NEEDS_LOGIN` of `agent_hub.models.access`) are read live in the same statement, and the limits the hub keeps by their one existing read (`agent_hub.models.limits.states`).
+They are index reads of the rows the statement joins anyway, so a row is never stale by a reading, a need or a limit, and needs no end of validity and no rebuild when a window resets (amended at the implementation: the first draft stored them with a `valid_until`; measured, reading them live costs less than checking their versions).
 
 ### 2. Versions, and never a stale row
 
-Each row carries the versions of the data it was built from: the record's `version` and `updated_at`, the use's `set_at`, the reading's `fetched_at`, the need's `fetched_at` and cause, the newest change of the limits of its key, and the basis of its verdict (section 3).
+Each row carries the versions of the data it was built from: the record's `version` and `updated_at`, the owner, the use's `set_at` and the key ID of its MAC; the basis of its verdict is bound by the MAC (section 3).
 Each list row carries the organization's log head, the platform log's head and the number and newest `set_at` of the uses that name the organization or the pool.
-The decision reads the organization's rows together with the current versions in one statement.
-A row whose versions differ from the current ones, whose `valid_until` has passed, whose MAC does not verify, and every release the list does not hold while the list's versions differ, is judged through the current path (`released_in`, `shared_rows`, the verdict of `agent_hub.subscriptions.verdict`) in the request, and its row is written again in the request's transaction.
-The rows are rebuilt in the transaction of every write that changes one: a record stored or rotated, a use set, a reading stored, a need reported, a limit written or ended, an entry appended to a membership log or to the platform log, an epoch of an owner's `CK` added.
-The job `access.candidate_rows` rebuilds the rows whose `valid_until` has passed and every row whose versions or MAC do not match, outside any request, right after the hub's start and then every minute.
-A write path that does not rebuild costs time, never a wrong decision: the version check catches it.
+The decision reads the organization's rows of its mode with the current versions in one statement (`agent_hub.models.candidate_rows.READ`), newest change first as the rule orders its releases.
+A row whose versions differ from the current ones or whose MAC does not verify, and every release the list does not hold while the list's versions differ, is judged through the current path in the request.
+That is the release rule `released_in` once for the organization and the verdict of each such record (`agent_hub.subscriptions.verdict.judged`); its row is written again in the request's transaction, and the row of a release that no longer exists is removed.
+The rows are rebuilt in the transaction of a write of a further subscription record and of its use (`PUT` and `DELETE /v1/subscriptions/{id}`, `candidate_rows.rebuild_record`).
+The job `access.candidate_rows` reads every list and both modes of every organization a use names, outside any request, right after the hub's start and then every minute, which builds every row whose versions or MAC do not hold.
+The other writes that move a row - an entry appended to a membership log or to the platform log, an epoch of an owner's `CK` added, a rotation of an owner's records - are left to the job: a write path that does not rebuild costs time in the next request, never a wrong decision, because the version and MAC check catches it.
 
 ### 3. The stored signature verdict
 
 The verdict of a record is `verified` only when the checks of ADR-082 section 9.14 pass: the header, the author as a writer of the owner's records, the signature under the author's key and the epoch of the owner's `CK`.
-Its row stores the verdict with a MAC over the record's ID and owner, the SHA-256 of the record's exact stored bytes (header, ciphertext and signature, each prefixed with its length), the author's signing key, the sorted epochs of the owner's `CK`, the verdict's basis and the key ID.
-The basis is the SHA-256 of the owner's registered identity key, the sorted heads `(org, seq, hash)` of the owner's organizations and the platform log's head: the author's key is derived from exactly these, and every log is fixed by its hash chain up to its head.
-The decision recomputes the digest of the stored bytes and the basis from the statement's result and verifies the MAC; only a row whose MAC verifies over the current digest, epochs and basis gives its verdict without a signature check and without a log verification.
+Its row stores the verdict with a MAC over the key ID, the mode, the record's ID and owner, the verdict, the SHA-256 of the record's exact stored bytes (header, ciphertext and signature, each prefixed with its length), the author's signing key and the verdict's basis, each prefixed with its length (`candidate_rows.mac_of`).
+The basis is the SHA-256 of the owner's registered identity key, the sorted heads `org:seq:hash` of the organizations the owner is an active member of, the sorted epochs of the owner's `CK` and the platform log's head (`candidate_rows.BASIS`): the author's key is derived from exactly these, every log is fixed by its hash chain up to its head, and the epochs decide the last check.
+The statement computes the digest of the stored bytes and the basis from the rows it reads, and the decision verifies the MAC; only a row whose MAC verifies over the current digest and basis gives its verdict without a signature check and without a log verification.
 A row whose MAC does not verify is ignored, and the record is checked again through the current path.
 So a database writer without the hub's key cannot mark a forged record as checked, and a changed record, author key, epoch set, membership log or platform log invalidates the stored verdict.
+A verdict is written only when the owner's basis read again after it was made is the one it was made under, and a verdict of the platform mode only while its platform state is the one at the platform log's head: a log entry appended meanwhile leaves the row to the next read.
+
+The digest is computed in the request, from the stored bytes: measured on a one-core work VM with PostgreSQL 16, hashing 1,000 records of 2 KB of ciphertext takes about 2.3 ms of the statement, which fits the budget, so no column is added to `hub.credential`.
+A stored generated digest column is not possible anyway: `convert_to`, which gives the header's bytes, is not immutable in PostgreSQL.
+The cost grows with the size of the records; at the largest ciphertext a record may have (`MAX_CT_CHARS`) it would not fit, and a digest column kept by a trigger would then be the repair.
 
 ### 4. The key
 
@@ -72,10 +78,11 @@ A rotation is a planned act of the operator; the requests of that window are mea
 
 ### 5. What stays in the request
 
-The decision reads at selection time, never from a row: the session's device's eligibility for the owners (`agent_hub.credentials.eligibility.eligible_owners`), the placements on each candidate, the limits that hold for the session only (a refused model, a refusal of the device's runner), the probation of a record, and the token files of the device.
-The membership and the admin role a release depends on enter the row's versions through the organization's log head, and the release rule is judged again when it moved.
-The selection figure, the release of a used-up subscription and the deferral are computed from the row's windows and limit with the request's time (`product`, `quotas.subscription_state`), so a window that resets needs no rebuild.
-The decision log keeps every candidate as before (`hub.access_decision`).
+The decision reads at selection time, never from a row: the session's device's eligibility for the owners (`agent_hub.credentials.eligibility.eligible_owners`), the placements on each candidate, the limits that hold for it and for the session only (a refused model, a refusal of the device's runner), the probation of a record, and the token files of the device.
+The membership and the admin role a release depends on enter the list's versions through the organization's log head, and the release rule is judged again when it moved.
+The selection figure, the release of a used-up subscription and the deferral are computed from the live reading and limit with the request's time (`product`, `quotas.subscription_state`).
+The row of "My subscriptions" of a candidate (`summary.shared_row`) is made only for the log of a candidate that ends up excluded, as the log shows its figure.
+The decision log keeps every candidate as before (`hub.access_decision`), and the outage check of an organization (`access.org_outage`) reads the same list.
 
 ### 6. Rule E-66
 
@@ -87,8 +94,9 @@ Their storage bound is of the kind `entity`: one row per organization and releas
 
 ## Consequences
 
-- The decision reads one statement for the organization's further subscriptions instead of the release rule, the verdicts and four reads, and it checks no signature and verifies no log for a row that matches, warm or right after a restart.
-- Every write that changes a candidate also writes its rows, in the same transaction; a write that releases a subscription to many organizations writes one row per organization.
+- The decision reads one statement for the organization's further subscriptions and the limits' one read, instead of the release rule, the verdicts and four reads, and it checks no signature and verifies no log for a row that matches, warm or right after a restart.
+- A write of a subscription record writes its rows in the same transaction; a write that releases a subscription to many organizations writes one row per organization and mode with a list.
+- The first decision of an organization and mode without a list, the decision after a log entry or an epoch before the job's next pass, and every decision right after a rotation of the hub's key before the job's first pass judge the candidates that moved in the request, as before this decision; at 1,000 candidates such a request is over 100 ms (named in the hub call inventory, V7 and V33).
 - A database writer without the hub's environment can still remove or change rows; the decision then judges those candidates through the current path, so the worst effect is time, never a forged verdict.
 - The figures before and after, the method and the restart the timing test uses are in the hub call inventory (V7, V33) and the pull request.
 

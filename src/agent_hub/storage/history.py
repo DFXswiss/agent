@@ -753,6 +753,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "access_candidate": (
+            "3c",
+            "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
+            " row and removes the row of a release that no longer exists, owner's decision of 2026-12-22 (migration"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "3c",
+            "the versions of a prepared candidate list, overwritten by its rebuild (ADR-1963, migration"
+            " 20261222133005_access_candidate)",
+        ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),

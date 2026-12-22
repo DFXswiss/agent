@@ -202,6 +202,7 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -220,7 +221,7 @@ from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import dfx, limits, moves, quotas
+from agent_hub.models import candidate_rows, dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
@@ -235,7 +236,7 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Shared, released_in
-from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
+from agent_hub.subscriptions.store import family_reading, reading_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
@@ -640,11 +641,12 @@ class Scope:
 @dataclass(frozen=True)
 class OrgReads:
     """The organization's further subscriptions as `_shared` reads them before it judges them for one session: the
-    releases, their rows of "My subscriptions", the limits the hub keeps for them, those whose token needs a login,
-    and their newest readings by record. Nothing of it depends on the session."""
+    releases, the hub's verdict of each record (in the same order), the limits the hub keeps for them, those whose
+    token needs a login, and their newest readings by record. Nothing of it depends on the session; the releases and
+    verdicts come from the organization's prepared candidate list (`agent_hub.models.candidate_rows`, ADR-1963)."""
 
     releases: list[Any]
-    rows: list[summary.Row]
+    verdicts: list[str]
     held: dict[str, Any]
     stale: set[Any]
     readings: dict[UUID, dict[str, Any]]
@@ -652,12 +654,13 @@ class OrgReads:
 
 @dataclass(frozen=True)
 class Draft:
-    """A candidate before the placements on it are counted: its row of "My subscriptions" (None for one that is gone),
-    the reason it is excluded and the release of a used-up one."""
+    """A candidate before the placements on it are counted: its row of "My subscriptions" (`row`, made when asked:
+    only the log of an excluded candidate shows it, `_figure`; None for one that is gone), the reason it is excluded
+    and the release of a used-up one."""
 
     key: str
     source: str
-    row: summary.Row | None
+    row: Callable[[], summary.Row | None]
     reason: str | None
     until: datetime | None = None
     windows: Sequence[dict[str, Any]] | None = None
@@ -788,14 +791,19 @@ def _first(*found: tuple[bool, str]) -> str | None:
 
 
 def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
-    """What `_shared` reads of the organization's further subscriptions, whatever session asks."""
-    releases = released_in(connection, [str(scope.org)], scope.platform)
-    usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
-    ids = [release.id for release in releases]
-    held = limits.states(connection, [str(found) for found in ids], scope.now)
-    stale = {row[0] for row in connection.execute(NEEDS_LOGIN, (ids,)).fetchall()}
-    rows = summary.shared_rows(connection, usable, scope.now, scope.platform)
-    return OrgReads(releases, rows, held, stale, readings_of(connection, ids))
+    """What `_shared` reads of the organization's further subscriptions, whatever session asks: the releases, verdicts,
+    readings and need marks from the organization's prepared candidate list (`candidate_rows.read`, ADR-1963), and the
+    limits the hub keeps for them."""
+    settings = bound.access()
+    key = None if settings is None else settings.verdict_key
+    prepared = candidate_rows.read(connection, scope.org, scope.platform, scope.now, key)
+    held = limits.states(connection, [str(release.id) for release in prepared.releases], scope.now)
+    return OrgReads(prepared.releases, prepared.verdicts, held, prepared.stale, prepared.readings)
+
+
+def _no_row() -> summary.Row | None:
+    """The row of a candidate that is gone (`Draft.row`)."""
+    return None
 
 
 def _shared(connection: Connection, scope: Scope) -> list[Draft]:
@@ -809,26 +817,30 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     reads = kept.get(org_key)
     if reads is None:
         reads = kept[org_key] = _org_reads(connection, scope)
-    releases, rows, held, stale, readings = reads.releases, reads.rows, reads.held, reads.stale, reads.readings
+    releases, verdicts, held, stale, readings = reads.releases, reads.verdicts, reads.held, reads.stale, reads.readings
     # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
     drafts_key = ("drafts", *org_key, scope.device, scope.family)
     if drafts_key in kept:
         return list(kept[drafts_key])
-    owners = [release.owner for release, row in zip(releases, rows, strict=True) if row.verdict == summary.VERIFIED]
+    owners = [release.owner for release, verdict in zip(releases, verdicts, strict=True) if verdict == summary.VERIFIED]
     eligible = eligible_owners(connection, scope.device, owners)
     found = []
-    for release, row in zip(releases, rows, strict=True):
+    for release, verdict in zip(releases, verdicts, strict=True):
         key = str(release.id)
         reading = readings.get(release.id)
         windows = [] if reading is None else reading["windows"]
-        kind, end = (None, None) if key not in held else (held[key].kind, held[key].until)
+        limit = held.get(key)
+        kind, end = (None, None) if limit is None else (limit.kind, limit.until)
         exhausted = kind == limits.EXHAUSTED
         until = quotas.subscription_state(
             windows, scope.now, limited=exhausted, until=end if exhausted else None, family=scope.family
         )
+        # the row of "My subscriptions" is made only for the log of a candidate that ends up excluded (`_figure`)
+        shared = Shared(release.id, release.owner, bool(release.pooled), release.named)
+        row = partial(summary.shared_row, shared, verdict, reading, limit, scope.now)
         reason = _first(
             # a record the hub's verdict does not verify is in no figure of "My subscriptions", nor here
-            (row.verdict != summary.VERIFIED or UUID(str(release.owner)) not in eligible, NOT_ELIGIBLE),
+            (verdict != summary.VERIFIED or UUID(str(release.owner)) not in eligible, NOT_ELIGIBLE),
             (key in stale, TOKEN),
             (kind == limits.BLOCKED, BLOCKED),
             (until is not None, USED_UP),
@@ -896,7 +908,7 @@ def _files(connection: Connection, scope: Scope) -> list[Draft]:
         figures = list(read["windows"]) if readable else None
         read_at = parse_time(read["fetched_at"]) if readable else None
         key = f"{OPERATOR}:{entry['name']}"
-        found.append(Draft(key, FILE, summary.file_row(read), reason, until, figures, read_at))
+        found.append(Draft(key, FILE, partial(summary.file_row, read), reason, until, figures, read_at))
     return found
 
 
@@ -908,7 +920,7 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
     ).fetchone()
     if row is None or row[1] in known:
         return []
-    return [Draft(row[1], row[0], None, NOT_RELEASED if row[0] == SHARED else TOKEN)]
+    return [Draft(row[1], row[0], _no_row, NOT_RELEASED if row[0] == SHARED else TOKEN)]
 
 
 PLACED = (
@@ -988,7 +1000,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
             measured_at = None if free is None else draft.read_at
         else:
             # an excluded one is ranked by nothing: the log shows the figure "My subscriptions" shows of it
-            free, measured_at = _figure(draft.row, scope.family == quotas.FABLE, scope.now)
+            free, measured_at = _figure(draft.row(), scope.family == quotas.FABLE, scope.now)
         found.append(
             Candidate(
                 draft.key,
@@ -1863,14 +1875,14 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
     (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`). A deferral, a record
     on probation, a refused model, a refusal of a runner and a week per model are no outage; None without one."""
     ends: list[datetime | None] = []
-    releases = released_in(connection, [str(org)], platform)
-    usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
-    held = limits.states(connection, [str(release.id) for release in releases], now)
-    readings = readings_of(connection, [release.id for release in releases])  # one statement for all of them
-    for release, row in zip(releases, summary.shared_rows(connection, usable, now, platform), strict=True):
-        if row.verdict != summary.VERIFIED:
+    settings = bound.access()
+    # the releases, verdicts and readings from the organization's prepared candidate list (ADR-1963)
+    prepared = candidate_rows.read(connection, org, platform, now, None if settings is None else settings.verdict_key)
+    held = limits.states(connection, [str(release.id) for release in prepared.releases], now)
+    for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True):
+        if verdict != summary.VERIFIED:
             continue
-        reading = readings.get(release.id)
+        reading = prepared.readings.get(release.id)
         used, until = quotas.whole_used_up([] if reading is None else reading["windows"], now)
         limit = held.get(str(release.id))
         if limit is not None and limit.kind in (limits.EXHAUSTED, limits.BLOCKED):

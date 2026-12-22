@@ -1378,6 +1378,33 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("attempts", INT),
         ("retry_at", TS),
     ],
+    # the prepared candidate lists of the access decision, derived rows (ADR-1963, migration
+    # 20261222133005_access_candidate)
+    "access_candidate": [
+        ("org_id", U),
+        ("platform", BOOL),
+        ("credential_id", U),
+        ("owner_id", U),
+        ("named", BOOL),
+        ("pooled", BOOL),
+        ("record_version", BI),
+        ("record_updated_at", TS),
+        ("use_set_at", TS),
+        ("verdict", T),
+        ("author_key", B),
+        ("mac", B),
+        ("key_id", T),
+        ("built_at", TS),
+    ],
+    "access_candidate_list": [
+        ("org_id", U),
+        ("platform", BOOL),
+        ("log_seq", INT),
+        ("platform_seq", INT),
+        ("uses", INT),
+        ("uses_set_at", TS),
+        ("built_at", TS),
+    ],
     # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)
     "merge_manager": [
         ("id", U),
@@ -3329,6 +3356,10 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
     # one open decision per occasion, subject and trigger (migration 20261218193348_access_pending)
     "access_pending": ("occasion", "subject", "trigger"),
+    # one row per organization, mode and release, and one list per organization and mode (ADR-1963, migration
+    # 20261222133005_access_candidate)
+    "access_candidate": ("org_id", "platform", "credential_id"),
+    "access_candidate_list": ("org_id", "platform"),
     # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
     # migration 20261215092422_urgency_figure)
     "urgency_figure": ("org_id", "variant"),

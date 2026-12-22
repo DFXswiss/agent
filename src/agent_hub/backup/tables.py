@@ -708,6 +708,16 @@ EXCLUDED: Mapping[str, str] = {
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
     ),
+    "access_candidate": (
+        "the prepared candidate lists of the access decision (ADR-1963, migration 20261222133005_access_candidate),"
+        " derived from the records, uses and logs, their verdicts under a MAC of the hub's own key: a restored hub's"
+        " job access.candidate_rows builds them again, and until then the decision judges every candidate in the"
+        " request"
+    ),
+    "access_candidate_list": (
+        "the versions of the prepared candidate lists (ADR-1963, migration 20261222133005_access_candidate), derived"
+        " like access_candidate and built again with it"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"
