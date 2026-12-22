@@ -251,6 +251,18 @@ A row whose task no longer exists is skipped.
 The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
 
+**The stored responsible task** (amendment of 2026-12-22, pull request #2094, ADR-1191 V47): the owner's rule that longer work leaves the request path ("Every hub call within 100 ms").
+
+- Every pull request keeps its responsible task in `hub.core_pull.responsible_task` (migration `20261222190503_core_pull_responsible_task`): the task of the rules above, null where none applies.
+- The filter by responsible person of the Pull Requests page reads it by the partial index `core_pull_open_responsible` for the person's tasks: the counts, the list of one repository and the list of every open pull request (ADR-1516 sections 6, 10 and 11).
+- Before, each such request ran the rule over every open pull request of the overview setting, or over the person's, and took up to 154 ms on one core beside a backlog of the read log.
+- The database keeps the column in the transaction of every write of its inputs, as it keeps `claimed`: a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed.
+- So a read sees the rule's task at its own snapshot, never an older value: there is no staleness bound and no fallback to the rule.
+- The links are append-only, and the hub deletes no task and moves none to another organization, so nothing else changes the inputs.
+- The writes keep the lock order of `20261214231556_core_pull_claimed`, with a link of role `created` now taking its task's lock shared, as a working link does.
+- The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
+- `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.
+
 ### 7. The read: one indexed query, below 100 ms
 
 - `GET /v1/orgs/{org}/pulls/summary`: per core repository and in total the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `open_issues`, the CI of the listed branches, `read_at`, `read_error` and the reader's state.

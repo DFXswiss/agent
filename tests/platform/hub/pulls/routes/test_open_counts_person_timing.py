@@ -1,18 +1,22 @@
-"""U-HUB-pull-overview person (timing, ADR-1191 V47, rule E-87): `GET /v1/orgs/{org}/pulls/open-counts` and
-`GET /v1/orgs/{org}/pulls/open-list` with a responsible person and without the age, on the volume of
-`test_pull_overview_timing` - 50 repositories with 1,000 pull requests each (900 open), 9,000 of them claimed by two
-persons' tasks, the reader a person with 3,001 tasks - without its backlog of waiting read-log rows (`VOLUME`).
+"""U-HUB-pull-overview person (timing, ADR-1191 V47, rule E-87): the reads of the Pull Requests page with a responsible
+person and the database's maintenance of the stored responsible task (migration
+`20261222190503_core_pull_responsible_task`), on the volume of `test_pull_overview_timing` with its backlog of 100,000
+waiting read-log rows - 50 repositories with 1,000 pull requests each (900 open), 9,000 of them claimed by two persons'
+tasks, the reader a person with 3,001 tasks and 4,000 open pull requests.
 
-Before the repair the person's read scanned every open pull request of the setting and grouped every claimed one
-(`overview._mine`), about 40 ms of statement per request on a work VM of 1 core and about twice that while the hub
-chained a backlog of read-log rows beside it (V47). Now it starts from the person's task links
-(`overview._mine_by_person`) and runs without JIT (the person's estimate passes `jit_above_cost`: 0.5 to 1.3 s of
-compiling) and unprepared. The list of one repository keeps its shape (`_mine` over that one repository, cheaper there)
-and is measured beside it. `CALLS` requests of each read through the hub app as a member's signed request on a real
-PostgreSQL: every single request and every statement the hub records under the two routes (`agent_hub.http.timing`)
-stays below 100 ms - no percentile, no second round (ADR-1191 section 2). The test prints the slowest, p99 and median
-per request and the slowest statement, the figures of the hub call inventory. Marked `timing`: CI runs it without
-coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+Before the stored task the person's count ran the rule of the responsible task over every open pull request of the
+setting at each request (`overview._mine`), up to 154 ms per request on a work VM of 1 core beside that backlog. Now
+the reads take the person's open pull requests by `hub.core_pull.responsible_task` (`overview.mine_sql`, the partial
+index `core_pull_open_responsible`).
+
+Measured, every single one through the hub app as a member's signed request on a real PostgreSQL: `CALLS` requests
+each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person. Every request and every
+statement the hub records under these routes (`agent_hub.http.timing`) stays below 100 ms - no percentile, no second
+round (ADR-1191 section 2). Then each kind of write that maintains the stored task, as single statements of the hub's
+writer: a link, a changed title, a new task (also one whose prefix a title names), a task with 4,500 links closed and
+opened again, and a repository of 1,000 pull requests no longer and again coordinated - each statement below 100 ms,
+and the answer the same afterwards. The test prints the slowest, p99 and median, the figures of the hub call inventory.
+Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -40,13 +45,15 @@ from tests.platform.hub.pulls.routes.test_pull_overview_timing import (
 from tests.platform.hub.quiet import quiet
 
 CALLS = 100
+WRITES = 30
+"""The writes of each kind of maintenance (a close and a reopen: `FLIPS` each)."""
+FLIPS = 3
 BOUND_MS = 100.0
-ROUTES = ("GET /v1/orgs/{org}/pulls/open-counts", "GET /v1/orgs/{org}/pulls/open-list")
-VOLUME = ";".join(part for part in SEED.split(";") if "audit_read_wait" not in part)
-"""The volume of `SEED` without its 100,000 waiting read-log rows (`hub.audit_read_wait`, the backlog of the save's
-measurement, ADR-1191 V51): the hub chains them in the background for many seconds, and on one core every read measured
-meanwhile took about twice as long - the measurement of this read, not the read, would carry that backlog.
-`test_pull_overview_timing` keeps it and measures the same read under it."""
+ROUTES = (
+    "GET /v1/orgs/{org}/pulls/open-counts",
+    "GET /v1/orgs/{org}/pulls/open-list",
+    "GET /v1/orgs/{org}/pulls/open-all",
+)
 
 
 def measure(request: Callable[[], httpx.Response]) -> list[float]:
@@ -61,14 +68,89 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
 
 
 def figures(took: list[float]) -> str:
-    """The slowest, p99 and median request in ms."""
+    """The slowest, p99 and median in ms."""
     ordered = sorted(took)
-    p99 = ordered[len(ordered) * 99 // 100 - 1]
+    p99 = ordered[max(len(ordered) * 99 // 100 - 1, 0)]
     return f"slowest {ordered[-1]:.1f} / p99 {p99:.1f} / median {statistics.median(took):.1f}"
 
 
+def maintain(desk: Desk, tasks: dict[str, str]) -> dict[str, list[float]]:
+    """Each kind of write that maintains the stored responsible task, one statement per transaction of the hub's writer,
+    each statement's time in ms; the state afterwards is the state before (the task open again, the repository
+    coordinated again, the links of the other person's pull requests)."""
+    org, now = desk.scene.org, desk.hub.clock()
+    took: dict[str, list[float]] = {}
+
+    def timed(name: str, statement: str, params: dict[str, Any]) -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            started = time.perf_counter()
+            connection.execute(statement, params)
+            took.setdefault(name, []).append((time.perf_counter() - started) * 1000)
+
+    with desk.hub.pool.connection() as connection:
+        repo_1, repo_20 = (
+            connection.execute(
+                "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s", (org, f"example-org/repo-{n}")
+            ).fetchone()[0]
+            for n in (1, 20)
+        )
+    for number in range(1, 2 * WRITES, 2):
+        # a working link of the other person's task on one of its own pull requests (odd numbers): no answer changes
+        timed(
+            "link",
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+            " VALUES (%(id)s, %(org)s, %(repo)s, %(n)s, %(task)s, %(id)s, 'pushed', 'operation', %(now)s)",
+            {"id": uuid7(), "org": org, "repo": repo_1, "n": number, "task": tasks["theirs"], "now": now},
+        )
+    for number in range(1, WRITES + 1):
+        timed(
+            "title",
+            "UPDATE hub.core_pull SET title = 'Pull ' || number || ' again'"
+            " WHERE repo_id = %(repo)s AND number = %(n)s",
+            {"repo": repo_20, "n": number},
+        )
+    # a title that names the prefix of a task created after it
+    timed(
+        "title",
+        "UPDATE hub.core_pull SET title = 'feedbe01 - named' WHERE repo_id = %(repo)s AND number = 1",
+        {"repo": repo_20},
+    )
+    for index in range(WRITES):
+        timed(
+            "task",
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%(id)s, %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s)",
+            {
+                "id": "feedbe01-0000-7000-8000-000000000001" if index == 0 else uuid7(),
+                "org": org,
+                "wg": tasks["wg"],
+                "owner": tasks["writer"],
+                "now": now,
+            },
+        )
+    for _ in range(FLIPS):
+        # the reader's task of 4,500 `created` links closed and opened again
+        timed(
+            "task closed",
+            "UPDATE hub.task SET state = 'closed', closed_at = %(now)s WHERE id = %(id)s",
+            {"id": tasks["mine"], "now": now},
+        )
+        timed(
+            "task opened again",
+            "UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %(id)s",
+            {"id": tasks["mine"]},
+        )
+        for coordinated in (False, True):
+            timed(
+                "repository coordinated",
+                "UPDATE hub.core_repo SET coordinated = %(c)s WHERE id = %(repo)s",
+                {"c": coordinated, "repo": repo_20},
+            )
+    return took
+
+
 @pytest.mark.timing
-def test_every_request_of_the_person_read_without_age_stays_below_100_ms(
+def test_every_request_and_maintenance_of_the_person_read_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
@@ -80,37 +162,50 @@ def test_every_request_of_the_person_read_without_age_stays_below_100_ms(
         "reader": str(desk.scene.reader.id),
         "writer": str(desk.scene.writer.id),
     }
-    for statement in (VOLUME + ";" + CLAIMS).split(";"):
+    for statement in (SEED + CLAIMS).split(";"):
         if statement.strip():
             owner.execute(statement, {"org": desk.scene.org, "now": now, **tasks})
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     org, reader = desk.scene.org, desk.scene.reader.browser
     assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
     counts, listed = f"/v1/orgs/{org}/pulls/open-counts", f"/v1/orgs/{org}/pulls/open-list"
+    every = f"/v1/orgs/{org}/pulls/open-all"
     mine = {"person": tasks["reader"]}
-    # the warm-up, not measured: the person's even numbers in the claimed repositories, none elsewhere
     half = PULLS // 2 - PULLS // 10
-    answer = {row["repo"]: row["open"] for row in reader.get(counts, params=mine).json()["repos"]}
-    assert [answer[repo] for repo in SETTING] == [half] * CLAIMED + [0] * (REPOS - CLAIMED)
+
+    def answered() -> list[int | None]:
+        answer = {row["repo"]: row["open"] for row in reader.get(counts, params=mine).json()["repos"]}
+        return [answer[repo] for repo in SETTING]
+
+    # the warm-up, not measured: the person's even numbers in the claimed repositories, none elsewhere
+    assert answered() == [half] * CLAIMED + [0] * (REPOS - CLAIMED)
     assert reader.get(listed, params={"repo": "example-org/repo-1", **mine}).json()["open"] == half
+    assert reader.get(every, params=mine).json()["total"] == half * CLAIMED
     recorded = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", recorded)
     took = {
         "open-counts by person": measure(lambda: reader.get(counts, params=mine)),
+        "open-counts by person, age 24h": measure(lambda: reader.get(counts, params={**mine, "age": "24h"})),
         "open-list by person": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1", **mine})),
+        "open-all by person": measure(lambda: reader.get(every, params=mine)),
     }
     snapshot = recorded.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner in ROUTES]
     longest = max(statements, key=lambda kept: kept.largest)
     hub = {f"{route.method} {route.route}": route.largest * 1000 for route in snapshot.routes}
+    written = maintain(desk, tasks)
     # the figures of the hub call inventory
     for name, values in took.items():
         print(f"{name}: {CALLS} requests, {figures(values)} ms at the client")
     at_hub = {name: round(ms, 1) for name, ms in hub.items() if name in ROUTES}
     print(f"at the hub, slowest per route in ms: {at_hub}")
     print(f"the slowest statement {longest.largest * 1000:.1f} ms ({longest.owner}: {longest.shape.text[:100]!r})")
+    for name, values in written.items():
+        print(f"maintenance, {name}: {len(values)} statements, {figures(values)} ms")
     assert snapshot.failures == 0
-    over = {name: [round(ms, 1) for ms in values if ms >= BOUND_MS] for name, values in took.items()}
+    over = {name: [round(ms, 1) for ms in values if ms >= BOUND_MS] for name, values in {**took, **written}.items()}
     assert not any(over.values()), over
     assert all(hub[route] < BOUND_MS for route in ROUTES), hub
     assert longest.largest * 1000 < BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
+    # the same answer after every kind of maintenance, which ended where it began
+    assert answered() == [half] * CLAIMED + [0] * (REPOS - CLAIMED)

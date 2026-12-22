@@ -211,8 +211,10 @@ def test_a_working_link_of_another_task_written_while_a_worker_closes_keeps_the_
 
 def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed) -> None:
     """The locks are per repository and per task: a pull request of another repository, a link of another one and the
-    close of a task without working rows pass at once while a working row is not committed; a `created` link takes no
-    lock of its task, so the close of its task passes too."""
+    close of a task without working rows pass at once while a working row is not committed. Since the stored responsible
+    task (migration `20261222190503_core_pull_responsible_task`) a `created` link takes its task's lock shared like a
+    working row - the rule `created` depends on the task's state -, so the close of its own task waits for it, and the
+    stored task is the rule's after both."""
     scene = desk.scene
     repo, elsewhere = seed.repo("dfxswiss/races"), seed.repo("dfxswiss/elsewhere")
     task, other, idle, creator = (seed.task(scene.wg, scene.writer.id) for _ in range(4))
@@ -221,5 +223,11 @@ def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed)
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), pull_row(seed, elsewhere, 2))
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), link_row(seed, elsewhere, 1, other, "pushed"))
     assert not race(desk, link_row(seed, repo, 1, task, "pushed"), close_task(idle))
-    assert not race(desk, link_row(seed, repo, 1, creator, "created"), close_task(creator))
+    assert race(desk, link_row(seed, repo, 1, creator, "created"), close_task(creator))
     assert [claimed(desk, *pull) for pull in ((repo, 1), (elsewhere, 1), (elsewhere, 2))] == [True, True, False]
+    # the close saw the committed `created` link: repo#1's working row is of an open task, which takes it (`working`)
+    with desk.hub.pool.connection() as connection:
+        stored = connection.execute(
+            "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = 1", (repo,)
+        ).fetchone()[0]
+    assert str(stored) == str(task)

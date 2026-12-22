@@ -646,56 +646,113 @@ def test_the_counts_filter_by_the_responsible_person_of_a_readable_workgroup(des
     assert counted(desk.scene.admin, person=writer)[0] == {"example-org/app": 3, "example-org/lib": 2}
 
 
-def test_the_person_read_from_the_person_side_answers_as_the_read_over_every_open_pull_request(
-    desk: Desk, seed: Seed
-) -> None:
-    """ADR-1191 V47: the counts with `person` start from the person's task links (`overview._mine_by_person`) instead of
-    every open pull request of the setting (`overview._mine`, which the list of one repository without the age and the
-    list of every open pull request still read). Both shapes answer the same, row for row, for every person - with
-    links, a title, a task's person, a closed creating task beside an open one, a task of a workgroup only the admin
-    reads, and someone without any task - seen by a reader and by the admin; and so does the list of each repository
-    with the counts' shape in every page."""
-    w = people_world(desk, seed)
-    # the person-side shape replaced by the former one: the same statement around it
-    person_side = overview._mine_by_person(False)
-    every_open = overview.mine_sql()
-    counts_new = overview._counts(True)
-    assert person_side in counts_new
-    counts_old = counts_new.replace(person_side, every_open)
-    # the list keeps the former shape without the age; the person-side one answers its pages the same
-    list_old = overview._open_list(True)
-    assert every_open in list_old
-    list_new = list_old.replace(every_open, person_side)
-    org, stranger = UUID(seed.org), str(desk.scene.stranger.id)
-    people = (w["writer"], w["admin"], str(desk.scene.reader.id), stranger)
-    compared = 0
+def stored_is_the_rule(desk: Desk, seed: Seed) -> dict[tuple[str, int], str | None]:
+    """Every pull request of the organization: its stored `responsible_task` equals the rule's task
+    (`tasks.responsible`, the read of ADR-1137 section 6 from the rows and the title at this moment); the stored tasks
+    by `(repo_id, number)`."""
     with desk.hub.pool.connection() as connection:
-        for caller in (UUID(str(desk.scene.reader.id)), UUID(str(desk.scene.admin.id))):
-            wgs = overview.readable(connection, org, caller)
-            for person in people:
-                found = overview.candidates(connection, org, UUID(person), wgs)
-                values = {
-                    "org": org,
-                    "stale": overview.STALE_SECONDS,
-                    "now": seed.now,
-                    "user": caller,
-                    "limit": overview.OPEN_LIST_MAX + 1,
-                    **overview._person_params(overview.Person(found)),
-                }
-                new = connection.execute(counts_new, values).fetchall()
-                assert new == connection.execute(counts_old, values).fetchall(), (caller, person)
-                for name in ("example-org/app", "example-org/lib"):
-                    for after in (overview.AFTER_NONE, 3):
-                        paged = {**values, "name": name, "after": after}
-                        listed = connection.execute(list_new, paged).fetchone()
-                        assert listed == connection.execute(list_old, paged).fetchone(), (caller, person, name, after)
-                compared += 1
-                if person == stranger:
-                    assert [count for _name, count in new] == [0, 0]
-    assert compared == 8
-    # the list reads the former shape without the age and the person-side one with it
-    assert overview._mine_of(False) == every_open
-    assert overview._mine_of(True) == overview._mine_by_person(True) != person_side
+        stored = {
+            (str(repo), int(number)): None if task is None else str(task)
+            for repo, number, task in connection.execute(
+                "SELECT repo_id, number, responsible_task FROM hub.core_pull WHERE org_id = %s", (seed.org,)
+            ).fetchall()
+        }
+        rule = tasks.responsible(connection, UUID(seed.org), [(UUID(repo), number) for repo, number in stored])
+    assert stored == {
+        (str(repo), number): None if found is None else found["task_id"] for (repo, number), found in rule.items()
+    }
+    return stored
+
+
+def test_the_stored_responsible_task_is_the_rule_after_every_kind_of_change(desk: Desk, seed: Seed) -> None:
+    """ADR-1191 V47, migration `20261222190503_core_pull_responsible_task`: the filter by responsible person reads the
+    stored `hub.core_pull.responsible_task`, which the database keeps in the transaction of every write of its inputs.
+    It is the rule's task (`tasks.responsible`) for every pull request after each kind of change - pull requests and
+    links written, a link of role `created` and a working link, a task closed and opened again, a title changed, a task
+    created whose prefix a title names and a second one of the same prefix, a repository no longer and again
+    coordinated - and the counts by person follow it."""
+    w = people_world(desk, seed)
+    writer, admin, app, lib = w["writer"], w["admin"], w["app"], w["lib"]
+    counts = counts_path(desk)
+
+    def by_person(person: str) -> dict[str, int]:
+        answer = desk.scene.reader.browser.get(counts, params={"person": person}).json()
+        return {row["repo"]: row["open"] for row in answer["repos"]}
+
+    def link(repo: str, number: int, task: str, role: str) -> None:
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": number,
+                "task_id": task,
+                "operation_id": seed.id(),
+                "role": role,
+                "source": "operation",
+                "at": seed.now + timedelta(minutes=5),
+            },
+        )
+
+    # the world as written: the rule's task everywhere (the title match of app#5 among them)
+    stored = stored_is_the_rule(desk, seed)
+    assert stored[(app, 5)] == w["titled"]
+    assert by_person(writer) == {"example-org/app": 2, "example-org/lib": 2}
+    # a working link of the admin's open task on the writer's app#1: `created` while the creating task is open
+    link(app, 1, w["theirs"], "pushed")
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["mine"]
+    # the writer's creating task closed: the admin's working task takes app#1 and lib#1 stays the closed creator's
+    seed.run(
+        "UPDATE hub.task SET state = 'closed', closed_at = %(now)s WHERE id = %(id)s",
+        {"id": w["mine"], "now": seed.now},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["theirs"]
+    assert by_person(writer) == {"example-org/app": 1, "example-org/lib": 2}
+    assert by_person(admin) == {"example-org/app": 2, "example-org/lib": 1}
+    # opened again: back to the creator
+    seed.run("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %(id)s", {"id": w["mine"]})
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["mine"]
+    # a newer `created` link of the admin's task on app#4, which had none
+    link(app, 4, w["theirs"], "created")
+    assert stored_is_the_rule(desk, seed)[(app, 4)] == w["theirs"]
+    # a title that names a prefix no task has yet, then a task of that prefix, then a second one of it
+    seed.run("UPDATE hub.core_pull SET title = 'cafe0001 - later' WHERE repo_id = %(r)s AND number = 5", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    first, second = "cafe0001-0000-7000-8000-000000000001", "cafe0001-0000-7000-8000-000000000002"
+    for task in (first, second):
+        seed.run(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%(id)s, %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s)",
+            {"id": task, "org": seed.org, "wg": desk.scene.wg, "owner": writer, "now": seed.now},
+        )
+        assert stored_is_the_rule(desk, seed)[(app, 5)] == (first if task == first else None)
+    # back to the writer's titled task, and its repository no longer coordinated: no title match, then again one
+    seed.run(
+        "UPDATE hub.core_pull SET title = %(t)s WHERE repo_id = %(r)s AND number = 5",
+        {"r": app, "t": f"{w['titled'][:8]} - by its title only"},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
+    seed.run("UPDATE hub.core_repo SET coordinated = false WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    seed.run("UPDATE hub.core_repo SET coordinated = true WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
+    assert by_person(writer) == {"example-org/app": 2, "example-org/lib": 2}
+    assert lib  # every pull request of both repositories was compared above
+
+
+def test_the_stored_rule_is_the_rule_of_the_code(desk: Desk) -> None:
+    """The migration's functions carry the rule by rows of `tasks.RESPONSIBLE_BY_ROWS` word for word (the function of
+    one pull request and the grouped pass of a task's close or reopen)."""
+    with desk.hub.pool.connection() as connection:
+        bodies = dict(
+            connection.execute(
+                "SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'hub'::regnamespace"
+                " AND proname IN ('core_pull_responsible_now', 'core_pull_claimed')"
+            ).fetchall()
+        )
+    assert tasks.RESPONSIBLE_BY_ROWS in bodies["core_pull_responsible_now"]
+    assert tasks.RESPONSIBLE_BY_ROWS in bodies["core_pull_claimed"]
 
 
 def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, seed: Seed) -> None:
