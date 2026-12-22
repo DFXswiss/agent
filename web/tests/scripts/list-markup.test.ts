@@ -320,6 +320,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the first ten children of a task (calm pages C3); the full list is a windowed list on its sub-page',
   },
+  // WM-17: the full lists of the watchers and of the work logs are the WindowedLists task.watchers and task.worklogs
+  'src/ui/screens/task/work/TimeField.tsx': {
+    count: 3,
+    reason: 'the three figures of the time, the newest five work logs (calm pages C3) and the three ways of a log',
+  },
+  'src/ui/screens/task/work/WatchersField.tsx': {
+    count: 1,
+    reason: 'the first five watchers (calm pages C3); the person to add is chosen in the shared Picker',
+  },
+  'src/ui/settings/sections/work-notifications/index.tsx': {
+    count: 1,
+    reason: 'one switch per preference key of the registry of notification kinds (a handful)',
+  },
   'src/ui/screens/task/glance/GlancePulls.tsx': {
     count: 1,
     reason:
@@ -453,6 +466,25 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
   },
   'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  // the navigation of work management (ADR-906 section 10, WM-18)
+  'src/ui/work/SidebarTopics.tsx': {
+    count: 2,
+    reason:
+      'the first eight topics of the sidebar and the open one (navigation; the list is the page /o/:org/topics), and ' +
+      'the views of the open topic (a registry of a handful, each package adds one)',
+  },
+  'src/ui/work/HeaderWork.tsx': {
+    count: 1,
+    reason: 'the options of the header search: at most two (the task found, the title search of the overview)',
+  },
+  'src/ui/screens/topics/TopicShell.tsx': {
+    count: 1,
+    reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
+  },
+  'src/ui/screens/tasks/CaptureWork.tsx': {
+    count: 1,
+    reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
+  },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
@@ -589,6 +621,20 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/community/parts.tsx': {
     count: 1,
     reason: 'text and link pieces of one message (at most 2 000 characters, 14-community.md section 3)',
+  },
+  // WM-17: the pieces of a prompt around its mentions, and the people the mention picker shows (at most eight)
+  'src/ui/task-tabs/chat/MentionText.tsx': {
+    count: 1,
+    reason: 'the text and mention pieces of one prompt (a mention names at most 20 people)',
+  },
+  'src/ui/task-tabs/chat/Mentions.tsx': {
+    count: 1,
+    reason: 'the people the mention picker shows: at most eight, a search narrows them',
+  },
+  'src/ui/task-tabs/chat/ChatComposer.tsx': {
+    count: 1,
+    reason:
+      'the mention notices of earlier prompts above the last notice: at most three one by one (`EARLIER` of Mentions.tsx) and one folded line for the older failures, 3 + 1',
   },
   'src/ui/task-tabs/chat/LinkedText.tsx': {
     count: 1,

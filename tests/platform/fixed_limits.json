@@ -736,6 +736,9 @@
   "src/agent_hub/operations/remote.py": {
    "LIST_MAX": "answer"
   },
+  "src/agent_hub/orgs/access.py": {
+   "PAGE_MAX": "page"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -1333,7 +1336,8 @@
    "LIMITS": "resource",
    "MAX_BRIDGE_WAITING": "rate",
    "MAX_DIALED": "rate",
-   "MAX_TUNNELS": "rate"
+   "MAX_TUNNELS": "rate",
+   "SOCKET_PATH_MAX": "external"
   },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
@@ -2519,6 +2523,9 @@
   },
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "LIMIT": "page"
   }
  },
  "slices": {
@@ -2682,6 +2689,9 @@
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   }
  },
  "sql": {
@@ -3404,6 +3414,10 @@
   },
   "contracts/api/org-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
+  },
+  "contracts/api/org-access.response.json": {
+   "/$defs/passkey/properties/session_list/maxItems": "answer",
+   "/properties/members/maxItems": "page"
   },
   "contracts/api/org-log-append.request.json": {
    "/properties/entries/maxItems": "answer",

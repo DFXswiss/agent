@@ -31,6 +31,7 @@ import psycopg
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubDatabase
@@ -190,21 +191,32 @@ def _figures(name: str, seconds: list[float]) -> None:
     )
 
 
-@pytest.mark.timing
-def test_the_device_state_with_the_builds_holds_the_bound(
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def devices(desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> tuple[Actor, Actor, Actor]:
+    """The executor, the runner and the plain device over the seeded estate, before the test's call; the bulk inserts
+    of `_audit` and `_builds` run as marked fixture setup (`tests/platform/hub/statement_budget.py`): the test's own
+    SQL, reported with the test, not hub work."""
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     online(desk, executor)
     runner: Actor = desk.fleet.platform_device()[0]
     plain: Actor = desk.fleet.platform_device()[0]
-    _audit(desk)
+    with statement_budget.fixture_setup("devices"):
+        _audit(desk)
     if not BASE:
         features(desk, executor, "central.builds")
         features(desk, runner, "ci.central_build")
-        _builds(desk, executor, runner, monkeypatch)
+        with statement_budget.fixture_setup("devices"):
+            _builds(desk, executor, runner, monkeypatch)
     quiet(migrated_db, *SEEDED)  # the seed worked off before the first timed request
+    return executor, runner, plain
+
+
+@pytest.mark.timing
+def test_the_device_state_with_the_builds_holds_the_bound(
+    desk: Desk, devices: tuple[Actor, Actor, Actor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executor, runner, plain = devices
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

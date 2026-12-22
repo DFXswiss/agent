@@ -486,6 +486,7 @@ The harness tells agents to wait this way.
 The wait costs one read at its start and one after each event that changed the commit's checks; an event only says
 that something changed - the executor reads the checks themselves, so a forged or partial event never makes a session
 believe CI is green.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.2 proposes that the stored delivery carries the checks' state and the wait costs no read; only a delivery whose signature verified is stored, so a forged event still reaches nobody.
 
 ### A1.6 Monitoring
 

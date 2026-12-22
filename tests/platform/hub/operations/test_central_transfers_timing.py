@@ -45,6 +45,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import channel, device_state, store, transfers
 from agent_hub.central.transfer import KEEP
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_central_transfers import (
@@ -213,6 +214,15 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
         ops.fleet.platform_device()
     found = sorted([scene.executor] + [scene.central() for _ in range(EXECUTORS - 1)], key=lambda actor: actor.id)
     executors = [actor.id for actor in found]
+    # the enrollments above are requests of the hub and count as always; only the bulk inserts below run as marked
+    # fixture setup (`tests/platform/hub/statement_budget.py`)
+    with statement_budget.fixture_setup("seeded"):
+        _routing_bulk(ops, executors)
+    return found
+
+
+def _routing_bulk(ops: Ops, executors: list[str]) -> None:
+    """The membership entries and the archive channels of `seed_routing` at volume, then `ANALYZE`."""
     ops.desk.execute(
         "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id, received_at)"
         " SELECT md5('org-' || (n %% %s))::uuid, n, '{}', md5('entry-' || n),"
@@ -236,7 +246,6 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
         CHANNELS,
     )
     ops.desk.execute("ANALYZE hub.central_channel")
-    return found
 
 
 def figures(name: str, seconds: list[float]) -> dict[str, Any]:
@@ -314,21 +323,38 @@ def register_each_kind(scene: Scene, hub_time: HubTime, session: str, operation:
     hub_time.label = ""
 
 
-@pytest.mark.timing
-def test_the_protocol_holds_the_bound_at_production_volume(
-    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+Seeded = tuple[Scene, str, list[Actor]]
+
+
+@pytest.fixture
+def seeded(ops: Ops) -> Seeded:
+    """The scene, its session and the executors over the seeded estate, before the test's call. The bulk inserts of
+    `seed` and `seed_routing` (its `_routing_bulk`) and the counts of the seed run as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): the test's own SQL, reported with the test, not hub work; the
+    enrollments of `seed_routing` are requests of the hub and count as always."""
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
     session = scene.session()
-    seed(ops, scene, session)
-    assert ops.desk.rows("SELECT count(*) FROM hub.central_transfer") == [(OPERATIONS * TRANSFERS_PER_OPERATION,)]
+    with statement_budget.fixture_setup("seeded"):
+        seed(ops, scene, session)
+        assert ops.desk.rows("SELECT count(*) FROM hub.central_transfer") == [(OPERATIONS * TRANSFERS_PER_OPERATION,)]
+    executors = seed_routing(ops, scene)
+    with statement_budget.fixture_setup("seeded"):
+        assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
+        assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
+    return scene, session, executors
+
+
+@pytest.mark.timing
+def test_the_protocol_holds_the_bound_at_production_volume(
+    ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, session, executors = seeded
     some = ops.desk.rows("SELECT operation_id FROM hub.central_route LIMIT 1")[0][0]
     for text in (
         plan(ops, transfers.ROUTE_NEWEST, some),
         plan(ops, transfers.RECORD, some),
     ):
         assert "Seq Scan" not in text, text
-    executors = seed_routing(ops, scene)
     # the statements of `central` api 3 and of the channel (ADR-538 section 4b), on the seeded record
     since = ops.hub.clock() - KEEP
     for text in (
@@ -341,8 +367,6 @@ def test_the_protocol_holds_the_bound_at_production_volume(
         assert "Seq Scan on central_channel" not in text, text
     assert_bounded_lists(ops, UUID(scene.device.id))
     scene.executor = executors[0]  # the one the routing names
-    assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
-    assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
