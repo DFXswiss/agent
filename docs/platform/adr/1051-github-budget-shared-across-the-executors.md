@@ -311,7 +311,8 @@ When it does not, the reads may still spend their share of the window, `view.rea
 The read floor then holds them once that share is spent, never above the floor of section 3 and never below the margin; the margin stays the write reserve.
 The share is one of the window, not of what is left: a share of what is left would fall with every read, and the reads would drain the budget to the margin view by view.
 With the figures above the reads' share is 1 962 of the hour, and with about 1 200 of them counted, 762 more go before the floor holds them.
-The lanes of section 3 gain two types of work that write (`quota.WRITE_KINDS`): `github.ci_ready` and `github.ci_dispatch`, the hub's orders a device carries out for a finished pull request (`agent_runner.github.automerge.ready`, `dispatch`), whose reads of the head, the draft and the reviews are the pre-checks of the Ready mutation and of the start of the light checks; before, they ran as `other` in the read lane, and a held read lost the hub's order of the head.
+The lanes of section 3 gain two types of work that write (`quota.WRITE_KINDS`): `github.ci_ready` and `github.ci_dispatch`, the hub's orders a device carries out for a finished pull request (`agent_runner.github.automerge.ready`, `dispatch`).
+Their reads of the head, the draft and the reviews are the pre-checks of the Ready mutation and of the start of the light checks; before, they ran as `other` in the read lane, and a held read lost the hub's order of the head.
 The fair share of section 3 and the background floor are unchanged.
 
 ## Rejected alternatives
