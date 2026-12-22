@@ -1270,7 +1270,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
 - Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), worst request and requests at 100 ms or more (hub's measure) in the nine runs of #1942 that kept counts (3f6dc25, c0ff54a, b58f0ab, below): warm 197.7 ms, 172 of 360; after a restart once the job has run 231.0 ms, 360 of 360; before the job `subscriptions.warm_signatures` 308.6 ms, 54 of 54.
 - Per run set and the review's run below.
-- Repair: none yet; for the access decision at 1,000 candidates, an open priority 1 defect, option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
+- Repair: none yet; for the access decision at 1,000 candidates, an open priority 1 defect, option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below); for the attention's read of the task's inputs, #2156 (below).
+- Statement over 100 ms: the attention's read of the task's inputs (`agent_hub.attention.store._INPUTS`, statement 4b1ee7dd74c0 of `read_inputs_all`), which the registration runs when it refreshes its task's record.
+  It took 120.2 ms (140.0 and 123.2 ms in earlier runs) on develop 57db10d in the volume test of #1939 (`test_readying_volume.py`, 1,000,000 links of another task), as #1939's text records.
+  The cause (EXPLAIN ANALYZE, #2156): its correlated `EXISTS` lookups of `hub.pr_link` and `hub.operation` are planned from the column's distinct values, not from the task, so the plan scanned every link (`Seq Scan on pr_link`, 1,000,000 rows removed by the filter).
+  The same lookup of `hub.operation` is the "about 118 ms with every operation in one task" of #1384 below.
+- #2156 asks each lookup for one row in the order of an index that leads with the task (partial indexes `pr_link_task_open` and `operation_task_running`, migration `20261222232441_attention_inputs_open`).
+  Figures, one-core work VM, PostgreSQL 16, 1,000,000 links of another task, the statement alone, 50 runs: develop 59.07, 60.32, 77.74 ms (min, median, slowest); #2156 0.08, 0.09, 1.33 ms.
+  `tests/platform/hub/attention/test_inputs_timing.py` (1,000,000 links and 1,000,000 operations of another task, every single run below 100 ms, custom and generic plan): slowest `read_inputs_all` 4.41 ms, generic plan 0.22 ms; on develop's statement it fails (plan with `Seq Scan on pr_link` and `Seq Scan on operation`, 166.1 ms, statement budget 181.2 ms).
 - Measured: by #1384, #1478, #1842 and #1942; until #1734 held as M31.
 - Until #1734 this entry was M31 (held); its record follows.
 - Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
