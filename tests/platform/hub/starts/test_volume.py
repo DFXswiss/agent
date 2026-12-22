@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.sessions import starts as read
+from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
@@ -47,8 +48,18 @@ FROM hub.session p CROSS JOIN generate_series(1, %(count)s) c WHERE p.org_id = %
 """.replace("{V7}", V7)
 
 
-@pytest.mark.timing
-def test_hundreds_of_sessions_in_one_request(situation: Situation, migrated_db: HubDatabase) -> None:
+@pytest.fixture
+def workgroups(situation: Situation, migrated_db: HubDatabase) -> list[str]:
+    """The workgroups and their tasks and sessions (module docstring), seeded before the test's call as marked fixture
+    setup (`tests/platform/hub/statement_budget.py`): the bulk inserts are the test's own SQL, reported with the test,
+    not hub work."""
+    with statement_budget.fixture_setup("workgroups"):
+        wgs = _seed(situation)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return wgs
+
+
+def _seed(situation: Situation) -> list[str]:
     scene, desk = situation.scene, situation.desk
     wgs = [new_id() for _ in range(WORKGROUPS)]
     with situation.hub.pool.connection() as connection, connection.transaction():
@@ -75,7 +86,12 @@ def test_hundreds_of_sessions_in_one_request(situation: Situation, migrated_db: 
         connection.execute(_CHILDREN, {**values, "count": 3, "depth": 0})
         connection.execute(_CHILDREN, {**values, "count": 1, "depth": 1})
         connection.execute("ANALYZE hub.task, hub.session, hub.event")  # what autovacuum does after a load
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return wgs
+
+
+@pytest.mark.timing
+def test_hundreds_of_sessions_in_one_request(situation: Situation, workgroups: list[str]) -> None:
+    scene, desk, wgs = situation.scene, situation.desk, workgroups
     readable = set(wgs[::2])
     started = time.monotonic()
     response = scene.reader.browser.get(f"/v1/orgs/{desk.org}/session-starts")

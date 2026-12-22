@@ -289,8 +289,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, its choices with each person's open and old pull requests (`#people`) and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
-    - then the whole list (`#list`) with search, filters, orders, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
-    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md); `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
+    - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
+    - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`), "Load more" and "Load all" over pages of 50
+    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, every row with its actions, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
@@ -936,6 +939,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
+  ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
+  It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
+  Each has "Log in now" and "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one; the own mailbox is set, removed and checked under the organization's key.
+  A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
+  A plain member, another organization and a hub with the switch off show nothing of it.
   The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
@@ -2765,6 +2773,16 @@ blocks (§12.3c).
   the prototype's facts (Number, Workgroup, Person, Repository, Topic, Urgency, Ticket status) first.
   Changes of the person, the urgency and the topic stay in
   the one ticket form ("Edit").
+- **Watchers** (`task.watchers`, WM-17, ADR-906 §§9 and 10 "Built by WM-17"):
+  the toggle "Watch" / "Stop watching" with the hub's `watching` (`PUT` / `DELETE /v1/tasks/{task}/watch`);
+  the hub's count and the first five watchers (`GET /v1/tasks/{task}/watchers?limit=5`), "Show all {n} watchers" to `/o/:org/t/:task/watchers`;
+  for a writer "Add a watcher" among the people who read the workgroup (`POST /v1/tasks/{task}/watchers`).
+- **Time** (`task.time`, WM-17):
+  the hub's original and remaining estimate and the time spent of `task_row.time`, and the sums with the children of `time_total`;
+  "Change the estimates" (`PUT /v1/tasks/{task}/fields`) and "Log time" (`POST /v1/tasks/{task}/worklogs`, the note sealed as `task.worklog`);
+  the newest five work logs (`GET /v1/tasks/{task}/worklogs?limit=5`) - live, voided and replaced alike - with "Correct" and "Void" (`POST …/worklogs/{worklog}/void`);
+  "Show all work logs" to `/o/:org/t/:task/worklogs`.
+  Units are presentation: `2w 3d 4h 30m`, a day of 8 hours and a week of 5 days.
 - **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
   a reader without the organization key).
   A writer who is a member changes it in the keyboard menu of WM-06 (`KeyboardMenu`, its choices radio items with
@@ -3659,6 +3677,18 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   from another org, without a dialog.
   An access a
   member has only because it is an admin (ADR-058) is shown as "reads as admin" and has no ungrant control.
+- Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
+  It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
+  The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
+  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
+  Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
+  The details live in the dialog, not in the row, so the rows stay within the page budget of KOR-35.
+  The workgroups stay in the row's own column.
+  Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
+  The card reads on entry, on every change of the log, after a reconnect, when the page is shown again, every minute while it is visible and every five seconds while the totals are counted; a failed read shows its failure with "Reload" (`ReadState`), and while the hub counts anew the card says so (the hub's `counting`; the client decides no state of its own).
+  A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).

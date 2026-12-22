@@ -7,7 +7,8 @@
 
 `vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
 Its last steps delete the VMs of finished test tasks (ADR-112), carry out the operators' `agent-runner vm replace`
-requests and make the fresh VM of every workgroup VM whose instance was found missing (HOT-38).
+requests and make the fresh VM of every workgroup VM whose instance was found missing and whose sessions wait to
+continue (HOT-38).
 
 Both tasks share one `VmManager` per daemon context: `manager_for(context)` builds it on first use from the
 configuration (`limactl` from `PATH`, the daemon's store pool, `$AGENT_RUNNER_HOME/vm/` for the tokens) and keeps it
