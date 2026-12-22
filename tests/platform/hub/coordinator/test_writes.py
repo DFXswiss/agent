@@ -524,7 +524,11 @@ def test_a_rate_limit_or_a_failure_before_the_request_is_a_refusal(key: rsa.RSAP
     assert _executor(exhausted, key).comment(target, "x") == "refused:http_403"
     # a refusal the provider raises for the request itself (a 401 on the POST) is refused with its code: nothing written
     unauthorized = GitHub()
-    unauthorized.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (401, {"message": "Bad credentials"}, {})
+    unauthorized.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (
+        401,
+        {"message": "Bad credentials"},
+        {},
+    )
     assert _executor(unauthorized, key).comment(target, "x") == "refused:unauthorized"
     minting = GitHub()
     original = minting.handler
