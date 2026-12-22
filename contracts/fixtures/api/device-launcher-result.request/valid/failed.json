@@ -1,0 +1,6 @@
+{
+  "schema": "launcher-result/v1",
+  "outcome": "failed",
+  "fault": "limactl",
+  "tail": "FATA[0000] instance already exists"
+}

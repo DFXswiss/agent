@@ -733,10 +733,11 @@ class Report:
 
 @dataclass(frozen=True)
 class Scope:
-    """Who reports, for the audit: the device and the task's newest main session."""
+    """Who reports, for the audit: the device and the task's newest main session; both None when the hub decides a
+    finished link itself (`agent_hub.automerge.hubdecide`), audited with the actor `hub`."""
 
-    device: UUID
-    session_id: UUID
+    device: UUID | None
+    session_id: UUID | None
 
 
 @dataclass
@@ -1030,7 +1031,7 @@ def _audit(
         connection,
         AuditRow(
             at=now,
-            actor_kind="device",
+            actor_kind="hub" if scope.device is None else "device",
             actor_id=scope.device,
             action=AUDIT,
             result="ok",
@@ -1087,6 +1088,10 @@ class Prefetched:
     fresh: frozenset[Key] = frozenset()
     """The links whose watch rows the report stored before this prefetch (`agent_hub.contexts.watch._batch`): their
     `ended` in `links` is current, so `_current` reads it from there instead of `_ENDED`."""
+    hand_overs: int | None = None
+    """The most hand-overs this round tries (`_hand_over`): None for a device's report, whose bound is
+    `HAND_OVERS_PER_REPORT`; the hub's own bound per pass for its decision of finished links
+    (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1416,7 +1421,7 @@ def _hand_over(
     key = _key_of(attempt)
     if (
         memo.waited
-        or len(memo.tried) >= HAND_OVERS_PER_REPORT
+        or len(memo.tried) >= (HAND_OVERS_PER_REPORT if memo.hand_overs is None else memo.hand_overs)
         or _frozen(connection, link.org_id, memo.frozen)
         or _held(connection, link, found, key, memo)
     ):

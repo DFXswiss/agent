@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["joined_at", "timestamp with time zone"],
+    ["last_read_seq", "bigint"],
+    ["muted_at", "timestamp with time zone"],
+    ["muted_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

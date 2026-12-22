@@ -40,7 +40,8 @@ ADR-798: before every request (also a tarball's download) the budget scheduler a
 (`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
 daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
 behind its window, within their session's fair part), else it fails `rate_limited` until the reset (the fair share
-until the budget is on pace, a floor of the hub until its view runs out, `quota.Budget.recheck`), noted for the step
+until the budget is on pace, a floor of the hub until its view runs out, the daemon's own floor at most
+`quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
 that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
@@ -668,12 +669,18 @@ class GitHubClient:
     def _endpoint(self, method: str, target: str) -> str:
         return quota.endpoint_of(method, self._relative(target))
 
+    def count(self, resource: str, endpoint: str, outcome: str) -> None:
+        """One request in the daemon's meter (the monitoring textfile) and in the budget of `resource` (`resource_of`)
+        of this client's identity for the report to the hub (`quota.Budget.tally`, ADR-1914)."""
+        self.meter.count(endpoint, outcome)
+        self.gate.budget(resource).tally(endpoint, outcome)
+
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
-        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the conflict
-        watch skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback,
-        `_held`).
+        or below the daemon's own floor at most `quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the
+        running step (the pipeline holds or waits it; the conflict watch skips) and counted as a hold of its lane
+        (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()
         lane = quota.lane_of(method, kind)
@@ -738,7 +745,7 @@ class GitHubClient:
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
         kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
         if self.cache.fresh(cached, window, self.wall()) and kept:
-            self.meter.count(endpoint, "fresh")
+            self.count(resource_of(self.api_url + relative), endpoint, "fresh")
             return _from_cache(cached)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
             self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
@@ -775,7 +782,7 @@ class GitHubClient:
         key, fixed = self._cache_key(method, target, params)
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
-            self.meter.count(endpoint, "cached")
+            self.count(resource, endpoint, "cached")
             return _from_cache(cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
@@ -811,7 +818,7 @@ class GitHubClient:
         if joined is not None:
             shared = await asyncio.shield(joined)
             if shared is not None:
-                self.meter.count(endpoint, "coalesced")
+                self.count(resource, endpoint, "coalesced")
                 return _from_cache(shared)
         future = self.flights.lead(flight)
         answer: quota.Cached | None = None
@@ -849,14 +856,14 @@ class GitHubClient:
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
-                self.meter.count(endpoint, "not_modified")
+                self.count(resource, endpoint, "not_modified")
                 confirmed = replace(
                     cached, at=self.wall(), generation=ask.generation, scope=ask.scope, touched=ask.touched
                 )
                 assert key is not None  # a kept answer has a key
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
-            self.meter.count(endpoint, "counted")
+            self.count(resource, endpoint, "counted")
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
@@ -1006,7 +1013,7 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)

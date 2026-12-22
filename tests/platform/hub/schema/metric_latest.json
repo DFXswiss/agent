@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["entity_kind", "text"],
+    ["entity_id", "text"],
+    ["ts", "timestamp with time zone"],
+    ["device_id", "uuid"],
+    ["session_id", "uuid"],
+    ["state", "text"]
+  ],
+  "primary_key": ["entity_kind", "entity_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)"
+    ],
+    "primary_key": [
+      "#1832, migration 20261219175412_metric_latest"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261219175412_metric_latest)"
+    ]
+  }
+}

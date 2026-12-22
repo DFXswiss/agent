@@ -15,6 +15,19 @@
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
+  "src/agent_hub/launcher/models.py": {
+   "BOOT_MAX": "size",
+   "EVIDENCE_GROUPS_MAX": "answer",
+   "EVIDENCE_PROCESSES_MAX": "answer",
+   "IMAGES_MAX": "answer",
+   "INSTANCES_MAX": "answer",
+   "RUNNING_MAX": "rate",
+   "TAIL_MAX": "size"
+  },
+  "src/agent_hub/launcher/orders.py": {
+   "QUEUE_MAX": "rate",
+   "SWEEP_LIMIT": "page"
+  },
   "src/agent_hub/subscriptions/orgowned.py": {
    "MAX_ITEMS": "answer",
    "MAX_JOBS": "page"
@@ -50,6 +63,25 @@
   "src/agent_hub/github_access.py": {
    "MAX_INSTALLED": "page"
   },
+  "src/agent_hub/github_budgets/breakdown.py": {
+   "MAX_HOURS": "page",
+   "MAX_TOP": "page"
+  },
+  "src/agent_hub/github_budgets/capacity.py": {
+   "MAX_HOURS": "page",
+   "MAX_LIMITS": "answer",
+   "MAX_LIMIT_ROWS": "page",
+   "limit": "external",
+   "limits": "external"
+  },
+  "src/agent_hub/github_budgets/defects.py": {
+   "SECONDS_MAX": "integer"
+  },
+  "src/agent_hub/github_budgets/hub_meter.py": {
+   "COUNT_MAX": "integer",
+   "TIMESTAMP_MAX": "integer",
+   "limit": "external"
+  },
   "src/agent_hub/github_calls.py": {
    "MAX_KEYS": "answer"
   },
@@ -79,6 +111,10 @@
   "src/agent_hub/health/subscriptions.py": {
    "MAX_TOKEN_CHARS": "size"
   },
+  "src/agent_hub/health/restarts.py": {
+   "MAX_EVENTS_BYTES": "size",
+   "WINDOW_LIMIT": "page"
+  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
@@ -88,6 +124,8 @@
    "MAX_TOKEN_CHARS": "size",
    "MAX_WAIT_SECONDS": "time",
    "ETAGS_MAX": "resource",
+   "ETAGS_MAX_BYTES": "resource",
+   "ETAGS_MAX_ANSWER_BYTES": "size",
    "limit": "external"
   },
   "src/agent_hub/loki/answer.py": {
@@ -1397,6 +1435,9 @@
    "MAX_VCPUS": "integer",
    "PROBE_LIMIT": "size"
   },
+  "src/agent_runner/metrics/guestdisk.py": {
+   "LIMIT": "size"
+  },
   "src/agent_runner/metrics/memory.py": {
    "MAX_COUNT": "integer"
   },
@@ -2179,22 +2220,29 @@
   "src/agent_runner/github/budgets.py": {
    "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
+   "MAX_CALLS": "answer",
    "MAX_EVENTS": "answer",
    "MAX_OWNERS": "answer",
-   "MAX_SESSIONS": "answer"
+   "MAX_SESSIONS": "answer",
+   "MAX_SESSION_CALLS": "answer"
   },
   "src/agent_hub/github_budgets/routes.py": {
    "COUNT_MAX": "integer",
    "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
+   "MAX_CALLS": "answer",
    "MAX_EVENTS": "answer",
    "MAX_OWNERS": "answer",
    "MAX_SESSIONS": "answer",
+   "MAX_SESSION_CALLS": "answer",
    "TIMESTAMP_MAX": "integer",
    "limit": "external"
   },
   "src/agent_hub/github_budgets/store.py": {
-   "limit": "external"
+   "FOLD_MAX_REPORTS": "rate",
+   "FOLD_MAX_WEIGHT": "rate",
+   "limit": "external",
+   "limit_word": "external"
   },
   "src/agent_hub/github_budgets/view.py": {
    "limit": "external"
@@ -2371,6 +2419,10 @@
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external"
+  },
+  "src/agent_hub/automerge/hubdecide.py": {
+   "SCAN_LIMIT": "size",
+   "TRIED_MAX": "size"
   },
   "src/agent_hub/coordinator/carry.py": {
    "MAX_FILES": "external"
@@ -2731,6 +2783,12 @@
   }
  },
  "contracts": {
+  "contracts/api/device-launcher-orders.response.json": {
+   "/properties/orders/maxItems": "answer"
+  },
+  "contracts/api/device-launcher-report.response.json": {
+   "/properties/open_orders/maximum": "integer"
+  },
   "contracts/api/me-step-confirmations.response.json": {
    "/properties/confirmations/maxItems": "page"
   },
@@ -3101,6 +3159,10 @@
    "/properties/account_id/anyOf/0/maximum": "integer",
    "/properties/app_id/maximum": "integer",
    "/properties/installation_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/audit/github.quota_wait.json": {
+   "/properties/held/maximum": "integer",
+   "/properties/seconds/maximum": "integer"
   },
   "contracts/audit/github.head_read_installation.json": {
    "/properties/account_id/anyOf/0/maximum": "integer",
@@ -3504,6 +3566,22 @@
    "/properties/orgs/maxItems": "page",
    "/properties/vms/maxItems": "page"
   },
+  "contracts/api/platform-github-capacity-breakdown.response.json": {
+   "/$defs/part/properties/callers/maxItems": "page",
+   "/$defs/part/properties/endpoints/maxItems": "page",
+   "/$defs/part/properties/tasks/maxItems": "page",
+   "/$defs/share/maximum": "integer",
+   "/properties/by_hour/maxItems": "page",
+   "/properties/hours/maximum": "page",
+   "/properties/top/maximum": "page"
+  },
+  "contracts/api/platform-github-capacity.response.json": {
+   "/$defs/share/maximum": "integer",
+   "/properties/budgets/items/properties/hours/maxItems": "page",
+   "/properties/budgets/items/properties/limits/maxItems": "answer",
+   "/properties/hours/maximum": "page",
+   "/properties/target_share/maximum": "integer"
+  },
   "contracts/api/platform-invites-create.request.json": {
    "/oneOf/0/properties/hours/maximum": "time"
   },
@@ -3733,6 +3811,26 @@
   },
   "contracts/audit/workflow.unarchive.json": {
    "/properties/version/maximum": "integer"
+  },
+  "contracts/launcher/objects.json": {
+   "/$defs/capacity/properties/cpu_cores/maximum": "integer",
+   "/$defs/capacity/properties/load_milli/maximum": "integer",
+   "/$defs/capacity/properties/vm_disks/maxItems": "answer",
+   "/$defs/count/maximum": "integer",
+   "/$defs/evidence/properties/per_parent/maxItems": "answer",
+   "/$defs/evidence/properties/per_user/maxItems": "answer",
+   "/$defs/evidence/properties/processes/maxItems": "answer",
+   "/$defs/health/properties/spawns_running/maximum": "rate",
+   "/$defs/image/properties/size_bytes/maximum": "size",
+   "/$defs/mib/maximum": "integer",
+   "/$defs/numeric_id/maximum": "external",
+   "/$defs/pct/maximum": "integer",
+   "/$defs/pid/maximum": "integer",
+   "/$defs/report/properties/images/maxItems": "answer",
+   "/$defs/report/properties/instances/maxItems": "answer",
+   "/$defs/report/properties/running/maxItems": "rate",
+   "/$defs/start_params/properties/disk_gib/maximum": "integer",
+   "/$defs/start_params/properties/memory_mib/maximum": "integer"
   },
   "contracts/vault/api_key.json": {
    "/properties/tags/maxItems": "answer"
@@ -3983,6 +4081,7 @@
    "/$defs/body_session_file/oneOf/2/properties/paths/maxItems": "answer",
    "/$defs/body_session_hook/properties/rule/maximum": "integer",
    "/$defs/body_session_hook_summary/properties/tools/maxProperties": "answer",
+   "/$defs/body_session_state/oneOf/1/properties/details/properties/exit_status/maximum": "integer",
    "/$defs/body_usage/properties/retry_after/maximum": "time",
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
@@ -4668,7 +4767,11 @@
    "/$defs/timestamp/maximum": "integer",
    "/properties/apps/items/properties/events/maxItems": "answer",
    "/properties/apps/maxItems": "answer",
+   "/properties/budgets/items/properties/calls/items/properties/count/maximum": "integer",
+   "/properties/budgets/items/properties/calls/maxItems": "answer",
    "/properties/budgets/items/properties/limit/maximum": "integer",
+   "/properties/budgets/items/properties/session_calls/items/properties/count/maximum": "integer",
+   "/properties/budgets/items/properties/session_calls/maxItems": "answer",
    "/properties/budgets/items/properties/sessions/maxItems": "answer",
    "/properties/budgets/maxItems": "answer",
    "/properties/owners/maxItems": "answer"
