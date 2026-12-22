@@ -42,6 +42,9 @@ Where the draft is opened:
 - **Task sessions of agent.dfx.swiss** follow the session rules (`images/harness/RULES.md`, section "A task that changes a repository"): `github.create_branch`, `github.commit` with `allow_empty: true`, `github.push`, `github.create_pull_request` with `draft: true`.
   The platform enforces it (contracts/changes/DRAFT-PR.md): the first time a main session writes a file in a repository checkout (also with `workvm_sync` from the work VM), or requests a `github.commit` that changes files and is not refused (also one still pending), while no pull request of its task is known to the session for that repository, it gets the instruction to open the draft at once.
   A subagent is not told: it works for its main session, which opens the task's draft; the subagent's first change still counts for the mark.
+  No pull request starts with merge conflicts ([ADR-2039](platform/adr/2039-no-pull-request-starts-with-merge-conflicts.md), the switch `conflict_free_start`).
+  `github.create_branch` refuses a starting point that does not merge into the current head of `develop` (else the default branch) without conflicts, with `head_conflicts_with_base` and the conflicting files.
+  `github.create_pull_request` refuses a head that does not merge into the current head of its base the same way.
   Ten minutes after the task's first change (`agent_hub.sessions.rows.NO_PR_AFTER`) the open task is marked "no PR" in the task list while it has no linked pull request of its own that is open or merged.
   Reading, research, the empty initial commit and refused, denied or failed operations never trigger it.
 - **The legacy executor flow** opens it with `pr.open`, then `agent github pending` or the equivalent knock-driven scan.

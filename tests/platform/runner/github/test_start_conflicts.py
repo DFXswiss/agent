@@ -1,0 +1,295 @@
+"""ADR-2039: no branch and no pull request starts with merge conflicts (`agent_runner.github.start_conflicts`).
+
+The incident of 2026-12-22 replayed against the GitHub double: a branch created from the branch of an open pull request
+that conflicts with `develop` (`pulls-every-open-pr`), and a pull request into `develop` from a branch built on it
+(`pulls-age-filter`), are refused with the conflicting file named; the same work from the current `develop` passes.
+Then each exemption the decision keeps - a starting point that is not `develop` but merges cleanly, a commit behind
+`develop`, the adoption of an open pull request, a stacked pull request checked against its own base, a release pull
+request that merges cleanly, a repository without `develop`, a head in the identity's fork - and the unknown state,
+which is neither clean nor a conflict. Without the hub's order both executors write as before."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.github import start_conflicts
+from agent_runner.operations.extensions import OperationFailed
+
+from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
+from .conftest import REPO, TOKEN, GitHub
+from .test_executors import execute, fails
+
+SECOND = "octo-org/second"
+FORK = "octo-user/hello"
+APP = "src/app.py"
+
+
+def world() -> dict[str, Any]:
+    """`develop` moved on `src/app.py` after `pulls-every-open-pr` left `main`, which changed the same line: that branch
+    conflicts with `develop`, and so does `pulls-age-filter`, built on it with a change of its own (the incident).
+    `clean-feature` starts from `develop`, `side` from `main` with a change of another file, `stacked` from the
+    conflicting branch. `octo-org/second` has no `develop`: `old` conflicts with its default branch `main`. The fork
+    `octo-user/hello` holds `forkwork` (built on the conflicting branch) and `forkclean` (built on `develop`)."""
+    return {
+        "users": [{"login": "octo-user", "id": 101, "name": "Octo User", "email": None, "tokens": [TOKEN]}],
+        "repositories": [
+            {
+                "full_name": REPO,
+                "branches": [
+                    {
+                        "name": "main",
+                        "commits": [{"message": "Start.", "files": {"README.md": "hello\n", APP: "x = 1\n"}}],
+                    },
+                    {"name": "develop", "from": "main", "commits": [{"files": {APP: "x = 2\n"}}]},
+                    {"name": "pulls-every-open-pr", "from": "main", "commits": [{"files": {APP: "x = 3\n"}}]},
+                    {
+                        "name": "pulls-age-filter",
+                        "from": "pulls-every-open-pr",
+                        "commits": [{"files": {"docs/age.md": "age\n"}}],
+                    },
+                    {"name": "clean-feature", "from": "develop", "commits": [{"files": {"docs/other.md": "o\n"}}]},
+                    {"name": "side", "from": "main", "commits": [{"files": {"README.md": "hello\nside\n"}}]},
+                    {"name": "stacked", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/s.md": "s\n"}}]},
+                ],
+                "pulls": [
+                    {
+                        "title": "Every open pull request",
+                        "head": "pulls-every-open-pr",
+                        "base": "develop",
+                        "draft": True,
+                        "user": "octo-user",
+                    }
+                ],
+            },
+            {
+                "full_name": SECOND,
+                "default_branch": "main",
+                "branches": [
+                    {"name": "start", "commits": [{"files": {APP: "y = 1\n"}}]},
+                    {"name": "main", "from": "start", "commits": [{"files": {APP: "y = 2\n"}}]},
+                    {"name": "old", "from": "start", "commits": [{"files": {APP: "y = 3\n"}}]},
+                ],
+            },
+            {
+                "full_name": FORK,
+                "fork_of": REPO,
+                "branches": [
+                    {"name": "forkwork", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/f.md": "f\n"}}]},
+                    {"name": "forkclean", "from": "develop", "commits": [{"files": {"docs/g.md": "g\n"}}]},
+                ],
+            },
+        ],
+        "installations": [
+            {"id": 31, "account": "octo-org", "repositories": [REPO, SECOND], "users": ["octo-user"]},
+            {"id": 32, "account": "octo-user", "repositories": [FORK], "users": ["octo-user"]},
+        ],
+    }
+
+
+@pytest.fixture
+def double(start_github: Callable[..., GitHub], tmp_path: Path) -> GitHub:
+    github = start_github(world=world())
+    SCRATCH[0] = tmp_path / "tmp"
+    return github
+
+
+SCRATCH: list[Path] = [Path()]
+"""The runner's `tmp_dir` of the test: the merge's contents are kept there while it runs (`snapshot.fresh`)."""
+
+
+@pytest.fixture(autouse=True)
+def ordered() -> Iterator[None]:
+    """The hub's order of the device state (`conflict_free_start` true), forgotten after each test."""
+    start_conflicts.take({start_conflicts.FIELD: True})
+    yield
+    start_conflicts.forget()
+
+
+def run(dsn: str, github: GitHub, body: Callable[[Env], Awaitable[None]]) -> None:
+    async def main() -> None:
+        async with kit_env(dsn, github_url=github.url, github_wall=github.clock) as env:
+            env.context.config.tmp_dir = SCRATCH[0]
+            env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN))
+            await env.add_ck()
+            await body(env)
+
+    asyncio.run(main())
+
+
+def refs(github: GitHub, name: str = REPO) -> dict[str, str]:
+    owner, repo = name.split("/")
+    found = github.double.world.repo(owner, repo)
+    return {} if found is None else dict(found.refs)
+
+
+def pull(head: str, base: str = "develop") -> dict[str, Any]:
+    return {"repo": REPO, "head": head, "base": base, "title": "Work", "body": "Text.", "draft": True}
+
+
+def posted(github: GitHub) -> list[str]:
+    return [path for path in github.paths() if path.startswith("POST ")]
+
+
+def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        # the branch of the incident: from the branch of a pull request that conflicts with develop
+        refused = await fails(
+            env, "github.create_branch", {"repo": REPO, "branch": "pulls-age-filter-2", "from": "pulls-every-open-pr"}
+        )
+        assert (refused.code, refused.retryable) == ("head_conflicts_with_base", False)
+        message = str(refused.message)
+        assert f"Conflicting files (1): {APP}." in message
+        assert "github.create_branch with from develop" in message
+        assert message.isascii()
+        assert len(message) <= 1024
+        assert "refs/heads/pulls-age-filter-2" not in refs(double)
+        # the pull request of the incident: from a branch built on it, into develop
+        refused = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
+        assert refused.code == "head_conflicts_with_base"
+        assert f"Conflicting files (1): {APP}." in str(refused.message)
+        assert "No pull request was opened" in str(refused.message)
+        assert posted(double) == []
+        # the same work from the current develop passes: the branch at develop's head costs no merge
+        before = len(double.paths())
+        made = await execute(env, "github.create_branch", {"repo": REPO, "branch": "fresh", "from": "develop"})
+        assert made["sha"] == refs(double)["refs/heads/develop"]
+        assert not [path for path in double.paths()[before:] if "/compare/" in path]
+        opened = await execute(env, "github.create_pull_request", pull("clean-feature"))
+        assert "existing" not in opened
+
+    run(store_dsn, double, body)
+
+
+def test_without_the_hub_s_order_both_executors_write_as_before(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        start_conflicts.take({start_conflicts.FIELD: False})
+        made = await execute(env, "github.create_branch", {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"})
+        assert made["sha"] == refs(double)["refs/heads/pulls-every-open-pr"]
+        assert "existing" not in await execute(env, "github.create_pull_request", pull("pulls-age-filter"))
+        assert not [path for path in double.paths() if "/compare/" in path]
+
+    run(store_dsn, double, body)
+
+
+def test_the_order_is_taken_from_the_device_state_only_as_true() -> None:
+    start_conflicts.take(None)  # no state: the last order stays
+    assert start_conflicts.ordered()
+    for state in ({}, {start_conflicts.FIELD: "true"}, {start_conflicts.FIELD: 1}, {start_conflicts.FIELD: False}):
+        start_conflicts.take({start_conflicts.FIELD: True})
+        start_conflicts.take(state)
+        assert not start_conflicts.ordered(), state
+    start_conflicts.take({start_conflicts.FIELD: True})
+    start_conflicts.forget()
+    assert not start_conflicts.ordered()
+
+
+def test_a_clean_starting_point_other_than_develop_stays_allowed(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        # another branch that merges cleanly (another file changed)
+        await execute(env, "github.create_branch", {"repo": REPO, "branch": "from-side", "from": "side"})
+        # a commit behind develop (develop contains it): the merge base is the start itself
+        main_sha = refs(double)["refs/heads/main"]
+        assert (await execute(env, "github.create_branch", {"repo": REPO, "branch": "old", "from": main_sha}))[
+            "sha"
+        ] == main_sha
+        # a branch built on develop
+        await execute(env, "github.create_branch", {"repo": REPO, "branch": "on-clean", "from": "clean-feature"})
+
+    run(store_dsn, double, body)
+
+
+def test_an_open_pull_request_is_still_adopted_without_a_check(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        found = await execute(env, "github.create_pull_request", pull("pulls-every-open-pr"))
+        assert (found["number"], found["existing"]) == (1, True)
+        assert not [path for path in double.paths() if "/compare/" in path]
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_stacked_or_release_pull_request_is_checked_against_its_own_base(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        # stacked on the conflicting branch: clean against that base, though it conflicts with develop
+        assert "existing" not in await execute(
+            env, "github.create_pull_request", pull("stacked", "pulls-every-open-pr")
+        )
+        refused = await fails(env, "github.create_pull_request", pull("stacked"))
+        assert refused.code == "head_conflicts_with_base"
+        # a release pull request develop -> main merges cleanly and is not refused
+        assert "existing" not in await execute(env, "github.create_pull_request", pull("develop", "main"))
+        # a missing head is not_found, as GitHub's refusal of the POST
+        assert (await fails(env, "github.create_pull_request", pull("nope"))).code == "not_found"
+
+    run(store_dsn, double, body)
+
+
+def test_a_repository_without_develop_is_checked_against_its_default_branch(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        refused = await fails(env, "github.create_branch", {"repo": SECOND, "branch": "w", "from": "old"})
+        assert refused.code == "head_conflicts_with_base"
+        assert "the current head of main" in str(refused.message)
+        assert f"Conflicting files (1): {APP}." in str(refused.message)
+        await execute(env, "github.create_branch", {"repo": SECOND, "branch": "w", "from": "main"})
+
+    run(store_dsn, double, body)
+
+
+def test_a_head_in_the_identity_s_fork_is_merged_with_the_repository_s_base(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        def routed(branch: str) -> dict[str, Any]:
+            return {"fork": {"repo": FORK, "head": f"octo-user:{branch}"}}
+
+        refused = await fails(env, "github.create_pull_request", pull("forkwork"), data=routed("forkwork"))
+        assert refused.code == "head_conflicts_with_base"
+        assert f"Conflicting files (1): {APP}." in str(refused.message)
+        assert f"GET /repos/{REPO}/compare/{refs(double)['refs/heads/develop']}...octo-user:forkwork" in [
+            path.split("?")[0] for path in double.journal()
+        ]
+        assert posted(double) == []
+        opened = await execute(env, "github.create_pull_request", pull("forkclean"), data=routed("forkclean"))
+        assert opened["fork"] == FORK
+
+    run(store_dsn, double, body)
+
+
+def test_an_unknown_merge_is_neither_clean_nor_a_conflict(store_dsn: str, double: GitHub) -> None:
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"}
+        # GitHub does not answer a read of the merge: retryable, so the pipeline retries within its bounds
+        # (armed for every read: the client itself reads a failed GET again)
+        compare = "GET /repos/{owner}/{repo}/compare/{basehead}"
+        double.faults({"route": compare, "kind": "error", "status": 502, "times": 100})
+        unanswered = await fails(env, "github.create_branch", params)
+        assert (unanswered.code, unanswered.retryable) == ("mergeability_unknown", True)
+        assert "counts neither as clean nor as a conflict" in str(unanswered.message)
+        unanswered = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
+        assert (unanswered.code, unanswered.retryable) == ("mergeability_unknown", True)
+        double.double.plan.clear()
+        # a tree GitHub lists only truncated: a repetition would compute the same, so not retryable
+        double.faults({"route": "GET /repos/{owner}/{repo}/git/trees/{tree}", "kind": "truncated", "times": 100})
+        unlisted = await fails(env, "github.create_branch", params)
+        assert (unlisted.code, unlisted.retryable) == ("mergeability_unknown", False)
+        assert "github.create_branch with from develop" in str(unlisted.message)
+        double.double.plan.clear()
+        # nothing was created in any of them
+        assert "refs/heads/w" not in refs(double)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_the_refusal_names_at_most_twenty_files() -> None:
+    start = start_conflicts.Start(REPO, "develop", "a" * 40, "b" * 40, "topic", REPO, "b" * 40)
+    paths = [f"src/f{number:02}.py" for number in range(25)]
+    failed = start_conflicts.pull_refused(start, paths)
+    assert isinstance(failed, OperationFailed)
+    message = str(failed.message)
+    assert "Conflicting files (25): src/f00.py, " in message
+    assert "src/f19.py and 5 more." in message
+    assert "src/f20.py" not in message

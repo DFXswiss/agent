@@ -1,0 +1,69 @@
+# ADR-2039: No branch and no pull request starts with merge conflicts
+
+Status: Accepted (2026-12-22), behind the switch `conflict_free_start` (`src/agent_hub/features.json`).
+Builds on [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 (the merge without the git binary), ADR-497 and ADR-608 (the conflict watch of open pull requests) and [ADR-820](820-a-device-decides-nothing.md).
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
+- Deviates from DESIGN.md: no
+- Summary: `github.create_pull_request` opens a pull request only when its head merges into the current head of the given base without conflicts, and `github.create_branch` creates a branch only from a starting point that merges into the current head of the working branch without conflicts.
+  Conflicting files refuse the operation with `head_conflicts_with_base`, a merge that cannot be told with `mergeability_unknown`; nothing is created in either case.
+
+## Context
+
+On 2026-12-22 a session created the branch `pulls-age-filter` from `pulls-every-open-pr`, the branch of the open pull request #2021, which already conflicted with `develop`.
+Its pull request #2038 into `develop` had all those conflicts from its first minute, with an empty start commit as its only own change.
+The owner ordered that this can never happen again.
+
+CONTRIBUTING.md already says "Branch from develop"; that rule did not prevent it.
+The platform tells conflicts of pull requests that exist (`agent_runner.github.watch`, `agent_runner.github.keeper`, the hub's state of the core pull requests), but nothing checked a branch or a pull request when it was created.
+
+## Decision
+
+1. **The check.**
+   The executor of `github.create_pull_request` merges the head with the current head of the given base before its `POST`.
+   The executor of `github.create_branch` merges the resolved starting point with the current head of the repository's working branch before it writes the ref: `develop` where the repository has it, else its default branch.
+   Conflicting files refuse the operation with the operation error code `head_conflicts_with_base` (not retryable); its message names up to 20 conflicting files, how many more, and the way out.
+   Nothing is created.
+2. **The merge is the platform's existing one.**
+   It is the merge `github.merge_base` and the conflict watch compute (`watch._paths`): the merge base from GitHub's compare, the trees of merge base, base tip and head, `merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the contents of those files.
+   A head contained in the base tip, or a base tip contained in the head, merges without conflicts and needs no further read; a branch created at the working branch's head needs no compare at all.
+   Every conflict the merge lists counts, as it does for `github.merge_base`; GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
+3. **The way out** is in the message.
+   For a pull request: create a new branch from the current base and carry the own change over, or, when the work builds on another open pull request, open it with that pull request's branch as its base.
+   For a branch: create it from the working branch; work that must build on a conflicting branch waits until that branch merges into the working branch without conflicts.
+   `github.merge_base` is no way out before a pull request exists, as it merges into a pull request.
+4. **Unknown is neither clean nor a conflict.**
+   A read GitHub did not answer (`unreachable`, a server error) ends the attempt with `mergeability_unknown`, retryable.
+   The bounded retry is the operation pipeline's existing one, three more attempts after 2, 8 and 30 seconds, then the operation fails retryable; the device adds no retry policy of its own (ADR-820).
+   A rate limit keeps its own handling: the pipeline holds the operation for GitHub's quota.
+   A merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only truncated - is `mergeability_unknown` as well, not retryable, as a repetition would compute the same; its way out, starting from the current base, always passes.
+   Nothing is created before the check answered.
+5. **No base is exempt; the semantics are exact instead.**
+   - The given base of a pull request is the one checked, never `develop` by default: a stacked pull request whose base is another pull request's branch is checked against that branch.
+   - An open pull request of the same head and base is still answered as before (`existing`, or the session's own after a lost answer), without a check: the look for it comes first.
+   - A release pull request `develop` -> `staging` or `staging` -> `main` is opened by the release automation, not by the platform's operations, and CONTRIBUTING forbids a session to open one; if one is opened through the platform it is checked like any other, and a release head that conflicts with its base is a conflict to resolve before the release.
+   - A back-merge and a branch that resolves a conflict are created from the base and take the other side in with a merge commit afterwards: at creation they start from the base and pass.
+   - A starting point other than the working branch that merges into it without conflicts stays allowed: another branch, a commit behind the working branch, a tag.
+   - A starting point without a common history with the working branch (an orphan branch such as `gh-pages`) is no work on the working branch and stays allowed; GitHub itself refuses a pull request between unrelated histories.
+   - A head in the identity's fork (HOT-33) is read in the fork and compared as `<fork owner>:<branch>`, as GitHub compares across a fork network; the base and the merge base are read in the repository.
+   - A repository without `develop` is checked against its default branch.
+6. **Not covered.**
+   A pull request opened with `gh pr create`, on GitHub's web page or by a local agent outside the platform's operations, and a branch a local agent pushes with git, pass none of these executors.
+   The conflict watch still tells a conflict of such a pull request once it is linked to a task.
+7. **Where it runs.**
+   The check runs in the operation's execution, in the runner's executors of the two types, with its outcome in the operation's result or error.
+   It is no hub request path: every Agent API endpoint and every statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)), and a merge of three trees with GitHub reads takes seconds.
+   It is no coordination in the sense of [E-88](../KONZEPT.md#e-88): it watches no pull request and tells nobody, it is a precondition of the one write the session asked for, made with the same identity and the same reads the executor already makes.
+   It decides nothing of its own ([E-76](../KONZEPT.md#e-76)): the hub orders it through the device state, the rule is fixed, and the retries are the pipeline's.
+   The reads of GitHub at execution time are those of every GitHub executor today; [E-93](../KONZEPT.md#e-93), which moves every read to the central synchronizer, has no database fact for a branch a session pushed seconds ago, and the check moves with the executors when E-93 is built.
+8. **The switch.**
+   The behaviour is behind the feature switch `conflict_free_start`: the hub names it as the boolean `conflict_free_start` in the device state (`agent_hub.sessions.device_state`), and the runner takes it with every device state (`start_conflicts.take`).
+   Off, and towards a runner of an older release or a device state of an older hub, both executors write as before.
+   The runner version rises to 9 with the kind `rule`; the hub's minimum does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+9. **Older guests** know neither code: a guest without the contract change `ADR-2039` reads `head_conflicts_with_base` as `conflicts_unresolved` and `mergeability_unknown` as `upstream_error`, each with its message (`guest_features.STARTS`).
+
+## Consequences
+
+- A session that branches from a conflicting branch learns it before any work, with the files named.
+- Each refused or checked creation costs a few GitHub reads more: the working branch's head, one compare and, only when the two sides diverged, three tree listings and the contents of the files both sides changed.
+- The tests replay the incident against the GitHub double and cover every point of section 5 and the unknown state (`tests/platform/runner/github/test_start_conflicts.py`).

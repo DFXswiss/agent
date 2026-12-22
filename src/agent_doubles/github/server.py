@@ -1809,13 +1809,24 @@ class _Handler(DoubleHandler):
             raise not_found()
         return 200, render.git_commit(self.double.urls, call.the_repo, sha), []
 
+    def _network_ref(self, repo: Repo, text: str) -> str | None:
+        """A ref of the compare: `<owner>:<ref>` names a ref of `owner`'s fork of `repo` (or of `repo` itself for its
+        own owner), as GitHub compares across a fork network; anything else resolves in `repo`."""
+        owner, sep, ref = text.partition(":")
+        if not sep:
+            return repo.resolve(text)
+        if owner.lower() == repo.owner.lower():
+            return repo.resolve(ref)
+        fork = self.double.world.fork_of(repo, owner)
+        return None if fork is None else fork.resolve(ref)
+
     def _r_compare(self, call: Call) -> Result:
         basehead = call.params["basehead"]
         base_ref, sep, head_ref = basehead.partition("...")
         if not sep:
             base_ref, sep, head_ref = basehead.partition("..")
         repo = call.the_repo
-        base, head = repo.resolve(base_ref), repo.resolve(head_ref)
+        base, head = repo.resolve(base_ref), self._network_ref(repo, head_ref)
         if not sep or base is None or head is None:
             raise not_found()
         if repo.merge_base(base, head) is None:

@@ -307,6 +307,10 @@ Operation types and parameter examples:
   When the account may write the repository, the branch and the pull request are in the repository itself.
   A
   conflict of a pull request from the task's own fork branch is merged on that branch like any other.
+  A starting point that does not merge into the current head of the repository's working branch (`develop`, else the
+  default branch) without conflicts is refused with `head_conflicts_with_base`, which names the conflicting files,
+  and nothing is created (ADR-2039, the switch `conflict_free_start`): create the branch from the current working
+  branch instead, never from the branch of a pull request that conflicts with it.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
@@ -323,6 +327,13 @@ Operation types and parameter examples:
 - `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
   for, a pull request without one is refused):
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
+  A head that does not merge into the current head of the given base without conflicts is refused with
+  `head_conflicts_with_base`, which names the conflicting files, and no pull request is opened (ADR-2039, the switch
+  `conflict_free_start`): create a new branch from the current base and carry your own change over, or, when your
+  work builds on another open pull request, name that pull request's branch as `base`.
+  An open pull request of the same head and base is answered as before.
+  `mergeability_unknown` means the platform could not tell whether the head merges without conflicts; nothing was
+  created, so request it again later or start from the current base.
 - `github.comment` – comment on an issue or a pull request.
   For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
