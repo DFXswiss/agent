@@ -9,7 +9,7 @@ sample was stored since the last pass for an earlier step (`stored_at` of `hub.s
 missed): the steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
 
 **First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
-first pass after the release, `RECORDS` and `SAMPLED`) is computed over the whole span of its step in pieces of at most
+first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces of at most
 `PIECE_SECONDS`, on the grid of the step, so every statement reads at most a week of samples of at most `BATCH`
 records. Fills run after the advance and stop starting once the pass has run `BUDGET_SECONDS`; what is left is filled
 by the next passes (`discovered` of the pass row stays false until every series is filled), and its course has no
@@ -77,23 +77,29 @@ PASSED = (
     " ON CONFLICT (id) DO UPDATE SET prepared_at = EXCLUDED.prepared_at, seen_at = EXCLUDED.seen_at,"
     " discovered = EXCLUDED.discovered"
 )
-KNOWN = "SELECT series, step, since, prepared_at FROM hub.subscription_course_series"
+KNOWN = (
+    "SELECT series, step, since, prepared_at FROM hub.subscription_course_series"
+    " WHERE (series, step) > (%(series)s, %(step)s) ORDER BY series, step LIMIT %(page)s"
+)
+"""One page of the prepared series after a key, along the primary key (`_known`)."""
 DIRTY_RECORDS = (
     "SELECT credential_id, min(bucket) FROM hub.subscription_sample WHERE stored_at >= %s GROUP BY credential_id"
 )
 """Per record the earliest bucket stored since a time (index `subscription_sample_stored`)."""
 DIRTY_FILES = "SELECT min(bucket) FROM hub.operator_sample WHERE stored_at >= %s"
-RECORDS = (
-    "SELECT r.id FROM hub.credential r WHERE (r.kind = 'claude_subscription' OR (r.kind = ANY(%(kinds)s)"
-    " AND r.is_primary)) AND r.id > %(after)s ORDER BY r.id LIMIT %(page)s"
-)
-"""One page of the records that can have samples (`history.UPSERT_SAMPLE`, `history.record_family_reading`)."""
 SAMPLED = (
-    "SELECT c.id FROM unnest(%s::uuid[]) c(id) WHERE EXISTS"
-    " (SELECT 1 FROM hub.subscription_sample s WHERE s.credential_id = c.id) ORDER BY c.id"
+    "WITH RECURSIVE r(id, n) AS ("
+    "SELECT (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.credential_id > %(after)s"
+    " ORDER BY s.credential_id LIMIT 1), 1"
+    " UNION ALL SELECT (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.credential_id > r.id"
+    " ORDER BY s.credential_id LIMIT 1),"
+    " r.n + 1 FROM r WHERE r.id IS NOT NULL AND r.n < %(page)s"
+    ") SELECT id FROM r WHERE id IS NOT NULL ORDER BY id"
 )
-"""Those of a page that have a sample: through the primary key, one probe each."""
+"""One page of the records with a sample after `after`, by a loose scan of the samples' primary key: one probe per
+record with samples, never a read of the credentials without any (`_discovered`)."""
 PAGE = 2000
+"""The rows of one page of `KNOWN` and `SAMPLED`."""
 SERIES = (
     "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
     " WHERE step = %s AND series = ANY(%s)"
@@ -259,21 +265,28 @@ def _start(known: tuple[datetime, datetime] | None, dirty: datetime | None, wind
 
 
 def _discovered(context: Any) -> list[str]:
-    """Every record with a sample, page by page (`RECORDS`, `SAMPLED`)."""
+    """Every record with a sample, page by page (`SAMPLED`)."""
     found: list[str] = []
     after = ZERO
     while True:
         with transaction(context.pool) as connection:
-            page = [
-                row[0]
-                for row in connection.execute(
-                    RECORDS, {"kinds": history.FAMILY_KIND_LIST, "after": after, "page": PAGE}
-                ).fetchall()
-            ]
-            if not page:
-                return found
-            found.extend(str(row[0]) for row in connection.execute(SAMPLED, (page,)).fetchall())
+            page = [row[0] for row in connection.execute(SAMPLED, {"after": after, "page": PAGE}).fetchall()]
+        found.extend(str(record) for record in page)
+        if len(page) < PAGE:
+            return found
         after = page[-1]
+
+
+def _known(connection: Any) -> dict[tuple[str, int], tuple[datetime, datetime]]:
+    """Every prepared series with its start and its preparation, page by page (`KNOWN`)."""
+    found: dict[tuple[str, int], tuple[datetime, datetime]] = {}
+    after: tuple[str, int] = ("", 0)
+    while True:
+        page = connection.execute(KNOWN, {"series": after[0], "step": after[1], "page": PAGE}).fetchall()
+        found.update({(str(row[0]), int(row[1])): (row[2], row[3]) for row in page})
+        if len(page) < PAGE:
+            return found
+        after = (str(page[-1][0]), int(page[-1][1]))
 
 
 @dataclass(frozen=True)
@@ -375,7 +388,7 @@ def prepare_courses(context: Any) -> Pass:
         seen = connection.execute("SELECT now()").fetchone()
         found = connection.execute(PASS).fetchone()
         last, discovered = (found[0], bool(found[1])) if found is not None else (None, False)
-        known = {(str(row[0]), int(row[1])): (row[2], row[3]) for row in connection.execute(KNOWN).fetchall()}
+        known = _known(connection)
         since = None if last is None else last - timedelta(seconds=LATE_SECONDS)
         dirty = {} if since is None else {str(r): b for r, b in connection.execute(DIRTY_RECORDS, (since,)).fetchall()}
         earliest = None if since is None else connection.execute(DIRTY_FILES, (since,)).fetchone()

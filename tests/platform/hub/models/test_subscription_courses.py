@@ -307,6 +307,19 @@ def test_token_files_advance_and_take_a_late_sample(keys: Keys) -> None:
         assert _without_time(answer[key]["history"]) == expected[fable]
 
 
+def test_discovery_and_the_prepared_series_are_read_page_by_page(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With pages of one row, the first pass finds both records with samples over several pages of `SAMPLED`, and the
+    next pass reads the prepared series over several pages of `KNOWN`; the course equals the computed one."""
+    user, records, query = _records(keys)
+    monkeypatch.setattr(prepared, "PAGE", 1)
+    first = run_pass(keys.hub)
+    assert first.filled == len(records) * len(courses.STEPS)
+    keys.hub.clock.advance(300)
+    second = run_pass(keys.hub)
+    assert (second.filled, second.advanced) == (0, len(records) * len(courses.STEPS))
+    assert _without_time(_answered(keys, user, query)) == _computed(keys, user, query)[False]
+
+
 def test_a_statement_reads_token_files_within_the_same_budget() -> None:
     """A token file counts once per device that lists it: more devices, fewer files and shorter pieces per statement
     (`file_sizes`, at most `RECORD_SECONDS` files times devices times seconds)."""
