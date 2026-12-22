@@ -1,7 +1,8 @@
 """The query language with the agent tool on the real hub (ADR-906 section 6; work package WM-10): `task search` -
 the hub part as the filter `query` of the task list and the counters, the client part over the rows the hub answers,
-the time zone, the order, the grouped count, the refusals - and the saved filters `task filter …`, with the hub's
-switch on and off. The tool and the API answer the same tasks for the same tree (KONZEPT E-04, E-26)."""
+the time zone, the order, the grouped count, the refusals - and how the name of a saved filter is normalised. The tool
+and the API answer the same tasks for the same tree (KONZEPT E-04, E-26). The saved filters `task filter ...` and the
+commands with the hub's switch off run in `test_query_filters_realhub.py`, which shares this scene and its helpers."""
 
 from __future__ import annotations
 
