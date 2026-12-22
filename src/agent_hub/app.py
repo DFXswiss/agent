@@ -57,7 +57,6 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
-from agent_hub.outbox import chains as outbox_chains
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.sessions import rows as session_rows
@@ -117,12 +116,12 @@ def _configure_registries(config: HubConfig) -> None:
     scheduler_load.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
-    # the sections of `GET /v1/device/state`, the budget check of the operation protocol and the chains of the outbox
-    # are read by the device calls: discovered here, so that the first device calls of a process import none of their
-    # 30 modules (about 11 ms on one CPU; V1 of docs/platform/hub-call-inventory.md, ADR-1191)
+    # the sections of `GET /v1/device/state` and the budget check of the operation protocol are read by the device
+    # calls: discovered here, so that the first device calls of a process do not discover them (the sections' 30
+    # modules, about 9.4 ms on one CPU, the budget check about 1.4 ms; V1 of docs/platform/hub-call-inventory.md,
+    # ADR-1191); the outbox chains are discovered with the routers (`agent_hub.outbox.routes`)
     device_state.configure()
     operation_limits.configure()
-    outbox_chains.configure()
 
 
 def freeze_start_heap() -> None:
