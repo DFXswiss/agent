@@ -621,20 +621,26 @@ def set_value(
         raise HubError("request_invalid", detail={"pointers": ["/value"]}) from None
 
 
-OPERATOR_ROOT_ALERT = "guest_operator_root_on"
-"""The `runner.alert` of a runner whose former `GUEST_OPERATOR_ROOT` was `on` (`agent_runner.decisions.reconcile`)."""
+OPERATOR_ROOT_ALERTS: Mapping[str, bool] = {"guest_operator_root_on": True, "guest_operator_root_off": False}
+"""The `runner.alert`s of a runner whose former `GUEST_OPERATOR_ROOT` was explicitly `on` or `off`
+(`agent_runner.decisions.reconcile`), with the value each reports."""
+CARRIED_KIND: Mapping[bool, str] = {True: "org", False: "platform"}
+"""The device kind whose default the reported value differs from (`FORMER_DEFAULTS`): `on` on an organization's device
+(default off), `off` on a platform device (default on, ADR-465 section 6)."""
 
 
-def carry_operator_root(connection: Connection, device: UUID, *, now: datetime) -> bool:
-    """Carry an organization admin's earlier choice over once (ADR-820, Review 1 of #1966): a runner reported that its
-    former `GUEST_OPERATOR_ROOT` was `on` (`runner.alert guest_operator_root_on`). For an organization's device that
-    has no override row of `guest_operator_root` yet, the hub writes the override true with the audit row
-    `device.decision` (actor the device, `org_id` its organization); for any other device, or once a row exists (also
-    one an admin withdrew), it writes nothing, so afterwards only the hub decides. Whether it wrote. Two index
-    lookups and at most one upsert (ADR-1191); run by the job `device.decision_carry` (`carry_pass`), never inside the
-    device's push (`ask_carry`)."""
+def carry_operator_root(connection: Connection, device: UUID, value: bool, *, now: datetime) -> bool:
+    """Carry an earlier explicit choice over once (ADR-820, Review 1 of #1966): a runner reported its former
+    `GUEST_OPERATOR_ROOT` (`runner.alert guest_operator_root_on` or `guest_operator_root_off`). Where the value differs
+    from the default of the device's kind - `on` on an organization's device, `off` on a platform device
+    (`CARRIED_KIND`) - and the device has no override row of `guest_operator_root` yet, the hub writes the override
+    with that value and the audit row `device.decision` (actor the device, `org_id` its organization, none for a
+    platform device); for any other device or value, or once a row exists (also one an admin withdrew), it writes
+    nothing, so afterwards only the hub decides. Whether it wrote. Two index lookups and at most one upsert (ADR-1191);
+    run by the job `device.decision_carry` (`carry_pass`), never inside the device's push (`ask_carry`)."""
     found = connection.execute(
-        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = 'org' AND state <> 'removed' FOR UPDATE", (device,)
+        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = %s AND state <> 'removed' FOR UPDATE",
+        (device, CARRIED_KIND[value]),
     ).fetchone()
     if found is None:
         return False
@@ -647,7 +653,7 @@ def carry_operator_root(connection: Connection, device: UUID, *, now: datetime) 
         connection,
         device,
         OPERATOR_ROOT,
-        True,
+        value,
         scope="device",
         kind=None,
         device_id=device,
@@ -658,9 +664,11 @@ def carry_operator_root(connection: Connection, device: UUID, *, now: datetime) 
     return True
 
 
-def carries(detail: Mapping[str, object]) -> bool:
-    """Whether a device's `runner.alert` asks for `carry_operator_root` (every other alert is only its audit row)."""
-    return detail.get("alert") == OPERATOR_ROOT_ALERT
+def carried_value(detail: Mapping[str, object]) -> bool | None:
+    """The former value a device's `runner.alert` reports for `carry_operator_root` (`OPERATOR_ROOT_ALERTS`); None for
+    every other alert, which is only its audit row."""
+    alert = detail.get("alert")
+    return OPERATOR_ROOT_ALERTS.get(alert) if isinstance(alert, str) else None
 
 
 CARRY_JOB_SECONDS = 30.0
@@ -668,24 +676,25 @@ CARRY_JOB_SECONDS = 30.0
 CARRY_BATCH = 100
 """The open carries one run of the job takes; the next run takes the rest."""
 _ASK_CARRY = (
-    "INSERT INTO hub.device_decision_carry (device_id, requested_at) VALUES (%s, %s) ON CONFLICT (device_id) DO NOTHING"
+    "INSERT INTO hub.device_decision_carry (device_id, value, requested_at) VALUES (%s, %s, %s)"
+    " ON CONFLICT (device_id) DO NOTHING"
 )
 """The one statement inside the device's outbox push (`ask_carry`): a primary-key insert that waits for no lock of
 another device and takes neither the device's row nor the audit chain."""
 _OPEN_CARRIES = (
-    "SELECT device_id FROM hub.device_decision_carry WHERE decided_at IS NULL ORDER BY requested_at LIMIT %s"
+    "SELECT device_id, value FROM hub.device_decision_carry WHERE decided_at IS NULL ORDER BY requested_at LIMIT %s"
 )
 """The open carries in the order they were asked for (`device_decision_carry_open`)."""
 _CARRIED = "UPDATE hub.device_decision_carry SET decided_at = %s WHERE device_id = %s AND decided_at IS NULL"
 
 
-def ask_carry(connection: Connection, device: UUID, *, now: datetime) -> None:
+def ask_carry(connection: Connection, device: UUID, value: bool, *, now: datetime) -> None:
     """Leave the carry of a former operator root for the job (ADR-1191 section 4, "accept and return"; the pattern of
     `agent_hub.models.pending`): the device's outbox push (`POST /v1/device/outbox`, `agent_hub.outbox.handlers_audit`)
     writes one row of `hub.device_decision_carry` in its own transaction and nothing else, so the open call takes no
     lock of the device or of the audit chain for it; a device asks once - a later report finds its row and writes
-    nothing."""
-    connection.execute(_ASK_CARRY, (device, now))
+    nothing. `value` is the former setting the device reported (`carried_value`)."""
+    connection.execute(_ASK_CARRY, (device, value, now))
 
 
 def carry_pass(context: Any) -> list[UUID]:
@@ -694,13 +703,13 @@ def carry_pass(context: Any) -> list[UUID]:
     it takes it at once. A failing device is logged and stays open for the next run; the others go on. The devices it
     wrote an override for."""
     with transaction(context.pool) as connection:
-        devices = [row[0] for row in connection.execute(_OPEN_CARRIES, (CARRY_BATCH,)).fetchall()]
+        devices = [(row[0], bool(row[1])) for row in connection.execute(_OPEN_CARRIES, (CARRY_BATCH,)).fetchall()]
     carried: list[UUID] = []
-    for device in devices:
+    for device, value in devices:
         try:
             with transaction(context.pool) as connection:
                 now = context.clock()
-                wrote = carry_operator_root(connection, device, now=now)
+                wrote = carry_operator_root(connection, device, value, now=now)
                 connection.execute(_CARRIED, (now, device))
         except Exception:
             LOG.error("the carry of a former operator root failed", exc_info=True)

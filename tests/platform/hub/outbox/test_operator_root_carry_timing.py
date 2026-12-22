@@ -38,8 +38,8 @@ def _seed(migrated_db: HubDatabase) -> None:
                 ],
             )
             cursor.executemany(
-                "INSERT INTO hub.device_decision_carry (device_id, requested_at, decided_at)"
-                " VALUES (%s, now() - interval '1 day', now())",
+                "INSERT INTO hub.device_decision_carry (device_id, value, requested_at, decided_at)"
+                " VALUES (%s, true, now() - interval '1 day', now())",
                 [(other,) for other in others],
             )
         connection.execute("ANALYZE hub.device_decision")

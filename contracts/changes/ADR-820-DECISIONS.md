@@ -60,9 +60,10 @@ Additive.
   for a device whose runner is below 8, with the pointer of the device (`/device_id`, `/device`); and, while the
   minimum runner version is below 8, a platform or kind default of `PUT /v1/platform/decisions` other than the former
   runner default (pointer `/value`) - setting the former default stays allowed.
-- `runner.alert {alert: "guest_operator_root_on", value: 1}`: a former `GUEST_OPERATOR_ROOT=on`; the push leaves one
-  row of `hub.device_decision_carry`, and the job `device.decision_carry` writes the device override
-  `guest_operator_root` true once for an organisation's device without an override row and hints the device
-  (`agent_hub.device.decisions.carry_operator_root`, audit row `device.decision` with the device as actor and its
-  organisation); every change of a decision of an organisation's device carries `org_id`, so the organisation's audit
-  shows it.
+- `runner.alert {alert: "guest_operator_root_on", value: 1}` and `{alert: "guest_operator_root_off", value: 0}`: a
+  former explicit `GUEST_OPERATOR_ROOT=on` or `off`; the push leaves one row of `hub.device_decision_carry` with the
+  value, and the job `device.decision_carry` writes the device override `guest_operator_root` once where the value
+  differs from the kind default - true for an organisation's device, false for a platform device - while the device has
+  no override row, and hints the device (`agent_hub.device.decisions.carry_operator_root`, audit row `device.decision`
+  with the device as actor and, for an organisation's device, its organisation); every change of a decision of an
+  organisation's device carries `org_id`, so the organisation's audit shows it.

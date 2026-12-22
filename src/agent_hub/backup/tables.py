@@ -248,8 +248,9 @@ RULES: tuple[TableRule, ...] = (
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
     TableRule("device_stream", DEVICE_ROWS),
-    # the decisions of the org's devices and the defaults of the platform and the kinds (ADR-820, 20261221211500)
-    TableRule("device_decision", "device_id IS NULL OR device_id = ANY(%(devices)s)"),
+    # the decisions of the org's devices and the defaults of the platform and the kinds (ADR-820, 20261221211500): the
+    # migration seeds the platform and kind defaults, which the exported rows replace
+    TableRule("device_decision", "device_id IS NULL OR device_id = ANY(%(devices)s)", seeded=True),
     # the last contact of the org's devices (0095_device_presence_kept), ended at the export at the latest, and the
     # newest VM start queue of the devices it owns with the entries of its own tasks (rule E-66: no longer runtime
     # state that only the hub had)

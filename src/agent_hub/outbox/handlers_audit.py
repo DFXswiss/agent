@@ -106,9 +106,10 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     log = item.push.read_log
     if log is None or not body.action.startswith(READ_PREFIX):
         append_audit(item.connection, row)
-        if body.action == RUNNER_ALERT and decisions.carries(body.detail):
+        former = decisions.carried_value(body.detail) if body.action == RUNNER_ALERT else None
+        if former is not None:
             # one primary-key insert; the job `device.decision_carry` writes the override (ADR-1191 section 4)
-            decisions.ask_carry(item.connection, item.device, now=item.now)
+            decisions.ask_carry(item.connection, item.device, former, now=item.now)
         return
     window, key = log.repeat_window(row), read_key(row)
     if window is not None or key in item.push.reads:

@@ -111,6 +111,8 @@ def test_the_home_keeps_the_last_verified_decisions(tmp_path: Path) -> None:
     # a broken or foreign file is no value, never a crash at a start
     (tmp_path / decisions.FILE).write_text('{"idle.session_s": 59, "x": 1}', encoding="utf-8")
     assert decisions.read(tmp_path) == {}
+    (tmp_path / decisions.FILE).write_text('[["idle.session_s", 900]]', encoding="utf-8")
+    assert decisions.read(tmp_path) is None  # valid JSON that is no object: no value
     (tmp_path / decisions.FILE).write_text("not json", encoding="utf-8")
     assert decisions.load(tmp_path) == dict(decided.PLATFORM)  # the process keeps what it holds
     decided.install(None, base=None)
@@ -293,21 +295,48 @@ def test_the_former_settings_a_device_still_sets_are_reported_once(tmp_path: Pat
     ]
 
 
-def test_a_former_operator_root_on_is_reported_once_for_the_hub_to_carry_over(tmp_path: Path) -> None:
-    """`GUEST_OPERATOR_ROOT=on` decides nothing on the device: it is reported once per daemon as `runner.alert
-    guest_operator_root_on`, and the hub carries the admin's choice over (`agent_hub.device.decisions`)."""
+@pytest.mark.parametrize(
+    ("former", "alert", "value"), [(True, "guest_operator_root_on", 1), (False, "guest_operator_root_off", 0)]
+)
+def test_a_former_explicit_operator_root_is_reported_once_for_the_hub_to_carry_over(
+    tmp_path: Path, former: bool, alert: str, value: int
+) -> None:
+    """An explicit `GUEST_OPERATOR_ROOT` (`on` or `off`) decides nothing on the device: it is reported once per daemon
+    as `runner.alert guest_operator_root_on` or `guest_operator_root_off`, and the hub carries the earlier choice over
+    where it differs from the device kind's default (`agent_hub.device.decisions`, Review 1 of #1966)."""
     enqueued: list[dict[str, Any]] = []
     decided.install()
     run = _run(tmp_path, {"state": "active", "decisions": section(dict(decided.PLATFORM))}, enqueued)
     run.context.config.moved = ("GUEST_OPERATOR_ROOT",)
-    run.context.config.moved_operator_root = True
+    run.context.config.moved_operator_root = former
     for _ in range(2):
         asyncio.run(reconcile.decisions_step(run, ask=None))
     assert [body["detail"] for body in enqueued] == [
         {"alert": "config_moved", "value": 1, "names": "GUEST_OPERATOR_ROOT"},
-        {"alert": "guest_operator_root_on", "value": 1},
+        {"alert": alert, "value": value},
     ]
-    assert run.context.log.lines[-1] == "runner.decisions guest_operator_root_on reported\n"
+    assert run.context.log.lines[-1] == f"runner.decisions {alert} reported\n"
+
+
+def test_the_restart_asks_the_self_check_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without an injected `ask` the step asks the daemon's own self-check (`agent_runner.selfcheck.tasks.ask`), the
+    production path: the restart stays pending while it answers False and ends once it answers True."""
+    from agent_runner.selfcheck import tasks as selfcheck_tasks  # noqa: PLC0415 - the module the step imports late
+
+    answers = [False, True]
+    asked: list[tuple[str, float]] = []
+
+    async def ask(_context: object, reason: str, failed: float) -> bool:
+        asked.append((reason, failed))
+        return answers.pop(0)
+
+    monkeypatch.setattr(selfcheck_tasks, "ask", ask)
+    run = _run(tmp_path, {"state": "active"}, [])
+    asyncio.run(reconcile._restart(run, None))
+    assert getattr(run.context, reconcile.PENDING) is True
+    asyncio.run(reconcile._restart(run, None))
+    assert getattr(run.context, reconcile.PENDING) is False
+    assert asked == [(reconcile.REASON, 0.0)] * 2
 
 
 def test_the_names_fit_the_flat_audit_value() -> None:

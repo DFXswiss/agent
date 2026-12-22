@@ -85,6 +85,19 @@ def test_a_device_whose_admin_decided_first_keeps_that_decision(outbox: Outbox) 
     assert (_override(outbox), _carried(outbox), _open(outbox)) == ([False], [], 0)
 
 
+def test_an_explicit_off_is_asked_with_its_value(outbox: Outbox) -> None:
+    """`runner.alert guest_operator_root_off` (Review 1 of #1966) leaves the carry with the value false; on an
+    organization's device it equals the kind default, so the job closes it without a decision (a platform device gets
+    the override false: `test_decisions.py`)."""
+    _org_device(outbox)
+    off = outbox.audit(1, "runner.alert", {"alert": "guest_operator_root_off", "value": 0})
+    assert {status for _seq, status, _error in outbox.statuses(off)} == {"ok"}
+    rows = outbox.desk.rows("SELECT value FROM hub.device_decision_carry WHERE device_id = %s", outbox.device.id)
+    assert [row[0] for row in rows] == [False]
+    assert decisions.carry_pass(outbox.hub) == []
+    assert (_override(outbox), _carried(outbox), _open(outbox)) == ([], [], 0)
+
+
 def test_names_outside_their_form_are_refused(outbox: Outbox) -> None:
     bad = outbox.audit(1, "runner.alert", {"alert": "config_moved", "value": 1, "names": "vm cpus"})
     response = outbox.push(bad, extensions={"contract": False})

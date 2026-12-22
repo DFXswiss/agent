@@ -114,6 +114,8 @@ RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB")
 still starts), listed in `Config.ignored` and reported once at the daemon's start. `VM_DISK_GIB`: the disk of every VM
 is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package. `POOL_SIZE`: the warm
 pools are the hub's decision (`pool`, ADR-820)."""
+OPERATOR_ROOT_VALUES: Mapping[str, bool] = {"on": True, "off": False}
+"""The explicit values of the former `GUEST_OPERATOR_ROOT` (`Config.moved_operator_root`)."""
 MOVED_TO_HUB = (
     "VM_POOL_CPUS",
     "VM_CPUS",
@@ -427,10 +429,11 @@ class Config:
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
     moved: tuple[str, ...] = ()
     """Former settings the hub decides now (`MOVED_TO_HUB`) that were set anyway; their values are not read."""
-    moved_operator_root: bool = False
-    """Whether the former `GUEST_OPERATOR_ROOT` was `on`: decides nothing on the device, it is only reported once
-    (`runner.alert guest_operator_root_on`), so the hub carries an organization admin's earlier choice over to its own
-    decision once (ADR-820, `agent_hub.device.decisions.carry_operator_root`)."""
+    moved_operator_root: bool | None = None
+    """The former explicit `GUEST_OPERATOR_ROOT`: True for `on`, False for `off`, None when it was not set (or held
+    another value). It decides nothing on the device, it is only reported once (`runner.alert guest_operator_root_on`
+    or `guest_operator_root_off`), so the hub carries an explicit earlier choice over to its own decision once where it
+    differs from the device kind's default (ADR-820, `agent_hub.device.decisions.carry_operator_root`)."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """The class of this device as the hub last named it (`vm.device_class`, the file `VM_CLASS_FILE` in the home, read
     at the start; `M6` before the hub named one): the RAM and disk per core of every VM the runner creates
@@ -707,7 +710,7 @@ def load_config(
         mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
         moved=moved,
-        moved_operator_root=raw("GUEST_OPERATOR_ROOT") == "on",
+        moved_operator_root=OPERATOR_ROOT_VALUES.get(raw("GUEST_OPERATOR_ROOT")),
         **_relay(raw, device_kind, test_mode),
         archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
         **_archive_channel(raw, device_kind),

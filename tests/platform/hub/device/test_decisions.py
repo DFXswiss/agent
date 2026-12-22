@@ -7,7 +7,8 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -120,21 +121,93 @@ def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world:
     assert kept == 2  # the withdrawn override and the changed platform default
 
 
-def test_the_carry_of_operator_root_is_for_an_organizations_device_only(world: World, fleet: Fleet) -> None:
-    """`carry_operator_root` (Review 1 of #1966): a platform device keeps its kind default; an organization's device
-    gets the override true once, and never again while it has an override row."""
+def test_the_carry_of_operator_root_writes_what_differs_from_the_kind_default(world: World, fleet: Fleet) -> None:
+    """`carry_operator_root` (Review 1 of #1966): an explicit former value is carried over once where it differs from
+    the default of the device's kind - `on` on an organization's device (default off), `off` on a platform device
+    (default on, ADR-465 section 6) - and never again while the device has an override row; a value equal to the kind
+    default writes nothing."""
     platform = UUID(_platform(fleet))
+    other_platform = UUID(_platform(fleet))
     device = UUID(fleet.org_device(world.public_org(), {}).id)
+    now = fleet.hub.clock()
     with fleet.hub.pool.connection() as connection, connection.transaction():
-        assert decisions.carry_operator_root(connection, platform, now=fleet.hub.clock()) is False
-        assert decisions.carry_operator_root(connection, device, now=fleet.hub.clock()) is True
-        assert decisions.carry_operator_root(connection, device, now=fleet.hub.clock()) is False
+        assert decisions.carry_operator_root(connection, other_platform, True, now=now) is False  # the kind default
+        assert decisions.carry_operator_root(connection, device, False, now=now) is False  # the kind default
+        assert decisions.carry_operator_root(connection, platform, False, now=now) is True
+        assert decisions.carry_operator_root(connection, platform, False, now=now) is False
+        assert decisions.carry_operator_root(connection, device, True, now=now) is True
+        assert decisions.carry_operator_root(connection, device, True, now=now) is False
     rows = fleet.rows(
         "SELECT device_id, value FROM hub.device_decision WHERE field = 'guest_operator_root' AND device_id IS NOT NULL"
+        " ORDER BY updated_at, device_id"
     )
-    assert [(row[0], row[1]) for row in rows] == [(device, True)]
-    assert decisions.carries({"alert": "guest_operator_root_on", "value": 1})
-    assert not decisions.carries({"alert": "config_moved", "value": 1})
+    assert sorted((str(row[0]), row[1]) for row in rows) == sorted([(str(platform), False), (str(device), True)])
+    assert _state(fleet, str(platform))["guest_operator_root"] is False
+    audit = fleet.rows(
+        "SELECT actor_kind, org_id, device_id, detail FROM hub.audit WHERE action = 'device.decision' ORDER BY seq"
+    )
+    assert [(row[0], row[1], row[2], row[3]["value"]) for row in audit] == [
+        ("device", None, platform, False),  # a platform device: no organization's audit
+        ("device", audit[1][1], device, True),
+    ]
+    assert audit[1][1] is not None
+    assert decisions.carried_value({"alert": "guest_operator_root_on", "value": 1}) is True
+    assert decisions.carried_value({"alert": "guest_operator_root_off", "value": 0}) is False
+    assert decisions.carried_value({"alert": "config_moved", "value": 1}) is None
+    assert decisions.carried_value({"value": 1}) is None
+
+
+def test_a_carry_that_fails_stays_open_and_the_others_go_on(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`carry_pass`: a device whose carry fails is logged and stays open for the next run; the job goes on with the
+    others, writes theirs and hints them."""
+    failing = UUID(fleet.org_device(world.public_org(), {}).id)
+    carried = UUID(fleet.org_device(world.public_org(), {}).id)
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        decisions.ask_carry(connection, failing, True, now=fleet.hub.clock())
+        decisions.ask_carry(connection, carried, True, now=fleet.hub.clock())
+    original = decisions.carry_operator_root
+
+    def carry(connection: Any, device: UUID, value: bool, *, now: Any) -> bool:
+        if device == failing:
+            raise RuntimeError("the device's row is gone")
+        return original(connection, device, value, now=now)
+
+    monkeypatch.setattr(decisions, "carry_operator_root", carry)
+    assert decisions.carry_pass(fleet.hub) == [carried]
+    assert "the carry of a former operator root failed" in caplog.text
+    open_rows = fleet.rows("SELECT device_id FROM hub.device_decision_carry WHERE decided_at IS NULL")
+    assert [row[0] for row in open_rows] == [failing]
+    monkeypatch.setattr(decisions, "carry_operator_root", original)
+    assert decisions.carry_pass(fleet.hub) == [failing]  # the next run takes it
+
+
+def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:
+    """A device the hub does not know (removed between the request's check and the read) gets no decisions."""
+    with fleet.hub.pool.connection() as connection:
+        state = cast(Any, SimpleNamespace(connection=connection, device_id=uuid.uuid4()))
+        assert decisions.compose(state) == {}
+
+
+def test_a_stored_value_of_no_leaf_or_outside_its_form_counts_as_none() -> None:
+    """`resolve` passes over a field `LEAVES` does not name (a row of a later package's field before its hub) and a
+    value outside its form; the next less specific value applies."""
+    rows: list[tuple[str, object, int]] = [
+        ("nothing.known", 1, 2),
+        ("idle.vm_s", 600, 0),
+        ("idle.vm_s", "900", 2),
+    ]
+    assert decisions.resolve(rows) == {"idle.vm_s": 600}
+    with pytest.raises(decisions.DecisionInvalid, match="is no decision"):
+        decisions.check("nothing.known", 1)
+
+
+@pytest.mark.parametrize("url", ["https://[::1/?q={q}", "https://search.example:99999/?q={q}", "https://:0/?q={q}"])
+def test_a_search_url_that_cannot_be_parsed_is_refused(url: str) -> None:
+    """A template `urlsplit` refuses (an open IPv6 bracket, a port out of range) or without a host is no value."""
+    with pytest.raises(decisions.DecisionInvalid):
+        decisions.check("browser.search_url", url)
 
 
 def test_an_org_device_gets_no_operator_root(world: World, fleet: Fleet) -> None:

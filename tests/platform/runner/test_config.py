@@ -427,7 +427,10 @@ def test_a_moved_setting_is_never_read(name: str, value: str, base: dict[str, st
     found = MOVED_VALUES[name] if value == "valid" else "not a value"
     cfg = load({**base, PREFIX + name: found}, device_kind="org")
     assert cfg.moved == (name,)
-    assert dataclasses.replace(cfg, moved=()) == load(base, device_kind="org")
+    # the explicit former operator root is only remembered for its one report to the hub (Review 1 of #1966)
+    expected = config_module.OPERATOR_ROOT_VALUES.get(found) if name == "GUEST_OPERATOR_ROOT" else None
+    assert cfg.moved_operator_root is expected
+    assert dataclasses.replace(cfg, moved=(), moved_operator_root=None) == load(base, device_kind="org")
     assert PREFIX + name not in environment(cfg)
     assert (cfg.session_idle_seconds, cfg.workvm_max_cpus, cfg.pool_size, cfg.workvm_pool_size) == (1800, 8, 1, 1)
     assert (cfg.browser_search_url, cfg.guest_operator_root, cfg.log_max_mib) == ("", True, 256)
@@ -735,7 +738,8 @@ def test_guest_operator_root_is_the_hubs(kind: str | None, value: bool, base: di
     # the former value decides nothing; an `on` is only remembered for the one report to the hub
     assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "on"}).moved_operator_root is True
     assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "off"}).moved_operator_root is False
-    assert load(base).moved_operator_root is False
+    assert load(base).moved_operator_root is None  # not set: nothing to carry over
+    assert load({**base, PREFIX + "GUEST_OPERATOR_ROOT": "maybe"}).moved_operator_root is None
 
 
 def test_login_sandbox(base: dict[str, str]) -> None:

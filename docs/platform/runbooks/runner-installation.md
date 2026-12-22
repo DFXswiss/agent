@@ -238,11 +238,17 @@ with its next device state (a `reconcile` hint is sent at once).
 
 A device updated from an older release whose environment still sets `AGENT_RUNNER_GUEST_OPERATOR_ROOT` keeps
 starting: the value is not read, the daemon names it once at its start (`runner.config_moved
-name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub. An organisation's device
-that had `on` keeps operator root: its runner also reports `runner.alert guest_operator_root_on` once per start, and the
-hub writes the device's override `guest_operator_root` true once, while the device has no override of its own yet (an
-audit row `device.decision` with the device as actor, in the organisation's audit; the hub's job `device.decision_carry`
-writes it within about 30 s and the device takes it at once). The hub takes a decision of one device only from a
+name=GUEST_OPERATOR_ROOT`) and reports `runner.alert config_moved` with the names to the hub. An explicit former value
+is kept where it differs from the device kind's default: the runner also reports `runner.alert guest_operator_root_on`
+(`on`) or `guest_operator_root_off` (`off`) once per start, and the hub writes the device's override once, while the
+device has no override of its own yet - `true` for an organisation's device that had `on`, `false` for a platform
+device that had `off` (so such a platform device does not get root in its guests from the kind default `true` after
+the update, ADR-465 section 6) - with an audit row `device.decision` with the device as actor (in the organisation's
+audit for an organisation's device). The hub's job `device.decision_carry` writes it within about 30 s of the
+runner's first start on version 8, and the device takes it at once; until then the kind default applies, so a platform
+device that must stay without root should have no session VM started in those seconds (drain it before the update,
+platform-release.md section 2.2). A value equal to the kind default (`off` on an organisation's device, `on` on a
+platform device) writes nothing. The hub takes a decision of one device only from a
 runner of version 8 or later: for an older runner, which keeps its own former settings, both routes answer
 `409 decision_ignored` until the device is updated. Until every device runs 8 (the hub's minimum runner version
 then rises to 8), an operator sets a platform or kind default only to the former runner default; any other value is

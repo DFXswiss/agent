@@ -51,19 +51,23 @@ INSERT INTO hub.device_decision (id, device_id, device_kind, field, value, updat
   ('01a29a70-0000-7000-8000-000000000016', NULL, 'org', 'guest_operator_root', 'false', now());
 
 -- rule E-66: every overwritten value is kept (`agent_hub.storage.history`); a platform or kind default has no device
--- and is kept as `none` (no export selects it)
-CREATE TRIGGER device_decision_history AFTER UPDATE OR DELETE ON hub.device_decision
+-- and is kept as `none` (no export selects it). Updates only: the writer may not delete a row (no grant below), and
+-- the one delete there is - the restore of a backup replacing the seeded defaults by the exported ones
+-- (`agent_hub.backup.restore.insert`, `TableRule.seeded`) - is no change of a decision and keeps nothing.
+CREATE TRIGGER device_decision_history AFTER UPDATE ON hub.device_decision
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('device', 'device_id', 'id', '', 'value', '');
 
 REVOKE ALL ON hub.device_decision FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.device_decision TO {writer};
 
--- The carry of a former `GUEST_OPERATOR_ROOT=on` (`agent_hub.device.decisions.ask_carry`, `carry_pass`; ADR-1191
--- section 4, "accept and return"): the device's outbox push writes one row per device and nothing else, the job
--- `device.decision_carry` writes the override with its audit row outside the request and closes the row. One row per
--- device, never deleted: a device asks once, a later report finds its row.
+-- The carry of a former explicit `GUEST_OPERATOR_ROOT` (`agent_hub.device.decisions.ask_carry`, `carry_pass`;
+-- ADR-1191 section 4, "accept and return"): the device's outbox push writes one row per device with the reported value
+-- (`on` true, `off` false) and nothing else, the job `device.decision_carry` writes the override with its audit row
+-- outside the request where the value differs from the device kind's default, and closes the row. One row per device,
+-- never deleted: a device asks once, a later report finds its row.
 CREATE TABLE hub.device_decision_carry (
   device_id    uuid        PRIMARY KEY REFERENCES hub.device (id),
+  value        boolean     NOT NULL,
   requested_at timestamptz NOT NULL,
   decided_at   timestamptz NULL
 );

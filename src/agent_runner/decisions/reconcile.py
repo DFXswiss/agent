@@ -92,7 +92,11 @@ MOVED = "_decisions_moved_reported"
 """The context attribute set once the former settings this daemon found were reported (`_moved`)."""
 MOVED_ALERT = "config_moved"
 OPERATOR_ROOT_ALERT = "guest_operator_root_on"
-"""The alert of a device whose former `GUEST_OPERATOR_ROOT` was `on`: the hub carries that choice over once."""
+"""The alert of a device whose former `GUEST_OPERATOR_ROOT` was `on` (value 1): the hub carries that choice over once
+for an organization's device, whose kind default is off."""
+OPERATOR_ROOT_OFF_ALERT = "guest_operator_root_off"
+"""The alert of a device whose former `GUEST_OPERATOR_ROOT` was explicitly `off` (value 0): the hub carries that choice
+over once for a platform device, whose kind default is on (ADR-465 section 6)."""
 
 
 async def _moved(run: Run) -> None:
@@ -101,10 +105,12 @@ async def _moved(run: Run) -> None:
     operator sees at the hub which device still carries a value that must be set at the hub instead
     (`PUT /v1/platform/decisions`, `PUT /v1/orgs/{org}/devices/{device}/operator-root`).
 
-    A former `GUEST_OPERATOR_ROOT=on` is reported as well, as `runner.alert` `{alert: "guest_operator_root_on",
-    value: 1}`: the device decides nothing with it; the hub writes `guest_operator_root` true once for an organization's
-    device that has no override of its own yet (`agent_hub.device.decisions.carry_operator_root`), so the admin's
-    earlier choice is not lost silently; afterwards only the hub decides."""
+    A former explicit `GUEST_OPERATOR_ROOT` is reported as well, `on` as `runner.alert` `{alert:
+    "guest_operator_root_on", value: 1}`, `off` as `{alert: "guest_operator_root_off", value: 0}`: the device decides
+    nothing with it; the hub writes the override once where the value differs from the device kind's default - true for
+    an organization's device, false for a platform device - while the device has no override of its own yet
+    (`agent_hub.device.decisions.carry_operator_root`), so an earlier explicit choice is not lost silently; afterwards
+    only the hub decides."""
     if getattr(run.context, MOVED, False):
         return
     setattr(run.context, MOVED, True)
@@ -114,9 +120,11 @@ async def _moved(run: Run) -> None:
         return
     _line(run.context, f"config_moved names={','.join(names)}")
     await _alert(run, "config_moved", len(names), alert=MOVED_ALERT, names=names)
-    if getattr(config, "moved_operator_root", False):
-        _line(run.context, "guest_operator_root_on reported")
-        await _alert(run, "guest_operator_root", 1, alert=OPERATOR_ROOT_ALERT)
+    former = getattr(config, "moved_operator_root", None)
+    if former is not None:
+        alert = OPERATOR_ROOT_ALERT if former else OPERATOR_ROOT_OFF_ALERT
+        _line(run.context, f"{alert} reported")
+        await _alert(run, "guest_operator_root", int(former), alert=alert)
 
 
 async def _restart(run: Run, ask: Any) -> None:

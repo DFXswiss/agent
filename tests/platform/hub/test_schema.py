@@ -399,7 +399,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
     ],
     # the carries of a former operator root the devices asked for (ADR-820, migration 20261221211500_device_decision)
-    "device_decision_carry": [("device_id", U), ("requested_at", TS), ("decided_at", TS)],
+    "device_decision_carry": [("device_id", U), ("value", BOOL), ("requested_at", TS), ("decided_at", TS)],
     # receipts of the device outbox (ADR-030, migration 0002)
     "outbox_receipt": [
         ("device_id", U),
