@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["seq", "integer"],
+    ["at", "timestamp with time zone"],
+    ["review1", "text"],
+    ["review2", "text"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "primary_key": [
+      "ADR-1153, migration 20261214132141_merge_obligation"
+    ]
+  }
+}

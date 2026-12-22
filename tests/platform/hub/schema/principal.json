@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["disabled_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["kind", ["user", "device"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "2.1"
+    ]
+  }
+}

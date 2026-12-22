@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["covered_seq", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)"
+    ]
+  }
+}

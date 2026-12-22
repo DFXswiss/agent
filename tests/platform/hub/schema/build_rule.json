@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["version", "integer"],
+    ["label", "text"],
+    ["removed", "boolean"],
+    ["rule", "jsonb"],
+    ["created_at", "timestamp with time zone"],
+    ["sig", "bytea"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id", "version"],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the root-signed build rules of the image builds (ADR-538 section 4c,",
+      "migration 20261216102453_central_build_records)"
+    ],
+    "primary_key": [
+      "every version of a build rule, all kept (ADR-538 section 4c; 20261216102453_central_build_records)"
+    ]
+  }
+}

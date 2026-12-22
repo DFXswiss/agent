@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner never passes the hub's rest_at_limit of a main session to its guest, so its sessions still fail agent_exited at their unit's runtime limit between turns"}

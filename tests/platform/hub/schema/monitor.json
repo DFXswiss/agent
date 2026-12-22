@@ -1,0 +1,56 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["interval_s", "integer"],
+    ["wakes_per_hour", "integer"],
+    ["daily_cost_cap_micro_usd", "bigint"],
+    ["check_version", "integer"],
+    ["last_started_at", "timestamp with time zone"],
+    ["last_ok_at", "timestamp with time zone"],
+    ["last_reported_at", "timestamp with time zone"],
+    ["last_hit_at", "timestamp with time zone"],
+    ["last_error_code", "text"],
+    ["paused_by", "uuid"],
+    ["cap_since", "timestamp with time zone"],
+    ["cost_day", "date"],
+    ["cost_base_micro_usd", "bigint"],
+    ["state_at", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["asked_at", "timestamp with time zone"],
+    ["asked_event", "uuid"],
+    ["asked_session", "uuid"],
+    ["asked_ended_at", "timestamp with time zone"],
+    ["asked_end_reason", "text"],
+    ["down_since", "timestamp with time zone"],
+    ["down_restart", "text"],
+    ["down_ok_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(wg_id, updated_at DESC, task_id DESC)"
+  ],
+  "plaintext_allowed": [
+    "last_error_code"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the working mode monitor (ADR-940, migration 20261211141501_monitor): plaintext figures, digests and the sealed",
+      "check versions and run results the hub never opens; `asked_at` and `monitor_notice`: 20261211195311_monitor_notice",
+      "20261212065926_monitor_turn_end",
+      "20261217171500_monitor_message"
+    ],
+    "plaintext_allowed": [
+      "the error code of a monitor's run, a code of the contract, never the check's output (ADR-940, migration",
+      "20261211141501_monitor)"
+    ],
+    "indexes": [
+      "the working mode monitor (ADR-940, migration 20261211141501_monitor): the list of a workgroup, the runs of a",
+      "task and of a device, the hits of a task and the wakes of a task and those still to deliver"
+    ]
+  }
+}

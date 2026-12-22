@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["device_id", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the subscription refuses the read of its quotas (KOR-40, migration 0016)"
+    ]
+  }
+}

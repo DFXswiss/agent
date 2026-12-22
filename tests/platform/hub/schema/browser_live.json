@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["browser_id", "text"],
+    ["seq", "bigint"],
+    ["frame", "jsonb"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "unlogged": true
+}

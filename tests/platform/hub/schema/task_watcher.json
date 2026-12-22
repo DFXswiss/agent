@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["user_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["source", "text"],
+    ["ended_at", "timestamp with time zone"],
+    ["ended_by", "uuid"]
+  ],
+  "unique": [
+    "task_id, user_id) WHERE (ended_at IS NULL"
+  ],
+  "indexes": [
+    "(task_id, since DESC, id DESC) WHERE (ended_at IS NULL)",
+    "(user_id, task_id)"
+  ],
+  "closed": [
+    ["source", ["manual", "creator", "assignee", "mention", "rule"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "who watches a task and whom a text of a task mentions (ADR-906 section 9, migration",
+      "20261211180947_work_watchers): IDs, a source code and times; a watch is ended, never deleted (E-66)"
+    ],
+    "unique": [
+      "ADR-906 section 9, migration 20261211180947_work_watchers: one open watch per task and person, one mention",
+      "per event and person"
+    ],
+    "indexes": [
+      "ADR-906 section 9, migration 20261211180947_work_watchers: the open watchers of a task newest first, the",
+      "watches of a person, the mentions of a task"
+    ]
+  }
+}
