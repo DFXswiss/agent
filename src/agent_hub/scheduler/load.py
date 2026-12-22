@@ -443,10 +443,8 @@ def with_reach(
     device that may never come. Unchanged without an owner and for a single candidate (there is nothing to choose)."""
     if owner is None or len(found) < 2 or not reach.needs(connection, task, owner):
         return found
-    org = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchone()
-    if org is None:
-        return found
-    subscriptions = reach.subscriptions(connection, org[0], owner)
+    [(org,)] = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchall()
+    subscriptions = reach.subscriptions(connection, org, owner)
     lacking = reach.lacking(connection, [item.device_id for item in found if usable(item)], subscriptions, now)
     if not lacking or not any(usable(item) and item.device_id not in lacking for item in found):
         return found

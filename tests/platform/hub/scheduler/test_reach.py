@@ -170,10 +170,63 @@ def test_nothing_lacks_without_a_subscription_to_open(two: Desk) -> None:
     assert lacking(two, reach.Subscriptions(released=(), own=None)) == set()
 
 
+def test_a_device_that_reports_token_files_opens_one(two: Desk) -> None:
+    """The access decision may serve a session on such a device from the operator's token files, which this check
+    does not judge: it never lacks a subscription. An empty snapshot is no file."""
+    stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),), own=None)
+    device = two.scene.device.id
+    for snapshot in ([], [{"name": "max-01"}]):
+        two.execute(
+            "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)"
+            " ON CONFLICT (device_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
+            device,
+            two.hub.clock(),
+            json.dumps(snapshot),
+            two.hub.clock(),
+        )
+        expected = {two.scene.other_device.id} | (set() if snapshot else {device})
+        assert lacking(two, stranger) == expected
+
+
+def test_no_device_lacks_when_none_is_asked(two: Desk) -> None:
+    own = reach.Subscriptions(released=(), own=two.scene.writer.id)
+    with two.hub.pool.connection() as connection:
+        assert reach.lacking(connection, [], own, two.hub.clock()) == set()
+
+
 def test_a_session_on_the_default_access_may_run_on_a_subscription(two: Desk) -> None:
-    """`auto` (no setting) walks the subscriptions; so the reach is judged for a session of an owner without one."""
+    """`auto` (no setting) walks the subscriptions; so the reach is judged for a session of an owner without one, also
+    for a task the hub does not know (yet): its owner's setting decides."""
     with two.hub.pool.connection() as connection:
         assert reach.needs(connection, None, two.scene.writer.id)
+        assert reach.needs(connection, new_id(), two.scene.writer.id)
+        task, _session = two.started()
+        assert reach.needs(connection, task, two.scene.writer.id)
+
+
+@pytest.mark.parametrize(("setting", "needed"), [("api_key", False), ("platform", False), ("subscription", True)])
+def test_the_owners_access_setting_decides_whether_a_subscription_is_needed(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, setting: str, needed: bool
+) -> None:
+    """A session on an API key or DFX access needs no subscription: the devices stay as they are for it, also one
+    whose runner refused every subscription."""
+    writer = two.scene.writer.id
+    two.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, locale, updated_at) VALUES (%s, %s, 'en', %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access",
+        writer,
+        setting,
+        two.hub.clock(),
+    )
+    task, _session = two.started()
+    refuse(two, limits.own_key(writer), two.scene.device.id)
+    monkeypatch.setattr(reach, "subscriptions", lambda _connection, _org, _owner: reach.Subscriptions((), writer))
+    found = [replace(dev(A), device_id=two.scene.device.id), replace(dev(B), device_id=two.scene.other_device.id)]
+    with two.hub.pool.connection() as connection:
+        assert reach.needs(connection, task, writer) is needed
+        assert reach.needs(connection, None, writer) is needed
+        judged = load.with_reach(connection, found, two.wg, writer, task=task, now=two.hub.clock())
+    assert [item.reaches for item in judged] == ([False, True] if needed else [True, True])
 
 
 def test_a_new_session_is_not_placed_on_the_device_whose_runner_refused_every_subscription(

@@ -75,9 +75,11 @@ record's current version (the runner's `runner.inbound_rejected` with the source
 `agent_runner.credentials.subscriptions.fetch`, e.g. `wrap_unauthorized` of a record whose author its reader rule does
 not accept). A row of the device without an organization is read through the index `audit_actor_at`."""
 _FILES = (
-    "SELECT q.device_id::text FROM hub.operator_quota q JOIN hub.device d ON d.id = q.device_id"
-    " WHERE q.device_id = ANY(%s::uuid[]) AND d.kind = 'platform' AND jsonb_array_length(q.snapshot) > 0"
+    "SELECT q.device_id::text FROM hub.operator_quota q"
+    " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
 )
+"""The devices that report token files of the operator (`hub.operator_quota`, a snapshot that is always an array; only
+a platform device reports one)."""
 
 
 def needs(connection: Connection, task: UUID | str | None, owner: UUID | str) -> bool:
