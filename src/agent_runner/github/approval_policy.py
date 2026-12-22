@@ -64,8 +64,9 @@ BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 MODEL_KEY = "review2_model"
 """The optional key of a base that names the model Review 2 must run with (`BaseRule.review2_model`)."""
 PREFERRED_KEY = "review2_model_preferred"
-"""The optional key of a base that names the model Review 2 prefers once the hub decides its agent program accepted
-(ADR-1882): `{"model": <model number>, "program": <agent program>}`, only beside `review2_model`."""
+"""The optional key of a base that names the model Review 2 prefers once the hub decides it in effect - its agent
+program accepted and every device the hub gives work taking the decision (ADR-1882, ADR-1932 section 2):
+`{"model": <model number>, "program": <agent program>}`, only beside `review2_model`."""
 PREFERRED_FIELDS = frozenset({"model", "program"})
 PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
 """The agent programs a preferred Review 2 model may name: the further program that runs review subagents (ADR-1027

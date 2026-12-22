@@ -1,18 +1,20 @@
 """The review subagent of the second program for a task of the first program (ADR-1882 section 4; rule E-76).
 
 ADR-1027 section 6 pins every session of a task to the task's combination: a subagent runs the task's program, family
-and access kind. ADR-1882 makes one narrow exception, for Review 2 only: once the release accepts the program of a
-base's preferred Review 2 model (`agent_hub.agents.acceptance`), a `subagent.request` of a session of a first-program
+and access kind. ADR-1882 makes one narrow exception, for Review 2 only: once a base's preferred Review 2 model is in
+effect (`agent_hub.automerge.rules.policy.in_effect`: the release accepts its program, `agent_hub.agents.acceptance`,
+and every device takes the decision, ADR-1932 section 2), a `subagent.request` of a session of a first-program
 task that asks for exactly that model with the rights profile `review` gets a child that runs the second program with
 its own combination (`hub.session_combination`), while the task and every other session of it keep the task's pin.
 
 `decide` (check H4b of `agent_hub.operations.register`, before any child or device) answers, for such a request:
 
 - None - not such a request: the profile is not `review`, it names no model or a model that is no base's preferred
-  Review 2 model, the release does not accept that model's program (then the hub decides the base's `review2_model`
-  for Review 2, `agent_hub.automerge.rules.policy.decide`, and the request takes the ordinary path, which refuses a
-  model outside the task's pin), the switch `multi_agent` is off, or the task is pinned to another program than the
-  first one (whose own subagents need no exception);
+  Review 2 model, that model is not in effect - the release does not accept its program, or a device the hub gives
+  work does not take the decision (ADR-1932 section 2, `agent_hub.automerge.rules.policy.in_effect`; then the hub
+  decides the base's `review2_model` for Review 2, `policy.decide`, and the request takes the ordinary path, which
+  refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task is pinned to another program
+  than the first one (whose own subagents need no exception);
 - `Refused` - such a request the hub refuses with `combination_unavailable`: the task has read production logs (ADR-775
   section 3: its sessions stay with Anthropic, so it gets no session of another provider, also not as a reviewer), or
   the task owner holds no own record of the family (`openai_subscription`, else `openai_api_key`): nothing falls back
@@ -41,7 +43,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import acceptance, combinations
+from agent_hub.agents import combinations
 from agent_hub.agents.combinations import Combination
 from agent_hub.features import MULTI_AGENT, Switches
 
@@ -106,12 +108,13 @@ def decide(
     features: Switches,
 ) -> Combination | Refused | None:
     """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin."""
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
     from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
 
     if profile != PROFILE or model is None or not features.enabled(MULTI_AGENT):
         return None
     program = preferred_program(model)
-    if program is None or not acceptance.accepted(program) or program not in FAMILY_OF:
+    if program is None or not policy.in_effect(program) or program not in FAMILY_OF:
         return None
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None

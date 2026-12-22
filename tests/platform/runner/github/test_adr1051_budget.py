@@ -276,6 +276,9 @@ def test_the_fair_share_counts_the_sessions_of_every_daemon() -> None:
     wait = budget.hold("read", "busy", now)
     assert wait == pytest.approx((1600 / 3600 - 2000 / LIMIT) * 3600)
     assert budget.hold("read", "quiet", now) is None
+    # a view that runs out in a minute ends only a floor's hold (`Budget.recheck`), never the fair share's pace wait
+    budget.shared = shared(2000, sessions=4, until=now + 60.0, floors={"read": 500, "background": 3000})
+    assert budget.hold("read", "busy", now) == pytest.approx((1600 / 3600 - 2000 / LIMIT) * 3600)
     assert budget.fair() == LIMIT * 0.85 / 2  # without a time, only this daemon's sessions
     alone = quota.Budget()
     alone.shared = shared(2000, sessions=3, until=3000.0)
