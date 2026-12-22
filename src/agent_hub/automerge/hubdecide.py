@@ -26,11 +26,12 @@ Now the hub also decides a link whose pull request may be finished by its own re
   nothing a device must carry out or say - no Ready, no start of the light checks, no notice (`_ordered_only`). Any
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
   delivers is marked delivered. The draft's Ready stays with the device's report until WP-29b (#1939) moves it to the
-  hub. A link decided without an order is not decided again on the same build of its facts (`TRIED`).
+  hub. A link decided without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
 - **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
   task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
-  `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision.
+  `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
+  without waiting: while another transaction holds it the pass ends and the next one goes on (`AuditHeld`).
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
 """
 
@@ -45,7 +46,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.automerge import hubfacts, metrics, store
 from agent_hub.merging import policy as merging_policy
 
@@ -69,9 +70,14 @@ HAND_OVERS_PER_PASS = 10
 TRIED_MAX = 20_000
 """The memory bound of `TRIED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
 decision again."""
-TRIED: dict[Key, datetime] = {}
-"""The links of this process the hub decided without an order, with the build time of the facts it decided on: not
-decided again by the hub on the same build. Memory only; a miss costs one decision that is rolled back."""
+TRIED_SECONDS = 60.0
+"""How long the hub leaves a link it decided without an order on the same build of its facts (`TRIED`): what held it
+may pass without a new build - a freeze, a busy pull request, another live request, a person's new merge order or a
+taken-back `off`, the workgroup switch -, so the hub decides it again after this time, well within the two minutes the
+pull request should take from finished to merged; a new build decides it at once."""
+TRIED: dict[Key, tuple[datetime, datetime]] = {}
+"""The links of this process the hub decided without an order: the build time of the facts it decided on and until when
+it is left alone (`TRIED_SECONDS`). Memory only; a miss costs one decision that is rolled back."""
 
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, f.built_at FROM hub.core_pull p"
@@ -94,11 +100,16 @@ _LINKS_OF = (
     " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
     " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " WHERE l.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting')"
+    " AND NOT EXISTS (SELECT 1 FROM unnest(%(left_wgs)s::uuid[], %(left_epochs)s::int[], %(left_tags)s::text[],"
+    " %(left_builts)s::timestamptz[]) t(wg, epoch, tag, built)"
+    " WHERE t.wg = i.wg_id AND t.epoch = i.epoch AND t.tag = i.tag AND t.built = d.built)"
     " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY built DESC, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
 )
 """The links of the pull requests of `_FINISHED_PULLS` without an outcome and without a live attempt, by their
 `ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
-open pull requests or of a pull request's task links (a second statement, so each stays within 100 ms)."""
+open pull requests or of a pull request's task links (a second statement, so each stays within 100 ms). A link the hub
+leaves alone on the same build (`TRIED`, the `left_*` arrays) is left out before the limit, so it takes no place of
+another."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
 _KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE"
@@ -127,10 +138,18 @@ def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
     )
 
 
-def _remember(key: Key, built: datetime) -> None:
+def _remember(key: Key, built: datetime, now: datetime) -> None:
     if len(TRIED) >= TRIED_MAX and key not in TRIED:
         TRIED.clear()
-    TRIED[key] = built
+    TRIED[key] = (built, now + timedelta(seconds=TRIED_SECONDS))
+
+
+def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
+    """The links the hub leaves alone now (`TRIED`) with the build they were decided on; the expired ones are dropped,
+    so at most the links decided in the last `TRIED_SECONDS` remain."""
+    for key in [key for key, (_built, until) in TRIED.items() if until <= now]:
+        del TRIED[key]
+    return [(key, built) for key, (built, _until) in TRIED.items()]
 
 
 def _candidates(
@@ -147,29 +166,30 @@ def _candidates(
     pulled = connection.execute(statement, params).fetchall()
     if not pulled:
         return []
+    left = _left_alone(now)
     of = {
         "repos": [row[0] for row in pulled],
         "numbers": [row[1] for row in pulled],
         "builts": [row[2] for row in pulled],
+        "left_wgs": [key[0] for key, _built in left],
+        "left_epochs": [key[1] for key, _built in left],
+        "left_tags": [key[2] for key, _built in left],
+        "left_builts": [built for _key, built in left],
         "limit": SCAN_LIMIT,
     }
-    found: list[tuple[Key, datetime]] = []
-    for wg, epoch, tag, built in connection.execute(_LINKS_OF, of).fetchall():
-        key = (str(wg), int(epoch), str(tag))
-        if TRIED.get(key) != built:
-            found.append((key, built))
-    return found[:DECIDE_PER_PASS]
+    rows = connection.execute(_LINKS_OF, of).fetchall()
+    return [((str(wg), int(epoch), str(tag)), built) for wg, epoch, tag, built in rows][:DECIDE_PER_PASS]
 
 
 def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[bool]) -> list[str] | None:
     """Decide one link as a report decides it (module docstring, "The same decision"), inside the caller's
     transaction; the events of a kept order, None when the decision was rolled back. `tried`: the hand-overs this pass
-    tried so far, shared by its links."""
+    tried so far, shared by its links. The audit lock is taken without waiting (`audit.chain.try_audit_lock`, ADR-1191:
+    a job waits for no lock another transaction holds, as `capacity.rebalance` since #2058): `AuditHeld` when another
+    transaction holds it."""
     connection.execute(_KEY_SHARE, key)
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    try_audit_lock(connection)
     prefetched = replace(store.prefetch(connection, [key], now), hand_overs=HAND_OVERS_PER_PASS, tried=tried)
-    if key not in prefetched.links:
-        return None
     try:
         with connection.transaction():
             answer, events = store.decide(
@@ -197,10 +217,15 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]
     for key, built in found:
         if len(tried) >= HAND_OVERS_PER_PASS:
             break
-        with transaction(pool) as connection:
-            events = _decide_one(connection, key, now, tried)
+        try:
+            with transaction(pool) as connection:
+                events = _decide_one(connection, key, now, tried)
+        except AuditHeld:
+            # another transaction holds the audit lock: this link's transaction is rolled back and nothing is
+            # remembered; the next pass (`SWEEP_SECONDS`) decides it and the rest of this one
+            break
         if events is None:
-            _remember(key, built)
+            _remember(key, built, now)
             continue
         TRIED.pop(key, None)
         handed += 1

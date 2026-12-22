@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -259,52 +260,95 @@ def test_a_pass_tries_its_own_hand_overs_not_a_reports(
 
 
 def test_a_report_and_the_hub_at_the_same_moment_order_one_merge(checkpoints: Checkpoints) -> None:
-    """Never two orders for one head: the device's report and the hub's pass wait for the same audit lock, held here,
-    and are let go together; one orders, the other finds the link `merging` and orders nothing."""
+    """Never two orders for one head: while the audit lock is held (here), the device's report waits for it and the
+    hub's pass, which never waits for it (Review 2 of #2083 at 8f80b55a, ADR-1191), ends at once and remembers nothing;
+    once the lock is let go the report orders, and the hub's next pass finds the link `merging` and orders nothing.
+    Every hub statement of the pass stays within 100 ms (`tests/platform/hub/statement_budget.py`)."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts())
     desk = checkpoints.outbox.desk
     results: dict[str, Any] = {}
 
-    def by_hub() -> None:
-        results["hub"] = hub_pass(checkpoints)
-
     def by_device() -> None:
         results["device"] = report(checkpoints, item("clean", auto_merge={"attempt": None}))
 
+    device = threading.Thread(target=by_device)
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        threads = [threading.Thread(target=by_hub), threading.Thread(target=by_device)]
-        for thread in threads:
-            thread.start()
+        device.start()
         deadline = time.monotonic() + 20
+        waiting = 0
         while time.monotonic() < deadline:
             [(waiting,)] = holder.execute(
                 "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted"
             ).fetchall()
-            if waiting >= 2:
+            if waiting >= 1:
                 break
             time.sleep(0.02)
-        assert waiting >= 2, "both decisions wait for the audit lock"
-    for thread in threads:
-        thread.join(30)
+        assert waiting >= 1, "the report waits for the audit lock"
+        started = time.monotonic()
+        assert hub_pass(checkpoints) == 0  # the lock is held: the hub's pass ends, it does not wait
+        assert time.monotonic() - started < 1
+        assert hubdecide.TRIED == {}  # nothing remembered: the next pass decides the link
+    device.join(30)
     status, body = results["device"]
     assert status == 200, body
+    assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
     ordered = [row for row in audit_rows(desk, store.AUDIT) if row[3]["event"] == "ordered"]
     assert len(ordered) == 1
     assert state_of(checkpoints)[:4] == ("merging", None, True, True)
 
 
+def test_a_held_audit_lock_leaves_the_link_to_the_next_pass(checkpoints: Checkpoints) -> None:
+    """The hub's pass takes the audit lock without waiting (`audit.chain.try_audit_lock`): while another transaction
+    holds it the pass hands nothing over and remembers nothing, and the next pass hands the link over."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert hub_pass(checkpoints) == 0
+    assert hubdecide.TRIED == {}
+    assert requests(checkpoints) == 0
+    assert hub_pass(checkpoints) == 1
+    assert requests(checkpoints) == 1
+
+
+def test_a_link_left_alone_is_decided_again_after_its_time(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A decision without an order leaves the link alone only for `TRIED_SECONDS` (Review 2 of #2083 at 8f80b55a: what
+    held it - a freeze, a busy pull request, a person's new merge order - may pass without a new build)."""
+    monkeypatch.setattr(hubdecide, "TRIED_SECONDS", 0.0)
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts(guard="failure"))
+    calls: list[Any] = []
+    real = store.decide
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "decide", counted)
+    assert hub_pass(checkpoints) == 0
+    assert hub_pass(checkpoints) == 0
+    assert len(calls) == 2
+
+
 def test_the_memory_of_decisions_without_an_order_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hubdecide, "TRIED_MAX", 2)
     first, second, third = (("wg", 1, "a"), ("wg", 1, "b"), ("wg", 1, "c"))
     stamp = parse_time("2026-12-22T10:00:00.000Z")
-    hubdecide._remember(first, stamp)
-    hubdecide._remember(second, stamp)
-    hubdecide._remember(second, stamp)  # a key it holds never empties it
+    hubdecide._remember(first, stamp, stamp)
+    hubdecide._remember(second, stamp, stamp)
+    hubdecide._remember(second, stamp, stamp)  # a key it holds never empties it
     assert set(hubdecide.TRIED) == {first, second}
-    hubdecide._remember(third, stamp)
-    remembered = dict(hubdecide.TRIED)
-    assert remembered == {third: stamp}
+    hubdecide._remember(third, stamp, stamp)
+    assert set(hubdecide.TRIED) == {third}
+    # an entry ends with its time: `_left_alone` drops it
+    assert hubdecide._left_alone(stamp + timedelta(seconds=hubdecide.TRIED_SECONDS)) == []
+    assert hubdecide.TRIED == {}
