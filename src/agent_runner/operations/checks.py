@@ -45,7 +45,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
 7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
    (`model_not_allowed`) - except a request of the profile `review` for the preferred Review 2 model the hub's decision
-   names in the device state (ADR-1882 decision 4, `_review2_preferred`), which the hub decides; which access serves
+   names in the device state (ADR-1882 decision 4 and, as amended on 2026-12-21, decision 6; `_review2_preferred`),
+   which the hub decides (ADR-820: placed, or refused with `combination_unavailable`); which access serves
    it - possibly another one than the parent's - and whether the owner's preference, settings and the task's consent
    allow that access, the subagent area decides at the start (`subagents.controller`, HOT-31). Whether the
    `session_id` of `subagent.instruct` / `subagent.stop` names a running child of the session is the subagent area's

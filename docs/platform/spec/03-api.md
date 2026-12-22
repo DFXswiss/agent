@@ -6024,7 +6024,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{login}` of the connected account
 - Type: `subagent.request`
   - Params: `{purpose,prompt,model_id?}`
-  - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`)
+  - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`);
+    the one exception is the reviewer of ADR-1882 (as amended on 2026-12-21, decision 6): a request of the profile `review` whose `model_id` is the preferred Review 2 model that the newest device state names as the hub's decision for a base (`review2_decision.preferred_decided`) skips the catalog check -
+    the device decides nothing (ADR-820), the hub places the reviewer or refuses it with `combination_unavailable`; any other profile or model, and a device without that decision, still gets `model_not_allowed`
   - Dedupe fields: parent session, sha256(purpose‖prompt)
   - Window: 10 min
   - Result: `{session_id}` (hub creates the child session; H4 limits are the hub's settings depth, running children per task and children per task, ADR-088 §2, `limit_exceeded`; the request is the child's first instruction, `instruction_id` = its operation ID)
@@ -6037,7 +6039,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 - Type: `subagent.request`
   - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
     for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
-  - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`);
+  - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`;
+    the one exception is the reviewer of ADR-1882 (as amended on 2026-12-21, decision 6): a request of the profile `review` whose `model_id` is the preferred Review 2 model that the newest device state names as the hub's decision for a base (`review2_decision.preferred_decided`) skips the catalog check -
+    the device decides nothing (ADR-820), the hub places the reviewer or refuses it with `combination_unavailable`; any other profile or model, and a device without that decision, still gets `model_not_allowed`);
     without it, a subagent of an `orchestrator` task at any depth prefers the organization's `executor_model` - a preference, not required (`session.requested_by_role`, ADR-1012 §4) - and a subagent below one whose request named its own model follows that one, unless a person chose the task's model, which it then runs on; a `model_id` of the request is required
   - Dedupe fields: parent session, sha256(purpose‖prompt)
   - Window: 10 min

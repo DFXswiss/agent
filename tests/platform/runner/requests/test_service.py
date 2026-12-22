@@ -907,3 +907,31 @@ def test_an_admins_request_for_its_organizations_subscription_acts_for_the_organ
         assert env.hub.responses(unknown) == []
 
     run(store_dsn, body)
+
+
+def test_an_admins_program_login_for_its_organization_acts_for_the_organization(store_dsn: str) -> None:
+    """ADR-1882 as amended on 2026-12-21: a `program.login` (`ORG_KINDS`) whose sealed body names an organization as
+    `owner` reaches its handler as the organization's (`Flow.user`, the body without the field), so the login is
+    stored under the organization's key; a member that is no admin is refused `forbidden`."""
+    assert "program.login" in service_module.ORG_KINDS
+    seen: list[tuple[str, dict[str, Any]]] = []
+    org = pid("a/org")
+
+    async def handler(flow: Flow) -> None:
+        seen.append((flow.user, flow.body))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"program.login": handler})
+        login = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription", "owner": org}))
+        member = env.hub.add_request(
+            seal_request("program.login", {"kind": "openai_subscription", "owner": org}, user="bob")
+        )
+        own = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription"}))
+        for request_id in (login, member, own):
+            await service.process(request_id)
+        await settle(service)
+        assert seen == [(org, {"kind": "openai_subscription"}), (pid("alice"), {"kind": "openai_subscription"})]
+        assert [a["detail"]["code"] for a in await env.audits()][:1] == ["forbidden"]
+
+    run(store_dsn, body)

@@ -5774,7 +5774,12 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
   A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`); the runner sends it with the registration (`child_model`, only
+  pre-check of the operation, `model_not_allowed`), except a request of the profile `review` whose `model_id` is the
+  preferred Review 2 model that the newest device state names as the hub's decision for a base
+  (`review2_decision.preferred_decided`, ADR-1882 as amended on 2026-12-21, decision 6): it skips the catalog check,
+  because the device decides nothing (ADR-820) - the hub places the reviewer or refuses it with
+  `combination_unavailable`; any other profile or model, and a device without that decision, still gets
+  `model_not_allowed`; the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.

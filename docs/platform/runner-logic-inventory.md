@@ -1122,7 +1122,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, threshold, fallback
   - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
-  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog
+    (except a `review` request for the preferred Review 2 model the hub's decision names in the device state, which the hub decides, ADR-1882 as amended on 2026-12-21, decision 6), the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
   - Package: WP-08
 - ID: SE-52
   - Risk: high
