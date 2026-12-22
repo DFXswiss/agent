@@ -543,6 +543,7 @@ def step(
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(Decision(key, {"number": found.number}, was, decided))
+    decisions = _one_job(decisions, set(kept))
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept
     ended = [
@@ -571,6 +572,35 @@ def step(
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, read[1] if read is not None and told else None)
+
+
+def _undelivered(state: machine.State) -> bool:
+    """The state holds a job the device has not reported delivered (nor its result counted as delivered)."""
+    return state.order is not None and state.order.delivered_at is None
+
+
+def _one_job(decisions: list[Decision], kept: set[str]) -> list[Decision]:
+    """At most one undelivered job of the task at a time (ADR-1417 section 3, one bounded job at a time; Review 2 of
+    #1958): the decisions in their order - the task's newest pull request first - keep a new job only while no other
+    pull request of the task holds an undelivered one, its own from before or a new one of this pass; a decision whose
+    new job would be a second one is not taken, its pull request's state stays as it was (one seen for the first time
+    stays unkept), and the next pass decides it again - once the job before was delivered and its session's turn has
+    ended (`machine.decide` decides nothing while the turn runs). A decision without a new job is always taken. So a
+    second prompt never reaches the session while the first job's turn runs, and no job waits behind another one long
+    enough to count as undelivered (`machine._unconfirmed`)."""
+    held = {item.key for item in decisions if _undelivered(item.before)}
+    found: list[Decision] = []
+    for item in decisions:
+        if _new(item.before.order, item.after.order) and held - {item.key}:
+            if item.key is None or item.key in kept:
+                found.append(replace(item, after=item.before))
+            continue
+        if _undelivered(item.after):
+            held.add(item.key)
+        else:
+            held.discard(item.key)
+        found.append(item)
+    return found
 
 
 @dataclass(frozen=True)

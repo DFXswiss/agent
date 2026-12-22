@@ -4999,9 +4999,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The orchestrator's prompt also carries the owner's open dead-man messages (ADR-1495 §2, `hub.monitor_message` channel `orchestrator`: the dead-man alert and the test message) with the notices, in the order of their time, one line each: `Pass this message to the user word for word, nothing else: «<text>»`; their IDs are in `covers`, and the newest listed item, notice or message, is `id`.
     A message is never superseded: a notice of its task never takes its place, nor it a notice's.
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
-    A task with several open pull requests has a current job for each of them (ADR-1417, addendum "Every open pull request"), each its own prompt.
-    One job of a task is listed at a time: its oldest undelivered job, and none while a job of the task delivered to the session has its turn still running (no transition of the session received since that delivery).
-    That hold ends 15 minutes after the delivery at the latest (the delivery bound of ADR-1490), and a held task takes no room of the limit.
+    A task with several open pull requests has a current job for each of them (ADR-1417, addendum "Every open pull request"), each listed as its own prompt.
+    The hub gives a task one undelivered job at a time, so the listing holds at most one job of a task.
     `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
     Such an order is listed only while it holds: its pull request is open at the ordered head, carries no label `waits-for:<login>`, and its task is not in the working mode `coordinator`.
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.

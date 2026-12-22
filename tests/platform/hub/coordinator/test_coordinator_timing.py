@@ -4,11 +4,10 @@ PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the vol
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
 whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
-state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs, of which it hands one
-per task, and the outcome finds a job there too. `delivered` is measured from an undelivered job each time: the reset
-sets it undelivered again outside the timer. The reason of `start` is measured per statement and per decision of the
-sweep (its own test), and so are the statements and the decision of a task with several open pull requests (the
-addendum's own test)."""
+state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs and the outcome finds a
+job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
+the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
+the statements and the decision of a task with several open pull requests (the addendum's own test)."""
 
 from __future__ import annotations
 
@@ -102,18 +101,12 @@ def test_the_coordinator_jobs_stay_below_100_ms(
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "coordinator"]
-    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 tasks' jobs - one job of a task
-    # at a time, though the listing reads all 200 (each task's newest pull request's and its older one's)
+    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 200 jobs (each task's newest pull
+    # request's and its older one's)
     assert (len(notices), len(listed)) == (100, JOBS - 1)
     newest = {str(row[0]) for row in ops.desk.rows("SELECT driver_state -> 'order' ->> 'id' FROM hub.task_mode")}
     job = next(item for item in listed if item["id"] in newest)
-    # the job of the older pull request of the same task, under `others`: the delivery finds it there
-    [(other_id,)] = ops.desk.rows(
-        "SELECT o.value -> 'order' ->> 'id' FROM hub.task_mode tm, jsonb_each(tm.driver_state -> 'others') o"
-        " WHERE tm.driver_state -> 'order' ->> 'id' = %s",
-        job["id"],
-    )
-    other = {**job, "id": str(other_id), "covers": [str(other_id)]}
+    other = next(item for item in listed if item["id"] not in newest)  # a job of an older pull request of its task
 
     def post(outcome: str, state: str, item: dict[str, Any]) -> Callable[[], Any]:
         def call() -> None:
@@ -236,8 +229,8 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     """The sweep's statements of the addendum "Every open pull request" (Review 1 of #1958): the open pull requests of
     the task (`store.others`, `_OPEN`), the reason of a wait of exactly one of them (`store.start_reason_of` with
     `pull`, `_WHY` narrowed) and the whole decision of a task with `OPEN` open pull requests whose session's turn has
-    ended, each decided with its own facts and kept under `others` (`store.step`), each below 100 ms in every one of
-    `CALLS` calls,
+    ended, each read and decided with its own facts (`store.step`; only the newest one's first job is taken, one
+    undelivered job of the task at a time), each below 100 ms in every one of `CALLS` calls,
     beside `LINKS` links of other tasks in the repository and a reader that cannot read it (no facts: each wait reads
     its own reason). The state is cleared outside the timer before each measured decision, so each one decides every
     pull request afresh and writes."""
@@ -298,8 +291,17 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
         )
     )
     [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
-    assert len(value[store.OTHERS]) == OPEN - 1  # every older one decided and kept
-    _kept_and_started(ops, owner, (task, repo), value, now)
+    # every older one was read and decided, but its first job waits behind the newest one's (one undelivered job of
+    # the task at a time, `store._one_job`): none is kept yet
+    assert store.OTHERS not in value
+    # the state of a later pass: the newest one's job delivered and every older one kept with a delivered job of its own
+    delivered = {**value["order"], "delivered_at": value["order"]["at"], "session_id": session}
+    own = {**value, "order": delivered}
+    older = {
+        store.key_of(REPO, number): {**own, "number": number, "head": f"{number:040x}"}
+        for number in range(41, 40 + OPEN)
+    }
+    _kept_and_started(ops, owner, (task, repo), {**own, store.OTHERS: older}, now)
 
 
 def _kept_and_started(

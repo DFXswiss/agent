@@ -832,8 +832,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1958 (ADR-1417 addendum "Every open pull request") changes the coordinator's statements of both routes: the listing also reads the jobs under the driver state's `others`, the outcome finds a job there.
   On one 1-core work VM with PostgreSQL 16, `tests/platform/hub/coordinator/test_coordinator_timing.py` with each of the 100 tasks keeping an older pull request with an undelivered job under `others`.
   Max, p99 and median in ms, with the listing ordered by each task's oldest undelivered job: `GET /v1/device/notices` 13.2, 9.8, 7.6; `held` 1.9, 1.9, 1.5; `delivered` 3.1, 3.0, 2.3; its repetition 2.1, 2.1, 1.5; `delivered` of an older pull request's job 3.3, 2.9, 2.3.
-  Since the listing hands one job of a task at a time and reads the newest transition of each listed session (Review 2 of #1958), on another 1-core work VM: `GET /v1/device/notices` 18.9, 18.1, 11.3; `held` 3.6, 3.6, 2.3; `delivered` 5.6, 5.5, 4.3; its repetition 3.6, 3.6, 2.7; `delivered` of an older pull request's job 5.6, 5.6, 4.3.
-  With the hold in the statement and its bound (#2055, Review 1): `GET /v1/device/notices` 17.8, 14.3, 12.3; `held` 4.4, 4.0, 2.7; `delivered` 6.0, 5.9, 4.2; its repetition 4.6, 3.8, 2.6; `delivered` of an older pull request's job 23.3, 14.2, 5.1.
   Not measured on CI yet, so the call stays a violation.
   The sweep's decision holds the mode's row that `POST /v1/device/notices/{id}` waits on for at most 50 ms, so #1958 also measures its new statements and decisions.
   The scene: a task with 5 pull requests beside 50,000 links of other tasks and a reader that cannot read the repository (each wait reads its own reason), 200 calls each on the same work VM (`test_a_task_with_several_open_pull_requests_stays_below_100_ms`).
@@ -843,6 +841,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - the whole decision, written, with its audit rows last: 3.7, 2.1;
   - a decision in which a kept pull request is closed (`_ONE`, its facts and its `closed`) and another kept one's link is gone (`_ONE` alone): 3.4, 1.4;
   - a decision whose wake starts a main session (every read before the start, only the write and the rows after it): 15.0, 7.2.
+
+  #2055 takes at most one undelivered job of a task per decision (`store._one_job`, no statement added); the same test on another 1-core work VM, max and median in ms:
+  - `_OPEN`: 3.3, 0.7;
+  - `_WHY` of one pull request: 0.3, 0.2;
+  - the whole decision, written: 4.5, 2.1;
+  - a kept one closed and one whose link is gone: 3.5, 2.6;
+  - a decision whose wake starts a main session: 26.6, 11.5 (76.6 in a first run on the same VM, its slowest call alone).
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
