@@ -168,21 +168,21 @@ Before such a hub release the operator checks which devices still run an older r
 
 A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
 
-**A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 11).**
-A runner of version 11 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
+**A runner needs a hub at least of its own release once it reads the hub's decisions (ADR-820, runner version 13).**
+A runner of version 13 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
 limits, the browser's limits and operator root - only from the device state's `decisions`; it holds no default.
 Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
 `runner.alert decision_missing`), so the hub of the release goes first, as always.
-The release keeps the hub's `MINIMUM` at 6: a runner before 11 keeps working with its own former defaults, which the
+The release keeps the hub's `MINIMUM` at 6: a runner before 13 keeps working with its own former defaults, which the
 hub's platform and kind defaults equal, and the hub refuses a decision of one such device and, while `MINIMUM` is
-below 11, any platform or kind default other than the former runner default (`409 decision_ignored`); a
-later release raises `MINIMUM` to 11 once every device, also an organisation's own, runs 11 (§1.2).
+below 13, any platform or kind default other than the former runner default (`409 decision_ignored`); a
+later release raises `MINIMUM` to 13 once every device, also an organisation's own, runs 13 (§1.2).
 **Before a hub way back to a release older than the runners'** (§3, and the hub steps of §0) check which runners are
-of version 11 or later; if any is, the way back stops new work on them until the hub is forward again:
+of version 13 or later; if any is, the way back stops new work on them until the hub is forward again:
 
 ```sql
 SELECT id, kind, runner_version, agent_version FROM hub.device
-WHERE state = 'active' AND runner_version >= 11;
+WHERE state = 'active' AND runner_version >= 13;
 ```
 
 Take the way back only when that list is empty, or accept that those devices start no new work until the hub runs a
@@ -471,7 +471,7 @@ written by a green switch) and start; what the new runner recorded since the swi
 
 ## 3. The hub's side
 
-Before any way back of the hub, check the runners of version 11 or later (§0.2, ADR-820): a hub without `decisions`
+Before any way back of the hub, check the runners of version 13 or later (§0.2, ADR-820): a hub without `decisions`
 makes them refuse new work.
 The hub's way back follows the risk ([ADR-618 §1](../adr/618-platform-release-in-minutes.md)): no pending migration -
 the previous image on the same database; a pending migration - the restore point the release took right before the

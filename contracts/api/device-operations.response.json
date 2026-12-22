@@ -59,7 +59,7 @@
         "child_elsewhere": {
           "type": "boolean",
           "const": true,
-          "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
+          "description": "subagent.request (ADR-631 section 7, rule E-92): the hub placed the child on another device with room, or the child waits without a device until the hub places it on one; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
         },
         "child_vm_cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",

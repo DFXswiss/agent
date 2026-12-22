@@ -386,13 +386,13 @@
   "decision_ignored": {
     "en": {
       "title": "The device would ignore this setting",
-      "body": "Devices whose runner is older than version 11 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
-      "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 11."
+      "body": "Devices whose runner is older than version 13 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
+      "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 13."
     },
     "de": {
       "title": "Das Gerät würde diese Einstellung nicht übernehmen",
-      "body": "Geräte mit einem Runner älter als Version 11 behalten ihre bisherigen Einstellungen, deshalb würde diese Einstellung dort nicht wirken. Es wurde nichts geändert.",
-      "action": "Aktualisiere zuerst den Runner des Geräts; ein anderer als der bisherige Standard lässt sich setzen, sobald alle Geräte Version 11 haben."
+      "body": "Geräte mit einem Runner älter als Version 13 behalten ihre bisherigen Einstellungen, deshalb würde diese Einstellung dort nicht wirken. Es wurde nichts geändert.",
+      "action": "Aktualisiere zuerst den Runner des Geräts; ein anderer als der bisherige Standard lässt sich setzen, sobald alle Geräte Version 13 haben."
     }
   },
   "decision_missing": {

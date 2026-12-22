@@ -170,7 +170,7 @@ def test_a_decision_runners_below_8_would_ignore_is_refused(
     stays 6 (Review 1 of #1966). Both routes refuse a decision of such a device (`409 decision_ignored`, the pointer of
     the device), and `PUT /v1/platform/decisions` refuses a platform or kind default other than the former runner
     default (pointer `/value`) - the former default itself and the withdrawal of a kind default pass, a value outside
-    its form is still `400`; nothing is written for a refusal. Once the minimum is 11 the default passes."""
+    its form is still `400`; nothing is written for a refusal. Once the minimum is 13 the default passes."""
     assert runner_version.MINIMUM < runner_version.DECISIONS_VERSION
     desk = _scene(world)
     scene = desk.scene

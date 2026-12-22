@@ -103,6 +103,7 @@ The decision, as the task's order states it:
 ## Measurement
 
 - The share of carried heads, for the measurement script of item 7 of the owner's order: per new head of a task with the mode, the judgements in the driver state's history of `hub.task_mode` (`row_history` of the table, the column `driver_state`, its key `carry`) - heads with a run `carried` over heads judged.
+  Amended by ADR-1417's addendum "Every open pull request" (2026-12-21): a judgement is written for the task's newest pull request only, and stays with its state when that state moves under `driver_state->'others'`, where the key `carry` of each kept state counts the same way, once per head.
 - The same heads are visible on GitHub: the closing comment of a carried head carries the line `- Carried over: the A38 record <comment> of head <sha>, whose own diff the hub proved unchanged (ADR-1468)`.
 - The guard figure: the share of final heads whose Review 2 found a defect (22 % in DFXswiss/agent, 9 % in DFXswiss/app over the 30 days to 2026-12-16) must not rise.
 - The expected saving: some 250 review runs, 1,000 USD and 44 hours of waiting per 30 days at today's volume.

@@ -13,8 +13,8 @@ What fails here:
 - while the minimum is below 7: a Review 2 decision of the hub that a runner of version 6, whose GitHub gates take the
   base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
   gates no longer run on a runner (the hub's own condition since #1986, `policy.gates_take_decision`);
-- while the minimum is below 11 (`runner_version.DECISIONS_VERSION`, ADR-820 WP-00): a platform or kind default of
-  `decisions` the migrations store that is not the former runner default, which a runner before 11 keeps;
+- while the minimum is below 13 (`runner_version.DECISIONS_VERSION`, ADR-820 WP-00): a platform or kind default of
+  `decisions` the migrations store that is not the former runner default, which a runner before 13 keeps;
 - a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
   which Review 2 model or which light checks a merge or Ready needs: it imports the runner's review rule, light-check
   rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
@@ -138,7 +138,7 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
     migrated_db: HubDatabase,
 ) -> None:
     """While the hub accepts runners that ignore `decisions` (`MINIMUM` below `DECISIONS_VERSION`, Review 1 of #1966),
-    every platform and kind default the migrations store is the former runner default, so a runner of 11 and an older
+    every platform and kind default the migrations store is the former runner default, so a runner of 13 and an older
     one run the same: a default may change only in the release that raises the minimum."""
     if runner_version.MINIMUM >= runner_version.DECISIONS_VERSION:
         return

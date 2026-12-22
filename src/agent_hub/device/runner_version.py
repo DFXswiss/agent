@@ -92,27 +92,29 @@ RAISES: dict[int, Raise] = {
         RULE,
         "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
     ),
-    11: Raise("ADR-820", VM, "a runner of version 10 ignores decisions and runs its VMs with the settings of its own"),
+    13: Raise("ADR-820", VM, "a runner of version 12 ignores decisions and runs its VMs with the settings of its own"),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
 `MINIMUM` whose entry is not `VM`."""
 RESERVED: dict[int, str] = {
     9: "#1970 (P9b, the moved-target check on the hub)",
-    10: "#1939 (WP-29b, Ready decided and written by the hub)",
+    10: "#1968 (P3, the watch's state from the hub's reader)",
+    11: "#1965 (P9a, the branch keeper leaves the runner)",
+    12: "#1939 (WP-29b, Ready decided and written by the hub)",
 }
 """Runner versions below `agent_runner.sync.ws.RUNNER_VERSION` that an open pull request holds (the orchestrator
-fixed the numbers of the open raises on 2026-12-22: #1970 takes 9, #1939 takes 10, #1966 takes 11, whichever merges
-first keeps its number): such a version has no entry in `RAISES` yet, and the pull request that holds it moves it
-from here into `RAISES` with its reason. No version is in both, and every version from 2 to the runner version is in
-one of them."""
+fixed the numbers of the open raises on 2026-12-22: #1970 takes 9, #1968 10, #1965 11, #1939 12 and #1966 13,
+whichever merges first keeps its number): such a version has no entry in `RAISES` yet, and the pull request that
+holds it moves it from here into `RAISES` with its reason. No version is in both, and every version from 2 to the
+runner version is in one of them."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
 same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
 ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
 to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
-DECISIONS_VERSION = 11
-"""The first runner version that takes the hub's `decisions` (`RAISES[11]`, ADR-820 WP-00). While `MINIMUM` is below it,
+DECISIONS_VERSION = 13
+"""The first runner version that takes the hub's `decisions` (`RAISES[13]`, ADR-820 WP-00). While `MINIMUM` is below it,
 the hub refuses a decision of one device whose runner is older and a platform or kind default other than the former
 runner default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former
 runner defaults (`tests/platform/hub/device/test_runner_minimum_vm_only.py`); a later release raises `MINIMUM` to it

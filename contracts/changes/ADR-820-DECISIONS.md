@@ -28,7 +28,7 @@ Additive.
 - A runner that does not know the field reads past it and keeps its own former defaults, which the seeded platform and
   kind defaults equal; the hub's minimum runner version stays 6 (ADR-1932), the hub is released first.
   A later release
-  raises it to 11 (`runner_version.RAISES[11]`, kind `vm`) once every device runs 11; until then a guard test keeps the
+  raises it to 13 (`runner_version.RAISES[13]`, kind `vm`) once every device runs 13; until then a guard test keeps the
   platform and kind defaults at the former runner defaults.
 
 ## The registration answer of an operation
@@ -60,11 +60,11 @@ Additive.
 - `PUT /v1/platform/decisions` refuses a size leaf (`vm_size.cpus`, `workvm.max_size`) that is no size of the class
   table with `400 vm_size_invalid` (pointer `/value`): for a device override a size of the device's class, for a
   platform or kind default a size every class offers.
-- `enums/error-codes.json`: `decision_ignored` (409, new; with its web text): a decision runners below version 11 would
+- `enums/error-codes.json`: `decision_ignored` (409, new; with its web text): a decision runners below version 13 would
   ignore.
   A device override of `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root`
-  for a device whose runner is below 11, with the pointer of the device (`/device_id`, `/device`); and, while the
-  minimum runner version is below 11, a platform or kind default of `PUT /v1/platform/decisions` other than the former
+  for a device whose runner is below 13, with the pointer of the device (`/device_id`, `/device`); and, while the
+  minimum runner version is below 13, a platform or kind default of `PUT /v1/platform/decisions` other than the former
   runner default (pointer `/value`) - setting the former default stays allowed.
 - `runner.alert {alert: "guest_operator_root_on", value: 1}` and `{alert: "guest_operator_root_off", value: 0}`: a
   former explicit `GUEST_OPERATOR_ROOT=on` or `off`; the push leaves one row of `hub.device_decision_carry` with the

@@ -322,8 +322,8 @@ packages that add them.
 - Code: `decision_ignored`
   - Where: request
   - Class: `technical`
-  - Why it is needed: a runner below version 11 ignores the hub's `decisions` and keeps its own former settings (ADR-820, WP-00); a device override for such a device, or - while the hub's minimum runner version is below 11 - a platform or kind default other than the former runner default, would be shown as set while those devices do not carry it out
-  - Handling: the step the platform starts (E-05): nothing is written; the device's runner is updated (it then takes the override), and a default other than the former one is set once the hub's minimum runner version is 11 (`PUT /v1/platform/decisions`, `PUT /v1/orgs/{org}/devices/{device}/operator-root`)
+  - Why it is needed: a runner below version 13 ignores the hub's `decisions` and keeps its own former settings (ADR-820, WP-00); a device override for such a device, or - while the hub's minimum runner version is below 13 - a platform or kind default other than the former runner default, would be shown as set while those devices do not carry it out
+  - Handling: the step the platform starts (E-05): nothing is written; the device's runner is updated (it then takes the override), and a default other than the former one is set once the hub's minimum runner version is 13 (`PUT /v1/platform/decisions`, `PUT /v1/orgs/{org}/devices/{device}/operator-root`)
   - Started by: operator, person
 - Code: `decision_missing`
   - Where: work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`)

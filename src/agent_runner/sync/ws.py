@@ -73,7 +73,7 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 11
+RUNNER_VERSION = 13
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
 connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
@@ -83,9 +83,9 @@ notices of the kind `supervision`, which a runner of version 4 drops; 6 since AD
 `work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
 names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since the
 ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
-the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 and 10 are held by
-open pull requests (`runner_version.RESERVED`); 11 since ADR-820 (WP-00): the device state names `decisions`, the
-former device settings, which a runner of version 10 ignores - the minimum stays: an older runner keeps its own
+the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 to 12 are held by
+open pull requests (`runner_version.RESERVED`); 13 since ADR-820 (WP-00): the device state names `decisions`, the
+former device settings, which a runner of version 12 ignores - the minimum stays: an older runner keeps its own
 former defaults, which the hub's platform and kind defaults equal, and the hub refuses a decision of one device whose
 runner is older, `runner_version.DECISIONS_VERSION`). The hub gives a device whose running runner is below the
 version it expects (`agent_hub.device.runner_version.MINIMUM`, never above this, and raised only for VM operation,
