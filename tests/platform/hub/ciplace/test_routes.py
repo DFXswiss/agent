@@ -20,6 +20,8 @@ from psycopg.types.json import Jsonb
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.ciplace import jobs, store
 from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.scheduler import load
+from agent_hub.scheduler.core import Candidate, Capacity, Load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -164,6 +166,36 @@ def test_the_least_occupied_device_with_room_comes_first(scene: Moves) -> None:
     assert placed(scene, session, 1)["target_id"] == scene.room.id
     assert placed(scene, session, 2)["target_id"] in {scene.short.id, scene.room.id}
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(2,)]
+
+
+def test_among_equally_occupied_devices_the_free_figure_orders_while_every_one_has_it(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ML-22 (ADR-2020 D-2020-15): the placement orders like every other (`core.free_key`). With the switch
+    `placement_free_figure` on - `load.candidates` then gives every device its stored figure - the freer of two devices
+    of equal occupancy comes first, not the lower score; with the switch off (no figure) the lower score comes first as
+    before, and so it does while one device lacks a figure."""
+    announce(scene)
+    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    busy = Load(score=80, measured_at=scene.now())
+    idle = Load(score=10, measured_at=scene.now())
+    freer = Candidate(device_id=scene.short.id, online=True, capacity=room, load=busy, free_milli=900)
+    bound = Candidate(device_id=scene.room.id, online=True, capacity=room, load=idle, free_milli=100)
+    found: list[Candidate] = []
+    monkeypatch.setattr(load, "candidates", lambda db, wg, now, seconds: found)
+    with scene.desk.hub.pool.connection() as connection:
+
+        def order() -> list[str]:
+            chosen = store.eligible(connection, scene.desk.wg, 2, scene.now(), 90, locked=False)
+            return [device for device, _class in chosen]
+
+        found[:] = [bound, freer]  # the switch on
+        assert order() == [scene.short.id, scene.room.id]
+        found[:] = [dataclasses.replace(bound, free_milli=None), dataclasses.replace(freer, free_milli=None)]  # off
+        assert order() == [scene.room.id, scene.short.id]
+        found[:] = [bound, dataclasses.replace(freer, free_milli=None)]  # one device without a figure
+        assert order() == [scene.room.id, scene.short.id]
+        connection.rollback()
 
 
 def test_without_room_anywhere_the_request_ends_no_room(scene: Moves) -> None:

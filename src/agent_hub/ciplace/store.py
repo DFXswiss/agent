@@ -18,11 +18,15 @@ room the hub's other placements of single VMs judge by today (the central builds
 VM the device's capacity sample cannot show yet - every `placed` one, and every `running` one claimed after the sample
 (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "The claim"), so the sample shows that VM only
 from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4, defect 1). The
-free figure of ML-21 (#2059) is merged, but this placement keeps the room rule above until ML-22 orders it by the free
-figure like every other. The caller's own device is one candidate like every other: no device is preferred.
+caller's own device is one candidate like every other: no device is preferred.
 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
-then the lowest load score, then the turn of the round - the order of every automatic placement of the hub.
+then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
+D-2020-15, ML-22, owner decision E-71: one free figure, the disk included, that placement goes by; `core.free_ordered`,
+`core.free_key`, as `agent_hub.operations.placement` and `agent_hub.centralbuilds.store.device_for` order) -, then the
+turn of the round - the order of every automatic placement of the hub. `load.candidates` gives the figure only while
+the switch `placement_free_figure` is on; off, or while one device with room has no figure, the order is the score's,
+as before ML-22. The order is made in memory over the candidates already read: no statement of its own.
 
 **Lifecycle** (`state`): `requested` (stored by `place`, not placed yet), `placed` (listed to the target in its desired
 state, `device_orders`), `running` (the target claimed it), `ended` (the target reported the result) or `gone`.
@@ -99,7 +103,7 @@ import psycopg
 from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.scheduler import diskroom, load, occupancy
+from agent_hub.scheduler import core, diskroom, load, occupancy
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
 Connection = psycopg.Connection[Any]
@@ -271,6 +275,8 @@ def eligible(
         return bool(capacity.vm_slots_free - checks >= 1 and free >= cpus * MIB_PER_CORE)
 
     ranked = [item for item in load.refreshed(db, found, locked=locked) if room(item)]
+    # ML-22 (module docstring, "Order"): the free figure instead of the score while every device with room has one
+    by_free = core.free_ordered(ranked)
     weights = occupancy.weights({item.device_id: item.cores for item in ranked})
     round_ = occupancy.round_of((item.occupancy for item in ranked), (item.turn for item in ranked))
     turns = occupancy.turns(item.device_id for item in ranked)
@@ -278,7 +284,7 @@ def eligible(
     def key(item: Any) -> tuple[Any, ...]:
         return (
             occupancy.after(item.occupancy, weights[item.device_id]),
-            LOAD_UNKNOWN_SCORE if item.load is None else item.load.score,
+            core.free_key(item, LOAD_UNKNOWN_SCORE if item.load is None else item.load.score, by_free=by_free),
             occupancy.turn(turns, round_, item.device_id),
         )
 
