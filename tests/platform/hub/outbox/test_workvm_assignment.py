@@ -59,6 +59,16 @@ def test_the_newest_assignment_of_each_work_vm_is_kept(outbox: Outbox) -> None:
     ]
 
 
+def test_within_one_item_the_newest_sample_names_the_assignment_whatever_their_order(outbox: Outbox) -> None:
+    """Two samples of one work VM in one item, the newer one first: the older one that follows does not replace it
+    (`handlers_metrics.assignments` keeps the newest per work VM and session before the upsert)."""
+    _task, session = outbox.session()
+    newer = sample("workvm", WVM, outbox.now(), session_id=session, assignment={"role": "run", "executing": True})
+    older = sample("workvm", WVM, outbox.now(-15), session_id=session, assignment={"role": "task", "executing": False})
+    assert outbox.statuses(item(1, "metrics", {"samples": [newer, older]})) == [(1, "ok", None)]
+    assert outbox.desk.rows(ROWS) == [(WVM, session, outbox.device.id, "run", None, True, None, None, None)]
+
+
 def test_a_changed_assignment_keeps_the_old_one_in_the_history(outbox: Outbox) -> None:
     """E-66: the trigger keeps the old values of what the VM carries; a newer sample with the same assignment keeps
     nothing."""

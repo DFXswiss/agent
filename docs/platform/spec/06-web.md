@@ -3948,7 +3948,7 @@ The landing page and the full list are device lists: they show no guest memory a
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`), active sessions (`active_sessions`) and VMs (`vms`), at most five figures (C14), a figure an older hub does not send absent – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`), active sessions (`active_sessions`), VMs (`vms`) and test VMs (`test_vms`), at most six figures (C14), a figure an older hub does not send absent – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars of the hub's shares.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
@@ -3956,6 +3956,11 @@ all still shown, in these places:
   The page counts no listed device itself (rule E-58): no tile counts the rows by presence, since the hub sends no such figure and the list may be cut.
   The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
+  The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
+  Below active sessions: "work executing: n · queued: n · waiting for a VM: n" (work VMs executing, central starts queued at the hub, and the starts waiting on a device for a VM summed over its kinds).
+  Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
+  Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  A line the hub does not send (an older hub) is absent, never zero.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
@@ -4019,6 +4024,9 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named; a queue older than 60 s is no line.
+  A work, CI or test VM shows what it does now beside its state (executing, idle, starting or not known, the hub's `assignment.activity`) and the check of a CI VM ("Check light", with "dfxswiss/agent #1888" only where the hub names the pull request for the reader's own organization).
+  Among its values it shows its role, work image, core limit and task (an ID with its copy control); a value the hub did not send reads "Not known".
   An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
   Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.

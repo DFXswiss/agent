@@ -319,6 +319,8 @@ def test_the_starts_that_wait_for_a_vm_and_why(watch: Watch) -> None:
     state = found["work_state"]
     assert state["waiting_for_vm"] == {"session": 0, "work": 2, "ci": 1}
     assert state["queues_unknown"] == len(found["devices"]) - 1
+    with watch.hub.pool.connection() as connection:
+        assert fleet.vm_queues(connection, [], watch.now()) == {}  # no device listed: no statement
 
 
 def test_the_core_cap_is_stated_once_for_the_roles_it_holds_for(watch: Watch) -> None:

@@ -376,7 +376,8 @@ export function assignmentOf(
   const known = role as VmRole | null;
   return {
     role: known,
-    image: image === null ? null : (shared.images[image as number] ?? null),
+    // within `images` (checked above)
+    image: image === null ? null : (shared.images[image as number] as string),
     activity: value.activity as VmActivity,
     reported_at: value.reported_at ?? (known === null ? null : sampledAt),
     ci,

@@ -470,9 +470,20 @@ describe('parseFleet', () => {
       { ...assignment, image: 2 }, // no such image
       { ...assignment, image: 'work-2026.12.20' }, // a name instead of its index
       { ...assignment, ci: { check: 'light' } },
+      { ...assignment, reported_at: 5 }, // a time that is no text
     ]) {
       expect(assignmentOf(bad, shared), JSON.stringify(bad)).toBeNull();
     }
+    // no image named; an older runner that reported no assignment: no role, and no report time either, whatever the
+    // sample's time
+    expect(assignmentOf({ ...assignment, image: null }, shared)?.image).toBeNull();
+    expect(
+      assignmentOf(
+        { ...assignment, role: null, image: null, reported_at: null, ci: null },
+        shared,
+        '2026-12-22T10:00:00.000Z',
+      ),
+    ).toEqual({ role: null, image: null, activity: assignment.activity, reported_at: null, ci: null, cpus_max: null });
     // a malformed cap or image list counts as none sent
     expect(sharedOf([1], { cpus_max: 0, roles: ['task'] })).toEqual({ images: [], cap: null });
     expect(fleetQueueOf({ ...queue, reasons: { other: 1 } })).toBeNull();
