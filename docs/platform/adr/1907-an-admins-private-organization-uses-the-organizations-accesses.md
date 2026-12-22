@@ -92,8 +92,8 @@ The owner decided on 2026-12-22, verbatim:
   Only an executor that can still serve the relay counts: an active platform device certified at or before its newest central certificate (the condition of `agent_hub.central.store.executors`, read from `hub.device` and `hub.central_certificate`); a decertified or removed executor no longer holds the feature back.
   What differs from `executors` is that it verifies the certificate and the certification against the platform log under the root key, which no statement can; a stored certificate that no longer verifies would still hold the feature back, never give an order.
   A device without the feature, and a device of the relay while an older executor takes the relay, get exactly the orders they got before.
-  The runner of this change carries out something an older one does not, so its version rises to 11 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.RAISES` of the kind `rule`, CONTRIBUTING.md "No work below the minimum runner version").
-  Versions 8, 9 and 10 are the ADR-1417 addendum of 2026-12-21, the ADR-1892 amendment of 2026-12-22 and ADR-1316 P3, merged into develop first.
+  The runner of this change carries out something an older one does not, so its version rises to 12 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.RAISES` of the kind `rule`, CONTRIBUTING.md "No work below the minimum runner version").
+  Versions 8 to 11 are the ADR-1417 addendum of 2026-12-21, the ADR-1892 amendment of 2026-12-22, ADR-1316 P3 and ADR-2054, merged into develop first.
   The minimum runner version (E-89) stays: since ADR-1932 it rises for VM operation only, and here the hub needs nothing of an older runner or executor - raising it would instead stop all work on every older device, whatever the switch.
 - A session of P runs only on a device that can open the record (`eligible_owners`): a member's record on a device eligible for that member's `CK`, an organization's record on a device that holds the organization's key.
   No key wrap changes.
