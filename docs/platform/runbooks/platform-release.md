@@ -51,6 +51,8 @@ and a failure of the host (step 3) marks nothing: the timer tries the same commi
 In
 production the operator decides the next attempt, and every attempt needs the approval of its commit.
 2026-12-14: release production only from a commit that carries #1224, whose `agent-hub migrate` records the drop of #1133 without running it; no step by hand, and never insert its row before the release ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-no-operator-step)).
+2026-12-22: no release that carries `916671691d` (#1845, independent placement of a subagent's VM, ADR-1774 gap V5) goes to `main` or production before the physical acceptance of [ADR-1774 section 6](../adr/1774-every-vm-is-self-contained-and-placed-independently.md#6-acceptance) for #1845 has passed on DEV, one-device and two-device run, with its evidence on #1845.
+If that acceptance fails or cannot be run, the revert #2036 is merged into `develop` first and the release carries the revert; the acceptance is not waived.
 
 - #: 1
   - Step: source and hub image of the commit, built beside the running hub
