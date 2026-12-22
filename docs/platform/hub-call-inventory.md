@@ -1377,6 +1377,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Measured with `test_org_owned_timing.py::test_the_device_choice_of_an_admins_login_answers_within_100_ms`: 302 devices of the organization assigned, online and holding its key, 200,000 key wraps of other owners; 20 warm requests per figure, the slowest at the client (the harness's contract check included), on a work VM with 1 core and PostgreSQL 16.
   The admitted admin's call (302 rows): 11.9 and 10.3 ms on the head (base: no row, 4.3 ms); a member's call over its own `CK`: 7.5 and 7.7 ms (base 30.1 ms, its first call); the admitted admin's plain list: 2.6 and 2.8 ms (base 2.7 ms).
   0 of 120 head requests over 100 ms; the route stays this violation until a run of CI measures it within the bound.
+- #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the organization's key holders, the same statement as above.
+  Measured in [M66](#m66): 14.2 ms with 302 key holders (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
 - #1992 (2026-12-22, task 01a29cae) adds `start_failures` to every device row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`: one new statement per answer, the start failures of the listed devices (`agent_hub.scheduler.health.failures`, read through `session_start_failed`, `operation_workvm_start_failed` and the unique index `(session_id, seq)` of `hub.access_decision`).
   Measured at the hub with `test_fleet_timing.py` and `test_runner_version_timing.py` at their volumes, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b) and head alternating from two checkouts.
   The new statement in the fleet answer: at most 3.3, 2.4 and 2.4 ms (27 runs each).
@@ -1952,6 +1954,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
 - Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
+- Since #1979 the route also stores an organization's record of the second program for a device that holds the organization's key (`is_org`, the primary filter of `records._PRIMARY`); measured in [M66](#m66): 7.1 ms.
 
 ### M55
 
@@ -2143,6 +2146,20 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: 51 core repositories with 200 pull requests each, 50,000 operations of other tasks and 500 of the session's task.
 - 200 calls after 20 warm ones, slowest / p99 / median in ms: 5.4 / 4.8 / 2.0; 0 of 200 over 100 ms, which the test asserts for every call; every statement of the route at most 2.8 ms (`COMMIT`; the pull request 2.0, the task's writes 1.4, the session 0.5; the hub's own figures under the route).
 - Measured: 2026-12-21 by #1948 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/contexts/test_core_pull_read_timing.py` on a work VM with 1 core and PostgreSQL 16.
+
+### M66
+
+- Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program) adds statements.
+  `GET /v1/orgs/{org}/subscriptions` (`records.org_program_records`, one statement) and `GET /v1/orgs/{org}/models` (`ORG_RECORD`, one probe).
+  `GET /v1/device/credentials/{owner}/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` for the organization's record (`is_org`, the primary filter of `records._PRIMARY`).
+  `GET /v1/me/devices?purpose=program_login&org=` of an admin (the organization's key holders, [V43](#v43)).
+  Behind the decision of a session pinned to the second program and the registration of a `subagent.request` (check H4b): `access.org_record` (`ORG_RECORD`) and `eligible_owners` of the organization.
+- Volume: the organization's 200 subscriptions of the first program and its record of the second; 100,000 records of other owners (half other organizations' records of the same kind); 302 devices of the organization assigned, online and holding its key; 200,000 key wraps of other owners; 100,000 limits of other accesses.
+- 20 warm requests per route, each measured through the hub's application to the last byte, the slowest in ms: `GET .../subscriptions` 46.2, `GET .../models` 17.2 (admin) and 5.2 (member), `GET /v1/device/credentials/{org}/openai_subscription` 10.6.
+  `PUT` of the next version answering an admin's login 7.1, `GET /v1/me/devices?purpose=program_login&org=` (302 key holders) 14.2; 0 of 120 over 100 ms, which the test asserts for every call.
+- The statements on their own, the slowest of 20 runs: `ORG_RECORD` 0.1 ms, `eligible_owners` of the organization 2.0 ms, the whole decision of check H4b (`review_child.decide`) 0.1 ms; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
+- Base (develop 9166716, the same volume, the same work VM): `GET .../subscriptions` 45.9, `GET .../models` 17.8 and 5.1, `GET /v1/me/devices?purpose=program_login&org=` 13.0 (the admin's own `CK`, no row of the organization) and `?purpose=subscription_login&org=` (the key holders) 42.3.
+- Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16.
 
 ## Partly measured
 
@@ -2512,7 +2529,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
 | GET | `/v1/device/core-pulls/{owner}/{name}/{number}` | device | plain | holds [M65](#m65) |
 | GET | `/v1/device/core-repos` | device | plain | not measured |
-| GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
+| GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M66](#m66) |
 | PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M54](#m54) |
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
@@ -2724,7 +2741,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/models` | browser | plain | holds [M66](#m66) |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pr-intents` | browser | plain | holds [M57](#m57) |
 | GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M42](#m42) |
@@ -2762,7 +2779,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/subscription-transfers` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/subscription-transfers/{id}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/subscriptions` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/subscriptions` | browser | plain | holds [M66](#m66) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
