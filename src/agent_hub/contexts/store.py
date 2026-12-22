@@ -150,6 +150,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
+from agent_hub.pulls import age
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
@@ -849,6 +850,29 @@ def responsible_sql() -> str:
     return f"(SELECT coalesce(pr_link.assignee_id, {PERSON_SQL}) FROM hub.task t WHERE t.id = pr_link.task_id)"
 
 
+def link_opened_sql(link: str = "pr_link") -> str:
+    """The time the pull request of the link `link` was opened, the age of the age filter (ADR-1516 section 11,
+    `agent_hub.pulls.age`), as an SQL expression: GitHub's time of its opening as the central synchronizer stored it
+    (`hub.core_pull.created_at`) for a pull request the link's involvement rows name in the clear - a device's row of
+    the core organization writes the pull request under the row's own ID (`hub.core_pull_task`, ADR-1137 section 6,
+    `agent_hub.pulls.tasks.link_operation`) -, else the time of the link itself (`created_at`), the closest time the
+    hub holds for a sealed link that names no pull request it reads. One probe of the index `pr_involvement_pull` and of
+    the primary keys of `hub.core_pull_task` and the unique key of `hub.core_pull` per link, up to the first row that
+    names the pull request (every row of one link names the same one)."""
+    return (
+        "coalesce((SELECT cp.created_at FROM hub.pr_involvement i JOIN hub.core_pull_task x ON x.id = i.id"
+        " JOIN hub.core_pull cp ON cp.repo_id = x.repo_id AND cp.number = x.number"
+        f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag LIMIT 1), {link}.created_at)"
+    )
+
+
+def age_filter(link: str = "pr_link") -> str:
+    """The condition that keeps only the links whose pull request is older than the age of the age filter
+    (`link_opened_sql` before a time given as the next parameter: the hub's time minus the bound; the feature
+    `pulls_age_filter`, ADR-1516 section 11). A pull request opened exactly at that time is not older."""
+    return f" AND {link_opened_sql(link)} < %s"
+
+
 def person_filter() -> str:
     """The condition that keeps only the links of one responsible person (`responsible_sql` equal to a user ID given as
     the next parameter; the feature `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md). It is a condition per row
@@ -871,6 +895,7 @@ def list_links(
     by_person: bool = False,
     person: UUID | None = None,
     open_people_too: bool = False,
+    older: str | None = None,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
@@ -888,8 +913,12 @@ def list_links(
     `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md) keeps only the links whose responsible person is that user
     (`person_filter`): in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike. With
     `open_people_too` (the same feature) the first page with `stale_people` also carries `open_people`, the open links
-    per responsible person, counted from the very rows of `counts` (`open_people`), so no statement is added."""
+    per responsible person, counted from the very rows of `counts` (`open_people`), so no statement is added. `older`
+    (the query `age` of the feature `pulls_age_filter`, one of `agent_hub.pulls.age.AGES`, ADR-1516 section 11) keeps
+    only the links whose pull request was opened before `now` minus that bound (`age_filter`), alone or with
+    `person`: in the rows, `next_cursor`, every figure of `counts`, `stale_people` and `open_people` alike."""
     column = responsible_sql() if by_person else "NULL"
+    bound = None if older is None else now - timedelta(hours=cast(int, age.hours(older)))
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
@@ -905,6 +934,8 @@ def list_links(
         where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
     if person is not None:
         where, params = where + person_filter(), [*params, person]
+    if bound is not None:
+        where, params = where + age_filter(), [*params, bound]
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
@@ -953,7 +984,7 @@ def list_links(
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in rows[:limit]))),
     }
     if counting:
-        answer["counts"] = open_counts(connection, wg_id, every, now=now, person=person)
+        answer["counts"] = open_counts(connection, wg_id, every, now=now, person=person, opened_before=bound)
         if by_person:
             answer["stale_people"] = stale_people(every, now=now)
             if open_people_too:
@@ -1013,7 +1044,13 @@ watch read `merged` or `closed`, and no table is read by the workgroup alone onc
 
 
 def open_counts(
-    connection: Connection, wg_id: UUID, every: list[Any], *, now: datetime, person: UUID | None = None
+    connection: Connection,
+    wg_id: UUID,
+    every: list[Any],
+    *,
+    now: datetime,
+    person: UUID | None = None,
+    opened_before: datetime | None = None,
 ) -> dict[str, int]:
     """`counts` of a workgroup's open list (module docstring) over every link the hub keeps as open, by the rules of
     the rows: `open` and `stale` (`STALE_AFTER`, as `_stale`) from the rows of every open link (`every`, index 6 the
@@ -1021,33 +1058,53 @@ def open_counts(
     (`watch`) and `waiting` (`automerge.WAITING_SQL`, the rule of `automerge.view`) from one aggregate and `untold`
     from `watch.untold_count`. No figure reads every open link's facts one by one (ADR-1191 section 6: before, the
     first page read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400). With `person` every
-    figure counts only that responsible person's links (`person_filter`; `every` is filtered by the caller)."""
-    if person is None:
+    figure counts only that responsible person's links (`person_filter`; `every` is filtered by the caller). With
+    `opened_before` (the age filter) every figure counts only the links whose pull request was opened before it
+    (`age_filter`; `every` is filtered by the caller as well)."""
+    if person is None and opened_before is None:
         found = cast(tuple[int, int], connection.execute(_OPEN_COUNTS, (wg_id,)).fetchone())
     else:
-        statement = _OPEN_COUNTS_OF.format(person=person_filter())
-        found = cast(tuple[int, int], connection.execute(statement, (wg_id, person)).fetchone())
+        conditions = (person_filter() if person is not None else "") + (
+            age_filter() if opened_before is not None else ""
+        )
+        values = [value for value in (person, opened_before) if value is not None]
+        statement = _OPEN_COUNTS_OF.format(person=conditions)
+        found = cast(tuple[int, int], connection.execute(statement, (wg_id, *values)).fetchone())
     return {
         "open": len(every),
         "conflict": found[0],
-        "untold": untold_count_of(connection, wg_id, now=now, person=person),
+        "untold": untold_count_of(connection, wg_id, now=now, person=person, opened_before=opened_before),
         "waiting": found[1],
         "stale": sum(1 for row in every if row[6] <= now - STALE_AFTER),
     }
 
 
-def untold_count_of(connection: Connection, wg_id: UUID, *, now: datetime, person: UUID | None) -> int:
-    """`untold` of `counts`: without `person` exactly `watch.untold_count`; with `person` (the query `person` of the
-    feature `pulls_one_page`) the same aggregate of `watch` (its statement unchanged, `watch._UNTOLD_COUNT`) with one
-    more condition, the responsible person of the link `l` by the rule of `responsible_sql` over its task `t`, which the
-    statement joins already - so the figure counts exactly the person's links of the whole one."""
-    if person is None:
+def untold_count_of(
+    connection: Connection,
+    wg_id: UUID,
+    *,
+    now: datetime,
+    person: UUID | None,
+    opened_before: datetime | None = None,
+) -> int:
+    """`untold` of `counts`: without `person` and `opened_before` exactly `watch.untold_count`; with `person` (the query
+    `person` of the feature `pulls_one_page`) the same aggregate of `watch` (its statement unchanged,
+    `watch._UNTOLD_COUNT`) with one more condition, the responsible person of the link `l` by the rule of
+    `responsible_sql` over its task `t`, which the statement joins already - so the figure counts exactly the person's
+    links of the whole one; with `opened_before` (the age filter of the feature `pulls_age_filter`) one more condition,
+    the time the link's pull request was opened (`link_opened_sql`) before it."""
+    if person is None and opened_before is None:
         return watch.untold_count(connection, wg_id, now=now)
     from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
 
-    statement = f"{watch._UNTOLD_COUNT} AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
+    statement = watch._UNTOLD_COUNT
+    if person is not None:
+        statement += f" AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
+    if opened_before is not None:
+        statement += f" AND {link_opened_sql('l')} < %(opened_before)s"
     bound = now - timedelta(seconds=watch.BOUND_S)
-    found = connection.execute(statement, {"wg": wg_id, "bound": bound, "person": person}).fetchone()
+    values = {"wg": wg_id, "bound": bound, "person": person, "opened_before": opened_before}
+    found = connection.execute(statement, values).fetchone()
     return int(cast(tuple[int], found)[0])
 
 

@@ -318,6 +318,10 @@
         "pulls_one_page": {
           "type": "boolean",
           "description": "ADR-1516 section 9 (contracts/changes/PULLS-ONE-PAGE.md): the web client shows every view of the open pull requests on the one page /o/:org/pulls, and GET /v1/workgroups/{wg}/pr-links takes the query person, which keeps only that responsible person's links in the rows, counts and stale_people; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pulls_age_filter": {
+          "type": "boolean",
+          "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; off, the query is no parameter of those routes; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
