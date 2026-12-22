@@ -15,6 +15,9 @@ Section 8, the export before every release, is partly superseded by
 [ADR-618](618-platform-release-in-minutes.md) §1 (2026-12-04): a release takes a physical restore point, and only
 when it has a pending migration.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §6 - the keeper's merge commit that converts and restamps is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): §6 - the branch keeper is gone and no platform commit converts or restamps a migration on a task branch any more;
+the session does it itself (`scripts/new_migration.py --convert`/`--restamp`) and learns of a collision only from the status `agent/migrations` and the refusal of `github.merge` (`github.migration_note.merge_refusal`), which now carries the keeper's note;
+the keeper's notice to an idle or suspended session has no counterpart yet (open, status of P9a in ADR-1316); and the transfer kinds `keeper_export` and `keeper_import` are refused (`header_invalid`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

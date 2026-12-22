@@ -852,7 +852,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ### V23
 
-- Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on five paths: the renewal of a live grant, the poll of a waiting ticket, and a new ticket judged in full that ends in a grant on the caller's device, that asks a move where every device announced `capacity.move`, or whose targets are all booked full.
+- Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on fifteen paths: the renewal of a live grant, the poll of a waiting ticket, its due poll, its `close`, and a new ticket judged in full that ends in a grant on the caller's device, asks a move, has its targets booked full, waits for the disk, is impossible, takes the pool's disk or meets the cap.
+  Since #2097 also: a main session, a subagent (pinned) and a session in its cooldown that wait for the caller's disk while other devices have it, and a disk wait the backstop ends.
 - Cells over 100 ms: warm, on the x86_64 release runners in the job `timing` (the test named below): release suites run 50292134000 (staging a0be4251), the admissions with move 64 to 77 ms and one of them 149.4 ms; run 50208265573 up to about 121 ms.
 - Until #1732 this entry was M44 (held) on the figures of work VMs below; the job `timing` runs about 1.5 times slower on the release runners than on those work VMs.
 - On the move path the first two tries asked a release; the rest met the bound of releases per source and round and got the grant.
@@ -905,6 +906,21 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The same runs: admission with grant 51.3, 67.9 and 70.0, 53.6 ms; with move 66.3, 67.5 and 66.9, 71.5 ms; booked full 56.9, 59.9 and 55.9, 62.4 ms; the three disk paths 22.9 to 28.3 and 24.4 to 29.7 ms; medians within 4 ms of each other; 0 of 720 over 100 ms.
 - The VM's speed drifted between runs by up to three times (earlier runs of both sides had admissions over 100 ms); only runs back to back are compared.
 - Measured: 2026-12-22 by #1850; the call stays a violation until a run of CI measures it within the bound.
+- #2097 (ML-18, first part) records `room_elsewhere` at every judgement without a grant (`starts._room_elsewhere`): a grant and every unjudged path (renewal, waiting poll, held poll, `close`, the cap) add no statement; the update of a judged ticket and the close of an ended one set one more column (no index, no trigger watches it).
+- A judgement without a grant that already ranked the candidates (the main session's paths) reads at most the bookings the move has not read, within the same `starts.WEIGHED` (4) per judgement.
+- A pinned start (a subagent, a CI check) and one in its cooldown or after a `busy` read the workgroup's candidates once more without a turn of the scheduler (`load.refreshed(locked=False)`), and the same at most four bookings.
+- Its test adds two paths, both waiting for the caller's disk while every other device is booked full (asserted: 160 reads for 40 requests): a main session without `capacity.move` anywhere, and a subagent.
+- Measured by #2097 on 2026-12-22: a plain script (no test runner) on a work VM with 1 core and 2 GiB, PostgreSQL 16, the estate of `test_work_start_timing.py` (300 devices, 100,000 tasks, 520,000 sessions, 1,000,000 closed tickets, 500,000 VMs), the merge base 17d7b1eb and the head c7e357c6 alternating, three runs each, 1 cold and 20 warm requests per path.
+- Each request at the hub (from the request handed to the app to its last body byte), its statements from the hub's own recording (`agent_hub.http.timing`, the owner of the route), the unmeasured preparation of a request left out.
+- Slowest warm request per run, base then head, in ms: renewal 5.1, 4.7, 4.3 and 4.7, 5.0, 4.0; waiting poll 3.6, 3.5, 3.7 and 3.1, 5.4, 3.7; close 3.6, 4.0, 3.8 and 3.6, 3.7, 4.0; cap 2.6, 5.4, 2.4 and 2.5, 2.7, 2.9; due poll 68.0, 29.3, 19.7 and 20.2, 20.1, 70.3.
+- Admission with grant 50.7, 49.9, 47.5 and 45.1, 48.9, 43.2; with move 111.2, 92.6, 89.0 and 89.6, 102.5, 111.3; booked full 105.8, 90.5, 89.2 and 91.8, 86.8, 98.5; disk later 23.6, 23.5, 20.3 and 21.6, 23.3, 33.1; disk impossible 22.0, 22.2, 37.5 and 72.0, 20.8, 41.2; the pool's disk 61.1, 30.8, 30.5 and 21.1, 22.1, 21.3.
+- The paths this pull request changes: main session waiting for the disk 60.4, 44.2, 40.4 and 89.5, 92.1, 94.6 (median at most 43.3 and 43.1; statements per request 54 and 78); subagent 4.5, 5.1, 4.8 and 70.6, 33.4, 80.6 (median 4.4 and 31.9; statements 21 and 56); cooldown 5.1, 4.7, 4.7 and 29.6, 79.4, 35.9 (median 4.5 and 33.7; statements 21 and 56).
+- Backstop ending a disk wait 106.0, 90.8, 83.1 and 86.7, 44.8, 94.8 (statements 54 and 78); cold requests at most 97.9 ms (base, main session waiting) and 58.1 ms (head).
+- Requests over 100 ms: base 3 of 945 (move 111.2, booked full 105.8, backstop 106.0), head 2 of 945 (move 102.5 and 111.3).
+- The head's two overruns are on the move path, whose statements this change does not alter (65.1 per request on both); the booked-full path is unaltered as well (79 on both).
+- The backstop path is altered (54 statements per request on base, 78 on head); its slowest warm request is 106.0 ms on base and 94.8 ms on head.
+- Slowest statement 11.5 ms base and 53.0 ms head (a `COMMIT` of the impossible path), no statement over 100 ms.
+- The cost of the record: on a pinned or cooling start about 27 ms more median (the workgroup's candidates read once more, 35 more statements); on a main session's wait 24 more statements (four bookings read in vain, the worst case) and no change of the median; no path over 100 ms because of it on these runs.
 
 ### V24
 
