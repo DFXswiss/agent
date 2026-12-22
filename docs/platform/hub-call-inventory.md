@@ -35,6 +35,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #1957: the new route `GET /v1/tasks/{task}/follow` holds as [M69](#m69) (one row more than the counts above, held); `PUT /v1/tasks/{task}/fields` is repaired for its sub-tasks with #1957's figures in [V39](#v39); its state stays `violation V39` only for the CI cells of a status change of a supervised task, which #1957 does not change, until a run of CI measures them within the bound.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #2109: the three new routes of the minimal VM launcher (behind the switch `vm_launcher`) hold as [M72](#m72), also with another transaction holding the global audit lock; the counts above leave them out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -73,7 +74,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too and is since #1745 the violation [V49](#v49) (statements over 100 ms before #1709, which repairs it); the route without the filter is not measured.
 - Since #1755: #1755 repairs the cold first call of [V49](#v49) (422 ms in Review 2 of #1709); the routes of the merge managers and their figures over 100 ms are the entry of #1762, [V53](#v53).
 - Since #1830: the two routes of the release approvals of DFXswiss/agent (`GET` and `POST /v1/workgroups/{wg}/release-approvals`, ADR-1821) and the executor's release check hold as [M61](#m61); the facts of GitHub come from the job `release.facts`, never from a request.
-- Since #1837: the nine routes of the automation rules (ADR-906 section 8, WM-14, behind `work_management`) and the statements of the job `automation.rules` hold as [M71](#m71); the counts above leave them out.
+- Since #1837: the nine routes of the automation rules (ADR-906 section 8, WM-14, behind `work_management`) and the statements of the job `automation.rules` hold as [M73](#m73); the counts above leave them out.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -1633,6 +1634,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   At the volume of `test_runner_version_timing.py`: `GET /v1/orgs/{org}/devices` 13.8, 15.4, 14.5 and 16.3, 15.3, 16.1; `GET /v1/platform/fleet` 15.4, 14.0, 13.9 and 17.4, 16.8, 23.4.
   The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the base's fleet cold request: 168.3 to 1243.0 ms, its warm request 76.2 to 126.4 ms); the new statement adds at most 3.3 ms, and the overruns this measurement saw occur on base and head alike.
   So #1992 neither closes V43 nor worsens it beyond the new statement; the route stays this violation.
+- #2113 (2026-12-22, task 01a29f27) adds `hub_starts` to the answer of `GET /v1/platform/fleet`: the hub's own starts, counted from the memory of the hub process (`agent_hub.health.restarts.State.served`), no new statement (19 statements per warm request on base and head).
+  Measured at the hub with `test_fleet_timing.py` at the volume above, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop a01a2a9) and head (d6fa93c) alternating from two checkouts; on the head the start record held its most starts (`WINDOW_LIMIT`, 1000), so every answer counted them.
+  The slowest single figure of each round, base then head, in ms: cold 153.0, 281.8, 202.9 and 195.8, 313.9, 169.9; warm 87.7, 89.8, 95.4 and 88.4, 107.1, 106.3; 8 clients at once 164.7, 112.4, 119.3 and 119.8, 134.0, 163.5.
+  Requests over 100 ms, base then head: warm 0, 0, 0 and 0, 2, 1 of 20; 8 clients at once 10, 14, 2 and 10, 21, 13 of 40; every cold request on both.
+  The added work in isolation: `served` over 1000 starts at most 0.16 ms (median 0.08 ms) in 200 calls on the same VM, and about 120 bytes of the answer.
+  The statements of the start record (`hub.hub_start`, 50,000 rows, 1000 of them starts of the last 24 hours; three runs of 20 each): the newest row at most 0.09 ms, the starts of the last 24 hours (1000 rows) at most 0.65 ms, the row `start` at most 0.25 ms, the row `stop` at most 0.08 ms (`test_health_restarts_timing.py`); they run in the job `health.restarts` and the shutdown, not in a request.
+  The head's warm request went over 100 ms in two rounds where the base did not (107.1 and 106.3 ms against at most 95.4 ms); the added in-process work of at most 0.16 ms does not explain that difference, and the whole requests scatter between rounds of the same code by more (the base's cold request 153.0 to 281.8 ms, its 8 clients 112.4 to 164.7 ms); this measurement does not isolate it.
+  On one core the route exceeds the bound with and without the change; #2113 neither closes V43 nor removes those overruns, and the route stays this violation.
 - #2059 (2026-12-22, ADR-2020 D-2020-15, package ML-21) adds the free figure to the `load` of every device row, read from stored columns only (`agent_hub.scheduler.load.LOAD_COLUMNS`).
   The routes: `GET /v1/orgs/{org}/devices`, `GET /v1/platform/fleet`, `GET /v1/workgroups/{wg}`, `…/device-candidates` and `GET /v1/monitoring/overview`.
   No new statement: `LOAD_COLUMNS` reads two more columns of `hub.device` and the history row of the newest measurement in one probe of its primary key, where the base took two probes of it.
@@ -2627,7 +2636,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured again on head e3ecad62 by the same test: 0 sub-tasks 1.4, 3.6, 5.6; 50: 1.4, 2.4, 2.9; 500: 1.7, 2.5, 3.6; 0 of 3,009 over 100 ms, 7 statements per request, the longest 1.8 ms.
 - #1957 named it M65, which #1948 took on develop first; the ID is M69.
 
-### M71
+### M73
 
 - Calls: the nine routes of the automation rules (ADR-906 section 8, WM-14), the write of `PUT /v1/tasks/{task}/fields` a rule's action goes through, and the statements of the job `automation.rules`.
 - Volume: a topic of 100,000 tasks, 2,000 rules of the organization (200 not archived), 500,000 runs (250,000 of the measured rule), 20,000 offers; the seeded tables vacuumed and analysed by the superuser, the heap frozen as the served hub freezes it (`freeze_start_heap`).
@@ -2659,7 +2668,26 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The whole volume file in the second run: `8 passed in 101.42s`; the maxima above measured again: each run's transaction at most 29.1, the locks held at most 27.1 (median 20.6), the other member's requests median 9.8, p99 28.9, slowest 30.8, the hub's longest statement 21.0; 0 over 100 ms.
 - Before (the first form, the parent as of the completion read from each moved task's history): 279.8 / 283.4 ms for that read alone.
 - With the organization named by an equality the planner took the primary key's range and dropped the other organization's 200,000 rows (13 to 17 ms here, growing with the rows after the completion), so it is named as an array of one and read in the order of `audit_org`.
-- WM-14 named it M61, which #1830 took on develop first, then M62, which #1828 took on develop first, then M65, which #1948 took on develop first, then M66, which #1811 took on develop first, then M69, which #1957 took on develop first; the ID is M71, the next free one above develop's highest (M70).
+- WM-14 named it M61, which #1830 took on develop first, then M62, which #1828 took on develop first, then M65, which #1948 took on develop first, then M66, which #1811 took on develop first, then M69, which #1957 took on develop first, then M71, which open #2098 names and develop's #2109 left to it when it took M72; the ID is M73, the next free one above develop's highest (M72).
+
+### M72
+
+- Calls: the three routes of the minimal VM launcher (ADR-2020 section 4, ML-03, behind the switch `vm_launcher`), `GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report` (`agent_hub.launcher`), and one pass of its job `launcher.expire`.
+- Each call is measured around the hub app's whole ASGI stack, the job around its function, slowest / p99 / median in ms.
+- No route and no pass waits for the global audit lock: the rows `device.launcher_order` and the write log's first rows of the two `POST` routes are appended at once while the lock is free, else stored in `hub.audit_read_wait` (`agent_hub.audit.readwait.record_targeted`, `LAUNCHER_ROUTES`).
+- Volume: 1,000,000 ended orders over 201 platform devices (20,000 of the measured device), 8 queued orders on each other device, a report of each, and 200,000 rows of `hub.row_history` of the two tables.
+- Lock free, 200 calls each after 20 warm ones, two runs on head of #2109 with the non-waiting audit path: `GET .../orders` with the largest answer (32 queued starts with 16 KiB of boot data each, every one signed) 8.2 / 8.1 / 7.0 and 9.7 / 8.5 / 7.0.
+- `POST .../result`, the first `done` of a start (the update, its history row and the audit row): at most 4.3; a repeated `done`: at most 3.0; the first `failed` with a tail of 2,048 characters: at most 6.6.
+- `POST .../report`, the regular report (no history row): at most 3.1; one that changes the instances (a history row): at most 9.4; the largest evidence snapshot (200 processes, a history row): at most 10.3.
+- Statements on a new connection, slowest of the first 5 / of 15 more executions in ms, in the slower of the two runs: the open orders 1.0 / 0.1, the end of an order 2.7 / 0.2, the count of open orders 0.6 / 0.1, the report's upsert 1.9 / 0.5, the queue's count 0.5 / 0.0, its lock 0.5 / 0.0, its insert 0.7 / 0.1, one batch of the job over 100 overdue orders 5.7 / 4.3.
+- With another transaction holding the global audit lock during every call (`LockedRun`, the pattern of `test_work_start_lock_wait_timing.py`), 30 calls or passes each, slowest / median in the two runs:
+  `GET .../orders` (32 starts) 7.6 / 6.8 and 7.3 / 6.7; the first `done` 4.0 / 2.4 and 3.3 / 2.4; a repeated `done` 5.4 / 2.1 and 3.1 / 1.7; an unknown order (`404`) 7.7 / 3.4 and 5.8 / 2.3.
+  The report 9.4 / 3.2 and 2.7 / 2.2; one pass of the job over 100 overdue orders 13.6 / 11.8 and 12.7 / 10.3.
+- Every row that waited was appended by `readwait.chain_all` once the lock was free; none was lost.
+- Before the non-waiting path (head 96178dea, the same volume, lock free, three runs): `GET .../orders` at most 17.2, `POST .../result` at most 4.0, `POST .../report` at most 11.3; their audit rows were appended with a wait for the lock then.
+- On this head 0 of 3,160 calls and passes and 0 statements over 100 ms, which `tests/platform/hub/launcher/test_launcher_timing.py` and `test_launcher_lock_timing.py` assert for every call, pass and statement.
+- Measured: 2026-12-22 by #2109 at the hub, from the request handed to the application to the last byte, with a plain script running `tests/platform/hub/launcher/timing.py` on a work VM with 1 core and PostgreSQL 16.
+- #2109 named it M69 until it took `develop` 791c104 (#1957 had taken M69 first), then M70 until it took `develop` 5dce3f9 (#1914 had taken M70 first); the ID is M72, because open #2098 names M71.
 
 ## Partly measured
 
@@ -3083,6 +3111,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | PUT | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | POST | `/v1/device/host/request` | device | long_poll | open, section 5 |
+| GET | `/v1/device/launcher/orders` | device | plain | holds [M72](#m72) |
+| POST | `/v1/device/launcher/orders/{id}/result` | device | plain | holds [M72](#m72) |
+| POST | `/v1/device/launcher/report` | device | plain | holds [M72](#m72) |
 | GET | `/v1/device/logs` | device | plain | not measured |
 | POST | `/v1/device/loki/claim` | device | plain | not measured |
 | POST | `/v1/device/loki/query` | device | plain | open, section 5 |
@@ -3315,12 +3346,12 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/rule-catalog` | browser | plain | holds [M71](#m71) |
-| GET | `/v1/orgs/{org}/rules` | browser | plain | holds [M71](#m71) |
-| GET | `/v1/orgs/{org}/rules/{rule}` | browser | plain | holds [M71](#m71) |
-| PUT | `/v1/orgs/{org}/rules/{rule}` | browser | plain | holds [M71](#m71) |
-| POST | `/v1/orgs/{org}/rules/{rule}/archive` | browser | plain | holds [M71](#m71) |
-| GET | `/v1/orgs/{org}/rules/{rule}/runs` | browser | plain | holds [M71](#m71) |
+| GET | `/v1/orgs/{org}/rule-catalog` | browser | plain | holds [M73](#m73) |
+| GET | `/v1/orgs/{org}/rules` | browser | plain | holds [M73](#m73) |
+| GET | `/v1/orgs/{org}/rules/{rule}` | browser | plain | holds [M73](#m73) |
+| PUT | `/v1/orgs/{org}/rules/{rule}` | browser | plain | holds [M73](#m73) |
+| POST | `/v1/orgs/{org}/rules/{rule}/archive` | browser | plain | holds [M73](#m73) |
+| GET | `/v1/orgs/{org}/rules/{rule}/runs` | browser | plain | holds [M73](#m73) |
 | GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | violation [V31](#v31) |
 | PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | violation [V31](#v31) |
@@ -3427,9 +3458,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/logs/{object}` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/logs/{object}/chunks/{index}` | browser | plain | open, section 5 |
 | POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
-| GET | `/v1/tasks/{task}/offers` | browser | plain | holds [M71](#m71) |
-| POST | `/v1/tasks/{task}/offers/{offer}/answer` | browser | plain | holds [M71](#m71) |
-| GET | `/v1/tasks/{task}/rule-runs` | browser | plain | holds [M71](#m71) |
+| GET | `/v1/tasks/{task}/offers` | browser | plain | holds [M73](#m73) |
+| POST | `/v1/tasks/{task}/offers/{offer}/answer` | browser | plain | holds [M73](#m73) |
+| GET | `/v1/tasks/{task}/rule-runs` | browser | plain | holds [M73](#m73) |
 | PUT | `/v1/tasks/{task}/model` | browser | plain | violation [V25](#v25) |
 | POST | `/v1/tasks/{task}/model-consent` | browser | plain | holds [M58](#m58) |
 | DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |

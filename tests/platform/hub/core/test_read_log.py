@@ -471,10 +471,12 @@ def test_failed_repeat_rows_wait_for_the_next_flush(hub_pool: ConnectionPool[psy
     row = make_row()
     log.admit(row)
     log.admit(row)
+    assert log.sizes() == (1, 0)  # the open window, for the line hub.memory (task 01a29f27)
     hub_pool.close()
     with pytest.raises(PoolClosed):
         log.flush()
     assert log.pending() == 1
+    assert log.sizes() == (0, 1)  # the ended window waits for its repeat row
 
 
 def test_sweeper_writes_expired_windows(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
