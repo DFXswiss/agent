@@ -1339,9 +1339,13 @@ def test_the_deepest_json_of_the_parameter_is_refused_by_the_check(name: str) ->
 
 def test_the_deepest_tree_the_bounds_allow_needs_a_bounded_stack() -> None:
     """A tree at every bound at once - `MAX_DEPTH` deep, `MAX_LEAVES` clauses, a function in a function - is
-    checked and written as a condition with the same small stack."""
+    checked and written as a condition with the same small stack. Its clauses are distinct: the writer checks a
+    clause a group already holds once, so copies would leave the parameters of one."""
     person = {"fn": "currentUser", "args": []}
-    leaves = [_leaf("assignee", "in", values=[A_USER, person])] * (query.MAX_LEAVES - 1)
+    leaves = [
+        _leaf("assignee", "in", values=[f"0193a000-0000-7000-8000-{index:012x}", person])
+        for index in range(1, query.MAX_LEAVES)
+    ]
     node: Any = {"or": [_leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": 3}]}), *leaves]}
     for level in range(query.MAX_DEPTH - 2):
         node = {"not": node} if level % 2 else {"and": [node]}
