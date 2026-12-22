@@ -46,21 +46,25 @@ _NAMES = (
 """The repository and number of the core pull requests an answer names by their rows (`heads`, ADR-1137; a row of
 `hub.core_pull` is never deleted, E-66)."""
 _LISTED = (
-    "SELECT o.case_id, o.session_id, o.heads FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-    " JOIN hub.moved_target_event o ON o.session_id = s.id AND o.event = 'ordered' AND o.at > %(since)s"
-    " JOIN hub.moved_target_event f ON f.id = o.case_id"
-    " WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed') AND s.state IN ('idle', 'suspended')"
-    " AND s.depth = 0 AND t.state <> 'closed'"
+    "SELECT o.case_id, s.id, o.heads FROM hub.session s"
+    " CROSS JOIN LATERAL (SELECT e.case_id, e.heads, e.at FROM hub.moved_target_event e"
+    " JOIN hub.moved_target_event f ON f.id = e.case_id"
+    " WHERE e.session_id = s.id AND e.event = 'ordered' AND e.at > %(since)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = e.case_id AND d.event = 'delivered')"
+    " AND COALESCE((SELECT w.at FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
+    " ORDER BY w.seq DESC LIMIT 1) <= f.turn_at, true) OFFSET 0) o"
+    " WHERE s.device_id = %(device)s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
+    " AND (SELECT t.state FROM hub.task t WHERE t.id = s.task_id) <> 'closed'"
     " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
     " ORDER BY x.created_at DESC, x.id DESC LIMIT 1)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id AND d.event = 'delivered')"
-    " AND COALESCE((SELECT w.at FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
-    " ORDER BY w.seq DESC LIMIT 1) <= f.turn_at, true)"
     " ORDER BY o.at, o.case_id LIMIT %(limit)s"
 )
-"""The answers of the module docstring, read from the device's live sessions (the partial index
-`session_device_live`) and their ordered answers (`moved_target_event_session`), so the answers of other devices are
-never read (ADR-1191)."""
+"""The answers of the module docstring, read from the device's live main sessions first, whatever the planner
+estimates (ADR-1191): the partial index `session_device_live` finds them, and for each one a lateral subquery, kept
+from being pulled up by `OFFSET 0`, reads its ordered answers of `LIST_WINDOW` by `moved_target_event_session`
+(`session_id`, `at`); the task, the delivery and the newest turn are lookups per row. So the answers of other devices
+and the decided cases of the table, which grows without bound (E-66), are never read, in a custom and in a generic plan
+alike (`tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`)."""
 _ONE = (
     "SELECT f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at FROM hub.moved_target_event o"
     " JOIN hub.moved_target_event f ON f.id = o.case_id JOIN hub.session s ON s.id = o.session_id"

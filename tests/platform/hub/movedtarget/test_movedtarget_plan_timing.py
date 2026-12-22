@@ -1,0 +1,247 @@
+"""U-HUB-movedtarget (timing, ADR-1191 sections 2 and 4; ADR-1316 P9b): every parameterised read of the moved-target
+check stays below 100 ms in every execution, also in a generic plan, at the volume of a hub that has run the check for
+a long time.
+
+Review 1 of #1970 at d1cbab4 measured the earlier shape of `notices.moved_target._LISTED` (behind
+`GET /v1/device/notices`) under a generic plan with a production-sized `hub.task`: a bitmap scan over every decided row
+at 60,000 cases, a parallel sequential scan and a sort at 600,000 (43.9 to 58.6 ms, growing linearly past 100 ms at
+about 1.2 million rows of a table that is never pruned, E-66). The merged shape starts from the device's live main
+sessions (`session_device_live`) and reads each one's answers in a lateral subquery kept by `OFFSET 0`
+(`moved_target_event_session`), whatever the planner estimates.
+
+The scene (`_seed`): `TASKS` tasks with one main session each on `DEVICES` other devices, a third of them closed;
+`CASES` cases of those sessions in `hub.moved_target_event` (found and ordered, every second one delivered: more than
+600,000 rows), half of them within `LIST_WINDOW`; `TRANSITIONS` transitions and `OPERATIONS` operations of the other
+sessions; and `LISTED` idle main sessions on the measured device, each with an answer ordered a minute ago.
+
+Each statement of `STATEMENTS` runs `EXECUTIONS` times on a connection with the hub's defaults and `EXECUTIONS` times on
+a connection with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); every execution is
+timed from the call to its last row and must stay below `BOUND_MS` - no average, percentile or repetition excuses one.
+The generic plan of each statement (`EXPLAIN (GENERIC_PLAN)`) reads none of the seeded tables in a sequential scan, and
+names the indexes of `INDEXES`; the inserts of the check (`INSERTS`) are planned the same way and not run.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime, timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.movedtarget import outbox, store
+from agent_hub.notices import moved_target
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.quiet import quiet
+
+pytestmark = [pytest.mark.timing]
+TASKS = 300_000
+DEVICES = 50
+CASES = 260_000
+"""Cases of other sessions: a found and an ordered row each, a delivered row for every second one (650,000 rows)."""
+TRANSITIONS, OPERATIONS = 200_000, 200_000
+LISTED = 30
+EXECUTIONS = 16
+"""Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
+BOUND_MS = 100.0
+_SEEDED = ("hub.task", "hub.session", "hub.moved_target_event", "hub.session_transition", "hub.operation")
+_SCANNED = re.compile(r"Seq Scan on (moved_target_event|task|session|session_transition|operation)\b")
+_SEED = (
+    # tasks of the other devices in 30,000 organizations, a third closed (the task number and rank triggers update
+    # their organization's counter row per task: in one statement its row versions would pile up per organization)
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)"
+    " SELECT md5('t' || g)::uuid, md5('org-' || (g %% 30000))::uuid, md5('wg-' || (g %% 30000))::uuid,"
+    " md5('owner-' || (g %% 500))::uuid, (ARRAY['idle', 'closed', 'working'])[1 + g %% 3],"
+    " %(now)s - make_interval(secs => g), %(now)s, %(now)s,"
+    " CASE WHEN g %% 3 = 1 THEN %(now)s END FROM generate_series(1, %(tasks)s) g",
+    # one main session per task on one of the other devices
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+    " SELECT md5('s' || g)::uuid, md5('t' || g)::uuid, %(org)s, %(wg)s, %(owner)s,"
+    " md5('d' || (g %% %(devices)s))::uuid, 0, (ARRAY['idle', 'stopped', 'suspended', 'working'])[1 + g %% 4],"
+    " %(now)s - make_interval(secs => g)"
+    " FROM generate_series(1, %(tasks)s) g",
+    # their cases: found, ordered and every second one delivered, half within the list window
+    "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
+    " answers, heads, device_id, at)"
+    " SELECT CASE WHEN e = 'found' THEN md5('c' || c)::uuid ELSE gen_random_uuid() END, md5('c' || c)::uuid,"
+    " %(org)s, %(wg)s, md5('t' || (1 + c %% %(tasks)s))::uuid, md5('s' || (1 + c %% %(tasks)s))::uuid, e,"
+    " CASE WHEN e = 'found' THEN 1 END, CASE WHEN e = 'found' THEN %(now)s - make_interval(mins => c %% 720) END,"
+    " CASE WHEN e = 'ordered' THEN 1 END, CASE WHEN e = 'ordered' THEN '[]'::jsonb END,"
+    " CASE WHEN e = 'delivered' THEN md5('d' || (c %% %(devices)s))::uuid END,"
+    " %(now)s - make_interval(mins => c %% 720)"
+    " FROM generate_series(1, %(cases)s) c CROSS JOIN unnest(ARRAY['found', 'ordered', 'delivered']) e"
+    " WHERE e <> 'delivered' OR c %% 2 = 0",
+    # transitions and operations of the other sessions
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('s' || (1 + g %% %(tasks)s))::uuid, g, (ARRAY['working', 'idle'])[1 + g %% 2], NULL,"
+    " %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g)"
+    " FROM generate_series(1, %(transitions)s) g",
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
+    " SELECT gen_random_uuid(), %(org)s, %(wg)s, md5('t' || (1 + g %% %(tasks)s))::uuid,"
+    " md5('s' || (1 + g %% %(tasks)s))::uuid, md5('d' || (g %% %(devices)s))::uuid, %(owner)s,"
+    " (ARRAY['github.commit', 'human.question', 'test.run', 'task.complete', 'review.verdict'])[1 + g %% 5],"
+    " 'succeeded', %(now)s - make_interval(secs => g) FROM generate_series(1, %(operations)s) g",
+    # the measured device's idle main sessions, each with its working transition and an answer ordered a minute ago
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+    " SELECT md5('mt' || g)::uuid, %(org)s, %(wg)s, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s"
+    " FROM generate_series(0, %(listed)s - 1) g",
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+    " SELECT md5('ms' || g)::uuid, md5('mt' || g)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s, 0, 'idle',"
+    " %(now)s - interval '1 hour' FROM generate_series(0, %(listed)s - 1) g",
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('ms' || g)::uuid, 1, 'working', NULL, %(now)s - interval '10 minutes', %(now)s - interval '10 minutes'"
+    " FROM generate_series(0, %(listed)s - 1) g",
+    "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
+    " answers, heads, at)"
+    " SELECT CASE WHEN e = 'found' THEN md5('mc' || g)::uuid ELSE gen_random_uuid() END, md5('mc' || g)::uuid,"
+    " %(org)s, %(wg)s, md5('mt' || g)::uuid, md5('ms' || g)::uuid, e, CASE WHEN e = 'found' THEN 1 END,"
+    " CASE WHEN e = 'found' THEN %(now)s - interval '2 minutes' END, CASE WHEN e = 'ordered' THEN 1 END,"
+    " CASE WHEN e = 'ordered' THEN '[]'::jsonb END, %(now)s - interval '1 minute'"
+    " FROM generate_series(0, %(listed)s - 1) g CROSS JOIN unnest(ARRAY['found', 'ordered']) e",
+)
+
+
+def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
+    """`_SEED` at the volume of the module docstring, then a quiet database; the measured IDs."""
+    values = {
+        "org": str(uuid7()),
+        "wg": str(uuid7()),
+        "owner": str(uuid7()),
+        "device": str(uuid7()),
+        "now": now,
+        "tasks": TASKS,
+        "devices": DEVICES,
+        "cases": CASES,
+        "transitions": TRANSITIONS,
+        "operations": OPERATIONS,
+        "listed": LISTED,
+    }
+    with database.admin() as admin:
+        for statement in _SEED:
+            admin.execute(statement, values)
+        events = admin.execute("SELECT count(*) FROM hub.moved_target_event").fetchone()[0]  # type: ignore[index]
+        tasks = admin.execute("SELECT count(*) FROM hub.task").fetchone()[0]  # type: ignore[index]
+        [(session, task, case)] = admin.execute(
+            "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid"
+        ).fetchall()
+    assert events >= 600_000, events
+    assert tasks >= TASKS, tasks
+    print(f"\nseeded {events} moved_target_event rows, {tasks} tasks")
+    quiet(database, *_SEEDED)
+    return {"device": values["device"], "session": session, "task": task, "case": case}
+
+
+def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:
+    """Every parameterised read of the check with the parameters of the measured device, session, task and case."""
+    session, task, case, device = ids["session"], ids["task"], ids["case"], ids["device"]
+    day = now - store.TEST_WINDOW
+    return {
+        "notices._RUNNER": (moved_target._RUNNER, (moved_target.MOVED_TARGET_RUNNER, device)),
+        "notices._LISTED": (
+            moved_target._LISTED,
+            {"device": device, "since": now - moved_target.LIST_WINDOW, "limit": 100},
+        ),
+        "notices._NAMES": (moved_target._NAMES, ([str(uuid7())],)),
+        "notices._ONE": (moved_target._ONE, (case, session, device)),
+        "notices._DELIVERED": (moved_target._DELIVERED, (case,)),
+        "outbox._SESSION": (outbox._SESSION, (session,)),
+        "store._UNDECIDED": (
+            store._UNDECIDED,
+            {
+                "since": now - store.SCAN_WINDOW,
+                "after_at": store.FIRST[0],
+                "after_id": store.FIRST[1],
+                "page": store.SCAN_PAGE,
+            },
+        ),
+        "store._SESSION": (store._SESSION, (session,)),
+        "store._TURN_START": (store._TURN_START, (session, now)),
+        "store._TURN_BEFORE": (store._TURN_BEFORE, (session, now)),
+        "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),
+        "store._PERSON_AT": (store._PERSON_AT, (session, now)),
+        "store._ASKED": (store._ASKED, (session, day, list(store.ASKED), list(store.REFUSED))),
+        "store._FINISHED": (store._FINISHED, (task, day, list(store.FINISHED))),
+        "store._TESTING": (store._TESTING, (task, day, list(store.TEST_OPEN))),
+        "store._SUBAGENT": (store._SUBAGENT, (task, list(store.SUBAGENT_WORKING))),
+        "store._PULLS": (store._PULLS, (task, list(store.OWN_ROLES))),
+        "store._PREVIOUS": (store._PREVIOUS, (session, str(uuid7()))),
+    }
+
+
+INDEXES = {
+    "notices._LISTED": ("session_device_live", "moved_target_event_session"),
+    "notices._DELIVERED": ("moved_target_event_delivered",),
+    "store._UNDECIDED": ("moved_target_event_found",),
+    "store._PREVIOUS": ("moved_target_event_session",),
+}
+"""The indexes the generic plan of a statement on `hub.moved_target_event` and `hub.session` must name."""
+INSERTS = {"notices._DELIVER": moved_target._DELIVER, "store._DECISION": store._DECISION}
+
+
+def _numbered(statement: str) -> str:
+    """`statement` with its psycopg placeholders as `$1`, `$2`, ... (a named one keeps its number), for
+    `EXPLAIN (GENERIC_PLAN)`."""
+    names: dict[str, int] = {}
+    count = [0]
+
+    def number(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name is None:
+            count[0] += 1
+            return f"${count[0]}"
+        if name not in names:
+            count[0] += 1
+            names[name] = count[0]
+        return f"${names[name]}"
+
+    return re.sub(r"%(?:\((\w+)\))?s", number, statement)
+
+
+def _plan(connection: psycopg.Connection[Any], statement: str) -> str:
+    rows = connection.execute(f"EXPLAIN (GENERIC_PLAN) {_numbered(statement)}").fetchall()
+    return "\n".join(row[0] for row in rows)
+
+
+def _timed(connection: psycopg.Connection[Any], statement: str, params: Any) -> tuple[list[float], int]:
+    took: list[float] = []
+    rows = 0
+    for _ in range(EXECUTIONS):
+        started = time.perf_counter()
+        rows = len(connection.execute(statement, params).fetchall())
+        took.append((time.perf_counter() - started) * 1000)
+    return took, rows
+
+
+def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migrated_db: HubDatabase) -> None:
+    now = datetime.now().astimezone() - timedelta(seconds=1)
+    ids = _seed(migrated_db, now)
+    statements = _statements(ids, now)
+    over: list[str] = []
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as default,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
+    ):
+        forced.execute("SET plan_cache_mode = force_generic_plan")
+        for name, statement in INSERTS.items():
+            plan = _plan(forced, statement)
+            assert not _SCANNED.search(plan), f"{name}\n{plan}"
+        for name, (statement, params) in statements.items():
+            plan = _plan(forced, statement)
+            assert not _SCANNED.search(plan), f"{name}\n{plan}"
+            for index in INDEXES.get(name, ()):
+                assert index in plan, f"{name} does not name {index}\n{plan}"
+            by_default, answered = _timed(default, statement, params)
+            by_force, forced_answered = _timed(forced, statement, params)
+            assert answered == forced_answered, name
+            if name == "notices._LISTED":
+                assert answered == LISTED, answered
+                print(plan)
+            print(
+                f"{name}: ms max default {max(by_default):.1f}, forced generic {max(by_force):.1f}"
+                f" (median {sorted(by_force)[EXECUTIONS // 2]:.1f})"
+            )
+            over += [f"{name} {value:.1f}" for value in by_default + by_force if value >= BOUND_MS]
+    assert over == [], f"executions at or over {BOUND_MS} ms: {over}"

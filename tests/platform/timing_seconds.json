@@ -1,5 +1,6 @@
 {
  "files": {
+  "guest/test_moved_target.py": 2.0,
   "guest/test_transcribe.py": 19.2,
   "hub/attention/test_volume.py": 61.9,
   "hub/audit/test_readwait_timing.py": 45.0,
@@ -58,6 +59,7 @@
   "hub/monitoring/test_test_vm_timing.py": 12.2,
   "hub/monitorops/test_held_prompts_timing.py": 24.0,
   "hub/monitorops/test_notices_timing.py": 126.3,
+  "hub/movedtarget/test_movedtarget_plan_timing.py": 35.0,
   "hub/movedtarget/test_movedtarget_timing.py": 40.0,
   "hub/openpulls/test_openpulls_timing.py": 13.7,
   "hub/operations/test_central_transfers_timing.py": 136.4,

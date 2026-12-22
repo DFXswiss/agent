@@ -16,6 +16,7 @@
  },
  "constants": {
   "src/agent_guest/moved_target.py": {
+   "SENTENCE_MAX": "size",
    "TEXT_MAX": "size"
   },
   "src/agent_hub/movedtarget/jobs.py": {

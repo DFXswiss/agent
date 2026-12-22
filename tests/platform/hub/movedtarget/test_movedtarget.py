@@ -536,13 +536,17 @@ def test_an_undelivered_answer_does_not_count(ops: Ops) -> None:
     assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
 
 
+@pytest.mark.parametrize("page", [store.SCAN_PAGE, 1], ids=["one-page", "page-by-page"])
 def test_cases_that_wait_for_the_pull_request_state_never_hold_up_newer_ones(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, page: int
 ) -> None:
     """More cases wait for a merge state that is not current than one pass takes: the pass goes on after its last case,
-    so the newer case is answered in the second pass, not never."""
+    so the newer case is answered in the second pass, not never. The same with pages of one case (`store.SCAN_PAGE`,
+    Review 1 of #1970 at d1cbab4): a pass reads page after page, past the decided cases, until it has its cases or
+    reaches the end."""
     _runner(ops)
     monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
+    monkeypatch.setattr(store, "SCAN_PAGE", page)
     for _ in range(3):
         _case(ops, current=False)
     _case(ops)
@@ -551,6 +555,7 @@ def test_cases_that_wait_for_the_pull_request_state_never_hold_up_newer_ones(
     assert _decide(ops, now) == {store.UNKNOWN: 1, "ordered": 1}
     assert _decide(ops, now) == {}  # nothing after the full pass's last case: the end is reached
     assert _decide(ops, now) == {store.UNKNOWN: 2}  # and the next pass starts at the first again
+    assert _decide(ops, now) == {store.UNKNOWN: 1}  # the third waits; the answered case is read past to the end
 
 
 def test_a_subagent_s_report_is_refused(ops: Ops) -> None:
@@ -602,7 +607,7 @@ def test_two_cases_of_one_session_in_one_pass_give_one_answer(ops: Ops) -> None:
 
 def _undecided_of(ops: Ops, session: str, now: datetime) -> store.Case:
     with transaction(ops.hub.pool) as connection:
-        [case] = [found for found in store.undecided(connection, now, 100) if str(found.session_id) == session]
+        [case] = [found for found in store.undecided(connection, now, 100)[0] if str(found.session_id) == session]
     return case
 
 

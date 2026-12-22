@@ -118,13 +118,16 @@ class Decided:
 
 _CASE_COLUMNS = "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at"
 _UNDECIDED = (
-    f"SELECT {_CASE_COLUMNS} FROM hub.moved_target_event f WHERE f.event = 'found' AND f.at > %(since)s"
-    " AND (f.at, f.id) > (%(after_at)s, %(after_id)s)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = f.id"
-    " AND d.event IN ('final', 'ordered')) ORDER BY f.at, f.id LIMIT %(limit)s"
+    f"SELECT {_CASE_COLUMNS}, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = f.id"
+    " AND d.event IN ('final', 'ordered')) FROM (SELECT * FROM hub.moved_target_event c WHERE c.event = 'found'"
+    " AND c.at > %(since)s AND (c.at, c.id) > (%(after_at)s, %(after_id)s) ORDER BY c.at, c.id LIMIT %(page)s) f"
+    " ORDER BY f.at, f.id"
 )
-"""The undecided cases of the last `SCAN_WINDOW` after the cursor `(at, id)`, oldest first (the partial index
-`moved_target_event_found`)."""
+"""One page of at most `SCAN_PAGE` cases of the last `SCAN_WINDOW` after the cursor `(at, id)`, oldest first (the
+partial index `moved_target_event_found`), each with whether it is decided (`moved_target_event_decided`): the page
+bounds the statement, however many decided cases the window holds (ADR-1191)."""
+SCAN_PAGE = 2000
+"""The cases one read of `undecided` takes at most, decided or not."""
 FIRST: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
 """The cursor before every case."""
 _INSERT = (
@@ -245,13 +248,28 @@ def record(connection: Connection, report: Report, now: datetime) -> str:
     return case_id
 
 
-def undecided(connection: Connection, now: datetime, limit: int, after: tuple[datetime, UUID] = FIRST) -> list[Case]:
+def undecided(
+    connection: Connection, now: datetime, limit: int, after: tuple[datetime, UUID] = FIRST
+) -> tuple[list[Case], tuple[datetime, UUID]]:
     """At most `limit` undecided cases of the last `SCAN_WINDOW` after the cursor `after` (`(at, id)` of the last case
-    of the pass before), oldest first: cases that wait for the hub's pull request state (`UNKNOWN`) never hold up
-    newer ones (`agent_hub.movedtarget.jobs`)."""
-    params = {"since": now - SCAN_WINDOW, "after_at": after[0], "after_id": after[1], "limit": limit}
-    rows = connection.execute(_UNDECIDED, params).fetchall()
-    return [Case(*row) for row in rows]
+    of the pass before), oldest first, read page by page (`SCAN_PAGE` cases per statement), with the cursor of the next
+    pass: the last case when `limit` were found, else `FIRST` (the end of the window is reached). So cases that wait for
+    the hub's pull request state (`UNKNOWN`) never hold up newer ones (`agent_hub.movedtarget.jobs`), and the decided
+    cases of the window are read past a page at a time."""
+    cases: list[Case] = []
+    since = now - SCAN_WINDOW
+    while True:
+        params = {"since": since, "after_at": after[0], "after_id": after[1], "page": SCAN_PAGE}
+        rows = connection.execute(_UNDECIDED, params).fetchall()
+        for row in rows:
+            after = (row[7], row[0])
+            if row[8]:
+                continue  # decided already
+            cases.append(Case(*row[:8]))
+            if len(cases) == limit:
+                return cases, after
+        if len(rows) < SCAN_PAGE:
+            return cases, FIRST
 
 
 def audit(

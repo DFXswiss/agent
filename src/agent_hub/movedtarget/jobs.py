@@ -35,8 +35,7 @@ def decide_pass(context: Any) -> dict[str, int]:
     """One pass (module docstring); the number of decisions per event or reason."""
     now = context.clock()
     with transaction(context.pool) as connection:
-        cases = store.undecided(connection, now, DECIDE_LIMIT, _after[0])
-    _after[0] = (cases[-1].at, cases[-1].id) if len(cases) == DECIDE_LIMIT else store.FIRST
+        cases, _after[0] = store.undecided(connection, now, DECIDE_LIMIT, _after[0])
     counted: dict[str, int] = {}
     for case in cases:
         effects = Effects()

@@ -272,7 +272,7 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
         report()
         started = time.perf_counter()
         with transaction(ops.hub.pool) as connection:
-            cases = store.undecided(connection, now, jobs.DECIDE_LIMIT)
+            cases, _cursor = store.undecided(connection, now, jobs.DECIDE_LIMIT)
         timed["undecided"].append(time.perf_counter() - started)
         [case] = [found for found in cases if str(found.session_id) == session]
         started = time.perf_counter()

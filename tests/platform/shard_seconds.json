@@ -2071,6 +2071,7 @@
   "runner/workvm/test_work_cap.py": 5.9,
   "guest/test_moved_target.py": 1.0,
   "hub/movedtarget/test_movedtarget.py": 12.0,
+  "hub/movedtarget/test_movedtarget_plan_timing.py": 0.0,
   "hub/movedtarget/test_movedtarget_timing.py": 0.0,
   "runner/credentials/test_moved_target_rule.py": 0.5
  }
