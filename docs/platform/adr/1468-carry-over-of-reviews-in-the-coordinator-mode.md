@@ -95,6 +95,8 @@ The decision, as the task's order states it:
 - `github.merge`, the device's re-check of auto-merge right before the merge call (`agent_runner.github.automerge.merge_checks`), the Ready rule of ADR-1298 and the approval gate `agent/approval` read only the A38 review comments on GitHub, with the guard's protected parser (`agent_cli.a38_review`).
 - They run on a device and cannot read the hub's record: a device route or an order field for it is new device work under E-88 and E-89 (a new route on the inventory, a raised runner version), which this change does not build.
 - Auto-merge's hub facts are left strict as well, so the hub orders no merge its device would refuse.
+- Status of 2026-12-21 (WP-29a, RG-04): the device's re-check of auto-merge (`automerge.merge_checks`) named in the first point is removed with the device's merge, so that point reads since then for `github.merge`, the Ready rule and the approval gate only.
+  The hub's merge executor merges instead, and auto-merge's hub facts still count no carried review: the hub hands its executor no merge of a carried head, where the point above says "orders no merge its device would refuse".
 - Consequence: a carried head is not merged by auto-merge, and `github.merge` refuses it with `review_rule=review_head_mismatch`; a person who merges it on GitHub owes no review, because the merge obligation counts the record.
 - In DFXswiss/agent the gate does not judge yet and almost every pull request is merged by a person, so the saving holds there.
 - Private repositories carry nothing (section 4): their full suite needs a Review 1 comment of the head, which a record is not.
@@ -103,6 +105,7 @@ The decision, as the task's order states it:
 ## Measurement
 
 - The share of carried heads, for the measurement script of item 7 of the owner's order: per new head of a task with the mode, the judgements in the driver state's history of `hub.task_mode` (`row_history` of the table, the column `driver_state`, its key `carry`) - heads with a run `carried` over heads judged.
+  Amended by ADR-1417's addendum "Every open pull request" (2026-12-21): a judgement is written for the task's newest pull request only, and stays with its state when that state moves under `driver_state->'others'`, where the key `carry` of each kept state counts the same way, once per head.
 - The same heads are visible on GitHub: the closing comment of a carried head carries the line `- Carried over: the A38 record <comment> of head <sha>, whose own diff the hub proved unchanged (ADR-1468)`.
 - The guard figure: the share of final heads whose Review 2 found a defect (22 % in DFXswiss/agent, 9 % in DFXswiss/app over the 30 days to 2026-12-16) must not rise.
 - The expected saving: some 250 review runs, 1,000 USD and 44 hours of waiting per 30 days at today's volume.

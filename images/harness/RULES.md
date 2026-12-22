@@ -1281,6 +1281,9 @@ The tools of the MCP server
    one line per blocker, `pending`, `unclear` (a request may exist: check `merge list`), or `cancelled` or `failed`
    with the hub's reason; a refusal for lack of
    rights (`no_grant`) is for your user's merge manager to settle.
+   On your user's word and with your user's rights you carry the answer's steps out yourself when the base is no
+   release base (`merge manager-set` as an admin, `merge grant-set` as a merge manager; ADR-1905, amendment of
+   2026-12-22); a grant into `staging` or `main` stays your user's own act.
    A finished draft is blocked `draft` with its step out of draft: run `pr ready <owner>/<name>#<n>`, which hands it
    to the pull request's task as a Ready order only (its session checks the head, takes it out of draft under the
    Ready rule and reports, ADR-1905); a Ready order asks for no merge, so run `pr merge` again only on your user's

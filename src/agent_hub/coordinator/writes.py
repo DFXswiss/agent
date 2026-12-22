@@ -302,7 +302,7 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
         confirmed=confirmed,
     )
     after = replace(state, writes=(*state.writes, found))
-    modes.keep_hub_driver(connection, task, store.MODE, after.json(at), now=now, audited=False)
+    modes.keep_hub_driver(connection, task, store.MODE, store.with_others(row[0], after.json(at)), now=now)
     return None
 
 
@@ -369,7 +369,7 @@ def _claim(connection: Connection, task_id: UUID, now: datetime) -> Claimed | st
     elif text is None:
         outcome = "refused:record_invalid"
     after = _ended(state, write.id, now, outcome)
-    modes.keep_hub_driver(connection, task, store.MODE, after.json(now), now=now, audited=False)
+    modes.keep_hub_driver(connection, task, store.MODE, store.with_others(row[0], after.json(now)), now=now)
     if outcome is not None:
         return outcome
     target = Target(repo=cast(str, state.repo), number=cast(int, state.number), org=str(task.org_id))
@@ -396,7 +396,7 @@ def _record(connection: Connection, task_id: UUID, write_id: UUID, outcome: str,
     if not any(found.id == write_id for found in state.writes):
         return
     after = _ended(state, write_id, now, outcome)
-    modes.keep_hub_driver(connection, task, store.MODE, after.json(now), now=now, audited=False)
+    modes.keep_hub_driver(connection, task, store.MODE, store.with_others(row[0], after.json(now)), now=now)
 
 
 def _one(pool: Any, task_id: UUID, now: datetime, writer: Any) -> str | None:

@@ -619,7 +619,7 @@ def test_review_2_s_record_carries_its_answering_prompt_where_the_policy_names_t
     write = machine.Write(make_id(), machine.REVIEW_COMMENT, HEAD, NOW, run=2, passes=1, model=_MODEL)
     body = texts.review_record(write, repo, 7, "develop")
     assert body.count(texts.REVIEW2_ANSWER.format(run=2).strip()) >= 2  # both lanes' prompts
-    assert a38_reviews.read_comment(body) == a38_reviews.Review(2, HEAD, "no_defect", 0)
+    assert a38_reviews.read_comment(body) == a38_reviews.Review(2, HEAD, "no_defect", 0, "claude-fable-5-2")
 
 
 _MODEL = ("Anthropic", "Claude Fable 5.2", "claude-fable-5-2")
@@ -707,7 +707,9 @@ def test_the_hub_s_review_record_is_a_clean_record_of_its_run_and_head() -> None
         )
         body = texts.review_record(write, REPO, 7, "develop")
         assert a38_reviews.declaration_reasons(body) == []
-        assert a38_reviews.read_comment(body) == a38_reviews.Review(run, HEAD, "no_defect", 0)
+        # a Review 2 names its model (the parser's `model`, develop's ADR-1882 read); a Review 1 names none
+        named = "claude-opus-5-5" if run == 2 else None
+        assert a38_reviews.read_comment(body) == a38_reviews.Review(run, HEAD, "no_defect", 0, named)
         title = ("First" if run == 1 else "Second") + " review with Claude Opus 5.5"
         assert body.splitlines()[:2] == ["EN:", title]
         assert body.count("Model number: claude-opus-5-5") == 2

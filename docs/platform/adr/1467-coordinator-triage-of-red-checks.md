@@ -77,8 +77,10 @@ The hub's own records count the model wake-ups per red check, for the measuremen
 
 - Every state of the machine is kept: the current one in `hub.task_mode.driver_state` (mode `coordinator`) and every earlier one in `hub.row_history` (table `task_mode`, E-66).
 - A job is `driver_state.order` with its `id`, `kind` and `head`; a delivered job has `delivered_at`, and the device audits its delivery `task.mode_driver {mode, step}`.
+  Amended by ADR-1417's addendum "Every open pull request" (2026-12-21): a job of a pull request of the task besides its newest is `driver_state.others.<owner/name#number>.order`, and its delivery's audit row also names its `number`.
 - Model wake-ups for red checks of a head: the distinct `order.id` of kind `fix_checks` (a fix turn) and of kind `rerun` (a short turn) with that `order.head` and a `delivered_at`.
 - Failures of an older head the hub left out on a head: the highest `driver_state.stale` of the states with that `head`.
+  Amended by ADR-1417's addendum "Every open pull request" (2026-12-21): the states include those under `driver_state.others`, each with its own `head` and `stale`.
 - Re-runs that turned the head green: heads with a delivered `rerun` and no `fix_checks` after it.
 - The comparison is per head with a red check, with the switch on against off, or against the states before this change.
 
