@@ -65,6 +65,7 @@ Completeness is shown by the exit functions: every request leaves through one of
 - (b) Replaced except for a reconciliation read: the fact comes from deliveries, and one read with a stated interval or a stated trigger remains.
 - (c) Not replaceable: no delivery carries the fact, and the read stays, asked once per immutable key or once per event that can change it.
 - The plan's section 2 gives the verdict for every row of the inventory, with the events and payload fields for (a) and (b) and the reason for (c).
+- A row outside the platform's budgets (a person's command, the legacy hub, a workflow with its own token) gets its verdict too, and beside it its scope and the words "not planned": the plan removes requests the platform's identities send.
 
 ### 3.4 Completeness is proven on the list of deliveries, not fact by fact
 
@@ -89,7 +90,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - A fact GitHub computes on demand is read when a delivery says its inputs changed, never on a timer: whether a pull request can be merged, after a `push` to its head or to its base, once per pair of head and base commit.
 - A fact of an immutable key is read once and kept: the files and the commits of a pull request per head and merge base, a comparison per pair of commits, a commit's parents and verification, the annotations of a finished check run.
 - Such a read is started by the delivery that creates its key or by a change of the mirror's own rows, never by a consumer's call, so no operation triggers a read (E-93 point 3).
-- One read stays with its operation: the tip of a branch immediately before a forced update of that branch, because a tip as old as the delivery lag could let the update overwrite another push.
+- Three reads cannot be given to the synchronizer: the tip of a branch immediately before a forced update of that branch, a tag for which no delivery is held, and a ref of a fork whose owner has no hook.
+- Whether they stay reads of their operation is open decision O-8, because E-93 point 3 excludes a read an operation triggers and only the owner decides an exception.
 - A file the rules read at a branch's head is read again only when a `push` to that branch names its path, and the hub keeps the parsed result, never the file ([E-67](../KONZEPT.md#e-67)).
 - A fact that events report only in part is kept until an event that can change it arrives: the permission of a collaborator, the rules of a branch, the repositories of an installation.
 
@@ -128,7 +130,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 
 ### 3.11 An act that cannot be taken back is confirmed by one read
 
-- Before the hub stores that a pull request may be merged or made ready, the synchronizer reads that one pull request at GitHub once: its head, whether it can be merged and the rollup of its checks.
+- Before the hub stores that a pull request may be merged or made ready, the synchronizer reads that one pull request at GitHub once, with every field the anchor of section 7 compares: head, base, state, draft, labels, the counts of comments and reviews, whether it can be merged and the rollup of its checks.
+- A difference to the mirror stops the act, gives the pull request a reason and starts one full read of it.
 - The read is started by the mirror's own change, when the mirror first shows every condition fulfilled for a head, never by a consumer's call.
 - It closes the one gap no signal closes in time: deliveries of one kind that GitHub holds back while the others arrive.
 - A session that waits for the checks of a commit registers its wait, and the synchronizer reads the rollup of all waited heads in one query every 60 seconds until each wait ends, where today's fallback is one poll per wait after 10 minutes.
@@ -145,8 +148,9 @@ In short: repositories and installations, refs and commits, pull requests with t
 | Whether a pull request can be merged | GitHub computes it on demand and sends no event when it is known | one batched read per pair of head and base commit |
 | GitHub's word for the merge state | it also depends on checks, reviews and rules | the hub derives its own word, as it does today for a brief read |
 | Files and commits of a pull request, comparisons | no payload lists them | one read per head and merge base, kept |
-| The tip of a branch before a forced update | a delivery is as old as its lag | the direct read of the operation |
-| A tag pushed with more than two others | GitHub sends no event | the direct read for a tag without a held delivery |
+| The tip of a branch before a forced update | a delivery is as old as its lag | the direct read of the operation (O-8) |
+| A tag pushed with more than two others | GitHub sends no event | the direct read for a tag without a held delivery (O-8) |
+| A ref of a fork whose owner has no hook | no delivery arrives | the direct read of the operation (O-8) |
 | An object or a text from before the hook | no delivery exists | the import, and for a text the read at GitHub (O-7) |
 | File contents, trees, archives, bundles, pushes | content, which the hub never stores | the transfer itself |
 | Parents and verification of a commit | `push` omits both | one read per commit, kept |
@@ -184,7 +188,7 @@ The rules in short:
 ## 8. The saving
 
 The plan's section 6 gives the requests per hour today and after for every item, per resource and per class, from the measured baseline of 2026-12-22 and the timers of the code.
-The largest savings come first in the order of the work packages.
+The largest savings are the device's background rounds and the CI controller's poll; they come in the last packages, because they need the whole model, and the plan's section 8 says what the earlier packages add meanwhile.
 
 ## 9. Work packages
 
@@ -212,10 +216,11 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 - O-1: stretch the anchor reconciliation from 60 to 900 seconds for a healthy owner after seven clean days (recommended), or keep 60 seconds.
 - O-2: keep the facts of every repository of a hooked owner in the clear in the mirror (recommended), or only those of the core and overview repositories.
 - O-3: give the App the organization permission "Webhooks" so the hub can list and redeliver the deliveries of an organization webhook (recommended), or rely on the App's own webhook alone.
-- O-4: end the direct read of a session as the fallback once the comparison passed (E-93 point 3), or keep it as the fallback.
+- O-4: end the direct read of a session as the fallback once the comparison of S9 passed, as E-93 point 3 asks (recommended), or keep it as the fallback for good.
 - O-5: retire the webhook of the reader App of ADR-1137 once the App "DFX Agent" delivers every event (recommended).
 - O-6: a session under a person's account keeps its direct reads as an exception to E-93 (recommended until the mirror knows what an account may see), or such a session reads no fact at all.
 - O-7: keep the texts of pull requests, comments, reviews and issues in a table of their own beside the stored deliveries (recommended), or leave every read of a text no delivery holds at GitHub.
+- O-8: the three reads of section 3.6 stay direct reads of their operation as named exceptions to E-93 (recommended), or the operations that need them wait for a read of the synchronizer.
 - The plan's section 10 gives for each the recommendation, its reason and what changes with the other choice.
 
 ## 11. What this decision does not do
