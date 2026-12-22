@@ -75,7 +75,8 @@ REPO.refs["refs/heads/feature-500"] = SHA
 REPO.refs["refs/heads/develop"] = "a" * 40
 REPO.pulls[PULL.number] = PULL
 SIZES = {"4KiB": 4 * 1024, "32KiB": 32 * 1024, "256KiB": 256 * 1024, "1MiB": MAX_BODY}
-EVENTS = ("push", "pull_request", "check_run", "issue_comment")
+EVENTS = ("push", "pull_request", "check_run", "issue_comment", "workflow_job")
+"""`workflow_job` is one of the events no reader of today routes (ADR-1937 W1): stored, handed on to nobody."""
 RUNS = 100
 PACE_S = 0.04
 """Pause after each answer before the next sequential request: at most 1,500 a minute, below the webhook limit of one
@@ -425,7 +426,9 @@ def _payload(event: str, at: int) -> dict[str, Any]:
     if event == "check_run":
         run = CheckRun(secrets.randbelow(10**9), "check-1", SHA, "completed", "success")
         return gh.check_run(REPO, run, "completed", at, [PULL.number])
-    return gh.issue_comment(REPO, PULL.number, "created", at)
+    if event == "issue_comment":
+        return gh.issue_comment(REPO, PULL.number, "created", at)
+    return gh.event_payload(event, REPO)
 
 
 def _delivery(event: str, size: int, key: bytes, *, bad: bool = False) -> gh.Delivery:
@@ -551,11 +554,14 @@ def report(path: Path) -> None:
 
 
 def main() -> None:
+    global DELIVERIES, AUDIT_ROWS
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--admin", required=True)
     p.add_argument("--state", type=Path, required=True)
+    p.add_argument("--deliveries", type=int, default=DELIVERIES, help="rows of hub.github_delivery (disk of the VM)")
+    p.add_argument("--audit", type=int, default=AUDIT_ROWS, help="rows of hub.audit (disk of the VM)")
     s = sub.add_parser("serve")
     s.add_argument("--state", type=Path, required=True)
     s.add_argument("--out", type=Path, required=True)
@@ -571,6 +577,7 @@ def main() -> None:
     o.add_argument("path", type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
+        DELIVERIES, AUDIT_ROWS = args.deliveries, args.audit
         prepare(args.admin, args.state)
     elif args.command == "serve":
         serve(args.state, args.out)

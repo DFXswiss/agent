@@ -2,7 +2,8 @@
 
 A base of the approval policy may name a preferred Review 2 model beside its `review2_model`
 (`approval_policy.BaseRule.review2_preferred`). Which of the two Review 2 must name now is the hub's decision alone
-(`agent_hub.automerge.rules.policy.decide`, from the release's acceptance record): the hub names it in the device state
+(`agent_hub.automerge.rules.policy.decide`, from the release's acceptance record and whether every device the hub
+gives work takes the decision, ADR-1932 section 2): the hub names it in the device state
 (`review2_models`: base -> model, `agent_hub.sessions.review2`), and the device's gates - the merge's review rule, the
 auto-merge attempt the hub ordered, the Ready rule and the facts of a merged pull request (`review_rule.requirement`) -
 take it from there and decide nothing of their own.

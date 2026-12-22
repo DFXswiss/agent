@@ -134,6 +134,30 @@ def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterab
     return {UUID(str(row[0])) for row in [*found, *orgs]}
 
 
+_OWNERS_OF_DEVICES = (
+    "SELECT a.user_id"
+    + _RULE
+    + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = ANY(%(devices)s::uuid[])"
+    + " UNION SELECT w.org_id"
+    + ORG_KEY_HOLDER
+    + " AND d.device_id = ANY(%(devices)s::uuid[]) AND w.org_id = ANY(%(users)s::uuid[])"
+)
+"""The owners among some whose records one of some devices opens: `_ELIGIBLE_OWNERS` and `_ORG_OWNERS` over a set of
+devices, in one statement (`eligible_owners_of`)."""
+
+
+def eligible_owners_of(connection: Connection, devices: Iterable[UUID | str], users: Iterable[UUID | str]) -> set[UUID]:
+    """The owners among `users` whose records at least one of `devices` opens - the union of `eligible_owners` over the
+    devices, by the same rules (`_RULE`, `ORG_KEY_HOLDER`), in one statement for all of them (rule E-87: the urgency
+    figure asks it for the devices of every live main session of an organization, `agent_hub.urgency.rule`)."""
+    wanted = sorted({str(user) for user in users})
+    on = sorted({str(device) for device in devices})
+    if not wanted or not on:
+        return set()
+    found = connection.execute(_OWNERS_OF_DEVICES, {"users": wanted, "devices": on}).fetchall()
+    return {UUID(str(row[0])) for row in found}
+
+
 def is_org(connection: Connection, owner_id: UUID | str) -> bool:
     """The owner is an organization."""
     return connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (owner_id,)).fetchone() is not None
