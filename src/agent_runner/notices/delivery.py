@@ -28,6 +28,12 @@ CAUSES = {
 `coordinator` is a mode's prompt, as a driver's wake; so is a notice of the guard of open pull requests, ADR-1517; a
 wake of the hub's supervision of a task's pull requests is a notice about its branches, as the branch keeper's,
 ADR-1490; so is the hub's answer of the moved-target check, ADR-1316 P9b, as the runner's own answer was before)."""
+REPORT_UNLISTED = frozenset({"moved_target"})
+"""The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
+hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
+lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub, and the hub's bound of two
+answers in a row counts only delivered answers (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). Every other
+kind is forgotten with its listing, as before."""
 DELIVERED, HELD = "delivered", "held"
 TEXT_MAX = 16_384
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -64,6 +70,9 @@ class Memory:
     notice the hub lists for another session is handed and reported anew."""
     delivered: set[Key] = field(default_factory=set)
     """Notices and sessions handed whose `delivered` the hub has not taken yet: reported again, not handed again."""
+    unreported: dict[Key, Notice] = field(default_factory=dict)
+    """The handed notices of `REPORT_UNLISTED` whose `delivered` the hub has not taken yet, kept also after the hub no
+    longer lists them, and reported with every fetch until the hub takes it or answers `404` (`report`)."""
     not_before: dict[Key, float] = field(default_factory=dict)
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
     own `Retry-After` of a refusal that holds (`429`, `5xx`)."""
@@ -176,22 +185,25 @@ async def report(context: Any, notice: Notice, outcome: str) -> None:
         return
     kept.reported[key] = outcome
     kept.delivered.discard(key)
+    kept.unreported.pop(key, None)
     kept.not_before.pop(key, None)
 
 
 async def run_once(context: Any) -> int:
     """One fetch: every notice handed and its outcome reported; the number of notices the hub listed. A notice handed
-    whose `delivered` the hub has not taken yet is only reported again, never handed again. A failure of one notice is
-    logged and ends only that notice's round."""
+    whose `delivered` the hub has not taken yet is only reported again, never handed again; one of `REPORT_UNLISTED`
+    also after the hub no longer lists it (`Memory.unreported`). A failure of one notice is logged and ends only that
+    notice's round."""
     notices = await fetch(context)
     if notices is None:
         return 0
     kept = memory(context)
     listed = {notice.key for notice in notices}
+    keep = listed | set(kept.unreported)
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
-    kept.delivered &= listed
-    for gone in [key for key in kept.not_before if key not in listed]:
+    kept.delivered &= keep
+    for gone in [key for key in kept.not_before if key not in keep]:
         del kept.not_before[gone]
     for notice in notices:
         try:
@@ -201,8 +213,17 @@ async def run_once(context: Any) -> int:
                 outcome = await hand(context, notice)
                 if outcome == DELIVERED:
                     kept.delivered.add(notice.key)
+                    if notice.kind in REPORT_UNLISTED:
+                        kept.unreported[notice.key] = notice
             await report(context, notice, outcome)
         except Exception as exc:  # this notice only: the next fetch carries it again
+            _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
+    for key, notice in list(kept.unreported.items()):
+        if key in listed:
+            continue
+        try:  # no longer listed (the session took the prompt and works): the delivery still reaches the hub
+            await report(context, notice, DELIVERED)
+        except Exception as exc:
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     return len(notices)
 

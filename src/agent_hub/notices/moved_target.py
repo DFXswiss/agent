@@ -12,9 +12,12 @@
 - `outcome`: `delivered` appends the case's `delivered` row once (the unique index `moved_target_event_delivered`)
   with its audit row `session.moved_target` (step `delivered`, the device as actor); a repeated report is answered
   from a read and writes nothing (ADR-1191), and the global audit lock of the write is waited for at most
-  `LOCK_WAIT_MS` (a held lock answers `503` with `Retry-After`, the device reports again). `held` and `refused`
-  change nothing - the answer stays listed while it holds. An answer that is not one of the session's on the device
-  is `404 not_found`.
+  `LOCK_WAIT_MS` (a held lock answers `503` with `Retry-After`). The device reports a `delivered` the hub did not take
+  again until the hub takes it, also once the answer is no longer listed - the session took the prompt and works -
+  (`agent_runner.notices.delivery.REPORT_UNLISTED`), and the hub takes it whatever the session does now (`_ONE`), so
+  the bound of answers in a row counts every delivered answer (`agent_hub.movedtarget.store.answers_in_row`). `held`
+  and `refused` change nothing - the answer stays listed while it holds. An answer that is not one of the session's on
+  the device is `404 not_found`.
 """
 
 from __future__ import annotations

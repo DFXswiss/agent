@@ -395,7 +395,9 @@ def pulls_of(connection: Connection, task_id: UUID) -> tuple[str, list[dict[str,
 
 def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str | None] | None) -> int:
     """Step 4: how many answers in a row this one would be. The previous answer counts when it was delivered (whenever
-    the device reported it: it reports after the session took the prompt), this turn is a platform prompt's that began
+    the device reported it: it reports after the session took the prompt, and a report the hub did not take repeats
+    until the hub takes it, also once the answer is no longer listed - `agent_runner.notices.delivery.REPORT_UNLISTED`,
+    `agent_hub.notices.moved_target._ONE`), this turn is a platform prompt's that began
     after the previous case's turn ended, and this turn is the first one after that turn end: the session's `working`
     transition right before this turn's start is not later than the previous case's turn end. Any other turn between
     the two cases - a person's prompt, text typed into the pane, a turn that ended without a case - starts the row anew,

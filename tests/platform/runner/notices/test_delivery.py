@@ -334,6 +334,104 @@ def test_a_held_back_report_is_forgotten_with_its_notice(hub: Hub, handed: list[
     assert (kept.delivered, kept.not_before) == (set(), {})
 
 
+MOVED = {**ITEM, "kind": "moved_target", "covers": [KEY]}
+"""A moved-target answer of the hub (ADR-497, ADR-1316 P9b, `agent_hub.notices.moved_target`)."""
+
+
+def test_a_moved_target_answer_is_handed_as_a_branch_notice(hub: Hub, handed: list[Any]) -> None:
+    """ADR-1316 P9b: a notice of the kind `moved_target` is handed unchanged with the cause of the branch keeper's
+    notice and the hub's line after the platform's prefix, and reported `delivered` with its covers - what a runner of
+    version 8 drops."""
+    hub.listed += [{"notices": [MOVED]}]
+    hub.posted += [{"state": "delivered"}]
+    RESULTS[:] = [True]
+    ctx = context()
+    assert asyncio.run(delivery.run_once(ctx)) == 1
+    assert delivery.CAUSES["moved_target"] == "branch"
+    assert handed == [(SESSION, PROMPT, TEXT, speaker.check(speaker.PLATFORM + LINE), "branch")]
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    assert posts == [{"kind": "moved_target", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}]
+    kept = delivery.memory(ctx)
+    assert (kept.delivered, kept.unreported) == (set(), {})
+
+
+@pytest.mark.parametrize(
+    ("lost", "taken"),
+    [
+        (HubRefusal(503, "unavailable"), {"state": "delivered"}),
+        (HubTransportError("unreachable"), {"state": "delivered"}),
+        (HubRefusal(503, "unavailable"), HubRefusal(404, "not_found")),
+    ],
+    ids=["busy-then-taken", "unreachable-then-taken", "busy-then-gone"],
+)
+def test_a_lost_delivery_of_a_moved_target_answer_reaches_the_hub_after_its_listing(
+    hub: Hub, handed: list[Any], lost: Exception, taken: Any
+) -> None:
+    """The session took the answer, so the hub no longer lists it (it lists a moved-target answer only while the session
+    has ended its turn); the `delivered` the hub could not take (its audit lock held: `503`, or the hub unreachable)
+    is still reported with every later fetch until the hub takes it or answers `404`, so the hub's bound of answers in a
+    row counts it (`agent_hub.movedtarget.store.answers_in_row`). It is never handed again."""
+    ctx = context()
+    hub.listed += [{"notices": [MOVED]}, {"notices": []}, {"notices": []}]
+    hub.posted += [lost, taken]
+    RESULTS[:] = [True]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)  # handed; the report is lost
+        assert set(delivery.memory(ctx).unreported) == {(KEY, SESSION)}
+        await delivery.run_once(ctx)  # no longer listed: reported again, and the hub takes it (or it is gone)
+        await delivery.run_once(ctx)  # told: nothing more
+
+    asyncio.run(body())
+    assert len(handed) == 1
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    assert posts == [{"kind": "moved_target", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}] * 2
+    kept = delivery.memory(ctx)
+    assert (kept.reported, kept.delivered, kept.unreported, kept.not_before) == ({}, set(), {}, {})
+
+
+def test_a_held_delivery_of_a_moved_target_answer_waits_for_the_hub_s_time(
+    hub: Hub, handed: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `503` with `Retry-After` on a moved-target answer that is no longer listed: its report waits for the hub's
+    time, kept with the answer, and then reaches the hub."""
+    ctx = context()
+    clock = [100.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+    hub.listed += [{"notices": [MOVED]}, {"notices": []}, {"notices": []}]
+    hub.posted += [HubRefusal(503, "unavailable", retry_after=30), {"state": "delivered"}]
+    RESULTS[:] = [True]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)
+        await delivery.run_once(ctx)  # before the hub's time: nothing is sent, the answer is kept
+        assert delivery.memory(ctx).not_before == {(KEY, SESSION): 130.0}
+        clock[0] = 131.0
+        await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    assert len([call for call in hub.calls if call[0] == "POST"]) == 2
+    assert delivery.memory(ctx).unreported == {}
+
+
+def test_a_failing_report_of_an_unlisted_answer_ends_only_its_round(
+    hub: Hub, handed: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = context()
+    hub.listed += [{"notices": [MOVED]}, {"notices": []}]
+    hub.posted += [HubTransportError("unreachable")]
+    RESULTS[:] = [True]
+    asyncio.run(delivery.run_once(ctx))
+
+    async def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("store gone")
+
+    monkeypatch.setattr(delivery, "report", broken)
+    assert asyncio.run(delivery.run_once(ctx)) == 0
+    assert ctx.log.lines[-1] == f"runner.notices notice_failed id={KEY} error=RuntimeError"
+    assert set(delivery.memory(ctx).unreported) == {(KEY, SESSION)}
+
+
 def test_a_notice_listed_for_another_session_is_handed_and_reported_anew(hub: Hub, handed: list[Any]) -> None:
     """The hub lists a notice for session ...a1, then - after a `404` on that report - for session ...a2: the device
     hands it to ...a2 and reports exactly one outcome for ...a2, which the hub takes (what it kept is per session)."""

@@ -456,6 +456,55 @@ def test_the_answers_stop_after_two_in_a_row(ops: Ops) -> None:
     ]
 
 
+def test_a_delivery_reported_after_the_session_took_the_answer_keeps_the_bound(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1970 at 9319bb4: the first `delivered` of an answer is refused with `503` (the audit lock held),
+    the session takes the prompt and works, so the hub lists the answer no more; the device reports the delivery again
+    with its next fetch (`agent_runner.notices.delivery.REPORT_UNLISTED`) and the hub takes it whatever the session
+    does now (`_ONE`). So the next case is the second answer in a row and the one after it is past the bound - not a
+    third answer in a row - and the audit names the delivery."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    _report(ops, session, now - timedelta(minutes=9))
+    assert _decide(ops, now) == {"ordered": 1}
+    [notice] = _notices(ops)
+    real_audit = store.audit
+
+    def held(*_args: Any, **_kwargs: Any) -> None:
+        raise psycopg.errors.LockNotAvailable("held")
+
+    monkeypatch.setattr(store, "audit", held)
+    lost = _post(ops, notice["id"], session)
+    assert lost.status_code == 503, lost.text
+    monkeypatch.setattr(store, "audit", real_audit)
+    began = now + timedelta(minutes=1)
+    _session(ops, session, "working", began, "platform_prompt")  # the session took the answer
+    assert _notices(ops) == []  # no longer listed while it works
+    ops.hub.clock.advance(65)
+    taken = _post(ops, notice["id"], session)  # the device's repeated report, after the listing
+    assert (taken.status_code, taken.json()) == (200, {"state": "delivered"}), taken.text
+    _session(ops, session, "idle", began + timedelta(minutes=1))
+    ended = began + timedelta(minutes=1)
+    _report(ops, session, ended)
+    assert _decide(ops, now + timedelta(minutes=5)) == {"ordered": 1}
+    ended = _answered(ops, session, now + timedelta(minutes=6))
+    _report(ops, session, ended)
+    assert _decide(ops, now + timedelta(minutes=10)) == {"exhausted": 1}
+    assert [row for row in _events(ops, session) if row[0] in ("ordered", "final", "delivered")] == [
+        ("ordered", None, 1),
+        ("delivered", None, None),
+        ("ordered", None, 2),
+        ("delivered", None, None),
+        ("final", "exhausted", 3),
+    ]
+    steps = [row[3]["step"] for row in audit_rows(ops.desk, store.AUDIT)]
+    assert steps.count("delivered") == 2
+
+
 def _past_the_bound(ops: Ops) -> tuple[str, datetime, datetime]:
     """A session answered twice and then past the bound (`exhausted`, 3): the session, the exhausted case's turn end
     and the hub's time of its decision."""
