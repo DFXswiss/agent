@@ -454,8 +454,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-07 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
 | H-08 | `c-token` | No delivery; a token is issued | None once H-09 is read hourly | - |
 | H-09 | `b` | `installation`, `installation_repositories`, `repository` | One reconciliation read per hour | S5 |
-| H-10 | `b` | Every event the projector writes; `issues` for the open issue count | The anchor reconciliation (note 19): 60 s, then 900 s (O-1); the issue count is a field of it | S7 |
-| H-11 | `a + b + c-event` | `pull_request`, `issue_comment`, `check_run`, `check_suite`, `status` | Merge state per head and base; `reviewDecision` is a field of the anchor reconciliation (note 21) | S7 |
+| H-10 | `b` | Every event the projector writes; `issues` for the open issue count | The anchor reconciliation (note 20): 60 s, then 900 s (O-1); the issue count is a field of it | S7 |
+| H-11 | `a + b + c-event` | `pull_request`, `issue_comment`, `check_run`, `check_suite`, `status` | Merge state per head and base; `reviewDecision` is a field of the anchor reconciliation (note 22) | S7 |
 | H-12 | `a + c-key` | `push` (branch head, commit lists), `pull_request` closed (merge commit) | The kept compare gives the count; the base tip among the head's known commits only proves not behind | S8 |
 | H-13 | `a` | `push`, `create`, `delete` | None | S8 |
 | H-14 | `a + c-event` | `pull_request` every action | Merge state once per head and base after a `push` | S8 |
@@ -476,9 +476,9 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-29 | `a` | `workflow_run` | None | S8 |
 | H-30 | `a (conditional)` | `check_run` | Stays until the comparison of S4 shows the deliveries carry the runs of other Apps (V1) | S8 |
 | H-31 | `none` | The hub never passes `gated` | None | - |
-| H-32 | `a` | `issue_comment`; the A38 review record is parsed at projection | None after the import of note 21 | S8 |
+| H-32 | `a` | `issue_comment`; the A38 review record is parsed at projection | None after the import of note 22 | S8 |
 | H-33 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
-| H-34 | `a` | `pull_request` actions `converted_to_draft`, `ready_for_review`, `reopened`, `edited` | The import reads the timeline of every open pull request once (note 20) | S8 |
+| H-34 | `a` | `pull_request` actions `converted_to_draft`, `ready_for_review`, `reopened`, `edited` | The import reads the timeline of every open pull request once (note 21) | S8 |
 | H-35 | `c-key` | No delivery carries the committer time of every commit | Once per commit, kept | S6 |
 | H-36 | `c-key` | No delivery; the file is read at a commit | Once per base commit, the parsed result kept | S6 |
 | H-37 | `c-key` | No delivery | Once per commit, kept | S6 |
@@ -540,18 +540,18 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 
 Notes to the verdicts:
 
-19. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
+20. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
     It compares the tuple `(updated_at, head_sha, ci, comments)` of the stored row with the listed one, where `ci` is the state of the rollup and `comments` the count of comments.
     It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` under the current waiver list, and the Review 2 model of the base.
     `reconcile` itself queues every stored open pull that GitHub no longer lists and writes the repository's facts, the count of open issues and the listed branches.
     The anchor reconciliation must keep every one of these fields.
-20. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.
+21. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.
     It uses only the events `ready_for_review` and `convert_to_draft`, and of each its `id`, its `created_at` and the actor's `type`, `id` and `login`.
     Only an actor of the type `User` counts.
     The `pull_request` deliveries `converted_to_draft` and `ready_for_review` with their sender exist only since the hook, so the import reads the timeline of every open pull request once.
-21. H-11 and H-32 return comment texts, which the reader parses for the A38 review records.
+22. H-11 and H-32 return comment texts, which the reader parses for the A38 review records.
     The import parses the review records of every open pull request once; the text itself is not kept (open decision O-7).
-22. V1 of [webhook-facts.md](webhook-facts.md) asks whether the deliveries carry the check runs another App created.
+23. V1 of [webhook-facts.md](webhook-facts.md) asks whether the deliveries carry the check runs another App created.
     F9 asks whether the sender of a `status` delivery is the status's creator.
     `trusted_states` in `automerge/rules/policy.py` trusts a status by its `creator`, and `approval_state` trusts a check run by its `app.id`.
 
@@ -562,12 +562,12 @@ Notes to the verdicts:
 - H-08: the token exists only for H-09, so it is `c-token` and falls to one per hour with H-09.
 - H-11: one query reads four kinds of fact, so the verdict is combined; its comment and context pages are `a`.
 - H-12: the stage decision asks whether a commit is behind a branch, so `a + c-key` under the compare rule; the merge commit is `a`.
-- H-20: the fact is a check run the approval App created, trusted by its `app.id`; `a (conditional)` until V1 is confirmed (note 22).
-- H-21: the fact is a status with its creator; the `status` payload has a `sender` and no `creator`, so `a (conditional)` until F9 is confirmed (note 22).
+- H-20: the fact is a check run the approval App created, trusted by its `app.id`; `a (conditional)` until V1 is confirmed (note 23).
+- H-21: the fact is a status with its creator; the `status` payload has a `sender` and no `creator`, so `a (conditional)` until F9 is confirmed (note 23).
 - H-22: the check runs of GitHub's merge commit arrive as `check_run` deliveries of that commit, so one verdict for both commits.
-  Runs that another App created count here, so `a (conditional)` until V1 is confirmed (note 22).
-- H-30: the light checks by name may be runs another App created, so `a (conditional)` until V1 is confirmed (note 22).
-- H-34: `a`, but the deliveries with their sender exist only since the hook, so one import read of the timeline remains (note 20).
+  Runs that another App created count here, so `a (conditional)` until V1 is confirmed (note 23).
+- H-30: the light checks by name may be runs another App created, so `a (conditional)` until V1 is confirmed (note 23).
+- H-34: `a`, but the deliveries with their sender exist only since the hook, so one import read of the timeline remains (note 21).
 - H-36: `REVIEW.md` is read at the base commit, not at a branch head, so `c-key` and not `c-event`.
 - H-38: the caller uses the comparison's file list as well as the relation, so `c-key` alone.
 - H-39: a tree is read for its entries, immutable per tree, so `c-key` and not `c-content`.
