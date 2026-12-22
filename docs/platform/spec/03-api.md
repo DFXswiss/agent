@@ -5071,6 +5071,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
     Read audit `read.device.core_repos`
+- Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
+  - Right: device:wg
+  - Request → Response: `session` (the device's session whose operation reads) → `{kept:true,pull:{number,title,state,draft,head:{ref,sha},base:{ref,sha},mergeable,ci,as_of}}` or `{kept:false,reason}`.
+    One pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a session of the core organization placed on a device assigned to a workgroup of that organization (a session of another organization gets `not_core`, as `pulls.tasks.check_pull`).
+    `kept` only while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old, an open pull request has GitHub's merge state of its current head, and the session's task has no write running or finished after `as_of` less 5 s.
+    `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
+    Read audit `read.device.core_pull`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request
@@ -5939,6 +5947,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
     with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
+    `hub_read_at?` (ADR-1417 addendum of 2026-12-21, contract change `HUB-PULL-STATE`): only in a brief answer the hub's state of a core pull request gave (`GET /v1/device/core-pulls/{owner}/{name}/{number}`, `kept` true), the time of that state, at most 120 s before the read.
+    Such an answer made no request to GitHub, and its `mergeable_state` is the hub's display word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
+    A guest without `HUB-PULL-STATE` gets the answer without `hub_read_at`.
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
   - Formal checks (runner): allow-list (when set); branch syntax; not protected
