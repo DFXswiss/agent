@@ -15,6 +15,7 @@ import json
 import os
 import plistlib
 import re
+import resource
 import select
 import signal
 import subprocess
@@ -29,7 +30,7 @@ import psycopg
 import pytest
 
 from agent_cli.pg import cluster_running
-from agent_runner import cli, lifecycle
+from agent_runner import cli, files, lifecycle, registry, rlimits
 from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
@@ -39,6 +40,8 @@ from agent_runner.logstamp import Background
 from agent_runner.profiling import install as profiling_install
 from agent_runner.store.cluster import ClusterTools, lock_path
 from agent_runner.store.migrate import load_migrations
+from agent_runner.store.pool import store_size
+from tests.platform.runner.rlimits_kit import Limits, launchd_start
 
 SECRET = "sk-or-v1-" + "0" * 8 + "-not-a-real-value"
 
@@ -506,6 +509,53 @@ def test_run_until_sigterm(
     assert alone == [True]
     assert "runner.store waiting" not in err  # nobody used the cluster at the start
     assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
+
+
+@pytest.mark.parametrize(("argv", "shared"), [(["run"], False), (["run", "--account-shared"], True)])
+def test_run_bounds_the_daemon_right_after_its_open_files(
+    argv: list[str],
+    shared: bool,
+    *,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    area_package: Callable[[dict[str, str]], str],
+    store_tools: tuple[ClusterTools, list[str]],
+    runner_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-2020 L2 and L3 through the real `run_daemon`: right after `files.start` the daemon lowers its account's
+    processes (for its pool connections, with the owner's session when `--account-shared`), makes the open files
+    `files.start` reached its hard limit and writes no core file, soft and hard alike, and logs `runner.limits`
+    before its store starts. The system calls are a double: this test process keeps its own limits."""
+    tools, _ = store_tools
+    limits = Limits(launchd_start()).install(monkeypatch)
+    monkeypatch.setattr(rlimits, "active", lambda: True)
+    marker = tmp_path / "marker"
+    pkg = area_package({"probe/tasks.py": STOP_TASK})
+    env = run_env(env_for, runner_home, marker, runner_dsn)
+    captured = make_host(env, cluster=tools, package=pkg, install_signals=True)
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert run_cli(argv, captured.host) == 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    err = captured.stderr.getvalue()
+    started = re.search(r"runner\.files limit=(\d+) need=(\d+) wanted=\d+", err)
+    assert started is not None
+    open_files = int(started.group(1))  # `open_files[0]` of `files.start`
+    connections = store_size(None, len(registry.tasks(pkg)))  # what `run_daemon` gives `files.start`
+    processes = rlimits.runner_process_limit(files.host_mib(), connections, shared=shared)
+    assert limits.limits == {
+        resource.RLIMIT_NPROC: (processes, processes),
+        resource.RLIMIT_NOFILE: (open_files, open_files),
+        resource.RLIMIT_CORE: (0, 0),
+    }
+    line = f"runner.limits processes={processes} files={open_files} core=0"
+    assert line in err
+    assert err.index("runner.files limit=") < err.index(line)
+    assert processes > rlimits.PROCESS_CEILING if shared else processes <= rlimits.PROCESS_CEILING
 
 
 @pytest.mark.parametrize("left_over", ["0", "4"])

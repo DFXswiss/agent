@@ -16,36 +16,16 @@ import pytest
 
 from agent_runner import files, rlimits
 from agent_runner.store import pool
+from tests.platform.runner.rlimits_kit import Limits, launchd_start
 
 INFINITY = resource.RLIM_INFINITY
 NPROC, NOFILE, CORE = resource.RLIMIT_NPROC, resource.RLIMIT_NOFILE, resource.RLIMIT_CORE
 
 
-class Limits:
-    """`resource.getrlimit`/`setrlimit` per resource; `refuse` lists the (resource, value) pairs the system refuses."""
-
-    def __init__(self, limits: dict[int, tuple[int, int]], refuse: frozenset[tuple[int, int]] = frozenset()) -> None:
-        self.limits = dict(limits)
-        self.refuse = refuse
-        self.calls: list[tuple[int, tuple[int, int]]] = []
-
-    def get(self, which: int) -> tuple[int, int]:
-        return self.limits[which]
-
-    def set(self, which: int, value: tuple[int, int]) -> None:
-        self.calls.append((which, value))
-        if (which, value[0]) in self.refuse:
-            raise ValueError("not allowed")
-        self.limits[which] = value
-
-
 @pytest.fixture
 def system(monkeypatch: pytest.MonkeyPatch) -> Limits:
     """A macOS daemon's start: launchd's soft limits below unlimited hard ones."""
-    found = Limits({NPROC: (2666, 4000), NOFILE: (256, INFINITY), CORE: (0, INFINITY)})
-    monkeypatch.setattr(resource, "getrlimit", found.get)
-    monkeypatch.setattr(resource, "setrlimit", found.set)
-    return found
+    return Limits(launchd_start()).install(monkeypatch)
 
 
 def test_only_a_macos_daemon_bounds_itself() -> None:
