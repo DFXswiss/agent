@@ -367,7 +367,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The attempt after a resume the watchdog ended avoids that device while another one is eligible, also when the session had worked; it is no start failure and is not counted (`health.STALLED_RESUME`).
 
 ### Consequences
-- A stalled resume of a resting session never leaves its task `failed` by itself; the attempts stay bounded by `MAX_ATTEMPTS`.
+- A stalled resume of a resting session never leaves its task `failed` by itself, except after a credit, budget, model-quota or model-switch pause after its turn; the attempts stay bounded by `MAX_ATTEMPTS`.
 - Still open: a resume failure the runner reports itself after an ended turn (`vm_start_failed`, `agent_start_failed`, `guest_unreachable`) is neither avoided nor rests, and the runner's resume has no deadline of its own.
 
 ## Alternatives
