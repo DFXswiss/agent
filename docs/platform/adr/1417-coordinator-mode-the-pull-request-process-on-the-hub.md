@@ -369,7 +369,9 @@ Such a head has no diff against its base: a review judges nothing, and the first
 
 - **The fact.**
   The hub's reader also reads GitHub's `changedFiles` of a pull request, the number of files of its diff from the merge base with the base branch to the head, with the pull request itself (`pulls.graphql.PULL_QUERY`; no extra request), and keeps it with the head SHA of the same answer (`hub.core_pull.changed_files`, `changed_files_head`, hub migration `20261222223012_core_pull_changed_files`).
-  GitHub computes the diff of a new head asynchronously and may answer its count as 0 until then (seen elsewhere: a tool closed such pull requests as empty), so the reader keeps a count only from an answer in which GitHub had computed the merge state of that head (`MERGEABLE` or `CONFLICTING`, `pulls.store.changed_files_of`); an answer with `UNKNOWN` keeps the earlier count, and the reader reads the pull request again while GitHub answers `UNKNOWN` (`reader._retry_mergeable`).
+  GitHub computes the diff of a new head asynchronously and may answer its count as 0 until then (seen elsewhere: a tool closed such pull requests as empty).
+  So the reader keeps a count only from an answer in which GitHub had computed the merge state of that head (`MERGEABLE` or `CONFLICTING`, `pulls.store.changed_files_of`).
+  An answer with `UNKNOWN` keeps the earlier count, and the reader reads the pull request again while GitHub answers `UNKNOWN` (`reader._retry_mergeable`).
   The webhook hand-off moves the head without the count, and every `pull_request` delivery queues a read of the pull request, so the count of a new head follows after GitHub's computation; until then the head counts as not counted yet (below).
   A count of 0 for exactly the current head is a head without change (`machine.Facts.unchanged`): its tree is that of its merge base, as for the empty start commit.
   The facts build of auto-merge (`hub.core_pull_facts`) also reads the files, but it may come long after a new head (incident of 2026-12-22 in `automerge.hubfacts`), so the machine would order the job before it knew.
