@@ -146,22 +146,31 @@ def test_the_rollup_keeps_peaks_low_watermarks_and_coverage(watch: Watch) -> Non
     watch.sample("vm", vm, watch.own, age=age - 30, disk_guest_probe="timeout")
     # a stopped VM: its guest cannot answer, its disk file was read on the host - covered, no gap
     watch.sample("vm", vm, watch.own, age=age - 45, disk_guest_probe="not_running", disk_host_probe="ok")
-    # a work VM's root alone where its task volume was expected - a gap
+    # a stopped VM whose host read failed as well - a gap
     watch.sample("vm", vm, watch.own, age=age - 60, disk_guest_probe="not_running", disk_host_probe="failed")
     watch.sample("device", str(watch.own.id), watch.own, age=age)  # an older runner: no status
     watch.sample("device", str(watch.own.id), watch.own, age=age - 15, disk_host_probe="ok", disk_used_bytes=GIB)
+    # a work VM's root alone where its task volume was expected: its root's figures are kept, the read is a gap
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    workvm = "wvm-0d15c0de"
+    unreadable = {**root_only, "disk_guest_probe": "task_unreadable"}
+    watch.sample("workvm", workvm, watch.own, age=age, session=session, **unreadable)
+    # a session has no disk of its own to measure: neither probed nor missing
+    watch.sample("session", session, watch.own, age=age, disk_guest_probe=None)
     with watch.hub.pool.connection() as connection:
         roll_up(connection, watch.now())
         rows = {
             row[0]: row[1:]
             for row in connection.execute(
                 "SELECT entity_kind, guest_root_used_bytes_max, guest_root_avail_bytes_min, guest_root_inodes_free_min,"
-                " disk_probed, disk_missing FROM hub.metric_rollup WHERE entity_id IN (%s, %s)",
-                (vm, str(watch.own.id)),
+                " disk_probed, disk_missing FROM hub.metric_rollup WHERE entity_id IN (%s, %s, %s, %s)",
+                (vm, str(watch.own.id), workvm, session),
             ).fetchall()
         }
     assert rows["vm"] == (9 * GIB, GIB, 600000, 3, 2)
     assert rows["device"] == (None, None, None, 1, 1)
+    assert rows["workvm"] == (5 * GIB, 4 * GIB, 600000, 0, 1)
+    assert rows["session"] == (None, None, None, 0, 0)
 
 
 def test_the_newest_sample_carries_the_reads_and_their_gaps() -> None:
@@ -190,7 +199,8 @@ def test_the_disk_history_through_the_agent_api_with_its_gaps(watch: Watch) -> N
     age = (watch.now() - start).total_seconds() - 1
     root_only = {key: value for key, value in GUEST.items() if "task" not in key}
     watch.sample("vm", vm, watch.own, age=age, **root_only)
-    watch.sample("vm", vm, watch.own, age=age - 20, **{**root_only, "guest_root_used_bytes": 8 * GIB})
+    lower = {**root_only, "guest_root_used_bytes": 8 * GIB, "guest_root_avail_bytes": 3 * GIB}
+    watch.sample("vm", vm, watch.own, age=age - 20, **lower)
     watch.sample("vm", vm, watch.own, age=age - 40, disk_guest_probe="timeout")
     # the second minute: no sample at all; the third: one read
     watch.sample("vm", vm, watch.own, age=age - 130, **{**root_only, "guest_root_avail_bytes": 2 * GIB})
@@ -208,11 +218,25 @@ def test_the_disk_history_through_the_agent_api_with_its_gaps(watch: Watch) -> N
         assert response.status_code == 200, response.text
         return [value for _, value in response.json()["points"]]
 
-    assert series("guest_root_used_bytes") == [8 * GIB, None, 5 * GIB]
-    assert series("guest_root_avail_bytes") == [4 * GIB, None, 2 * GIB]
+    assert series("guest_root_used_bytes") == [8 * GIB, None, 5 * GIB]  # the peak of the minute
+    assert series("guest_root_avail_bytes") == [3 * GIB, None, 2 * GIB]  # its low watermark
     coverage = series("disk_coverage")
     assert coverage[1] is None  # no sample: an outage of the whole series
     assert (round(coverage[0], 4), coverage[2]) == (round(2 / 3, 4), 1.0)
+    # a session has no disk of its own: its samples are no measure of coverage, so its series has no point
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("session", session, watch.own, age=age)
+    query = {
+        "entity_kind": "session",
+        "entity_id": session,
+        "metric": "disk_coverage",
+        "from": format_time(start),
+        "to": format_time(start + timedelta(minutes=1)),
+        "step": "60",
+    }
+    response = watch.member.browser.get("/v1/monitoring/series", params=query)
+    assert response.status_code == 200, response.text
+    assert [value for _, value in response.json()["points"]] == [None]
 
 
 ROLLUP_ROW = (

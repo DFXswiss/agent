@@ -5749,6 +5749,8 @@ covers that.
   - Items: none - measures the CPU of every VM and reports it (physics, format)
 - Module: `src/agent_runner/metrics/device.py`
   - Items: none - measures own host
+- Module: `src/agent_runner/metrics/guestdisk.py`
+  - Items: none - measures the disk inside every VM and reports it (physics, format)
 - Module: `src/agent_runner/metrics/loopwatch.py`
   - Items: none - watches own process
 - Module: `src/agent_runner/metrics/memory.py`

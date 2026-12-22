@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 ROOT_PATH = "/"
 TASK_PATH = "/workspace"
@@ -143,11 +144,14 @@ def split(stdout: str, marker: str) -> tuple[str, str]:
 
 def answer(result: Any, text: str, *, task_expected: bool) -> Reading:
     """The read of the guest's disk from the answer of the call that carried it (`probe_argv`): `TIMEOUT` when the guest
-    did not answer in time (a `TimeoutError` as `result`, or the shell's own timeout status), `FAILED` for any other
-    failure or an answer outside the form, else the figures of `text` (`split`). Where the task volume is expected
+    did not answer in time (a `TimeoutError` as `result`, or the shell's own timeout status), `NO_CHANNEL` when the
+    shell started no call (`EXIT_REFUSED`: too many calls of the VM still linger), `FAILED` for any other failure or
+    an answer outside the form, else the figures of `text` (`split`). Where the task volume is expected
     (`task_expected`, a work VM: 13-work-vm.md) the root alone is `TASK_UNREADABLE`, never `OK`."""
     if isinstance(result, TimeoutError) or getattr(result, "returncode", None) == EXIT_TIMEOUT:
         return Reading(TIMEOUT)
+    if getattr(result, "returncode", None) == EXIT_REFUSED:  # the shell started no call: no channel to the guest
+        return Reading(NO_CHANNEL)
     if isinstance(result, BaseException) or result.returncode not in (0, 1) or result.truncated:
         return Reading(FAILED)
     disk = parse(text)

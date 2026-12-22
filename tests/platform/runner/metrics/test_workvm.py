@@ -440,7 +440,8 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         assert silent.memory is None or silent.memory.memory is None
         # DISK-SERIES: the healthy guest's file systems every round; the silent one's read says why it has none
         assert fresh.disk == guestdisk.Reading(guestdisk.OK, guestdisk.parse(GUEST_DISK_TEXT.decode()))
-        assert silent.disk.status in (guestdisk.TIMEOUT, guestdisk.FAILED)
+        # it did not answer, or, once its probes linger, no call was started (`EXIT_REFUSED`)
+        assert silent.disk.status in (guestdisk.TIMEOUT, guestdisk.NO_CHANNEL)
         assert silent.disk.disk is None
     starts = [line.split() for line in lines("starts")]
     # the probes of the first two rounds (two each: the disk rides on the CPU call, E-96) reach `LINGER_LIMIT` (4): no

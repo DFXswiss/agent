@@ -201,7 +201,9 @@ async def entries(
     probed = [row for row in rows if row.state == "running"]
     listings, probes = await asyncio.gather(
         asyncio.gather(*(listing(slot) for slot in slots)),
-        asyncio.gather(*(guest_probe(workvms.deps.shell_for(row)) for row in probed)),
+        asyncio.gather(
+            *(guest_probe(workvms.deps.shell_for(row), task_expected=has_task_volume(workvms, row)) for row in probed)
+        ),
     )
     for listed in listings:
         instances.update((instance.name, instance) for instance in listed)
@@ -287,19 +289,27 @@ CPU_MARKER = "==> "
 """The start of `tail`'s first file header: where the CPU files follow the counters (`guestdisk.split`)."""
 
 
-async def guest_probe(shell: Shell) -> tuple[cpu.Reading | None, guestdisk.Reading]:
+def has_task_volume(workvms: Any, row: Any) -> bool:
+    """The work VM has a task volume of its own (ADR-776 section 4, `WorkVms.open_volume`): not a login VM (no task)
+    and not one whose helper had no `crypt` (`TaskVolumes.plain`), which run on their root alone by design - a read of
+    their root is complete, never `task_unreadable`."""
+    return bool(row.scope != LOGIN_SCOPE and row.id not in workvms.volumes.plain)
+
+
+async def guest_probe(shell: Shell, *, task_expected: bool = True) -> tuple[cpu.Reading | None, guestdisk.Reading]:
     """The CPU health (`agent_runner.metrics.cpu`) and the disk (`agent_runner.metrics.guestdisk`) inside a running work
     VM from one call over its control channel (`PROBE_ARGV`) within the guest probe's limit `vm.GUEST_TIMEOUT_S` (like
     `read_memory`): the disk adds no call and no process (E-96). No answer in time, a refusal or an answer outside the
-    format is a CPU reading of None (`unavailable`) and a disk read with the status that says why."""
+    format is a CPU reading of None (`unavailable`) and a disk read with the status that says why; `task_expected`
+    (`has_task_volume`) makes the root alone `task_unreadable`."""
     try:
         result: Any = await shell(
             PROBE_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=cpu.PROBE_LIMIT + guestdisk.LIMIT
         )
     except (OSError, RunnerError) as error:
-        return None, guestdisk.answer(error, "", task_expected=True)
+        return None, guestdisk.answer(error, "", task_expected=task_expected)
     disk_text, cpu_text = guestdisk.split(result.stdout.decode("ascii", errors="replace"), CPU_MARKER)
-    disk = guestdisk.answer(result, disk_text, task_expected=True)
+    disk = guestdisk.answer(result, disk_text, task_expected=task_expected)
     # `tail` exits 1 when a kernel without PSI has no /proc/pressure/cpu; the other files still count
     if result.returncode not in (0, 1) or result.truncated:
         return None, disk

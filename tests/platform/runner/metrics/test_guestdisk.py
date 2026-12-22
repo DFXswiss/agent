@@ -5,17 +5,21 @@ in 29,832 running and 15,136 stopped work VM samples), and the status of each re
 
 from __future__ import annotations
 
+import asyncio
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.metrics import guestdisk, workvm
 from agent_runner.metrics.vm import HostVm
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.jobs import Shell, ShellResult
+from agent_runner.workvm.manager import LOGIN_SCOPE
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 ROOT_AND_TASK = (
     "a1 4096 2621440 1310720 1048576 655360 600000 /\n0f 4096 9175040 8912896 8388608 2293760 2293000 /workspace\n"
@@ -67,6 +71,7 @@ def test_every_read_ends_in_a_status() -> None:
     assert run(ShellResult(1, b"", False), "a1 4096 100 50 40 10 5 /\n").status == guestdisk.OK  # no task volume
     assert run(ShellResult(EXIT_TIMEOUT, b"", False), "").status == guestdisk.TIMEOUT
     assert run(TimeoutError(), "").status == guestdisk.TIMEOUT
+    assert run(ShellResult(EXIT_REFUSED, b"", False), "").status == guestdisk.NO_CHANNEL  # no call started
     assert run(OSError("gone"), "").status == guestdisk.FAILED
     assert run(ShellResult(2, b"", False)).status == guestdisk.FAILED
     assert run(ShellResult(0, b"", True)).status == guestdisk.FAILED  # cut
@@ -108,6 +113,24 @@ def test_the_fields_of_a_read_and_of_an_entity_without_a_guest() -> None:
 
 
 # -- the host's figure of a work VM's disk -----------------------------------------------------------------------------
+
+
+def test_only_a_work_vm_with_a_task_volume_expects_one() -> None:
+    """A login VM (no task) and a VM whose helper has no `crypt` (`TaskVolumes.plain`) run on their root alone by
+    design (`WorkVms.open_volume`): their root read is complete; every other work VM expects its task volume."""
+    workvms = SimpleNamespace(volumes=SimpleNamespace(plain={"wvm-00000002"}))
+    task = SimpleNamespace(scope="task", id="wvm-00000001")
+    login = SimpleNamespace(scope=LOGIN_SCOPE, id="wvm-00000003")
+    plain = SimpleNamespace(scope="session", id="wvm-00000002")
+    assert [workvm.has_task_volume(workvms, row) for row in (task, login, plain)] == [True, False, False]
+
+    async def root_only(_argv: Any, **_kwargs: Any) -> ShellResult:
+        return ShellResult(0, b"a1 4096 100 50 40 10 5 /\n", False)
+
+    shell = cast(Shell, root_only)
+    _cpu, expected = asyncio.run(workvm.guest_probe(shell))
+    _cpu, alone = asyncio.run(workvm.guest_probe(shell, task_expected=False))
+    assert (expected.status, alone.status) == (guestdisk.TASK_UNREADABLE, guestdisk.OK)
 
 
 def test_the_host_figure_of_a_work_vm_and_its_status() -> None:
