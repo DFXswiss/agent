@@ -2708,6 +2708,7 @@
    "/properties/transfers/maxItems": "page"
   },
   "contracts/api/org-subscriptions.response.json": {
+   "/properties/program_records/maxItems": "integer",
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/audit/subscription.transfer_item.json": {
