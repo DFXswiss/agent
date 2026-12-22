@@ -620,10 +620,10 @@ A range holds only rows of the same verdict, scope and reason.
 | X-006 | `a` | `runner` | `push` carries the new tip of a branch | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-007 to X-011 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-012 | `a` | `runner` | `issue_comment` carries the comments | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
-| X-013 | `c-event` | `runner` | events report direct grants only; the effective permission is read | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-013 | `b` | `runner` | events report direct grants only; the effective permission is read at the delivery that needs it | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-014 | `a` | `runner` | `pull_request` carries ready and draft transitions with sender and time | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-015 | `a` | `runner` | `pull_request_review` and the review thread events carry reviews and threads | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
-| X-016 | `c-event` | `runner` | events report direct grants only; the effective permission is read | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-016 | `b` | `runner` | events report direct grants only; the effective permission is read at the delivery that needs it | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-017 | `c-key` | `runner` | no payload lists the files of a pull request; one read per head and base | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-018 | `a` | `runner` | `pull_request_review` and the review thread events carry reviews and threads | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-019 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
@@ -634,7 +634,7 @@ A range holds only rows of the same verdict, scope and reason.
 | X-024 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-025 | `c-key` | `runner` | no payload carries a comparison; one read per pair of commits | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-026 to X-027 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
-| X-028 | `c-event` | `runner` | events report direct grants only; the effective permission is read | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-028 | `b` | `runner` | events report direct grants only; the effective permission is read at the delivery that needs it | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-029 | `c-key` | `runner` | `push` omits parents and verification of a commit; one read per commit | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-030 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-031 | `a` | `legacy` | `status` carries the commit statuses | not planned |
@@ -722,7 +722,7 @@ A range holds only rows of the same verdict, scope and reason.
 | X-135 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
 | X-136 | `c-key` | `legacy` | no delivery names the account or owner behind a login; one read per login | not planned |
 | X-137 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
-| X-138 | `c-event` | `legacy` | events report direct grants only; the effective permission is read | not planned |
+| X-138 | `b` | `legacy` | events report direct grants only; the effective permission is read at the delivery that needs it | not planned |
 | X-139 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
 | X-140 to X-141 | `b` | `legacy` | `fork` carries new forks; a fork older than the stored deliveries needs one read | not planned |
 | X-142 | `write` | `legacy` | a write at GitHub | not planned |
@@ -773,7 +773,7 @@ A range holds only rows of the same verdict, scope and reason.
 | X-205 | `write` | `outside` | a write at GitHub | stays |
 | X-206 | `a` | `outside` | `pull_request` carries head, base, draft, state, labels, author and text | stays; a candidate if the platform takes the job over |
 | X-207 to X-208 | `a` | `outside` | `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
-| X-209 | `c-event` | `outside` | events report direct grants only; the effective permission is read | stays |
+| X-209 | `b` | `outside` | events report direct grants only; the effective permission is read at the delivery that needs it | stays |
 | X-210 | `c-key` | `outside` | no payload lists the files of a pull request; one read per head and base | stays |
 | X-211 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
 | X-212 | `a` | `outside` | `workflow_run` carries runs, attempts and conclusions | stays; a candidate if the platform takes the job over |
@@ -783,7 +783,7 @@ A range holds only rows of the same verdict, scope and reason.
 | X-216 | `a` | `outside` | `workflow_job` carries the jobs of a run | stays; a candidate if the platform takes the job over |
 | X-217 | `a` | `outside` | `workflow_run` carries runs, attempts and conclusions | stays; a candidate if the platform takes the job over |
 | X-218 | `a` | `outside` | `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
-| X-219 | `c-event` | `outside` | events report direct grants only; the effective permission is read | stays |
+| X-219 | `b` | `outside` | events report direct grants only; the effective permission is read at the delivery that needs it | stays |
 | X-220 | `a` | `outside` | `status` carries the commit statuses | stays; a candidate if the platform takes the job over |
 | X-221 | `write` | `outside` | a write at GitHub | stays |
 | X-222 | `c-content` | `outside` | file content, trees or blobs, which the hub never stores | stays |
@@ -802,23 +802,23 @@ A range holds only rows of the same verdict, scope and reason.
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
 The verdicts those rows get are given there; the verdicts of X-001 to X-030 here say what each guard read asks for, so the two can be compared.
-The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs, effective permission and evaluated branch rules.
+The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules; the effective permission of a person is `b`, read at the delivery that needs it.
 
 Counts per verdict (238 rows):
 
 - `a`: 102 rows.
-- `b`: 12 rows.
+- `b`: 18 rows.
 - `c-key`: 30 rows.
-- `c-event`: 7 rows.
+- `c-event`: 1 rows.
 - `c-content`: 42 rows.
 - `c-token`: 0 rows.
 - `write`: 45 rows.
 
 Counts per scope:
 
-- `runner`: 30 rows (`a` 7, `b` 1, `c-key` 9, `c-event` 3, `c-content` 10).
-- `legacy`: 145 rows (`a` 80, `b` 3, `c-key` 17, `c-event` 2, `c-content` 14, `write` 29).
-- `outside`: 63 rows (`a` 15, `b` 8, `c-key` 4, `c-event` 2, `c-content` 18, `write` 16).
+- `runner`: 30 rows (`a` 7, `b` 4, `c-key` 9, `c-content` 10).
+- `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 17, `c-event` 1, `c-content` 14, `write` 29).
+- `outside`: 63 rows (`a` 15, `b` 10, `c-key` 4, `c-content` 18, `write` 16).
 
 Of the `outside` rows, 12 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218 and X-220.
 

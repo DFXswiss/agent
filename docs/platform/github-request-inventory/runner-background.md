@@ -584,7 +584,7 @@ A verdict never rests on the position of a switch: the rows of the approval gate
 | B-054 | `a` | `pull_request` every action (state, head, base, draft, labels, title) | none | S10 |
 | B-055 | `a` | `pull_request` every action | none | S10 |
 | B-056 | `a` | `issue_comment` `created`, the command parsed at projection | the import parses the comments of every open pull request once | S10 |
-| B-057 | `b` | kept until a `member`, `team`, `membership` or `organization` event, at most 300 seconds | one read per author when the kept answer has run out | S10 |
+| B-057 | `b` | no delivery carries the effective permission | one read at the command's `issue_comment` delivery, never a kept answer | S10 |
 | B-058 | `c-event` | `push` to the base that names `.agent/ci.json` | one read per such `push`, the parsed definition kept | S10 |
 | B-059 | `c-content` | no delivery, the code the checks run on | one tarball per accepted head | - |
 | B-060 | `a` | `issue_comment`, the A38 review record parsed at projection | the import parses the comments of every open pull request once | S10 |
@@ -711,7 +711,7 @@ Every row is in exactly one group.
 - Obligations: the reads per merged pull end; the hub keeps the files, commit and compares per head of the review facts.
 - App events read: the device's hourly `GET /app` ends; the hub keeps 1 read per App per hour.
 - CI poll, open pulls: 60 polls per hour per repository end; nothing remains.
-- CI poll, orders: the poll ends; 1 permission read per command author remains, kept until a membership event and at most 300 seconds.
+- CI poll, orders: the poll ends; 1 permission read per command remains, sent at the command's delivery and never taken from a kept answer.
 - CI poll, definition and archive: the definition is read once per `push` that names it; 1 tarball per accepted head remains.
 - CI poll, Review 1 hold: the comment reads end; the kept commit and compares per head remain for the guard's count.
 - CI poll, migrations: the reads per poll end; 1 read per `push` that names a series path and 1 file list per head and base remain.

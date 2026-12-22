@@ -584,7 +584,7 @@ Notes to the verdicts:
 - H-95: the installations of an App, so `b` under the rule for installations.
 - H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
-  A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8.
+  A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
   Every other row is `-`.
 
 ### Counts

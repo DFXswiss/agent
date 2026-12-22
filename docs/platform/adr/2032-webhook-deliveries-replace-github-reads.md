@@ -75,14 +75,14 @@ Completeness is shown by the exit functions: every request leaves through one of
 - GitHub says that a delivery can take minutes to be sent and to appear in that list, so the list is no bound on time by itself; the signals of section 3.5 and the anchor of section 7 are.
 - A delivery the route refused for its size can be fetched by this job from GitHub's record of the delivery and stored in bounded parts, outside any request.
   Such a body is authenticated by the call to GitHub and not by a signature, and it is GitHub's parsed copy, not the bytes sent; storing it is open decision O-10.
-- A listed delivery the route refused for another reason than its size is recorded as settled with that reason and is not asked for again.
+- A listed delivery the route refused for its owner, its headers or its body is recorded as settled with that reason and is not asked for again; one refused for its signature stays missing and raises the alarm.
 - A delivery GitHub cannot give again is recorded as a gap with its repository, and the synchronizer reads that repository's state instead.
 
 ### 3.5 Every fact knows whether it is current
 
 - Every row of the mirror carries the delivery that wrote it, GitHub's own time of the fact and the time of the write.
 - Every owner and hook carries its state of health: the time through which the list of deliveries was compared, the projector's lag, the lag of the newest deliveries by their true event time, and the missing echoes of the platform's own writes per family of events.
-- A fact is current when its hooks are healthy, the projector has no lag, the row carries no reason and its table is marked complete for its repository.
+- A fact is current when its hooks are healthy, the projector has no lag, the row carries no reason, its table is marked complete for its repository and its repository is in the anchor's scope (section 7).
 - A fact that is not current carries its reason in the database, as E-93 point 4 asks, and the synchronizer reads it.
 - While an owner is not healthy, every consumer falls back to what it does today: the synchronizer reads that owner's listed repositories every 60 seconds, and a session's read is a direct read.
 - So the quality is today's in every state the hub can detect, and the plan's section 5 says for each consumer what its degraded mode is.
@@ -96,7 +96,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - Three reads cannot be given to the synchronizer: the tip of a branch immediately before a forced update of that branch, a tag for which no delivery is held, and a ref of a fork whose owner has no hook.
 - Whether they stay reads of their operation is open decision O-8, because E-93 point 3 excludes a read an operation triggers and only the owner decides an exception.
 - A file the rules read at a branch's head is read again only when a `push` to that branch names its path, and the hub keeps the parsed result, never the file ([E-67](../KONZEPT.md#e-67)).
-- A fact that events report only in part is kept until an event that can change it arrives: the permission of a collaborator, the rules of a branch, the repositories of an installation.
+- A fact that events report only in part is kept until an event that can change it arrives: the rules of a branch, the repositories of an installation.
+- The permission of a person is read at the delivery that needs it: an approver's at the delivery of that person's review, kept at most 300 seconds and ended earlier by a membership event; a command author's at the command's delivery, never from a kept answer.
 
 ### 3.7 Compare first, remove afterwards
 
@@ -133,9 +134,9 @@ Completeness is shown by the exit functions: every request leaves through one of
 
 ### 3.11 An act that cannot be taken back is confirmed by one read
 
-- Before the hub stores that a pull request may be merged or made ready, the synchronizer reads that one pull request at GitHub once, with every field the anchor of section 7 compares: head, base, state, draft, labels, the counts of comments and reviews, whether it can be merged and the rollup of its checks.
+- Before the hub stores that a pull request may be merged or made ready, the synchronizer reads that one pull request at GitHub once, with every per-pull field the anchor of section 7 compares.
 - A difference to the mirror stops the act, gives the pull request a reason and starts one full read of it.
-- The read is started by the mirror's own change, each time the stored decision of a pull request turns to allowed, and again before the merge executor sends a merge whose last confirmation is older than 60 seconds.
+- The read is started by the mirror's own change, each time the derived decision of a pull request would turn to allowed and before it is stored as allowed, and again before the merge executor sends a merge whose last confirmation is older than 60 seconds.
 - It closes the one gap no signal closes in time: deliveries of one kind that GitHub holds back while the others arrive.
 - A session that waits for the checks of a commit registers its wait, and the synchronizer reads the rollup of all waited heads in one query every 60 seconds until each wait ends, where today's fallback is one poll per wait after 10 minutes, or after 60 seconds without a live hook.
 - Both are reads at GitHub that a decision or a wait starts, which E-93 points 3 and 4 exclude; they are open decision O-9, and without them the anchor at 60 seconds is the only bound.
@@ -159,7 +160,7 @@ In short: repositories and installations, refs and commits, pull requests with t
 | File contents, trees, archives, bundles, pushes | content, which the hub never stores | the transfer itself |
 | Parents and verification of a commit | `push` omits both | one read per commit, kept |
 | Annotations and logs of a run | payloads carry a count and a link | one read per finished run, logs on request |
-| Effective permission of a person | events report direct grants only | one read when a command or an approval needs it, kept at most 300 seconds |
+| Effective permission of a person | events report direct grants only | one read at the delivery of that person's review or command |
 | Evaluated rules of a branch | events carry definitions, not the evaluation | one read after each rule event |
 | Tokens of an installation | a token is issued, not announced | one exchange per token lifetime |
 | Every write | a write is an act | the write, confirmed by its own delivery |
@@ -181,7 +182,7 @@ The rules in short:
 ## 7. The anchor reconciliation and its interval
 
 - One read stays as the bound for what neither the list of deliveries nor any signal can show: a change for which GitHub never created a delivery.
-- It is a comparison per repository of everything today's reconciliation compares and more: the open pull requests with their head, base, state, draft, time of change, labels, counts of comments and reviews, whether each can be merged and the rollup state of each head; the heads of the listed branches; the count of open issues; and the repository's merge settings.
+- It compares per repository what today's reconciliation compares and more: the open pull requests with their head, base, state, draft, time of change, labels, counts of comments and reviews, whether each can be merged, the review decision and the rollup state of each head; the heads of the listed branches; the count of open issues; and the repository's default branch and merge settings.
 - It runs for the repositories the hub's reader lists today; a fact of any other repository is never current for a gate, and a session's read of it stays as it is today.
 - While a package is in comparison it runs every 60 seconds, as the reconciliation of ADR-1137 does today, and is itself the measurement of the model.
 - If the owner decides O-1 so, it runs every 900 seconds for a healthy owner after the comparison, and every 60 seconds for an owner that is not healthy.
@@ -222,7 +223,7 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 - O-2: keep the facts of every repository of a hooked owner in the clear in the mirror (recommended), or only those of the core and overview repositories.
 - O-3: give the App the organization permissions the events and the list of an organization webhook need, among them "Webhooks" at write, and let the hub's own executor send the redelivery (recommended), or rely on the App's own webhook alone.
   It is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36, as ADR-1937 section 4.7 says, and it changes the sentence of ADR-1759 that no operation asks for an organization permission.
-- O-4: end the direct read of a session as the fallback once the comparison of S9 passed, as E-93 point 3 asks (recommended), or keep it as the fallback for good.
+- O-4: end the direct read of a session as the fallback once the comparison of S9 passed, as E-93 point 3 asks (recommended), or keep it as the fallback for good; for a repository outside the anchor's scope the direct read stays until the anchor is widened to it.
 - O-5: retire the webhook of the reader App of ADR-1137 once the App "DFX Agent" delivers every event (recommended).
 - O-6: a session under a person's account keeps its direct reads as an exception to E-93 (recommended until the mirror knows what an account may see), or such a session reads no fact at all.
 - O-7: keep the texts of pull requests, comments, reviews and issues in a table of their own beside the stored deliveries (recommended), or leave every read of a text no delivery holds at GitHub.
