@@ -1377,13 +1377,16 @@ its score (`core.judge`, the first failed point in this order): (1) **online** a
 (above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
 `agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
 (`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family), a device that opens
-none of the subscriptions the session may run on - the organization's released ones and the owner's own - is no
-candidate while another candidate that is online, holds the keys, meets the minimum runner version, is paid and runs the
-task's model opens one; a device opens a record when it holds its owner's key by the rule of the access decision
-(`eligibility.eligible_owners`) and its runner refused neither the order of it (`runner_refused`, while it holds) nor,
-for a released record, the record itself in the last 15 minutes and since its current version
-(`runner.inbound_rejected` with the source `credential`, e.g. `wrap_unauthorized`); a platform device that reports
-token files counts as one that opens one; when no candidate opens one, all stay as they are; (3) **paid** - not a platform device of an organization whose
+none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
+also the owner's own API key - is no candidate while another candidate that is online, holds the keys, meets the
+minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
+fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
+decision (`eligibility.eligible_owners`) and its runner has not refused it: an own record while the hub keeps the
+refusal of an order of it (`runner_refused`), a released record since the device's current connection while its
+current version is the one refused - in an order (`runner_refused` with that version, no time ends it) or when the
+runner fetched the record in the last 15 minutes (`runner.inbound_rejected` with the source `credential`, e.g.
+`wrap_unauthorized`); a platform device that reports token files counts as one that opens one; when no candidate opens one, all
+stay as they are; (3) **paid** - not a platform device of an organization whose
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose

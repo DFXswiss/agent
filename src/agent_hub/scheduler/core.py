@@ -25,8 +25,9 @@ that fails one point is no candidate, whatever its score:
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);
 2a. **opens a subscription the session may run on** (`Candidate.reaches`, `agent_hub.scheduler.reach`, task 01a29cae):
    for a session whose access may be a subscription, a device that holds the key of none of the subscriptions it may
-   run on, or whose runner refused each of them, is no candidate while another candidate the scheduler could choose
-   opens one (`agent_hub.scheduler.load.with_reach`); the placement log names it `subscriptions`;
+   run on (for `auto` also the owner's own API key), or whose runner refused each of them, is no candidate while
+   another candidate the scheduler could choose opens one (`agent_hub.scheduler.load.with_reach`) - the session then
+   waits for room there rather than fail on a device that opens none; the placement log names it `subscriptions`;
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
    **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would

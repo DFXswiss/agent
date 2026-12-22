@@ -440,11 +440,15 @@ def with_reach(
     run on a subscription, a device that opens none of the subscriptions it may run on counts with `reaches` False
     (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only while a candidate the
     scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
-    device that may never come. Unchanged without an owner and for a single candidate (there is nothing to choose)."""
-    if owner is None or len(found) < 2 or not reach.needs(connection, task, owner):
+    device that may never come (it may wait for room on the devices that open one, which `usable` does not judge).
+    Unchanged without an owner and for a single candidate (there is nothing to choose)."""
+    if owner is None or len(found) < 2:
+        return found
+    walked = reach.preference(connection, task, owner)
+    if walked is None:
         return found
     [(org,)] = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchall()
-    subscriptions = reach.subscriptions(connection, org, owner)
+    subscriptions = reach.subscriptions(connection, org, owner, auto=walked == reach.AUTO)
     lacking = reach.lacking(connection, [item.device_id for item in found if usable(item)], subscriptions, now)
     if not lacking or not any(usable(item) and item.device_id not in lacking for item in found):
         return found

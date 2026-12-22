@@ -8,7 +8,8 @@ The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices
 `FAILED_BEFORE` before it, each with an access decision that excluded a subscription for a reason of the device,
 `RECORDS` subscription records of the session owner, `HISTORY` audit rows of the devices without an organization over a
 week - half of them `runner.inbound_rejected` of those records, half other rows of the devices -, and the refusals of
-`REFUSING` devices at the incident's rate over the last two hours (`BURST`).
+`REFUSING` devices at the incident's rate over the last two hours (`BURST`), and `LIMITS` refused orders of the
+records over a week; every device connected before that week, so every refusal counts as one of its current runner.
 Measured (the slowest of `TRIES` calls each): the start failures of every candidate (`health.failures` with the
 devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
 (`eligibility.owners_by_device`), the subscriptions a session may run on (`reach.subscriptions`), whether it needs one
@@ -107,7 +108,19 @@ SELECT %(head)s + i,
   encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
 FROM r, d, generate_series(1, %(count)s) i
 """
-SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit")
+LIMITS = 5_000
+"""Refused orders of those records over a week (`runner_refused`, each with the refused version): a refusal needs an
+order of the record to a device, so far beyond what the incident produced."""
+_LIMITS = f"""
+WITH r AS (SELECT array_agg(id::text) AS a FROM hub.credential WHERE owner_id = %(owner)s),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.access_limit (id, access_key, kind, identity, at, until, org_id, session_id, device_id, created_at)
+SELECT {V7}, r.a[1 + i %% cardinality(r.a)], 'runner_refused', '1', %(now)s - make_interval(secs => i * 12),
+  %(now)s - make_interval(secs => i * 12) + interval '5 minutes', %(org)s, {V7}, d.a[1 + i %% cardinality(d.a)],
+  %(now)s
+FROM r, d, generate_series(1, %(count)s) i
+"""
+SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
 
 
 def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -> None:
@@ -121,17 +134,21 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         owner.execute(failed, {**values, "count": FAILED_BEFORE, "offset": window + 60, "spread": 7 * 86400})
         owner.execute(_DECISIONS)
         owner.execute(_RECORDS, {**values, "count": RECORDS})
+        owner.execute(_LIMITS, {**values, "org": desk.org, "count": LIMITS})
         found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         assert found is not None
         head = {"head": int(found[0]), "hash": str(found[1]), "at": max(found[2], now)}
         # a week of rows of every device, half of them refusals, then the burst of the refusing devices
         history = {"count": HISTORY, "span": 7 * 86400, "devices": 100_000, "every": 2}
+        # every device connected before the week of rows: every refusal of the week and every refused order is one of
+        # its current runner (`reach._ORDERED` reads them all, `reach._REJECTED` those of its window)
+        owner.execute("UPDATE hub.device_presence SET connected_at = %s - interval '8 days'", (now,))
         owner.execute(_AUDIT, {**values, **head, **history})
         last = owner.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         assert last is not None
         burst = {"head": int(last[0]), "hash": str(last[1]), "at": head["at"]}
         owner.execute(_AUDIT, {**values, **burst, "count": BURST, "span": 7200, "devices": REFUSING, "every": 1})
-        owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit")
+        owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit, hub.access_limit")
 
 
 @pytest.mark.timing
@@ -160,7 +177,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         assert sum(counted.values()) == FAILED_NOW  # every failure in the window, none before it
         figures["health.failures (candidates)"] = _slowest(lambda: health.failures(connection, now, devices))
         figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
-        found = reach.subscriptions(connection, desk.org, writer)
+        found = reach.subscriptions(connection, desk.org, writer, auto=True)
         records = reach.Subscriptions(
             tuple(
                 (str(row[0]), writer)
@@ -174,10 +191,10 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["eligibility.owners_by_device"] = _slowest(
             lambda: owners_by_device(connection, devices, records.owners())
         )
-        figures["reach.subscriptions"] = _slowest(lambda: reach.subscriptions(connection, desk.org, writer))
-        figures["reach.needs"] = _slowest(lambda: reach.needs(connection, task, writer))
+        figures["reach.subscriptions"] = _slowest(lambda: reach.subscriptions(connection, desk.org, writer, auto=True))
+        figures["reach.preference"] = _slowest(lambda: reach.preference(connection, task, writer))
         figures["reach.lacking"] = _slowest(lambda: reach.lacking(connection, devices, records, now))
-        monkeypatch.setattr(reach, "subscriptions", lambda _connection, _org, _owner: records)
+        monkeypatch.setattr(reach, "subscriptions", lambda *_args, **_options: records)
         figures["load.with_reach"] = _slowest(
             lambda: load.with_reach(connection, candidates, desk.wg, writer, task=task, now=now)
         )
