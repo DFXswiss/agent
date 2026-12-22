@@ -301,16 +301,47 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
         store.key_of(REPO, number): {**own, "number": number, "head": f"{number:040x}"}
         for number in range(41, 40 + OPEN)
     }
-    _kept_and_started(ops, owner, (task, repo), {**own, store.OTHERS: older}, now)
+    _transitions(owner, migrated_db, session, now)
+    _kept_and_started(ops, owner, (task, repo, session), {**own, store.OTHERS: older}, now)
+
+
+TRANSITIONS = 1_000_000
+"""Transitions of other sessions in `hub.session_transition` (`TRANSITION_SESSIONS` sessions, every fifth `working`)
+beside `OWN_TRANSITIONS` of the measured task's session, all before its jobs' delivery: the volume `store._ENTERED`
+reads through the partial index `session_transition_working` (Review 1 of #2055 at 5bf1801)."""
+TRANSITION_SESSIONS = 20_000
+OWN_TRANSITIONS = 2_000
+
+
+def _transitions(owner: psycopg.Connection[Any], migrated_db: HubDatabase, session: str, now: Any) -> None:
+    """The transitions of other sessions and the measured session's earlier turns (`TRANSITIONS`), received before
+    `now`, quieted before the timed calls."""
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) SELECT s.id, n,"
+        " (ARRAY['working', 'idle', 'suspended', 'resuming', 'idle'])[1 + n %% 5], %s - make_interval(secs => n),"
+        " %s - make_interval(secs => n) FROM (SELECT gen_random_uuid() AS id FROM generate_series(1, %s)) s,"
+        " generate_series(1, %s) n",
+        (now, now, TRANSITION_SESSIONS, TRANSITIONS // TRANSITION_SESSIONS),
+    )
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) SELECT %s,"
+        " 1000 + n, (ARRAY['idle', 'working'])[1 + n %% 2], %s - make_interval(secs => 3600 + n),"
+        " %s - make_interval(secs => 3600 + n) FROM generate_series(1, %s) n",
+        (session, now, now, OWN_TRANSITIONS),
+    )
+    [(count,)] = owner.execute("SELECT count(*) FROM hub.session_transition").fetchall()
+    assert count >= TRANSITIONS + OWN_TRANSITIONS  # the volume is there before the measurement
+    quiet(migrated_db, "hub.session_transition")
 
 
 def _kept_and_started(
-    ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str], value: dict[str, Any], now: Any
+    ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str, str], value: dict[str, Any], now: Any
 ) -> None:
     """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_100_ms` beyond its open pull requests:
-    a kept one closed, a kept one whose link is gone (each from the decided state `value`), and a pass whose wake starts
-    a main session."""
-    task, repo = ids
+    a kept one closed and a kept one whose link is gone (each from the decided state `value`) while their delivered
+    jobs hold (no `working` after the delivery: each runs `store._ENTERED`) and after the session's `working`, and a
+    pass whose wake starts a main session."""
+    task, repo, session = ids
     pool, task_id = ops.hub.pool, UUID(task)
     online = ops.hub.app.state.hub.config.device_online_seconds
     elsewhere, _elsewhere_session = ops.session()
@@ -341,6 +372,21 @@ def _kept_and_started(
     # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (`_ONE`
     # alone, dropped), decided afresh from the state before each time (Review 1, round 6)
     owner.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = 42", (repo,))
+
+    def held() -> None:
+        with transaction(pool) as connection:
+            store.step(connection, task_id, now, None)  # every kept job holds: nothing is decided `closed` or dropped
+
+    _timed(((f"step ({OPEN} pull requests, a kept one closed, one whose link is gone, held)", held, restored),))
+    [(waiting,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    for key in (store.key_of(REPO, 42), gone):
+        assert waiting[store.OTHERS][key] == before[store.OTHERS][key]
+    # the session's `working` after the delivery: the holds end, the closed one is decided and the gone one drops
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " VALUES (%s, 100000, 'working', %s + interval '1 second', %s + interval '1 second')",
+        (session, now, now),
+    )
     _timed(((f"step ({OPEN} pull requests, a kept one closed, one whose link is gone)", kept_one, restored),))
     [(after,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
     assert machine.State.of(after[store.OTHERS][store.key_of(REPO, 42)]).step == "closed"

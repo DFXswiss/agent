@@ -60,6 +60,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -545,13 +546,21 @@ def step(
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(Decision(key, {"number": found.number}, was, decided))
-    decisions = _one_job(decisions, set(kept), lambda state: _running(connection, state, now))
     open_keys = {item.key for item in decisions}
-    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept
+    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
+    # while its job's turn may still run it stays as it was and holds the task's next job (`_one_job`)
+    running = partial(_running, connection, now=now)
+    gone = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
+    # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
+    # (its `closed` ends it), and a kept state of the task's newest pull request beside its own holds nothing
+    newest = key_of(read[0].repo, read[0].number) if read is not None else None
+    busy = {key for key, state in gone.items() if key != newest and _delivered(state) and running(state)}
+    decisions = _one_job(decisions, set(kept), running, busy)
     ended = [
-        _closed(connection, task_id, key, value, switches=switches, now=now)
-        for key, value in kept.items()
-        if key not in open_keys
+        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
+        if key in busy
+        else _closed(connection, task_id, key, kept[key], switches=switches, now=now)
+        for key, state in gone.items()
     ]
     decisions = _one_wake(connection, task, decisions, now, wakes)
     after = decisions[0].after
@@ -581,7 +590,12 @@ _ENTERED = "SELECT max(received_at) FROM hub.session_transition WHERE session_id
 `session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
 
 
-def _running(connection: Connection, state: machine.State, now: datetime) -> bool:
+def _delivered(state: machine.State) -> bool:
+    """The state's job was reported delivered (`step`: only such a job of a closed pull request holds)."""
+    return state.order is not None and state.order.delivered_at is not None
+
+
+def _running(connection: Connection, state: machine.State, *, now: datetime) -> bool:
     """The state holds a job whose turn may still run (`_one_job`): a job the device has not reported delivered (nor its
     result counted as delivered), or one delivered to a session within `DELIVERY_BOUND` before `now` while the hub has
     received no `working` transition of that session after the delivery - the turn of the delivered prompt has not
@@ -598,12 +612,13 @@ def _running(connection: Connection, state: machine.State, now: datetime) -> boo
         return True
     if order.session_id is None or order.delivered_at <= now - DELIVERY_BOUND:
         return False
-    row = connection.execute(_ENTERED, (order.session_id,)).fetchone()
-    began = None if row is None else row[0]
+    [began] = cast(tuple[Any], connection.execute(_ENTERED, (order.session_id,)).fetchone())  # `max`: always one row
     return began is None or order.delivered_at >= in_ms(cast(datetime, began))
 
 
-def _one_job(decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool]) -> list[Decision]:
+def _one_job(
+    decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool], busy: set[str]
+) -> list[Decision]:
     """At most one job of the task whose turn may still run at a time (ADR-1417 section 3, one bounded job at a time;
     Review 2 of #1958): the decisions in their order - the task's newest pull request first - keep a new job only while
     no other pull request of the task holds such a job (`running`: undelivered, or delivered without a `working`
@@ -611,9 +626,12 @@ def _one_job(decisions: list[Decision], kept: set[str], running: Callable[[machi
     would be a second one is not taken, its pull request's state stays as it was (one seen for the first time stays
     unkept), and the next pass decides it again - once the hub received the session's `working` after the delivery,
     and the turn has ended (`machine.decide` decides nothing while it runs). A decision without a new job is always
-    taken. So a second prompt never reaches the session while the first job's turn runs, and no job waits behind
-    another one long enough to count as undelivered (`machine._unconfirmed`)."""
-    held = {item.key for item in decisions if running(item.before)}
+    taken. A kept pull request that is no longer open (closed, or its link gone) and whose delivered job's turn may run
+    (`busy`; `step` keeps its state as it was meanwhile) holds as well (Review 1 of #2055 at 5bf1801): a closing job
+    delivered just before the merge is not cut short by the next job of another one. So a second prompt never reaches
+    the session while the first job's turn runs, and no job waits behind another one long enough to count as
+    undelivered (`machine._unconfirmed`)."""
+    held = {item.key for item in decisions if running(item.before)} | busy
     found: list[Decision] = []
     for item in decisions:
         if _new(item.before.order, item.after.order) and held - {item.key}:
@@ -665,7 +683,8 @@ def _closed(
     connection: Connection, task_id: UUID, key: str, value: dict[str, Any], *, switches: Switches | None, now: datetime
 ) -> Decision | None:
     """The decision of a kept pull request `key` (`key_of`) that is no pull request of the pass's others (`step`):
-    merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number - and
+    merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number, once
+    no job of it may still run (`step` keeps it as it was meanwhile) - and
     its state stays kept, so its carried runs count for its merged head (`carry.covered`); a kept `closed` one is not
     read again. One the hub no longer keeps as the task's (its link or its repository gone) is no pull request of the
     task any more, and one still open is the task's newest (a kept state of it beside the newest one's own): both drop
@@ -689,7 +708,8 @@ def first_seen(state: machine.State, found: machine.Facts) -> machine.State | No
     reviews of the head clean and its checks green (a closing job) may follow a closing step that ran before, by the
     hub or by hand (DFXswiss/agent#1899, comment 7921718825): it becomes `done` with `State.closed_head`, no closing
     job for that head. Every other first decision is kept as decided: a review or a check still missing means the
-    closing step cannot have run for the head, so its closing job comes as always."""
+    closing step cannot have run for the head, so its closing job comes as always - unless its new job would wait
+    behind another job of the task, then it is not kept (`_one_job`)."""
     if not found.turn_ended:
         return None
     order = state.order
