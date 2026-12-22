@@ -82,9 +82,18 @@ describe('the records of open deploy requests', () => {
     ]);
   });
 
-  it('reads nothing from an answer of another form', async () => {
-    const { context: ctx } = context([{ other: true }]);
-    expect(await loadDeployApprovals(ctx, ORG)).toEqual([]);
+  it('fails the read on an answer of another form, never answering an empty or partial list', async () => {
+    for (const pages of [
+      [{ other: true }],
+      [null],
+      [{ items: 'x', next_before: null }],
+      [{ items: [], next_before: 3 }],
+      // a later page of another form fails the whole read, never the rows found so far
+      [{ items: [item(T1, R1)], next_before: 'cursor1' }, { other: true }],
+    ]) {
+      const { context: ctx } = context(pages);
+      await expect(loadDeployApprovals(ctx, ORG)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 });
 

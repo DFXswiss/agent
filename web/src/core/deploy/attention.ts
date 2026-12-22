@@ -4,9 +4,11 @@
 // `GET /v1/orgs/{org}/deploy-attention` (longest waiting first, `next_before` for the next page), the twin of
 // `agent_hub.deploy.attention.list_mine`. The hub counts them in `needs_decision` and `needs_decision_mine` of the
 // organization's counters ("Waiting for me", rule E-58); the client counts nothing itself and shows each with the link
-// the hub names, the approval page `/deploy/<target>/<request ID>`. A row of another form is left out.
+// the hub names, the approval page `/deploy/<target>/<request ID>`. A row of another form is left out; an answer of
+// another form (no list of `items`, a `next_before` that is neither text nor null) fails the read.
 import { isUuid7 } from '../encoding/ids';
 import { isPlainObject } from '../encoding/json';
+import { HubError } from '../net/signedFetch';
 import type { RequestsContext } from '../requests/client';
 
 /** One record of an open deploy request that waits for the signed-in person. */
@@ -55,12 +57,14 @@ export async function loadDeployApprovals(context: RequestsContext, org: string)
       'GET',
       `/v1/orgs/${encodeURIComponent(org)}/deploy-attention?${query.toString()}`,
     );
-    if (!isPlainObject(answer) || !Array.isArray(answer.items)) return found;
+    // an answer of another form is a failed read, never an empty or partial list
+    if (!isPlainObject(answer) || !Array.isArray(answer.items)) throw new HubError('unavailable', 200);
+    if (answer.next_before !== null && typeof answer.next_before !== 'string') throw new HubError('unavailable', 200);
     for (const row of answer.items) {
       const record = deployApproval(row);
       if (record !== null) found.push(record);
     }
-    before = typeof answer.next_before === 'string' ? answer.next_before : null;
+    before = answer.next_before;
     if (before === null) break;
   }
   return found;

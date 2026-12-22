@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type DeployApproval, loadDeployApprovals } from '../../../core/deploy/attention';
 import { DEPLOY_ATTENTION_KIND } from '../../../core/notifications/text';
+import { sendErrorCode } from '../../../core/tasks/send';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
@@ -36,12 +37,12 @@ function deployNotices(rows: Readonly<Record<string, { readonly kind: string }>>
 }
 
 /** The read of the signed-in person's records of one organization: `entries` null until a read of that organization
- *  answered; `failed` while its newest read failed, which keeps the rows of its last good read (a failure is never an
- *  empty answer); `again` reads once more. Another organization starts from nothing: rows of one organization are
- *  never shown as another's. */
+ *  answered; `error` the code of its newest read while that failed, which keeps the rows of its last good read (a
+ *  failure is never an empty answer); `again` reads once more. Another organization starts from nothing: rows of one
+ *  organization are never shown as another's. */
 export interface DeployRead {
   readonly entries: readonly DeployEntry[] | null;
-  readonly failed: boolean;
+  readonly error: string | null;
   readonly again: () => void;
 }
 
@@ -49,7 +50,7 @@ export interface DeployRead {
 interface OrgRead {
   readonly org: string;
   readonly records: readonly DeployApproval[] | null;
-  readonly failed: boolean;
+  readonly error: string | null;
 }
 
 /** The signed-in person's records of the organization with their workgroup names (`DeployRead`). */
@@ -58,13 +59,19 @@ export function useDeployEntries(org: string, wgName: (wg: string) => string): D
   const notices = useStore((store) => deployNotices(store.notifications.rows), app.store);
   const [reload, setReload] = useState(0);
   const again = useCallback(() => setReload((n) => n + 1), []);
-  const [read, setRead] = useState<OrgRead>({ org, records: null, failed: false });
+  const [read, setRead] = useState<OrgRead>({ org, records: null, error: null });
   useEffect(() => {
     let live = true;
     loadDeployApprovals(app.tasks, org).then(
-      (found) => live && setRead({ org, records: found, failed: false }),
+      (found) => live && setRead({ org, records: found, error: null }),
       // a failure keeps the rows of this organization's last good read, never those of another
-      () => live && setRead((last) => ({ org, records: last.org === org ? last.records : null, failed: true })),
+      (failure: unknown) =>
+        live &&
+        setRead((last) => ({
+          org,
+          records: last.org === org ? last.records : null,
+          error: sendErrorCode(failure),
+        })),
     );
     return () => {
       live = false;
@@ -77,7 +84,7 @@ export function useDeployEntries(org: string, wgName: (wg: string) => string): D
     () => (records === null ? null : records.map((record) => ({ record, wgName: wgName(record.wg) }))),
     [records, wgName],
   );
-  return { entries, failed: own?.failed ?? false, again };
+  return { entries, error: own?.error ?? null, again };
 }
 
 /** One open deploy request: its workgroup, since when it waits, until when it is valid and its approval page. */

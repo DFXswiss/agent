@@ -1,6 +1,7 @@
 // Every open deploy request of the user on the sub-page `/o/:org/deploys` (ADR-849 section 7, `DeploysScreen.tsx`):
 // the full list in the shared shell and windowed list, each row with its workgroup and the link to its approval page;
-// the empty sentence while none waits, a failed read with "Try again" that keeps the rows of the last good read, and a
+// the empty sentence while none waits, a failed read (also an answer of another form) in the shared calm read state
+// with "Reload", above the rows of the last good read when there are some, and a
 // neutral workgroup name while the organization is not read yet. A list a
 // deploy request leads counts it as an entry (`onCount` of `DeployApprovalList`).
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -72,17 +73,26 @@ describe('the sub-page of the open deploy requests', () => {
     await waitFor(() => expect(screen.getByText('Workgroup “a workgroup”')).toBeVisible());
   });
 
-  it('says that a failed first read failed, never that none waits, and reads again on "Try again"', async () => {
+  it('says that a failed first read failed with its reason, never that none waits, and reads again on "Reload"', async () => {
     let fail = true;
     const request = () =>
       fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
     mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
-    expect(await screen.findByTestId('home.deploys.error')).toHaveTextContent('The deploy requests could not be read.');
+    expect(await screen.findByTestId('home.deploys.failed')).toHaveTextContent(
+      /^The deploy requests could not be read: \S/,
+    );
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('home.deploys.reload'));
     await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
-    expect(screen.queryByTestId('home.deploys.error')).toBeNull();
+    expect(screen.queryByTestId('home.deploys.failed')).toBeNull();
+  });
+
+  it('says that an answer of another form failed, never that none waits', async () => {
+    const request = () => Promise.resolve({ other: true });
+    mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
+    expect(await screen.findByTestId('home.deploys.failed')).toBeVisible();
+    expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
 
   it('keeps the rows of the last good read when a read again fails, and says that it failed', async () => {
@@ -95,7 +105,7 @@ describe('the sub-page of the open deploy requests', () => {
     fail = true;
     // a new deploy.attention notice reads the list again
     act(() => putPage(store, [notification('n1', { kind: 'deploy.attention' })], null));
-    expect(await screen.findByTestId('home.deploys.error')).toBeVisible();
+    expect(await screen.findByTestId('home.deploys.failed')).toBeVisible();
     expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link);
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
@@ -129,7 +139,7 @@ describe('the sub-page of the open deploy requests', () => {
     expect(screen.queryByTestId('home.deploys.open')).toBeNull();
     // its read fails: the failure, and still no row of the previous organization
     act(() => answerB!.reject(new Error('offline')));
-    expect(await screen.findByTestId('home.deploys.error')).toBeVisible();
+    expect(await screen.findByTestId('home.deploys.failed')).toBeVisible();
     expect(screen.queryByTestId('home.deploys.open')).toBeNull();
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });

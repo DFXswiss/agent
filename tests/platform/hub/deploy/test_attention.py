@@ -228,9 +228,12 @@ def test_a_person_who_leaves_the_workgroup_leaves_the_attention(bench: Bench, mo
     scene = bench.desk.scene
     target, device = bench.created()
     request = _propose(bench, target, device)
+    assert _mine(bench, scene.reader) == (1, 1)
     _access(bench, scene.reader, 999)
-    # the record is no longer readable at once, and the job ends it
+    # the record is no longer readable at once - neither listed nor counted while it still stands - and the job ends it
     assert _records(bench, target) == [(scene.reader.id, request)]
+    assert _listed(bench, scene.reader) == []
+    assert _mine(bench, scene.reader) == (0, 0)
     _sweep(bench)
     assert _records(bench, target) == []
     # back in the workgroup: the job derives the record again, and nobody is told twice
