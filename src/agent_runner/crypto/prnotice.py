@@ -62,9 +62,8 @@ NOTICE_BYTES = 16384
 """The padded plaintext of a sealed notice."""
 SEALED_BYTES = aead.NONCE_BYTES + NOTICE_BYTES + aead.TAG_BYTES
 TEXT_MAX = 12000
-"""The longest notice text (characters). The keeper's notice names at most 50 paths, but a path may be long and the
-migration note is added: a text that does not fit (this or the padded body) is sealed in its short form, without its
-file list and notes (`agent_runner.github.watch._seal`)."""
+"""The longest notice text (characters). The watch's conflict notice names no files and stays far below
+it (`agent_runner.github.watch._notice`); an older runner's notice with up to 50 paths and a migration note fits too."""
 _SHA_LENGTHS = (40, 64)
 UNKEYED = frozenset({"head_at"})
 """The facts `facts_key` leaves out: `head_at` may be the time of the read (no push time found) and so differ on every
