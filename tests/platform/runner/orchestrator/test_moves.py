@@ -425,6 +425,11 @@ def test_a_takeover_survives_a_new_session_that_does_not_run_yet_and_a_failing_g
         assert _claims(k)[-1] == ("missing", True, "restore_failed")
         assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
         assert await moves.saved_state(k.env, old) is not None
+        # the same failure again is reported once per outcome (no hint loop with the hub)
+        count = len(_claims(k))
+        k.guest.fail["import"] = GuestUnreachable("orchestrator")
+        assert await moves.restore_ordered(k.env, new, pairing) == "restore_failed"
+        assert len(_claims(k)) == count
         assert await moves.restore_ordered(k.env, new, pairing) == "restored"
         assert _claims(k)[-1] == ("claimed", True, "restored")
         assert (await _row(k, new)).state == "handed_over"

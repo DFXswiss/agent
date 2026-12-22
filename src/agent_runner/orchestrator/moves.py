@@ -290,21 +290,40 @@ async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
             await _report(env, moved, CLAIMED, kept=vm is not None, outcome=RESTORED)
             return RESTORED
     env.line(f"orchestrator_adopt {outcome} session_id={session_id} reason={reason or outcome}")
-    unowned = store.Pairing(session_id=session_id, pairing_id=pairing_id, state="handed_over")
     if outcome == "not_running":
         return outcome
+    # the report is for the new session, and it is remembered on the parked row, which stays in every path here: a
+    # repeat of the same outcome writes nothing, as `restore_ordered` reports once per outcome (no hint loop)
+    unowned = store.Pairing(
+        session_id=session_id,
+        pairing_id=pairing_id,
+        state="handed_over",
+        claim=None if parked is None else parked.claim,
+        claim_outcome=None if parked is None else parked.claim_outcome,
+    )
+    recorded_on = None if parked is None else parked.session_id
     if reason is None and outcome not in UNKEPT:
         # a failure of the guest (`restore_failed`): the parked row and its state stay here, so the claim is missing
         # with the state kept, and the hub's bound ends a restore that keeps failing (KONZEPT E-76)
-        await _report(env, unowned, MISSING, kept=True, outcome=outcome)
+        await _report(env, unowned, MISSING, kept=True, outcome=outcome, recorded_on=recorded_on)
         return outcome
-    await _report(env, unowned, MISSING, kept=False, outcome=outcome if outcome in UNKEPT else "state_missing")
+    unkept = outcome if outcome in UNKEPT else "state_missing"
+    await _report(env, unowned, MISSING, kept=False, outcome=unkept, recorded_on=recorded_on)
     return outcome
 
 
-async def _report(env: OrchestratorEnv, row: store.Pairing, claim: str, *, kept: bool, outcome: str | None) -> bool:
+async def _report(
+    env: OrchestratorEnv,
+    row: store.Pairing,
+    claim: str,
+    *,
+    kept: bool,
+    outcome: str | None,
+    recorded_on: str | None = None,
+) -> bool:
     """The outbox item `orchestrator_claim` with the row's new `claim` and `claim_outcome`, when one of them changed
-    (module docstring); True when it was written."""
+    (module docstring); True when it was written. `recorded_on`: the session whose row remembers the report, when it is
+    not `row`'s (a takeover reports for the new session and remembers it on the parked row, `adopt`)."""
     if (row.claim, row.claim_outcome) == (claim, outcome):
         return False
     body = {
@@ -317,7 +336,7 @@ async def _report(env: OrchestratorEnv, row: store.Pairing, claim: str, *, kept:
     }
     async with env.sessions.transaction() as conn:
         await env.sessions.outbox.enqueue(conn, ITEM, body)
-        await store.reported(conn, row.session_id, row.pairing_id, claim, outcome)
+        await store.reported(conn, recorded_on or row.session_id, row.pairing_id, claim, outcome)
     env.line(f"orchestrator_claim {claim} kept={str(kept).lower()} session_id={row.session_id}")
     return True
 
