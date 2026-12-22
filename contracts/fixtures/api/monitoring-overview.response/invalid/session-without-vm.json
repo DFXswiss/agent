@@ -26,7 +26,14 @@
         "cpu_pct": 100,
         "memory_pct": 47,
         "measured_at": "2026-12-08T12:00:00.000Z",
-        "fresh": true
+        "fresh": true,
+        "free": null,
+        "free_binding": null,
+        "free_shares": {
+          "cpu": null,
+          "memory": null,
+          "disk": null
+        }
       },
       "session_limit": null,
       "latest": {
@@ -77,7 +84,14 @@
         "cpu_pct": 50,
         "memory_pct": 13,
         "measured_at": "2026-12-08T12:00:00.000Z",
-        "fresh": true
+        "fresh": true,
+        "free": null,
+        "free_binding": null,
+        "free_shares": {
+          "cpu": null,
+          "memory": null,
+          "disk": null
+        }
       },
       "session_limit": null,
       "latest": {

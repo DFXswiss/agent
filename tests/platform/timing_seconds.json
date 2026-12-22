@@ -101,6 +101,7 @@
   "hub/sessions/test_device_state_timing.py": 132.0,
   "hub/starts/test_volume.py": 3.4,
   "hub/stepconfirm/test_step_confirmation_timing.py": 4.9,
+  "hub/stream/test_free_figure_timing.py": 120.0,
   "hub/stream/test_terminal_e2e.py": 0.0,
   "hub/stream/test_ws_connect_timing.py": 2.7,
   "hub/subscriptions/test_org_owned_timing.py": 3.0,

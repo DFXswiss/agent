@@ -239,7 +239,7 @@ def test_a_deadlock_or_serialization_failure_is_a_conflict_never_a_failure(
 def test_the_trigger_is_the_guard_of_last_resort_and_answered_as_a_conflict(desk: Desk, monkeypatch: Any) -> None:
     """A check the route missed (here switched off on purpose) is refused by the trigger `task_tree`, and the route
     answers `409 conflict` instead of a failure."""
-    monkeypatch.setattr(task_fields, "_tree", lambda *_args: None)
+    monkeypatch.setattr(task_fields, "_tree", lambda *_args, **_options: None)
     epic = task_of(desk, "epic")
     task = capture(desk)
     assert refusal(fields(desk, task, {"issue_type": "subtask", "parent_id": epic})) == HIERARCHY

@@ -1403,6 +1403,12 @@ score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`),
 clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
 that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
+In the same transaction it computes and stores the device's **free capacity** of that measurement (ADR-2020
+D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory and disk, each clamped to 0..1 in
+thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
+every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
+those figures.
+The device lists serve it in `load` (below, with the capacity fields of every device row); the placement does not read it yet (ML-22).
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
@@ -1633,9 +1639,16 @@ Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-ca
 `capacity_reasons` (above),
 `memory_use` `{used_mib, budget_mib, share, short, low_below_mib}` (the memory in use, at most the budget, its share,
 whether it is short, and the free RAM under which it is - a tenth of the budget), `load` (the device's load, ADR-819
-§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh}` -
-the stored score, the CPU use and the RAM use it was computed from, the hub's time of the measurement and whether the
-score is fresh at the hub's clock, so no client judges the age a second time; `agent_hub.scheduler.load.load_json`)
+§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh,
+free, free_binding, free_shares}` - the stored score, the CPU use and the RAM use it was computed from, the hub's time
+of the measurement and whether the score is fresh at the hub's clock, so no client judges the age a second time; and
+the free capacity of the same measurement (ADR-2020 D-2020-15): `free` from 0 (at the limit) to 1 (wholly free) with
+three decimals, the smallest of the three `free_shares` `{cpu, memory, disk}` (each 0 to 1: `1 - cpu_pct/100`,
+`1 - memory_pct/100`, and the room a new session VM may still be promised in the device's container less the hub's
+reservations, relative to the container's size), and `free_binding` the resource that binds it (`cpu`, `memory` or
+`disk`); `free` and `free_binding` are null, and `free_shares.disk` too, for a device that reports no disk figures or
+no container size (no fallback), and all of them for a measurement from before the figure; the hub computes the figure
+with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`)
 and `session_limit` (an older runner's `sessions_per_vm`, null without a limit).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.
@@ -2334,10 +2347,34 @@ sub-task), a sub-task has a parent and its parent's topic, an epic has none, a t
 else `409 conflict` with `detail.reason` `hierarchy`.
 A parent holds at most 500 children (`413 quota_exceeded`, scope
 `task`).
-A task that moves to another topic takes its sub-tasks with it: each gets an audit row `task.fields` with
-`cause` `parent_moved`, the topic and every other value the move changed on it - `status`, `status_id` and
-`resolution_id` (the workflow of the new topic) and `key_number` (its key in the new topic, null for none); the moved
-task's own row names `key_number` likewise, and a status the workflow set without the request naming it.
+A task that moves to another topic takes its sub-tasks with it after the request (inventory V39): the request answers
+once the task is moved and its follow recorded, and the hub's job `workitems.follow` gives the sub-tasks the task's
+topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task, the
+topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
+new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`; the moved task's own row names
+`key_number` likewise, and a status the workflow set without the request naming it.
+A move whose sub-tasks find too few key numbers in the new topic is `409 conflict` with `detail.reason`
+`keys_exhausted`, as before.
+While the follow runs, a request that would change a sub-task's topic - its `issue_type`, `type_id` or `parent_id` -
+is `409 conflict` with `detail.reason` `follow_running`; it may be sent again once the follow ended; every other write
+of a sub-task meanwhile lands and leaves its topic to the job.
+A write of a sub-task that names none of `issue_type`, `type_id`, `parent_id`, `topic_id` and `color` never changes its
+topic, whatever the state of its parent's follow; a sub-task a failed follow left behind gets its parent's topic by
+the next move of the parent or by a write of its `topic_id`.
+`GET /v1/tasks/{task}/follow` (`task:read`) answers `{task_id, follow}`: `follow` null when the task's sub-tasks never
+followed a move of it, else `{state, topic_id, requested_at, finished_at, attempts, reason, subtasks, pending}` -
+`running`, `done`, or `failed` with `reason` `keys_exhausted` (another task took the topic's last key numbers) or
+`attempts_exhausted` (the job's step failed five times in a row), the topic the task was moved to, when, when it
+ended, the failed steps in a row, and the task's sub-tasks now and those without its topic; a tree lives in one
+workgroup, so every sub-task counted is one the reader reads (invariant 2).
+A failed follow is final; the next move of the task starts a new one (`done` in the move's own request when every
+sub-task has the new topic already), and a new move while one runs replaces it.
+The job ends a follow only while it is still the follow it worked on (its `generation`), so a new move never inherits
+an end meant for the follow it replaced; should a follow still say `done` while `pending` is above 0, a reader sees
+those sub-tasks all the same - the task page names how many lack the task's topic and `task subtasks-follow` answers
+the `outcome` `pending` - and the next move of the task moves them.
+A move of a task with sub-tasks under another epic follows the same way: the epic each sub-task derives changed, and
+their frames come from the job after the request (the follow runs, with `pending` 0, until they are sent).
 A task that
 leaves the level epic loses its colour in the same request (audited as `color: null`); `epic_id` is derived when a row
 is read and stored nowhere.
@@ -2389,7 +2426,9 @@ create exists of these).
 **Switched off**, a sub-task (made while the feature was on) keeps its parent's
 topic: `topic_id` for it is refused with that same `409` (integrity stays on, invariant 10, and no request is answered
 or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
-and a parent's move takes its sub-tasks along, each audited with `cause` `parent_moved`.
+and a parent's move takes its sub-tasks along after the request, each audited with `cause` `parent_moved` (the job
+`workitems.follow` runs in both switch states: it is the repair of a call of ADR-1191, section 6; its route
+`GET /v1/tasks/{task}/follow` is the feature's, `404` while it is off).
 
 **Keys for every writer.**
 A task that enters a topic with started keys gets its next number from the trigger
