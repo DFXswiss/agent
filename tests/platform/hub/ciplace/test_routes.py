@@ -8,6 +8,7 @@ check. Every device announced `ci.placed_check`. A request is stored `requested`
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -18,8 +19,9 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.ciplace import jobs, store
+from agent_hub.features import CI_CHECK_ANYWHERE
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
@@ -584,21 +586,113 @@ def test_a_claimed_check_keeps_its_room_until_the_capacity_sample_shows_its_vm(s
     assert room() is True
 
 
-def test_a_withdrawal_ends_only_a_request_the_job_has_not_placed(scene: Moves) -> None:
-    """The source's fallback (`withdrawn`): a request still `requested` ends `gone` with `withdrawn` and the job places
-    it no more; a placed check stays placed, so the source never runs a check a target may run."""
+def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 defect 1 (E-76): the bound of a request is the hub's. While another transaction holds the audit lock
+    for every try, a request within `store.UNPLACED_AFTER` stays `requested`; past it, the job's step that places
+    nothing ends it `gone` `unplaced` without the lock, and its source runs it. The source cannot withdraw it: the
+    cancel reason `withdrawn` is gone."""
+    monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert decided(scene) == 0
+        assert poll(scene, answer["id"])["state"] == "requested"  # within the bound
+        scene.desk.hub.clock.advance(int(store.UNPLACED_AFTER.total_seconds()))
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(scene.room, ROOM)
+        assert decided(scene) == 1
+        found = poll(scene, answer["id"])
+        assert (found["state"], found["reason"], found["target_id"]) == ("gone", store.UNPLACED, None)
+    assert decided(scene) == 0  # a gone request is never placed afterwards
+    assert orders(scene, scene.room) == []
     client = scene.fleet.client(scene.short)
-    waiting = place(scene, session, 1).json()
-    withdrawn = client.post(BASE + "/cancel", json={"id": waiting["id"], "reason": "withdrawn"}).json()
-    assert (withdrawn["state"], withdrawn["reason"]) == ("gone", "withdrawn")
+    refused = client.post(BASE + "/cancel", json={"id": answer["id"], "reason": "withdrawn"})
+    assert refused.status_code == 400, refused.text
+
+
+def _switched(scene: Moves, monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    """The switch `ci_check_anywhere` of the scene's hub for the job and the device state (the routes the app was
+    built with stay)."""
+    context = scene.context
+    switches = context.config.features
+    names = switches.on | {CI_CHECK_ANYWHERE} if on else switches.on - {CI_CHECK_ANYWHERE}
+    config = dataclasses.replace(context.config, features=dataclasses.replace(switches, on=frozenset(names)))
+    monkeypatch.setattr(scene.desk.hub.app.state, "hub", dataclasses.replace(context, config=config))
+
+
+def test_switching_off_ends_the_requests_unplaced_and_lets_the_open_placements_finish(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 defect 3: the switch gates only new placements. Switched off with one placement `placed`, one
+    `running` and one `requested`: the job ends the request `gone` `unplaced` at once (its source runs it) and places
+    nothing; the target still reads its two orders, claims the placed one, both end and are reported, the source reads
+    the results, and the target's occupancy drops to nothing."""
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scene's hub configures the scheduler
+
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    waiting_placed = placed(scene, session, 1)
+    running = placed(scene, session, 2)
+    assert {waiting_placed["target_id"], running["target_id"]} == {scene.room.id}
+    assert report(scene, scene.room, running["id"], "running").json()["claimed"] is True
+    requested = place(scene, session, 3).json()
+    with scene.desk.hub.pool.connection() as connection:
+        before = occupancy.counts(connection, [scene.room.id], locked=False).get(scene.room.id, 0)
+    _switched(scene, monkeypatch, on=False)
+    assert decided(scene) == 1
+    found = poll(scene, requested["id"])
+    assert (found["state"], found["reason"], found["target_id"]) == ("gone", store.UNPLACED, None)
+    assert {item["id"]: item["state"] for item in orders(scene, scene.room)} == {
+        waiting_placed["id"]: "placed",
+        running["id"]: "running",
+    }
+    assert orders(scene, scene.short) == []  # a device without open placements reads no field while the switch is off
+    assert "ci_placements" not in scene.state(scene.short)
+    claimed = report(scene, scene.room, waiting_placed["id"], "running").json()
+    assert claimed == {"state": "running", "cancel": None, "claimed": True}
+    for ident in (waiting_placed["id"], running["id"]):
+        assert report(scene, scene.room, ident, "ended", RESULT).json()["state"] == "ended"
+        assert (poll(scene, ident)["state"], poll(scene, ident)["result_sealed"]) == ("ended", RESULT)
+    assert "ci_placements" not in scene.state(scene.room)  # nothing open on it any more
+    with scene.desk.hub.pool.connection() as connection:
+        after = occupancy.counts(connection, [scene.room.id], locked=False).get(scene.room.id, 0)
+    assert before - after == 2
     assert decided(scene) == 0
-    assert poll(scene, waiting["id"])["state"] == "gone"
-    taken = placed(scene, session, 2)
-    kept = client.post(BASE + "/cancel", json={"id": taken["id"], "reason": "withdrawn"}).json()
-    assert kept == taken
-    assert [item["id"] for item in orders(scene, scene.room)] == [taken["id"]]
+
+
+@switched_off
+def test_with_the_switch_off_only_the_routes_of_a_new_placement_are_gone(scene: Moves) -> None:
+    """Review 2 defect 3, a hub built with every feature off: `room` and `place` do not exist, while `poll`,
+    `cancel` and `report` answer for a placement made before (inserted here as the switched-on hub stored it), and the
+    target lists it in its device state until it ended."""
+    session = linked(scene)
+    client = scene.fleet.client(scene.short)
+    assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).status_code == 404
+    assert place(scene, session).status_code == 404
+    ident = "0193000c-0000-7000-8000-00000000c1a0"
+    scene.desk.execute(
+        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,"
+        " target_id, state, created_at, placed_at) VALUES (%s, %s, %s, %s, %s, 1, 2, 4096, %s, %s, 'placed', %s, %s)",
+        ident,
+        scene.short.id,
+        f"{1:032x}",
+        session,
+        scene.desk.wg,
+        ORDER,
+        scene.room.id,
+        scene.now(),
+        scene.now(),
+    )
+    assert [item["id"] for item in orders(scene, scene.room)] == [ident]
+    assert report(scene, scene.room, ident, "running").json()["claimed"] is True
+    assert report(scene, scene.room, ident, "ended", RESULT).json()["state"] == "ended"
+    assert poll(scene, ident)["result_sealed"] == RESULT
+    assert client.post(BASE + "/cancel", json={"id": ident, "reason": "closed"}).json()["state"] == "ended"
+    assert "ci_placements" not in scene.state(scene.room)
 
 
 def test_a_device_reads_and_reports_only_its_own_placements(scene: Moves) -> None:
