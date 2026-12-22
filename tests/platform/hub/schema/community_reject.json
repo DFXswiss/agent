@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["wrapper_id", "uuid"],
+    ["user_id", "uuid"],
+    ["rejected_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wrapper_id", "user_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

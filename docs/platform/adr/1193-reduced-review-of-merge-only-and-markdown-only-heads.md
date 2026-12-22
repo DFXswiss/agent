@@ -26,7 +26,7 @@ Why the merges happen, from the git history of the same window (394 merges of `d
 - 336 (85 %) took in a `develop` that conflicted with the branch: the merge was required.
 - 8 renamed or re-stamped migrations against `develop` (ADR-386, ADR-504): required.
 - 50 merged a `develop` that merged cleanly; their messages name a fix the branch needed from `develop` in a few cases (a type-check fix, a test, a stacked pull request, the Markdown layout fix) and no reason in about 40.
-- `develop` requires no up-to-date branch (its ruleset holds only deletion, non-fast-forward and the pull request rule), and the branch keeper merges a clean base only for migration numbers (ADR-352 amendment of 2026-12-02, ADR-497).
+- `develop` requires no up-to-date branch (its ruleset holds only deletion, non-fast-forward and the pull request rule), and the branch keeper merged a clean base only for migration numbers (ADR-352 amendment of 2026-12-02, ADR-497); since ADR-1316 P9a (#1965) no platform commit merges the base into a task branch.
 
 The one text of the platform that invites a merge without need was the harness's description of `github.merge_base`, "bring a pull request up to date with its base".
 

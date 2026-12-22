@@ -26,6 +26,7 @@ from tests.platform.hub.contexts.test_pr_who import (  # the fixtures by name, a
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.seeding import seeding
 
 WARMUP, RUNS = 5, 40
 SEEDED = ("hub.task", "hub.pr_link", "hub.pr_involvement")
@@ -50,25 +51,23 @@ def test_the_responsible_lookup_answers_within_100_ms_at_the_95th_percentile(
         titled(ops, other, 2)
         assert involve(ops, session, done(ops, session, "github.push"), "pushed") == (200, {"replayed": False})
     others = [scene.new_task() for _ in range(1000)]
-    desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
-        " SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A', (%s::uuid[])[1 + i %% 1000], %s,"
-        " now() - make_interval(secs => i) FROM generate_series(1, 6000) i",
-        scene.wg,
-        others,
-        new_id(),
-    )
-    desk.execute(
-        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-        " SELECT gen_random_uuid(), %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
-        " (%s::uuid[])[1 + i %% 1000], %s, 'pushed', %s, now(), now() FROM generate_series(1, 6000) i",
-        scene.wg,
-        others,
-        new_id(),
-        BODY,
-    )
-    desk.execute("ANALYZE hub.pr_link")
-    desk.execute("ANALYZE hub.pr_involvement")
+    # the test's own bulk rows, off the hub's timed pool (tests/platform/hub/seeding.py)
+    with seeding(desk.hub.pool) as connection:
+        connection.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+            " SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A', (%s::uuid[])[1 + i %% 1000], %s,"
+            " now() - make_interval(secs => i) FROM generate_series(1, 6000) i",
+            (scene.wg, others, new_id()),
+        )
+        connection.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " SELECT gen_random_uuid(), %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
+            " (%s::uuid[])[1 + i %% 1000], %s, 'pushed', %s, now(), now() FROM generate_series(1, 6000) i",
+            (scene.wg, others, new_id(), BODY),
+        )
+    with seeding(desk.hub.pool) as connection:
+        connection.execute("ANALYZE hub.pr_link")
+        connection.execute("ANALYZE hub.pr_involvement")
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     places = [at(scene.wg)] + [at(scene.wg, epoch=epoch) for epoch in range(2, 20)]
     places += [at(hidden_workgroup(ops)) for _ in range(10)]

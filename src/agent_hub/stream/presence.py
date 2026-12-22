@@ -20,9 +20,13 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   a newer one, expired, or the device was decertified or removed, and the socket closes). A heartbeat that carries a
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
-  (`agent_hub.scheduler.core.score`), and copies the score and its time to `device.load_score` and
-  `device.load_measured_at` (`record_load`). The two figures are not part of the stored `device.capacity`: the
-  history and the two columns hold them. A heartbeat without a measurement - an early heartbeat between two regular
+  (`agent_hub.scheduler.core.score`) and the free figure (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`:
+  the smallest free share of CPU, memory and disk, with the binding resource and the three shares, the disk share
+  from the heartbeat's disk figures, its container size and the hub's reservations on the device), and copies the
+  score, its time and the free figure to `device.load_score`, `device.load_measured_at`, `device.free_milli` and
+  `device.free_binding` (`record_load`). A changed capacity is written first, so the reservations count from this
+  heartbeat's disk measurement. The two figures are not part of the stored `device.capacity`: the history and the
+  device's columns hold them. A heartbeat without a measurement - an early heartbeat between two regular
   ones, a later frame of a split heartbeat, a failed measurement - is valid, adds no row and leaves the two columns
   and the stored capacity's comparison as they are: the score counts from its last measurement and stops being fresh
   when none follows. A device measures with its regular heartbeat every 15 s, so one row per device and 15 s is
@@ -62,7 +66,8 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device import runner_version
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.name_hint import record_name
-from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, LOAD_KEYS, measurement, score
+from agent_hub.scheduler import diskroom
+from agent_hub.scheduler.core import DISK_SIZE, LOAD_FRESH_SECONDS, LOAD_KEYS, free_share, measurement, score
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -164,23 +169,54 @@ def connect(
     return previous is not None and previous[1] is None and _fresh(previous[0], now, window)
 
 
-def record_load(connection: Connection, device_id: UUID, now: datetime, cpu_use_pct: int, memory_use_pct: int) -> bool:
+def record_load(
+    connection: Connection,
+    device_id: UUID,
+    now: datetime,
+    cpu_use_pct: int,
+    memory_use_pct: int,
+    *,
+    figures: Mapping[str, Any] | None = None,
+) -> bool:
     """Store one load measurement of a device, received at the hub's time `now` (ADR-819 section 3): a new row of the
-    append-only history `hub.device_load` with the score computed here, and the copy of the newest row on the device
-    (`load_score`, `load_measured_at`; never moved back to an older time). False when the history already holds a
-    measurement of the device at exactly `now` - that one stays, nothing is replaced."""
+    append-only history `hub.device_load` with the score computed here and the free figure (ADR-2020 D-2020-15,
+    `agent_hub.scheduler.core.free_share`) computed from the measurement, the disk figures of the same heartbeat's
+    capacity (`figures`) and the hub's reservations on the device (`diskroom.reservations`, one statement), and the copy
+    of the newest row on the device (`load_score`, `load_measured_at`, `free_milli`, `free_binding`; never moved back to
+    an older time). Without disk figures or the container's size the free figure is NULL. False when the history
+    already holds a measurement of the device at exactly `now` - that one stays, nothing is replaced."""
     value = score(cpu_use_pct, memory_use_pct)
+    found = {} if figures is None else figures
+    # the reservations are read only for a device that reports the disk figures the free figure needs
+    reserved = (
+        diskroom.reservations(connection, [str(device_id)], now).get(str(device_id), diskroom.NONE)
+        if DISK_SIZE in found and diskroom.CONTAINER_FREE in found
+        else diskroom.NONE
+    )
+    free = free_share(cpu_use_pct, memory_use_pct, found, reserved)
     stored = connection.execute(
-        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id, measured_at) DO NOTHING RETURNING 1",
-        (device_id, now, cpu_use_pct, memory_use_pct, value),
+        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score, free_milli,"
+        " free_binding, free_cpu_milli, free_memory_milli, free_disk_milli)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (device_id, measured_at) DO NOTHING RETURNING 1",
+        (
+            device_id,
+            now,
+            cpu_use_pct,
+            memory_use_pct,
+            value,
+            free.milli,
+            free.binding,
+            free.cpu_milli,
+            free.memory_milli,
+            free.disk_milli,
+        ),
     ).fetchone()
     if stored is None:
         return False
     connection.execute(
-        "UPDATE hub.device SET load_score = %s, load_measured_at = %s"
+        "UPDATE hub.device SET load_score = %s, load_measured_at = %s, free_milli = %s, free_binding = %s"
         " WHERE id = %s AND (load_measured_at IS NULL OR load_measured_at < %s)",
-        (value, now, device_id, now),
+        (value, now, free.milli, free.binding, device_id, now),
     )
     return True
 
@@ -208,22 +244,24 @@ def heartbeat(
     connection.execute(
         "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL", (device_id,)
     )
+    # the measurement is stored in its history and on the device's load columns, never in `device.capacity`: a
+    # heartbeat without one (an early one, a later frame of a split one) therefore leaves the capacity as it is
+    kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
+    changed = device[1] != kept
+    if changed:
+        # written before the measurement, so the reservations of its free figure count from this heartbeat's disk
+        # measurement (`diskroom.RESERVED_SQL` reads `disk_measured_s` and `updated_at` of the stored capacity)
+        connection.execute(
+            "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
+        )
     found = measurement(capacity)
     # the device had no fresh score and has one now: it became eligible, so the placement runs again
     revived = (
         found is not None
-        and record_load(connection, device_id, now, *found)
+        and record_load(connection, device_id, now, *found, figures=capacity)
         and (device[2] is None or device[2] < now - timedelta(seconds=LOAD_FRESH_SECONDS))
     )
-    # the measurement is stored in its history and on the device's two columns, never in `device.capacity`: a
-    # heartbeat without one (an early one, a later frame of a split one) therefore leaves the capacity as it is
-    kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
-    if device[1] == kept:
-        return Heartbeat(current=True, capacity_changed=revived)
-    connection.execute(
-        "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
-    )
-    return Heartbeat(current=True, capacity_changed=True)
+    return Heartbeat(current=True, capacity_changed=changed or revived)
 
 
 def disconnect(connection: Connection, device_id: UUID, instance: str, connected_at: datetime, now: datetime) -> bool:

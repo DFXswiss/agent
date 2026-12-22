@@ -289,6 +289,7 @@ def task_create(
     model_id: str | None = None,
     blobs: list[attachments.Blob] | None = None,
     handling: str | None = None,
+    optional_mode: str | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
@@ -306,7 +307,10 @@ def task_create(
     a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
     task and it is no analysis (`invalid_argument` otherwise). `handling` (ADR-1012, checked by the caller with
     `handling.chosen`) is sent as the task's handling and named in the answer; None sends none (the organization's
-    default applies)."""
+    default applies). `optional_mode` names a mode of `modes` that only a default named
+    (`agent_platform.coordinatordefault`): when the hub refuses it for an agent that acts as a platform session
+    (`mode_needs_instruction`), the same request - its task ID, its sealed events, its files sealed, uploaded and
+    committed once before it - is sent once more without that mode, and the answer names the modes sent."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -340,7 +344,7 @@ def task_create(
     if analysis is not None:
         body["analysis"] = analysis
     try:
-        answer = account.call("POST", "/v1/tasks", body)
+        answer = _posted(account, body, chosen, optional_mode)
     except PlatformError as error:
         if error.fields.get("hub_error") == "no_device":
             raise PlatformError("no_device") from None
@@ -498,6 +502,29 @@ def task_prompt(
     are sealed first, so a refusal on this computer leaves nothing at the hub; then the files are uploaded and
     committed, and only then the prompt names them."""
     return send_prompt(account, task, text, files, blobs=blobs)[1]
+
+
+MODE_REFUSED = "mode_needs_instruction"
+"""The hub's refusal of a mode chosen by an agent that acts as a platform session (ADR-098 section 3)."""
+
+
+def _posted(account: Account, body: dict[str, object], chosen: dict[str, object], optional: str | None) -> Any:
+    """`POST /v1/tasks` with `body`; on the hub's `mode_needs_instruction` once more without `optional`, a mode only
+    a default named (`task_create`): the same request, nothing sealed or uploaded again. `chosen` follows the modes
+    sent, for the answer."""
+    try:
+        return account.call("POST", "/v1/tasks", body)
+    except PlatformError as error:
+        named = cast(list[str], chosen.get("modes") or [])
+        if optional is None or optional not in named or error.fields.get("hub_error") != MODE_REFUSED:
+            raise
+    rest = [name for name in named if name != optional]
+    for holder in (body, chosen):
+        if rest:
+            holder["modes"] = rest
+        else:
+            holder.pop("modes", None)
+    return account.call("POST", "/v1/tasks", body)
 
 
 def _sealed_files(

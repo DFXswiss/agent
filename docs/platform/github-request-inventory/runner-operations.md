@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It covers the client core and the session operations (`github.*`) in `src/agent_runner/github/` and `src/agent_runner/operations/`.
-The runner's background work (the branch keeper, the conflict watch, auto-merge, the approval gate, the CI controller, central builds, skills) is inventoried in its own part; here only the shared exit functions and helpers name it.
+The runner's background work (the conflict watch, the branch keeper until ADR-1316 P9a, auto-merge, the approval gate, the CI controller, central builds, skills) is inventoried in its own part; here only the shared exit functions and helpers name it.
 Paths written `/repos/{r}/...` mean `/repos/{owner}/{repo}/...`.
 
 Three limits of this inventory:
@@ -81,11 +81,12 @@ Callers of E1 (`request`, `items`, `graphql`, `graphql_read`, `graphql_try`) in 
 - `a38.py` (`GuardApi.request`, `GuardApi.paginate`, `poster_id`), `access.py`, `actions.py`, `app.py`, `branches.py`, `bundle.py`, `checkout.py`, `comments.py`, `commit.py`.
 - `device_flow.py`, `dispatch.py`, `fork.py`, `identity.py`, `issues.py`, `label_ci.py`, `merge.py`, `merge_base.py`, `migration_numbers.py`, `ops.py` (`app_installation_lists`).
 - `checks_rule.py` holds two more call sites of E1 that no code reaches (R-115, R-117).
+  Removed by #2106 (2026-12-22): `checks_rule.py` is gone from the runner, and with it R-115 and R-117.
 - `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `text_gate.py`.
 
 Callers of E1 in the background modules:
 
-- `keeper.py` (4 direct calls), `keeper_migrations.py` (1), `automerge.py` (8, one of them the unreached R-116), `approval_gate.py` (12), `budgets.py` (`GET /app`).
+- `automerge.py` (8, one of them the unreached R-116), `approval_gate.py` (12), `budgets.py` (`GET /app`).
 - `contexts/outcomes.py` (1), `skills/fetch.py` (1), `ci/github.py` (23), `central/buildrun.py` (3).
 
 Callers of the other exits:
@@ -98,13 +99,13 @@ Shared helpers of this part that background modules call:
 
 | Helper | Background callers |
 |---|---|
-| `pulls.read_pull` | `keeper`, `watch`, `moved_target` |
-| `merge_base._tip`, `tree_files`, `fill`, `_merge_base`, `blob` | `keeper`, `watch`, `keeper_migrations`, `ci/github` |
-| `commit.upload_tree`, `push.app_widens` | `keeper` |
+| `pulls.read_pull` | `watch`, `moved_target` |
+| `merge_base._tip` (through `pullbatch.ref`, REST only as fallback) | `watch` |
+| `merge_base.tree_files`, `fill`, `_merge_base`, `blob` | `ci/github` |
 | `pull_text.*` | `watch` |
 | `review_rule.*` | `contexts/obligations` |
 | `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
-| `ops.identity_client` | `keeper`, `watch`, `automerge`, `moved_target`, `contexts/outcomes` |
+| `ops.identity_client` | `watch`, `automerge`, `moved_target`, `contexts/outcomes` |
 
 Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brief`, `connect_store.identity_record`, the reports of `watch`, `autofix` and `budgets.exchange`.
 
@@ -178,7 +179,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-029 | src/agent_runner/github/pulls.py | get_pull_request | REST | `GET /repos/{r}/issues/{n}/comments` (paginated) | Full `github.get_pull_request` | Per page of 100; ETag only. | read, `github.get_pull_request`, core | Comments of the answer. | Seconds; reviews are read right after posting. |
 | R-030 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/check-runs` (paginated) | get_checks, brief get_pull_request fallback, merge pre-check | Per page of 100, up to 10; fresh for a full SHA. | caller's lane, core | The one `state` and the list of check runs. | Never older than the last check event. |
 | R-031 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/status?per_page=100` | Same | Once per read; fresh for a full SHA. | caller's lane, core | Status contexts and the resolved `sha`. | The same as R-030. |
-| R-032 | src/agent_runner/github/pullbatch.py | _ask | GraphQL | Batch of up to `MAX_PULLS` pull requests with their branch tips | Background rounds only (keeper, watch); none in a session operation | One per round, repository and key, plus the settle queries. | background, `keeper`, graphql | Replaces `read_pull` and `_tip` inside a round. | Part of the background inventory. |
+| R-032 | src/agent_runner/github/pullbatch.py | _ask | GraphQL | Batch of up to `MAX_PULLS` pull requests with their branch tips | Background rounds only (the watch); none in a session operation | One per round, repository and key, plus the settle queries. | background, `keeper`, graphql | Replaces `read_pull` and `_tip` inside a round. | Part of the background inventory. |
 | R-033 | src/agent_runner/github/pulls.py | _open_pull | REST | `GET /repos/{r}/pulls?head=&base=&state=open` | `github.create_pull_request` executor | Once before the `POST`, once more after a `422`. | write, `github.create_pull_request`, core | An open pull request of the same head and base. | Now; guards against a double creation. |
 | R-034 | src/agent_runner/github/pulls.py | create_pull_request | REST | **WRITE** `POST /repos/{r}/pulls` | `github.create_pull_request` executor | Once per operation. | write, `github.create_pull_request`, core | Number, URL, ID and draft of the result. | A write. |
 | R-035 | src/agent_runner/github/pull_text.py | contributing | REST | `GET /repos/{r}/contents/{CONTRIBUTING path}?ref={base}` | Text gate of create and update_pull_request; merge text rule | Up to 3 paths until one exists; ETag only. | write, calling type, core | The repository's text rule. | The base branch's current file. |
@@ -232,7 +233,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
 | R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Once per SHA and key, then cached. | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
 | R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{tree}?recursive=1` | Same | Once per tree and key, then cached. | write, `github.commit`, core | The parent's file list for the comparison. | None; immutable. |
-| R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase, keeper | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
+| R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase (the keeper until ADR-1316 P9a) | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
 | R-089 | src/agent_runner/github/push.py | head | REST | `GET /repos/{r}/git/ref/heads/{branch}` | Push, rebase (fork and upstream), settle, retry of create_branch | Once per use; ETag only. | write, calling type, core | The current tip of a branch. | Now; it decides fast-forward and lease. |
@@ -287,6 +288,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-138 | src/agent_runner/install/hosttools.py | _install | web | `GET` of a pinned tool's address, a release download on `github.com` for one tool | Host tool installation on a device | Once per tool and digest; none while the tool is installed. | no lane, no budget, unauthenticated | A pinned program archive, checked against its SHA-256. | None; pinned by digest. |
 | R-139 | src/agent_runner/vaultuse/web.py | send | web | One HTTPS request to the address the vault item names, possibly a GitHub host | Operation `web.request` of a session | Once per operation; never cached. | no lane, no budget of the platform | The answer handed to the session, note 17. | The session's own business. |
 
+Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
+
 Notes:
 
 1. `identity.resolved` wraps every `github.*` pre-check except `github.request_connection` and `github.list_identities`; `listing.execute`, `commit._person` and `identity.signs_for` call `check_account` as well, each once per record version.
@@ -303,7 +306,7 @@ Notes:
 12. `commit._record` calls `_parent_files` again after the commit; both answers are named by a SHA and cached, so it sends nothing in the normal case.
 13. The executor of `github.merge` (`merge_answer.execute`) sends nothing to GitHub; the hub's merge executor merges (ADR-1905).
 14. The executor of `github.request_connection` (`connection.execute`) and the pre-check `listing.check` send nothing.
-15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the keeper's tick with `events.keeper_pause`); it sends no request.
+15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the tick of `github_pr_watch` with `events.keeper_pause` and `events.TICK_S`); it sends no request.
 16. R-056, R-058, R-059, R-060, R-061 and R-111 live in files of the background part but are reached from session operations; they are listed here so the counts per operation are complete.
     R-116 lives in such a file too and is reached by no code.
 17. R-137 to R-139 leave through `install/system.py:fetch_url` and `vaultuse/web.py:send`, not through `GitHubClient`; R-139 is a session's own request with a released credential and lies outside the plan.
@@ -332,7 +335,7 @@ Notes:
 | `PULL_S` | github/events.py | 60 s | The longest gap between two reads of the hub's event feed. |
 | `LIVE_S` | github/events.py | 180 s | How long an owner counts as live after an answer of the feed. |
 | `REFUSED_S` | github/events.py | 3600 s | The pause after the hub refuses the feed with `403`. |
-| `KEEPER_MIN_S` | github/events.py | 15 s | The gap before a keeper round an event asked for. |
+| `KEEPER_MIN_S` | github/events.py | 15 s | The gap before an early tick of `github_pr_watch` an event asked for. |
 | `DRAIN_CHECK_S` | github/events.py | 30 s | The longest single wait step of get_checks. |
 | `MAX_PAGES` | github/events.py | 20 | Feed pages per pull. |
 | `REREAD_DELAYS` | github/pulls.py | 1 s, 2 s | The repeated reads of a pull request while `mergeable` is null. |
@@ -346,7 +349,7 @@ Notes:
 | `UNREACHABLE_LIMIT`, `MAX_EXPIRES` | github/device_flow.py | 5, 3600 s | Failed polls in a row; the longest flow. |
 | `CALL_TIMEOUT_S`, `MAX_PAGES` | github/a38.py | 120 s, 30 | One guard request; the guard's pagination. |
 | `COMMENT_PAGES` | github/review_once.py, github/label_ci.py | 10 | Comment pages read for the review facts. |
-| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule, which no code reaches. |
+| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule, which no code reaches; removed by #2106 (2026-12-22). |
 | `FILE_PAGES` | github/pull_text.py | `readme_only.MAX_FILES // 100` | File pages of the Markdown-only read. |
 | `MAX_FILE_PAGES` | github/migration_numbers.py | 30 | File pages of the migration check. |
 | `SCAN_PER_PAGE`, `SCAN_PAGES` | github/issues.py | 100, 10 | The pages one `list_issues` reads. |
@@ -373,12 +376,12 @@ The routed fields (repository, head SHA, number, state) arrive sealed for the pl
 
 | Event | Ends which kept answers | Wakes |
 |---|---|---|
-| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The keeper's next round (`Feed.keeper`, `keeper_pause`). |
+| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
 | `check_suite`, `workflow_run`, `status` (every action) | The check runs and the status of that SHA (`sha:<sha>`). | `events.wait` of that commit, which is `merge.get_checks`. |
 | `check_run` `created` or `rerequested` | The same. | The same. |
 | `check_run` `completed` with a conclusion that is no success | The same. | The same. |
 | `check_run` otherwise (`in_progress`, completed and good) | Nothing. | Nothing. |
-| `pull_request` | Nothing. | The keeper's next round only. |
+| `pull_request` | Nothing. | The next tick of `github_pr_watch` only. |
 | `pull_request_review`, `issue_comment` | Nothing. | Nothing. |
 
 - Every routed event is also handed to `approval_gate.wake` (`events.route`), which is background work.
@@ -807,6 +810,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - R-137, R-138: downloads of pinned content outside the client and outside every budget; they were missing before the adversarial check.
 - R-139: `c-content` as the nearest code; it is a session's own request with a released credential and lies outside the plan.
 - R-115, R-116, R-117: `none`; nothing outside `github/checks_rule.py` names that module, and `automerge.trusted_config` is called only from it.
+  Removed by #2106 (2026-12-22): `checks_rule.py` is gone, so R-115 and R-117 are gone and `automerge.trusted_config` (R-116) has no caller in `src`; its removal is a follow-up.
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 

@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["minute", "timestamp with time zone"],
+    ["rate_limit", "integer"],
+    ["remaining_min", "integer"],
+    ["counted_write", "integer"],
+    ["counted_read", "integer"],
+    ["counted_background", "integer"],
+    ["held_write", "integer"],
+    ["held_read", "integer"],
+    ["held_background", "integer"],
+    ["longest_write", "integer"],
+    ["longest_read", "integer"],
+    ["longest_background", "integer"]
+  ],
+  "primary_key": ["identity", "resource", "minute"],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

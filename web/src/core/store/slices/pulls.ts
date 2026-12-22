@@ -260,6 +260,7 @@ export const UNTOLD_REASONS: readonly string[] = [
   'device_away',
   'session_ended',
   'reader',
+  'untied',
   'unreported',
   'untold',
   'unread',

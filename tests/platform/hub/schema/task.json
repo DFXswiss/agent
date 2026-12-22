@@ -1,0 +1,116 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["state", "text"],
+    ["state_reason", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["state_at", "timestamp with time zone"],
+    ["last_activity_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["placement_device_id", "uuid"],
+    ["placement_vm_id", "text"],
+    ["github_identity", "uuid"],
+    ["model_consent", "boolean"],
+    ["agent_profile", "jsonb"],
+    ["number", "bigint"],
+    ["analysis", "jsonb"],
+    ["status", "text"],
+    ["urgency", "text"],
+    ["assignee_id", "uuid"],
+    ["topic_id", "uuid"],
+    ["request_operation_id", "uuid"],
+    ["completed_by", "text"],
+    ["model_id", "text"],
+    ["moved_at", "timestamp with time zone"],
+    ["move_after_turn", "timestamp with time zone"],
+    ["status_id", "uuid"],
+    ["resolution_id", "uuid"],
+    ["status_at", "timestamp with time zone"],
+    ["handling", "text"],
+    ["model_by_role", "boolean"],
+    ["issue_type", "text"],
+    ["type_id", "uuid"],
+    ["parent_id", "uuid"],
+    ["color", "text"],
+    ["estimate_seconds", "integer"],
+    ["remaining_seconds", "integer"],
+    ["rank", "text"],
+    ["sprint_id", "uuid"],
+    ["points", "integer"],
+    ["start_date", "date"],
+    ["due_date", "date"]
+  ],
+  "unique": [
+    "org_id, number"
+  ],
+  "indexes": [
+    "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)",
+    "(wg_id, status, last_activity_at DESC, id DESC)",
+    "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)",
+    "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)",
+    "(wg_id, due_date) WHERE (due_date IS NOT NULL)",
+    "(wg_id, start_date) WHERE (start_date IS NOT NULL)",
+    "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"
+  ],
+  "checks": [
+    ["task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"]
+  ],
+  "closed": [
+    ["state", ["scheduling", "starting", "working", "idle", "failed", "closed"]],
+    ["status", ["todo", "inProgress", "completed"]],
+    ["urgency", ["low", "normal", "high", "urgent"]]
+  ],
+  "defaults": [
+    ["status", "'inProgress'::text"],
+    ["urgency", "'normal'::text"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "2.4",
+      "KOR-41, migration 0020",
+      "KOR-47, migration 0022",
+      "KOR-50, migration 0025 (ADR-081)",
+      "KOR-51, migration 0036 (ADR-094)",
+      "KOR-52, migration 0037 (ADR-095)",
+      "KOR-53, migration 0039 (ADR-097)",
+      "KOR-77, migration 0044 (ADR-107)",
+      "ADR-351, migration 0054",
+      "HOT-53, migration 0058: who booked a closed task as completed",
+      "ADR-641, migration 0094_task_model: the model chosen for the task",
+      "ADR-631, migration 0103_task_move_marks: the cooldown of capacity.rebalance",
+      "ADR-906 section 1, migration 20261211180655_workflows: the own status in the workflow of the task's topic",
+      "(NULL: the default status of the category), the resolution and the time of the last status change",
+      "ADR-1012, migration 20261212092241_task_handling: todo, session or orchestrator",
+      "the same migration: the hub stored the role model as the task's model",
+      "the type, the parent and the colour of an epic (ADR-906 section 2, migration 20261212172315_issue_types)",
+      "the original and the remaining time estimate in seconds (ADR-906 section 9, migration",
+      "20261214072516_work_logs)",
+      "the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)",
+      "the sprint and the story points (ADR-906 section 4, migration 20261216091619_sprints)",
+      "the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)"
+    ],
+    "unique": [
+      "KOR-52"
+    ],
+    "indexes": [
+      "KOR-52",
+      "KOR-77, migration 0044 (ADR-107)",
+      "ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,",
+      "the open tasks of a due day for the job, the due days in the order a rule reads them"
+    ],
+    "checks": [
+      "ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's",
+      "heads below the number of heads (36^10), so the trigger's sum of the clock and the offset never passes bigint"
+    ],
+    "closed": [
+      "KOR-77, migration 0044 (ADR-107)"
+    ],
+    "defaults": [
+      "KOR-77: the previous hub code inserts agent tasks"
+    ]
+  }
+}

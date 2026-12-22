@@ -1,5 +1,5 @@
 {
-  "ceiling": 8,
+  "ceiling": 7,
   "names": {
     "agent_runner.contexts.involvement": {
       "RESOLVE_WINDOW": "CT-22",
@@ -14,9 +14,8 @@
     "agent_runner.contexts.store": {
       "ADOPTED_WAIT_S": "CT-21"
     },
-    "agent_runner.github.keeper": {
-      "TICK_S": "GA-38",
-      "candidates": "GA-38"
+    "agent_runner.github.events": {
+      "TICK_S": "GA-38"
     },
     "agent_runner.github.watch": {
       "REHAND_S": "GB-47"

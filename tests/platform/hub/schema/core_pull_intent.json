@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["kind", "text"],
+    ["key", "text"],
+    ["mode", "text"],
+    ["detail", "jsonb"],
+    ["recorded_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id, key)",
+    "(repo_id, number, head_sha, recorded_at)",
+    "(recorded_at, org_id, key)",
+    "(org_id, recorded_at DESC, id DESC)"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the shadow of the hub's pull request orchestration (ADR-1661, migration 20261218175158_pr_flow_intent)"
+    ],
+    "plaintext_allowed": [
+      "the intents of the shadow of the hub's pull request orchestration (ADR-1661, migration",
+      "20261218175158_pr_flow_intent): the repository's row ID, never a name"
+    ],
+    "indexes": [
+      "ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended",
+      "the read-only view of the intents (ADR-1661), migration 20261219082502_core_pull_intent_org_recorded"
+    ]
+  }
+}

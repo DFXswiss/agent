@@ -31,9 +31,9 @@ acts for (KONZEPT E-72), and admits only what an authorized integration-branch m
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
   a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
   registration); the session's rights profile allows `github.merge` (H2b);
-- the person's opt-outs hold: the pull request's link is not set `off` (`opt_out`, `hub.pr_link_auto_merge`, the
-  link the registration names by its tag) and the workgroup's auto-merge switch is not switched off (`switch_off`,
-  the emergency stop of ADR-695);
+- the person's opt-outs hold: no link of the pull request is set `off` (`opt_out`, `hub.pr_link_auto_merge`: the link
+  the registration names by its tag, and every link of every session and task the hub keeps for the pull request,
+  `PULL_OFF`) and the workgroup's auto-merge switch is not switched off (`switch_off`, the emergency stop of ADR-695);
 - the organization is not frozen, the head is the hub's, no request of the pull request is live, as for every request.
 
 Its answer is pinned once (`hub.merge_operation`, `pin`): a repetition of the registration answers it (`pinned`) and
@@ -87,6 +87,7 @@ REASON_TEXTS: dict[str, str] = {
     "grant_revoked": "The merge grant that covered the request was revoked or ended.",
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
+    "opt_out": "A link of the pull request is set off for auto-merge.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -416,20 +417,66 @@ pushed, rebased, resolved its conflicts, or a person asked the task to work on i
 the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
 `merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
 it the task's own (Review 2 of 1dc41ba)."""
+NEWEST_ROWS = 50
+"""The newest involvement rows of a link `NEWEST_PULL` looks at for one with a task link."""
+_NEWEST_FROM = (
+    " FROM (SELECT {alias}i.id, {alias}i.at FROM hub.pr_involvement {alias}i"
+    " WHERE {alias}i.wg_id = {wg} AND {alias}i.epoch = {epoch} AND {alias}i.tag = {tag}"
+    f" ORDER BY {{alias}}i.at DESC, {{alias}}i.id DESC LIMIT {NEWEST_ROWS}) {{alias}}newest"
+    " JOIN hub.core_pull_task {alias}ct ON {alias}ct.id = {alias}newest.id"
+    " ORDER BY {alias}newest.at DESC, {alias}newest.id DESC LIMIT 1"
+)
+NEWEST_PULL = "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number" + _NEWEST_FROM
+"""The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement row with a task link, as the
+decision ties a link to its pull request (`agent_hub.automerge.hubfacts.kept_many`, `agent_hub.automerge.reads`) - a
+person's `asked` row (`pr fix-conflicts`) or a row of a device with an older core list has none, so the newest row alone
+would lose an opt-out (Review 2 of #2085 at 561cbb31). It looks at the link's `NEWEST_ROWS` newest rows only, one
+probe of `pr_involvement_pull` and at most `NEWEST_ROWS` of the primary key of `hub.core_pull_task`, whatever the number
+of the link's rows (Review 2 of #2085 at 2791950c: walking every row cost one probe per row); a link with no task link
+among them (a repository the hub does not keep as core, another organization) neither holds nor is held. `{alias}`
+prefixes the aliases, `{wg}`, `{epoch}` and `{tag}` name the link."""
+NEWEST_ROW = "SELECT {alias}ct.repo_id, {alias}ct.number" + _NEWEST_FROM
+"""`NEWEST_PULL` as the row `(repo_id, number)`, for a probe of the pull request (`off_at`). The database keeps the same
+on a link's setting row (`hub.pr_link_auto_merge.repo_id`, `number`; `hub.pr_link_auto_merge_pull()` of migration
+`20261222193551_pr_link_auto_merge_pull`, which repeats this statement)."""
+
+
+def off_at(alias: str, repo: str, number: str) -> str:
+    """Whether a link set `off` and not `merged` holds the core pull request `repo` `number` (SQL expressions): a
+    setting row `off` that keeps this pull request as its link's (`NEWEST_ROW`, kept on the row by the database), one
+    probe of the partial index `pr_link_auto_merge_off` and the primary key of `hub.pr_link` per link of the pull
+    request set `off` - never the set of every link held `off` in the hub nor every involvement row of the pull
+    request (Review 2 of #2085 at 982bf3ce). A merged pull request is final and holds nothing any more, while a
+    link's `closed` may be stale - a pull request closed and reopened keeps it until the device reads it again, or for
+    ever without a device (Review 1 of #2085 at e06df2f9) - so it still holds. A row keeps its pull request when newer
+    involvement rows without a task link push the task link out of `NEWEST_ROWS`: the `off` holds on. `alias`
+    prefixes the aliases."""
+    a = alias
+    return (
+        f"EXISTS (SELECT 1 FROM hub.pr_link_auto_merge {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
+        f" AND {a}l.epoch = {a}s.epoch AND {a}l.tag = {a}s.tag AND {a}l.outcome IS DISTINCT FROM 'merged'"
+        f" WHERE {a}s.repo_id = {repo} AND {a}s.number = {number} AND {a}s.setting = 'off')"
+    )
+
+
+PULL_OFF = (
+    "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
+    + off_at("p", "r.id", "%(number)s")
+    + ")"
+)
+"""Whether any link the hub keeps for the pull request `repo` (its full name as the hub keeps it) `number` of the
+organization `org` is set `off`: of every session and task, under every key epoch it was tagged with (a key rotation
+never re-tags a link) - an opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22:
+DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest one was
+`off`)."""
 OPT_OUT = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r"
-    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s AND ct.task_id = %(task)s"
-    " JOIN hub.pr_involvement i ON i.id = ct.id"
-    " JOIN hub.pr_link_auto_merge s ON s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag AND s.setting = 'off'"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s)"
+    f"SELECT {PULL_OFF}"
     " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
     " AND setting = 'off'),"
     " (SELECT enabled FROM hub.auto_merge_release WHERE wg_id = %(wg)s)"
 )
-"""The person's opt-outs `for_task` honours, in one statement: a link of the session's task that names the pull request
-and is set `off`, read from the hub's own links under every key epoch they were tagged with (as
-`agent_hub.automerge.hubfacts._CANDIDATE` reads them; a key rotation never re-tags a link), or the link the
-registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
+"""The person's opt-outs `for_task` honours, in one statement: any link of the pull request set `off` (`PULL_OFF`), or
+the link the registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
 PIN = (
     "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha, epoch, tag,"
     " answer, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"

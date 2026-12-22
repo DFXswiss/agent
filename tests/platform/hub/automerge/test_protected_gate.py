@@ -50,7 +50,6 @@ GATE = (
     "src/agent_runner/github/merge.py",
     "src/agent_runner/github/merge_release.py",
     "src/agent_runner/github/review_rule.py",
-    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",

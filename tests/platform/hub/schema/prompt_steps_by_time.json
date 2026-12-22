@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["only_row", "boolean"],
+    ["since", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)"
+    ]
+  }
+}

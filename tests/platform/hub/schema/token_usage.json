@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["slot", "timestamp with time zone"],
+    ["session_id", "uuid"],
+    ["org_id", "uuid"],
+    ["user_id", "uuid"],
+    ["access", "text"],
+    ["model_id", "text"],
+    ["requests", "bigint"],
+    ["input_tokens", "bigint"],
+    ["output_tokens", "bigint"],
+    ["cache_read_tokens", "bigint"],
+    ["cache_write_tokens", "bigint"],
+    ["cost_micro_usd", "bigint"]
+  ],
+  "primary_key": ["slot", "session_id", "user_id", "access", "model_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the tokens per session, slot, person and access kind (ADR-896 section 8, migration 20261212095519_token_usage)"
+    ],
+    "primary_key": [
+      "ADR-896 section 8"
+    ]
+  }
+}

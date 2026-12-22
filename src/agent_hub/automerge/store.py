@@ -240,7 +240,6 @@ PROTECTED_PATHS = (
     "src/agent_runner/github/merge.py",
     "src/agent_runner/github/merge_release.py",
     "src/agent_runner/github/review_rule.py",
-    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/*_auto_merge*.sql",
@@ -455,6 +454,20 @@ class Link:
         return self.state is not None and self.state.state == MERGING
 
 
+PULL_OFF = (
+    "EXISTS (SELECT 1 FROM ("
+    + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
+    + ") mp WHERE "
+    + merge_requests.off_at("q", "mp.repo_id", "mp.number")
+    + ")"
+)
+"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
+`WAITING_SQL`): the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
+`merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
+keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
+`merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
+holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
+merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -465,6 +478,8 @@ _LINKS = (
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed, "
     + orders.COVERING.format(link="l", task="t")
+    + ", "
+    + PULL_OFF.format(link="l")
     + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -501,7 +516,8 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order, pull_off) = row  # fmt: skip
+    own = INHERIT if setting is None else cast(str, setting)
     return Link(
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
@@ -511,7 +527,8 @@ def _link(row: tuple[Any, ...]) -> Link:
         org_id=cast(UUID, org_id),
         task_open=bool(task_open),
         ended=bool(ended),
-        setting=INHERIT if setting is None else cast(str, setting),
+        # an `off` of any link of the pull request holds for this one too (`PULL_OFF`): the strictest setting wins
+        setting=OFF if pull_off else own,
         conditions=replace(conditions_of(stored), merge_order=merge_order is not None),
         mode_on=bool(mode_on),
         enabled=bool(enabled),
@@ -622,10 +639,11 @@ workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,32
 22-30 ms of the first page of `GET .../pr-links?state=open`)."""
 WAITING_SQL = (
     f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
-    f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"
+    f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
 )
 """SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off` (else `gone`: the
+watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off`, neither the link's
+own nor that of any other link of its pull request (`PULL_OFF`) (else `gone`: the
 setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
 (a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
 a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
@@ -716,10 +734,11 @@ class Report:
 
 @dataclass(frozen=True)
 class Scope:
-    """Who reports, for the audit: the device and the task's newest main session."""
+    """Who reports, for the audit: the device and the task's newest main session; both None when the hub decides a
+    finished link itself (`agent_hub.automerge.hubdecide`), audited with the actor `hub`."""
 
-    device: UUID
-    session_id: UUID
+    device: UUID | None
+    session_id: UUID | None
 
 
 @dataclass
@@ -1013,7 +1032,7 @@ def _audit(
         connection,
         AuditRow(
             at=now,
-            actor_kind="device",
+            actor_kind="hub" if scope.device is None else "device",
             actor_id=scope.device,
             action=AUDIT,
             result="ok",
@@ -1070,6 +1089,10 @@ class Prefetched:
     fresh: frozenset[Key] = frozenset()
     """The links whose watch rows the report stored before this prefetch (`agent_hub.contexts.watch._batch`): their
     `ended` in `links` is current, so `_current` reads it from there instead of `_ENDED`."""
+    hand_overs: int | None = None
+    """The most hand-overs this round tries (`_hand_over`): None for a device's report, whose bound is
+    `HAND_OVERS_PER_REPORT`; the hub's own bound per pass for its decision of finished links
+    (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1181,7 +1204,7 @@ _EXECUTED = (
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
-STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
+STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
 HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own
@@ -1399,7 +1422,7 @@ def _hand_over(
     key = _key_of(attempt)
     if (
         memo.waited
-        or len(memo.tried) >= HAND_OVERS_PER_REPORT
+        or len(memo.tried) >= (HAND_OVERS_PER_REPORT if memo.hand_overs is None else memo.hand_overs)
         or _frozen(connection, link.org_id, memo.frozen)
         or _held(connection, link, found, key, memo)
     ):
@@ -1776,6 +1799,35 @@ def restarts(state: State | None) -> bool:
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
 
+_TAKE_BACK = (
+    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
+    " FROM hub.pr_link ol, ("
+    + merge_requests.NEWEST_ROW.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
+    + ") mp WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
+    " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
+    " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+)
+"""A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
+workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
+the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
+held. An `off` of a link of another workgroup stays: the person has no say there. The other links are found by the
+pull request their setting row keeps (`merging.requests.off_at`), one probe of the partial index
+`pr_link_auto_merge_off`."""
+
+
+def _take_back_offs(
+    connection: Connection, key: Key, user: UUID, setting: str, now: datetime
+) -> list[tuple[int, str, UUID, Any]]:
+    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`): `(epoch, tag, task,
+    conditions)` of each."""
+    wg, epoch, tag = key
+    rows = connection.execute(
+        _TAKE_BACK, {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
+    ).fetchall()
+    return [(int(row[0]), str(row[1]), cast(UUID, row[2]), row[3]) for row in rows]
+
+
 def set_link(
     connection: Connection,
     user: UUID,
@@ -1798,7 +1850,9 @@ def set_link(
     when reported - `merged` ends auto-merge of the link, a refusal or an outdated attempt starts it afresh then. The
     same setting and conditions of a link that holds none of these (or whose attempt was restarted already) change
     nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
-    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing."""
+    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
+    A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
+    workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request (`PULL_OFF`)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -1840,9 +1894,37 @@ def set_link(
             ordered=current.ordered,
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
+    taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
     link = links(connection, [key])[key]
-    if not changed and not restart:
+    if not changed and not restart and not taken_back:
         unchanged()
+        return view(link)
+    for other_epoch, other_tag, other_task, other_conditions in taken_back:
+        # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
+        found = conditions_of(other_conditions)
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user,
+                action=AUDIT_SETTING,
+                result="ok",
+                org_id=link.org_id,
+                wg_id=wg,
+                task_id=other_task,
+                target_kind="pr_link",
+                target_id=other_tag,
+                detail={
+                    "epoch": other_epoch,
+                    "setting": setting,
+                    "github_approvals": found.github_approvals,
+                    "checks": len(found.checks),
+                    "quiet_minutes": found.quiet_minutes,
+                },
+            ),
+        )
+    if not changed and not restart:
         return view(link)
     append_audit(
         connection,

@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["identity", "text"],
+    ["resource", "text"],
+    ["rate_limit", "integer"],
+    ["remaining", "integer"],
+    ["reset_at", "timestamp with time zone"],
+    ["seen_at", "timestamp with time zone"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["identity", "resource", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration",
+      "20261212160512_github_budgets)"
+    ],
+    "primary_key": [
+      "one row per budget and executor, per budget and minute, per budget and window, per App and executor, per owner and",
+      "executor; the reports upsert on these keys (ADR-1051, 20261212160512_github_budgets)"
+    ]
+  }
+}

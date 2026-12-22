@@ -310,6 +310,59 @@ def test_an_opt_out_under_an_older_key_epoch_still_holds(checkpoints: Checkpoint
     assert desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
 
+def test_an_opt_out_of_another_task_s_link_of_the_pull_request_holds(checkpoints: Checkpoints, ops: Ops) -> None:
+    """ADR-695 amendment of 2026-12-22 (Review 1 of #2085): an `off` holds for the pull request, so a link of another
+    task the hub keeps for the same pull request, set `off`, refuses the session's `github.merge` with `opt_out` and
+    queues nothing; taken back, the session asks as before. Red on the old state, which read only the links of the
+    session's own task."""
+    desk = ops.desk
+    assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
+    session = finished(checkpoints, ops)
+    other_task, other_session = ops.session()
+    tag = link_tag(FINISHED * 11)  # the other task's link of the same pull request
+    involvement = uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, now(), now())",
+        involvement,
+        desk.wg,
+        tag,
+        other_task,
+        other_session,
+        "A" * 379,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT %s, r.org_id, r.id, %s, %s, %s, %s, 'pushed', 'operation', now() FROM hub.core_repo r"
+        " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
+        involvement,
+        FINISHED,
+        other_task,
+        other_session,
+        uuid7(),
+        desk.org,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        desk.wg,
+        tag,
+        other_task,
+        other_session,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, 'off', '{}'::jsonb, %s, now())",
+        desk.wg,
+        tag,
+        checkpoints.scene.writer.id,
+    )
+    assert merge(ops, session)[1]["merge_request"] == {"error": "rights_denied", "reason": "opt_out"}
+    assert desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    desk.execute("UPDATE hub.pr_link_auto_merge SET setting = 'inherit' WHERE tag = %s", tag)
+    assert "merge_request" in merge(ops, session)[1]["merge_request"]
+
+
 def test_a_session_s_agent_keeps_no_route_of_its_own(checkpoints: Checkpoints) -> None:
     """Review of f3570ce: the Agent API's merge request and its cancel stay refused to an agent acting as a session
     (`mode_needs_instruction`), so it gains no release, no other task's pull request and no cancel of another request;

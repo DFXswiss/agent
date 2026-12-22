@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["by_number", "integer"],
+    ["found_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "append_only": [
+      "every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)"
+    ]
+  }
+}
