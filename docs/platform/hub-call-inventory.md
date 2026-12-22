@@ -56,6 +56,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
+- Since #1811: the new route `GET /v1/orgs/{org}/access` (ADR-1811) holds as [M66](#m66); the counts above leave it out.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -2192,6 +2193,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 200 calls after 20 warm ones, slowest / p99 / median in ms: 5.4 / 4.8 / 2.0; 0 of 200 over 100 ms, which the test asserts for every call; every statement of the route at most 2.8 ms (`COMMIT`; the pull request 2.0, the task's writes 1.4, the session 0.5; the hub's own figures under the route).
 - Measured: 2026-12-21 by #1948 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/contexts/test_core_pull_read_timing.py` on a work VM with 1 core and PostgreSQL 16.
 
+### M66
+
+- Call: `GET /v1/orgs/{org}/access` (ADR-1811, #1811, `agent_hub.orgs.access`), the first page of 200 members (which asks the job for the totals and reads them) and the next page, 100 requests each after 10 warm ones, slowest / p99 / median in ms; 0 of 200 over 100 ms.
+- Volume: 1,000 members (and 3,000 accounts of other organizations), each with 3 passkeys and 1 removed, 4 valid and 150 ended or expired browser sessions, 2 active and 40 revoked agent pairings.
+- Calls: first page 28.7 / 28.7 / 18.4, next page 37.4 / 37.3 / 17.6.
+- Statements, the hub's own figures under the route: at most 8.0 ms.
+- The members of the page are read by `org_member`'s key with their joining entry by the key of `membership_entry`, their passkeys by `passkey_user`, their valid sessions by `browser_session_live` (`user_id`, `expires_at`) `WHERE ended_at IS NULL` (hub migration `20261219151152_browser_session_live`), their agents by `agent_user`, the stored totals by the key of `org_access_totals`.
+- The totals of the organization are no work of the request: the job `orgs.access_totals` counts them in steps of at most 200 members (hub migration `20261219165512_org_access_totals`); one step at most 13.3 ms, median 12.0, measured on its own in the same test, so neither the call nor a step grows with the organization.
+- Before (head 4edeea83, the totals counted in the request): 57.4 ms at the same volume, its totals statement 43.5 ms and growing with the members.
+- Measured: 2026-12-22 by #1811 on the route's code of head 68666061 with the test's corrected seed (an inner join of the members' joining entries; the seeded members join at the genesis entry), at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/orgs/test_access_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- Earlier figures of 2026-12-19 on a work VM with 4 cores (calls 18.0 and 17.2 ms, statements 3.3 ms, a step 10.6 ms) were taken with a join that did not require the joining entry.
+- #1811 named it M60, which #1751 took on develop first, then M61, which #1830 took on develop first (M62 to M64 by #1828 and #1831), then M65, which #1948 took on develop first; the ID is M66.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2719,6 +2733,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/operations/{id}` | browser | plain | not measured |
 | POST | `/v1/orgs` | browser | plain | open, section 5 |
 | GET | `/v1/orgs/{org}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/access` | browser | plain | holds [M66](#m66) |
 | DELETE | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention` | browser | plain | not measured |
