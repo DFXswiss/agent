@@ -34,6 +34,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import orchestrator as agent_orchestrator
 from agent_hub.agents.hosted import THE_ONE_ORDER
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.ids import uuid7
@@ -106,9 +107,13 @@ def place(
     if waits or placed >= placement.RESTART_CAP:
         return None
     at = max(now, created + TICK)
-    decision = load.decide(
-        connection, task.wg_id, at, online_seconds, pin=load.task_pin(connection, task_id), owner=task.owner_id
-    )
+    pin = load.task_pin(connection, task_id)
+    kept = None if pin is not None else agent_orchestrator.parked_device(connection, task_id, owner, now)
+    if kept is not None:
+        # the device that keeps the parked orchestrator's state is preferred (never the only candidate, E-78 point 6),
+        # so the new session takes it over without a new browser approval (ADR-940 section 7, 2026-12-22)
+        pin = load.Pin(str(kept), None)
+    decision = load.decide(connection, task.wg_id, at, online_seconds, pin=pin, owner=task.owner_id)
     created_id = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
     create_main_session(connection, task, created_id, decision, at, actor=HUB, effects=effects, reason=REASON)
     detail = {

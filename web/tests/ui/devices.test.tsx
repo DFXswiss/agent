@@ -230,6 +230,42 @@ describe('device list', () => {
     expect(screen.queryByTestId('devices.item.runner-below')).toBeNull();
   });
 
+  it('marks a device whose starts keep failing, the way it marks one short of capacity (task 01a29cae)', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, {
+      start_failures: { count: 17, failing: true, threshold: 3, window_seconds: 1800 },
+    });
+    // below the threshold, and a malformed value: no badge
+    devices[1] = hubRow(w.others.dev2.id, {
+      start_failures: { count: 2, failing: false, threshold: 3, window_seconds: 1800 },
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.start-failing')).toBeVisible());
+    const failing = within(item(w.others.dev1.id)).getByTestId('devices.item.start-failing');
+    expect(failing).toHaveTextContent(
+      /^Starts failing17 failed starts in the last 30 minutes – gets no new sessions while another device can take them$/,
+    );
+    expect(failing.dataset.count).toBe('17');
+    expect(within(failing).getByTestId('devices.item.start-failing.state')).toHaveAttribute('data-tone', 'bad');
+    expect(within(item(w.others.dev2.id)).queryByTestId('devices.item.start-failing')).toBeNull();
+  });
+
+  it('shows no start badge for a malformed value or an older hub', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { start_failures: { count: 9, failing: 'yes' } as never });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev2.id)).getByTestId('devices.item.version')).toBeVisible());
+    expect(screen.queryByTestId('devices.item.start-failing')).toBeNull();
+  });
+
+  it('names failing starts in German', () => {
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.start-failing')).toBe('Starts scheitern');
+    expect(i18n.t('device-card.start-failing.detail', { count: '4', minutes: '30' })).toBe(
+      '4 gescheiterte Starts in den letzten 30 Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann',
+    );
+  });
+
   it('names the minimum runner version in German', () => {
     const i18n = createI18n('de');
     expect(i18n.t('device-card.runner-below')).toBe('Veraltet');

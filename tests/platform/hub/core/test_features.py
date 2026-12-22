@@ -73,6 +73,7 @@ ALL = frozenset(
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
+        "pulls_one_page",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -163,6 +164,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
+        "pulls_one_page",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -225,6 +227,12 @@ def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
     assert features.HEAD_READ_INSTALLATION not in features.KIND_FEATURES.values()
+
+
+def test_the_one_page_feature_names_no_sealed_event_kind() -> None:
+    """ADR-1516 section 9: the one page "Pull Requests" is a feature of its own; it names no sealed event kind."""
+    assert features.PULLS_ONE_PAGE == "pulls_one_page"
+    assert features.PULLS_ONE_PAGE not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -291,7 +299,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
-            " pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
+            " pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
             " vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
         ),
@@ -465,6 +473,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",
+                "pulls_one_page",
             }
         ),
     )
