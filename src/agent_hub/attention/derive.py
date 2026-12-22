@@ -335,9 +335,17 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
         BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
         DONE: MappingProxyType({CLOSED: "closed", UNSTARTED: "none", "": "result"}),
-        # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well
+        # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well;
+        # `working/model_retry`: the session stands still until the platform continues its turn (P1 of 2026-12-22: a
+        # task refused with a `429` must not say `working` while nothing runs)
         WORKING: MappingProxyType(
-            {"queued": "starting", "starting": "starting", QUOTA_WAIT[1]: "paused", "": "working"}
+            {
+                "queued": "starting",
+                "starting": "starting",
+                QUOTA_WAIT[1]: "paused",
+                MODEL_RETRY[1]: "paused",
+                "": "working",
+            }
         ),
     }
 )
@@ -345,9 +353,9 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 other reason of the category. The words are `working` (an agent works, also while an action of it runs or waits for
 the GitHub quota, or its helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
 or decide), `merge` (its pull request waits for the merge), `assigned` (it waits for its person), `starting` (it waits
-for a computer or starts), `failed` (stuck), `paused` (it waits for model quota, or the urgency rule holds it), `closed`
-and `none` (nobody started an
-agent on it). Every record of the hub derives the task's state at its write, so the word needs no other input."""
+for a computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model
+refusal ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
+Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
         "working": "working",

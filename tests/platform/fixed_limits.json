@@ -1937,6 +1937,7 @@
    "DESCRIPTION_MAX": "external"
   },
   "src/agent_runner/ci/controller.py": {
+   "AUDIT_UNSENT_MAX": "answer",
    "LEFTOVER_MAX": "answer",
    "ORDERS_SEEN_MAX": "answer"
   },
@@ -2912,14 +2913,17 @@
    "/properties/core_repos/maxItems": "answer"
   },
   "contracts/api/device-pr-watch-post.request.json": {
-   "/properties/items/maxItems": "answer"
+   "/properties/items/maxItems": "answer",
+   "/properties/items/items/properties/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-pr-watch-post.response.json": {
    "/properties/items/maxItems": "answer"
   },
   "contracts/api/device-pr-watch.response.json": {
    "/properties/items/maxItems": "page",
-   "/properties/notices/maxItems": "page"
+   "/properties/notices/maxItems": "page",
+   "/properties/items/items/properties/pull/properties/number/maximum": "integer",
+   "/properties/core_repos/maxItems": "answer"
   },
   "contracts/api/device-pull.request.json": {
    "/properties/cursor/maxItems": "answer"

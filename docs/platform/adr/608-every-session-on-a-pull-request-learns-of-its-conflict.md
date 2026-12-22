@@ -425,6 +425,7 @@ The decision is now:
    The hub's own reasons come
    first: `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` (the notice waits: a person's stop, a
    failure a person must change, HOT-51 gave up, or the restart for a notice was used).
+   Since ADR-1316 P3 the hub's own reason `reader` follows them: the hub's reader does not keep the repository of the link's covered pull request current, and `untold` carries its cause as `read` (GitHub's error, the reader's hold and the account's quota).
    Then comes the device's reason,
    else `unreported`, `untold` or `unread`.
    The job `contexts.pr_watch_untold` (every 60 seconds) audits such a link on

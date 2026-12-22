@@ -88,6 +88,7 @@ Every GitHub owner the platform works for gets both:
 So each owner sends the 76 events GitHub offers it; that a later event arrives without a change at the hub is expected, not documented.
 "DFX Agent" already holds write access to Checks ([ADR-1759](1759-one-github-app-for-dfx-agent.md), context), so the actions of section 3 that need it arrive as well; for every other event this decision asks for read level.
 An event both kinds bring arrives twice, as two deliveries with two delivery IDs; the hub stores both, because each is a message GitHub sent, and step 2 treats them as one fact.
+Amended on 2026-12-22: whether the two hooks use two delivery IDs or one is not documented by GitHub (V2 of [webhook-facts.md](../github-request-inventory/webhook-facts.md)); with one ID the second copy is refused as a replay, and ADR-2032 treats both cases as one fact.
 Each App with an active webhook sends its own copy: while the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 3 still has its webhook, its deliveries arrive beside those of "DFX Agent" (section 7).
 The changes at GitHub are actions of the owner, listed in section 6.
 This changes ADR-798 A1.1 (event list, 1 MiB, check 4 for an `app` hook), A1.2 (a hook belongs to one owner) and A1.7 (individual events; step 4's deletion of the organization webhook no longer applies).
@@ -148,6 +149,7 @@ Two things keep the limit:
 - the first pull request measures the size of every body and the time of its insert, and a body that cannot be stored within the limit in one statement is written in bounded parts.
 
 Which bound that is follows from the measurement, not from a guess; until it exists, the limit is a known open point of section 7 and no exception.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes, as its open decision O-10, to fetch a delivery the route refused for its size from GitHub's record of it instead of raising the route's limit; the limit itself stays this section's open point.
 
 ### 4.7 Nothing is lost when a delivery fails
 

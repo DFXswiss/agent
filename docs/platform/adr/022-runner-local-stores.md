@@ -1,6 +1,7 @@
 # ADR-022: Runner and guest local stores
 
 Status: Accepted (2026-11-21)
+Corrected by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the runner's own PostgreSQL cluster on the macOS of a runner device is today's state that ADR-2020 removes (D-2020-3, D-2020-4), never the target.
 
 - [KONZEPT](../KONZEPT.md): §6
 - Deviates from DESIGN.md: no

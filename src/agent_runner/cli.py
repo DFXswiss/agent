@@ -135,6 +135,11 @@ def build_parser(package: str = registry.ROOT_PACKAGE) -> argparse.ArgumentParse
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", parser_class=_Parser)
 
     run = commands.add_parser("run", help="run the daemon in the foreground (launchd target)")
+    run.add_argument(
+        "--account-shared",
+        action="store_true",
+        help="the account is the owner's of an own device: its own session counts in the process limit",
+    )
     run.set_defaults(handler=_cmd_run)
 
     svc = commands.add_parser("service", help="install or remove the LaunchDaemon")
@@ -159,14 +164,14 @@ def build_parser(package: str = registry.ROOT_PACKAGE) -> argparse.ArgumentParse
     return parser
 
 
-def _cmd_run(_args: argparse.Namespace, ctx: CommandContext) -> int:
+def _cmd_run(args: argparse.Namespace, ctx: CommandContext) -> int:
     config = ctx.config()
     identity = ctx.identity(config)
 
     def announce(name: str, fields: dict[str, str | int]) -> None:
         ctx.out.fact(name, dict(fields))
 
-    return lifecycle.run_daemon(config, identity, ctx.host, announce=announce)
+    return lifecycle.run_daemon(config, identity, ctx.host, announce=announce, shared=args.account_shared)
 
 
 def _cmd_service_install(args: argparse.Namespace, ctx: CommandContext) -> int:

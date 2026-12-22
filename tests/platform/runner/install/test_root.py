@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import plistlib
+import resource
 import shutil
 import stat
 import subprocess
@@ -22,12 +23,14 @@ from typing import Any
 
 import pytest
 
+from agent_runner import rlimits
 from agent_runner.install import daemons, release, root, runnerctl, update
 from agent_runner.install.layout import MAINTENANCE_LABEL, PACKAGE_ID, RUNNER_LABEL, Layout
 from agent_runner.install.release import Manifest
 from agent_runner.install.state import Maintenance, read_json, write_state
 from agent_runner.install.system import System
 from agent_runner.vm import demand
+from tests.platform.runner.rlimits_kit import Limits, launchd_start
 
 from .conftest import (
     COMMIT,
@@ -1349,6 +1352,24 @@ def test_maintain_without_an_installation(kit: Kit, keys: Keys) -> None:
     kit.layout.payload.chmod(0o775)
     with refused("payload_parent_unsafe", "DFXAgentRunner"):
         maintain(kit, keys, recorder)
+
+
+def test_maintain_bounds_its_open_files_and_cores_never_root_processes(
+    kit: Kit, keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2020 L3 through the real `maintain`: the round lowers its open files to `rlimits.DAEMON_FILES` and writes no
+    core file, soft and hard alike, before anything else; the kernel counts no processes of root, so RLIMIT_NPROC stays
+    as launchd gave it. The system calls are a double: this test process keeps its own limits."""
+    limits = Limits(launchd_start()).install(monkeypatch)
+    monkeypatch.setattr(rlimits, "active", lambda: True)
+    safe_chain(kit.layout)
+    assert maintain(kit, keys, Recorder()) == {"result": "not_installed"}
+    assert limits.limits == {
+        resource.RLIMIT_NPROC: (2666, 4000),
+        resource.RLIMIT_NOFILE: (rlimits.DAEMON_FILES, rlimits.DAEMON_FILES),
+        resource.RLIMIT_CORE: (0, 0),
+    }
+    assert [which for which, _ in limits.calls] == [resource.RLIMIT_NOFILE, resource.RLIMIT_CORE]
 
 
 def test_maintain_without_an_owner_is_refused(kit: Kit, keys: Keys) -> None:
