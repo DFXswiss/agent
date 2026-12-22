@@ -4342,6 +4342,9 @@ out; the mailbox's turn as in the automation): it answers `{step:"mail", watchin
 `{step:"mail", link}`, else `{step:"mail", code}`, once; it then stores the login only for that mailbox's address
 (`token_invalid` for another account).
 `LOGIN_AUTOMATION` does not gate this read, and a failure of the watch ends only the watch (`relay_mail_failed`).
+The watch reads only mails received after it got the mailbox's turn and holds the turn until it found one, so it never
+hands on a mail another login of the mailbox took (an alias, or its own automation just before the fall-back); an
+automatic login of an alias of the same mailbox waits for the turn meanwhile.
 The person needs neither the mailbox nor its password.
 A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
 sends the address itself; the browsers of the login sandboxes do not announce themselves as remote-controlled

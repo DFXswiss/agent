@@ -17,7 +17,7 @@ import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import Scenario
-from agent_runner.login import requests
+from agent_runner.login import mailcode
 
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
@@ -25,6 +25,8 @@ from .conftest import FAST, USER, Browser, Login, Run, code_for, full_argv, mail
 
 RECORD = "01930099-0000-7000-8000-0000000000c7"
 OPTS = dataclasses.replace(FAST, page_timeout=1.5, mail_wait=20.0, mail_poll=0.2)
+OPTS_HOLD = dataclasses.replace(OPTS, page_timeout=10.0, mail_turn_hold=6.0)
+"""The production order of the turn: held longer after a read than the mail's date slack (5 s)."""
 
 
 def _asks_for_the_mail(login: Login, url: str) -> Browser:
@@ -220,7 +222,7 @@ def test_a_failing_watch_never_ends_the_relay(
     def broken(*_args: object, **_kw: object) -> str | None:
         raise RuntimeError("broken")
 
-    monkeypatch.setattr(requests.mailcode, "newest_link", broken)
+    monkeypatch.setattr(mailcode, "newest_link", broken)  # `requests` reads it through the module
 
     async def check(run: Run) -> None:
         first = await _until(run, "authorize")
@@ -239,6 +241,40 @@ def test_a_failing_watch_never_ends_the_relay(
         config={"subscription_login_argv": full_argv(login)},
         automation=True,
         opts=OPTS,
+        before=_install(login, hubs),
+    )
+
+
+def test_a_mail_another_login_took_before_the_turn_is_never_handed_on(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+) -> None:
+    """Review 2 of 2026-12-22: the automation read its own sign-in mail and fell back right after it (the address has
+    no account and the request no account data, `account_missing`). The watch gets the mailbox's turn only
+    `mail_turn_hold` after that read and reads only mails received after it: the link the device's browser already used
+    is never handed to the person."""
+    login = doubles(Scenario(new_accounts=(USER,)))
+    hubs: list[SubscriptionHub] = []
+
+    async def check(run: Run) -> None:
+        authorize = await _until(run, "authorize")
+        assert authorize["reason"] == "account_missing"
+        assert "magic_link_received" in [body.get("stage") for body in run.bodies()]
+        await _until(run, "mail")  # the watch announced
+        await asyncio.sleep(OPTS_HOLD.mail_turn_hold + 2.0)  # the turn came free, and ten rounds of `mail_poll` read
+        assert [body for body in run.bodies() if body["step"] == "mail"] == [{"step": "mail", "watching": True}]
+        assert "relay_mail kind" not in run.env.log()
+        await run.follow({"code": "abandoned#state"})
+        await run.settle()
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "automatic", "extended": True, "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login)},
+        automation=True,
+        opts=OPTS_HOLD,
         before=_install(login, hubs),
     )
 

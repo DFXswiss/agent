@@ -1490,6 +1490,7 @@
   "runner/login/test_profile.py": 0.3,
   "runner/login/test_program_login.py": 3.4,
   "runner/login/test_relay.py": 65.6,
+  "runner/login/test_relay_mail.py": 40.0,
   "runner/login/test_sandbox_units.py": 3.7,
   "runner/login/test_screen.py": 0.3,
   "runner/login/test_setup_token.py": 0.1,

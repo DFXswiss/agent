@@ -488,11 +488,13 @@ def _relay_mailbox(
 async def _watch_mail(flow: Flow, url: str, mailbox: Mailbox, opts: LoginOptions, since: float) -> None:
     """The relay's sign-in mail for the person (the fall-back of 2026-12-22): the person opens the link in their own
     browser and asks the provider for the mail there; the device reads the subscription's own mailbox every
-    `mail_poll` seconds - INBOX only, the provider's sender, received after the link went out (`mailcode`) - and
-    answers `{step: "mail", link}` with the sign-in link of the newest such mail, else `{step: "mail", code}` with its
-    code. The person needs no mailbox and no password; the answer is sealed to the person's own key like every response.
-    It holds the mailbox's turn (`automation.mail_lock`) until it found a mail (and `mail_turn_hold` after it), so a
-    login of an alias of the same mailbox does not take this mail, and ends with the code's follow-up (cancelled).
+    `mail_poll` seconds - INBOX only, the provider's sender, received after the link went out and after the watch got
+    the mailbox's turn (`mailcode`) - and answers `{step: "mail", link}` with the sign-in link of the newest such mail,
+    else `{step: "mail", code}` with its code. The person needs no mailbox and no password; the answer is sealed to the
+    person's own key like every response. It holds the mailbox's turn (`automation.mail_lock`) from then until it found
+    a mail (and `mail_turn_hold` after it), so neither takes the mail of another login of the same mailbox (an alias,
+    or this login's own automation before it fell back); an automatic login of an alias waits meanwhile. It ends with
+    the code's follow-up (cancelled).
     A mailbox that cannot be read is logged once (`relay_mail_unreadable`) and read again; any other failure ends the
     watch with `relay_mail_failed reason=<class>` and never the relay itself (the person can still paste a code)."""
     try:
@@ -507,6 +509,10 @@ async def _read_mail(flow: Flow, url: str, mailbox: Mailbox, opts: LoginOptions,
     warned = False
     await lock.acquire()
     held = True
+    # the window starts when this watch holds the turn, never before (Review 2 of 2026-12-22): a mail another login
+    # of the mailbox took - an alias, or this login's own automation just before it fell back - was received before
+    # the turn came free (`mail_turn_hold` after its read, longer than the mail's date slack), so it is never handed on
+    since = max(since, time.time())
     try:
         while True:
             try:
