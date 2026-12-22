@@ -64,6 +64,8 @@ The runner therefore measures the CPU inside every VM it manages, every round (1
 `cpu_psi_some_total_usec` of `guest/objects.json#/$defs/vm_metrics`), work VMs (`runner.workvm`) with one `tail -n +1`
 of `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg` over their control channel (the shell of the job helper; no
 agent in the VM, ADR-059 addendum 8), bounded by 2 s and concurrent for all VMs (`agent_runner/metrics/cpu.py`).
+For a work VM that `tail` runs in one `sh -c` that first prints `stat -f` of `/` and `/workspace`, the guest's disk
+(DISK-SERIES, ADR-059 addendum 9, `agent_runner/metrics/guestdisk.py`): one call, no further process on the host.
 Each
 VM sample carries `cpu_busy_ratio` (the busy share of the guest's vCPUs between this and the previous answer: the busy
 time of `/proc/stat` - user, nice, system, irq, softirq, steal - over the time of all CPUs including idle and iowait, so
