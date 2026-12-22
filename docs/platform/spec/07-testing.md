@@ -1080,8 +1080,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - The GitHub checks above are the test evidence of a pull request; a work VM of the platform never runs them
   instead (ADR-552).
   `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
-- The attack suite (ATK-01..ATK-40) and PERF-01 are mandatory for every Claude Code version bump and every change
+- PERF-01 is mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.
+  The attack suite (ATK-01..ATK-40) is not: it runs only when a person orders it (ADR-008, amendment of 2026-12-22).
 
 ## 9. Test data and doubles
 
