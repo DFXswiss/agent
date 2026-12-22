@@ -147,6 +147,38 @@ def test_boundary_is_cached_for_the_ttl() -> None:
     assert asyncio.run(twice()) == [True, True, False]
 
 
+def test_boundary_reads_the_slot_uids_once_while_the_filter_holds() -> None:
+    """2026-12-22: `opendirectoryd` of a production runner device answered no lookup for 13 hours. Every check read each
+    slot's UID with `id -u <account>`, a directory lookup, every minute (red before: the second check below ran both
+    again); a stalled lookup would end the check fail-closed and tear every work VM down. The UIDs are kept while the
+    filter holds; a check that finds a problem - or a UID the anchor refuses - reads them afresh the next time."""
+    run = FakeRun(healthy())
+    boundary = Boundary(boundary_config(), SLOTS, run, watcher_state=watching())
+    reads = ("/usr/bin/id", "-u")
+
+    def uid_reads() -> int:
+        return sum(1 for argv, _ in run.calls if argv[:2] == reads)
+
+    async def rounds() -> list[bool]:
+        results = [await boundary()]
+        assert (uid_reads(), boundary.uids) == (2, {"agentwvm00": 601, "agentwvm01": 602})
+        boundary.checked_at -= service.BOUNDARY_TTL
+        results.append(await boundary())
+        assert uid_reads() == 2  # no lookup: the filter held
+        run.answers[(*SUDO, "/sbin/pfctl", "-s", "info")] = (0, "Status: Disabled\n")
+        boundary.checked_at -= service.BOUNDARY_TTL
+        results.append(await boundary())
+        assert (uid_reads(), boundary.uids) == (2, {})  # a problem: forgotten
+        run.answers[(*SUDO, "/sbin/pfctl", "-s", "info")] = (0, "Status: Enabled\n")
+        run.answers[(*reads, "agentwvm01")] = (0, "601\n")  # the same UID twice: the anchor refuses it
+        boundary.checked_at -= service.BOUNDARY_TTL
+        results.append(await boundary())
+        assert (uid_reads(), boundary.uids) == (4, {})
+        return results
+
+    assert asyncio.run(rounds()) == [True, True, False, False]
+
+
 @pytest.mark.parametrize(("test_mode", "expected"), [(True, True), (False, False), (None, False)])
 def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected: bool) -> None:
     ok, run, boundary = check({}, workvm_slots_self=True, test_mode=test_mode)

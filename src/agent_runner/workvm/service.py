@@ -353,20 +353,33 @@ def boundary_status(
     slots: Sequence[tuple[int, str, int]],
     run: Any = run_command,
     watcher_state: Callable[[], str | None] = firewall.read_state,
+    uids: dict[str, int] | None = None,
 ) -> firewall.Status | None:
     """The device's boundary as the runner account sees it: the watcher's fresh state (`firewall.state_problem`, first
     problem) and the live filter against the rendered anchor (`firewall.check` through `sudo -n`); None when a slot's
-    UID cannot be read or the anchor refuses it (fail-closed)."""
+    UID cannot be read or the anchor refuses it (fail-closed).
+
+    `uids` keeps the slot accounts' UIDs between the checks of one `Boundary`: a UID found there is not read again with
+    `id -u <account>`, a directory lookup each (every minute per slot before; on 2026-12-22 a production runner
+    device's `opendirectoryd` answered none for 13 hours: each read would have run into its time limit, the check
+    would have failed closed and the guard would have torn every work VM down). A check
+    that finds a problem empties it, so the next one reads every UID afresh (an account `workvm install` made again)."""
+    known = {} if uids is None else uids
     found: list[firewall.Slot] = []
     for index, account, port in slots:
-        uid = run(["/usr/bin/id", "-u", account], 10.0)
-        if uid.returncode != 0 or not uid.stdout.strip().isdigit():
-            return None
-        found.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
+        if account not in known:
+            uid = run(["/usr/bin/id", "-u", account], 10.0)
+            if uid.returncode != 0 or not uid.stdout.strip().isdigit():
+                return None
+            known[account] = int(uid.stdout.strip())
+        found.append(firewall.Slot(index=index, account=account, uid=known[account], ssh_port=port))
     try:
         status = firewall.check(firewall.sudo_run(run), found, BANDWIDTH_MBIT)
     except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
+        known.clear()
         return None
+    if status.problems:
+        known.clear()
     problem = firewall.state_problem(watcher_state())
     if problem is None:
         return status
@@ -406,6 +419,8 @@ class Boundary:
         self.alerted = False
         self.held = False
         self.down_since: float | None = None
+        self.uids: dict[str, int] = {}
+        """The slot accounts' UIDs from the last checks (`boundary_status`)."""
 
     async def __call__(self) -> bool:
         await self._refresh()
@@ -423,7 +438,7 @@ class Boundary:
         ttl = WATCHER_RECHECK if self.down_since is not None else BOUNDARY_TTL
         if time.monotonic() - self.checked_at < ttl:
             return
-        status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state)
+        status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state, self.uids)
         self.problems = ("unreadable",) if status is None else status.problems
         self.ok, self.internet = not self.problems, status is not None and status.internet
         self.checked_at = now = time.monotonic()

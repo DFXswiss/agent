@@ -308,6 +308,118 @@ def test_seal_skips_the_standard_and_closed_descriptors(tmp_path: Path) -> None:
         os.close(write)
 
 
+@pytest.fixture
+def bound(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A device-wide bound of one process with a short wait; the lines the refusals log."""
+    lines: list[str] = []
+    monkeypatch.setattr(spawner, "RUNNING", spawner.Running(1))
+    monkeypatch.setattr(spawner, "RUNNING_WAIT_S", 0.2)
+    monkeypatch.setattr(spawner, "log", lines.append)
+    return lines
+
+
+def test_a_start_beyond_the_bound_waits_and_is_refused_visibly(bound: list[str], no_fork: list[str]) -> None:
+    """2026-12-22: a production runner device's directory service answered no lookup, every helper of the runner hung
+    in one, and the samplers and passes kept starting new ones without any bound (red before: the start below ran).
+    With the bound full a start waits at most `RUNNING_WAIT_S`, starts nothing and is refused with a closed code and
+    a log line; the place freed, the next start runs."""
+    assert spawner.RUNNING.hold(0)
+    with pytest.raises(SpawnRefused) as caught:
+        spawner.run([SH, "-c", "true"])
+    assert (caught.value.code, caught.value.name) == ("spawn_refused", "process_limit")
+    with pytest.raises(SpawnRefused):
+        asyncio.run(spawner.start([CAT], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL))
+    with pytest.raises(SpawnRefused):
+        spawner.run([])
+    assert no_fork == []
+    assert bound == [
+        "runner.spawn refused reason=process_limit running=1 limit=1 program=sh",
+        "runner.spawn refused reason=process_limit running=1 limit=1 program=cat",
+        "runner.spawn refused reason=process_limit running=1 limit=1 program=-",
+    ]
+    spawner.RUNNING.unhold()
+    assert spawner.run([SH, "-c", "exit 4"]).returncode == 4
+    assert spawner.RUNNING.count() == 0
+    assert no_fork == [SH]
+
+
+def test_a_started_process_holds_its_place_until_it_exited(bound: list[str], no_fork: list[str]) -> None:
+    """A process of `start` holds its place until the event loop saw it exit; a start waiting for the place gets it
+    then, within its wait, and a thread of `run` too."""
+
+    async def scenario() -> tuple[int, int, int]:
+        first = await spawner.start([SH, "-c", "exec sleep 30"], stdin=asyncio.subprocess.DEVNULL)
+        assert spawner.RUNNING.count() == 1
+        with pytest.raises(SpawnRefused):
+            await spawner.start([CAT], stdin=asyncio.subprocess.DEVNULL)
+        spawner.RUNNING_WAIT_S = 20.0  # the fixture's monkeypatch restores it
+        waiting = asyncio.ensure_future(spawner.start([SH, "-c", "exit 6"], stdin=asyncio.subprocess.DEVNULL))
+        await asyncio.sleep(0.1)
+        assert not waiting.done()
+        first.kill()
+        killed = await first.wait()
+        second = await waiting
+        code = await second.wait()
+        threaded = await asyncio.to_thread(spawner.run, [SH, "-c", "exit 7"])
+        return killed, code, threaded.returncode
+
+    assert asyncio.run(scenario()) == (-9, 6, 7)
+    assert spawner.RUNNING.count() == 0
+    assert len(bound) == 1
+    assert no_fork == [SH, SH, SH]
+
+
+def test_a_thread_waiting_for_the_bound_gets_the_freed_place(bound: list[str], no_fork: list[str]) -> None:
+    spawner.RUNNING_WAIT_S = 20.0  # the fixture's monkeypatch restores it
+    assert spawner.RUNNING.hold(0)
+    timer = threading.Timer(0.1, spawner.RUNNING.unhold)
+    timer.start()
+    try:
+        assert spawner.run([SH, "-c", "exit 3"]).returncode == 3
+    finally:
+        timer.join()
+    assert (bound, no_fork, spawner.RUNNING.count()) == ([], [SH], 0)
+
+
+def test_a_start_that_fails_gives_its_place_back(bound: list[str], tmp_path: Path, no_fork: list[str]) -> None:
+    async def missing() -> None:
+        await spawner.start([str(tmp_path / "missing")], stdin=asyncio.subprocess.DEVNULL)
+
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(missing())
+    with pytest.raises(FileNotFoundError):
+        spawner.run([str(tmp_path / "missing")])
+    assert spawner.RUNNING.count() == 0
+    assert bound == []
+
+
+def test_the_places_and_waits_of_a_closed_event_loop_no_longer_count(bound: list[str]) -> None:
+    """A loop that ended without reaping its process holds no place; a wait it left behind (a cancelled start) is
+    passed over when a place becomes free."""
+
+    async def held_and_left() -> object | None:
+        return await spawner.RUNNING.hold_async(0)
+
+    assert asyncio.run(held_and_left()) is not None
+    assert spawner.RUNNING.count() == 0
+
+    async def cancelled_wait() -> None:
+        assert spawner.RUNNING.hold(0)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(spawner.RUNNING.hold_async(20.0), 0.05)
+
+    asyncio.run(cancelled_wait())
+    spawner.RUNNING.unhold()  # the left wait's loop is closed: nothing is called on it
+    assert spawner.RUNNING.count() == 0
+
+
+def test_the_refusal_line_goes_to_the_standard_error(capsys: pytest.CaptureFixture[str]) -> None:
+    spawner._write_log("runner.spawn refused reason=process_limit")
+    line = capsys.readouterr().err
+    assert line.startswith("ts=")
+    assert line.endswith(" runner.spawn refused reason=process_limit\n")
+
+
 def _listing(output: str) -> list[int]:
     return [int(word) for word in output.split()]
 

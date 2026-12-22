@@ -36,7 +36,7 @@ import os
 import plistlib
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
@@ -249,15 +249,21 @@ refuses it: the runner then knows nothing of that slot and counts its disks in f
 
 
 def wrapper_script(
-    accounts: Sequence[str], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
+    accounts: Mapping[str, int], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
 ) -> str:
     """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, removes
     the leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
     remove nothing the account could not remove itself), and reports the allocated KiB of instance directories there
-    (`ALLOCATED_VERB`, read-only, the directories' block counts alone)."""
+    (`ALLOCATED_VERB`, read-only, the directories' block counts alone).
+
+    `accounts` maps each slot account to its UID, written into the wrapper at installation: the wrapper knows its
+    account by the numeric effective UID (`id -u`, the process's own credentials) and never asks the directory service
+    for a name. Every `limactl` call of the runner runs this wrapper, and on 2026-12-22 a production runner device's
+    `opendirectoryd` answered no lookup for 13 hours: the former `id -un` hung five minutes in each call. A wrapper of
+    an older installation keeps its `id -un` and works as before until `workvm install` writes this one."""
     if not accounts:
         raise _invalid("accounts")
-    names = "|".join(_account(a) for a in accounts)
+    cases = "\n".join(f"  {_id(uid, 'uid')}) user={_account(name)} ;;" for name, uid in accounts.items())
     _path(home_root, "home_root")
     _path(limactl, "limactl")
     bindir = limactl.rsplit("/", 1)[0] or "/"
@@ -267,9 +273,9 @@ set -eu
 umask 077
 LC_ALL=C
 export LC_ALL
-user=$(/usr/bin/id -un)
-case "$user" in
-  {names}) ;;
+uid=$(/usr/bin/id -u)
+case "$uid" in
+{cases}
   *) echo "agent-runner-workvm-limactl: refused for this account" >&2; exit 126 ;;
 esac
 home='{home_root}'/"$user"
