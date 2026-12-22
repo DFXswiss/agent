@@ -473,7 +473,8 @@ Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZ
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
 Each of these is a defect of a change:
 
-- The change gives the runner something an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and recording its reason and kind in `agent_hub.device.runner_version.RAISES`.
+- The change gives the runner something an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` by one raise file in `runner_raises/` of both packages with its reason and kind (ADR-1299, amendment of 2026-12-22).
+  A new number in `agent_hub.device.runner_version.RAISES` comes only from the freeze of a pull request that raises `MINIMUM`.
 - The change raises `agent_hub.device.runner_version.MINIMUM` for anything but VM operation - running, stopping, sizing or connecting a Lima VM ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)); a business rule the runner would need belongs on the hub instead.
 - The change gives the runner a new order of VM operation that an older runner would carry out wrong (the case of `work_max_cpus`, ADR-1836) without raising `MINIMUM` to that runner version, recorded with the kind `vm` in `RAISES`.
 - The change adds a path that gives a device work (a session, a VM, a child, a move, a handed operation or request) without the candidates of `agent_hub.scheduler.load` or another check of the minimum.

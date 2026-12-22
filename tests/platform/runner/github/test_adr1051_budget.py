@@ -311,6 +311,24 @@ def test_the_fair_share_counts_the_sessions_of_every_daemon() -> None:
     assert alone.fair(now) == LIMIT * 0.85 / 3  # the hub's limit while GitHub named none to this daemon
 
 
+def test_a_session_s_writes_never_use_up_the_fair_share_that_holds_its_reads() -> None:
+    """Incident of 2026-12-22: a session that commits, pushes and comments a lot had its reads held by the fair
+    share, although `fair` splits only the limit without the write reserve between the sessions' reads."""
+    now = 2000.0  # 44 % of the window left
+    budget = local(2000)  # 30 % of the budget left: behind the window, below half, so the fair share applies
+    even = int(LIMIT * 0.85 / 4)  # the even part of four sessions
+    for _ in range(even + 100):  # more writes than its whole even part of the reads
+        budget.spend("github.commit", "writer", "write")
+    # the hub's next view: its remaining already holds those writes
+    budget.shared = shared(2000, sessions=4, until=3000.0, floors={"read": 500, "background": 3000})
+    assert budget.fair(now) == LIMIT * 0.85 / 4
+    for _ in range(10):
+        budget.spend("github.get_checks", "writer", "read")
+    assert budget.hold("read", "writer", now) is None  # before: held behind its own writes
+    assert budget.hold("write", "writer", now) is None
+    assert budget.spent == {"writer": 10}
+
+
 def test_holds_and_counts_are_kept_for_the_next_report() -> None:
     budget = local(4000)
     budget.spend("github.get_checks", "s", "read")
@@ -326,7 +344,7 @@ def test_holds_and_counts_are_kept_for_the_next_report() -> None:
         {"read": 30.0, "write": 5.0},
     )
     assert budget.drained() == ({}, {}, {})
-    assert budget.spent == {"s": 2}
+    assert budget.spent == {"s": 1}  # the read alone: a write is no part of the fair share
     budget.waited("read", 0.4)  # a hold shorter than a second is kept as it was
     assert budget.drained()[2] == {"read": 0.4}
 
