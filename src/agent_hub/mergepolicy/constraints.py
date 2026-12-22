@@ -9,12 +9,12 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
   (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
   through the Agent API). No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing, E-78): a
-  workgroup no person published has no kept row, so the hub never hands its merges over and they keep the device's
-  way (fail-safe). A workgroup without any settings event publishes `scope_seq` 0 without an event: the defaults. The
-  hub accepts a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope
-  the hub holds (`newest`), else `409 conflict` with the reason `settings_stale`. The clear copy is bound to the sealed
-  settings by their author (`hub.event.author_kind` and `author_id` of that event, which the hub verified when it took
-  the event):
+  workgroup no person published has no kept row, so the hub never hands its merges over and its finished links wait
+  `constraints_unjudged` (fail-safe; WP-29a: no device merges). A workgroup without any settings event publishes
+  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the newest
+  `settings.workgroup` event of the workgroup scope the hub holds (`newest`), else `409 conflict` with the reason
+  `settings_stale`. The clear copy is bound to the sealed settings by their author (`hub.event.author_kind` and
+  `author_id` of that event, which the hub verified when it took the event):
   - a person sets the row of an event only when the event's author is that person (`author_kind` `user`); any other
     person's publication only confirms the kept row, and without one it is `409 conflict` `not_settings_author`;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
@@ -40,7 +40,8 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     of the head merges it. Since the owner's decision of 2026-12-19 on one App (ADR-1660 section 7) the hub merges as
     the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made
     or pushed the commits of a head, so it cannot show the rule holds and never counts it as met: such a workgroup's
-    merges stay with its devices (the owner's decision, ADR-1660 amendment of 2026-12-19);
+    finished links wait `constraints_unjudged` and a person merges them (the owner's decision, ADR-1660 amendment of
+    2026-12-19; no device merges since WP-29a);
   - `facts_unread`: checks or approvals are asked for and the hub's kept facts of the pull request
     (`hub.core_pull_facts`) are not fresh for exactly the pinned head (`agent_hub.automerge.hubfacts.fresh`), or its
     checks did not read in the build;
@@ -52,7 +53,7 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
 - **Judged** (`judged`): the workgroups among a set whose merges the check can pass at all - kept, current, undisputed
   constraints without passed verdicts and without separate duties -, in one statement for all of them
   (`JUDGED`). Auto-merge hands an ordered attempt to the hub's executor only for a link of such a workgroup
-  (`agent_hub.automerge.store._hand_over`); every other link keeps the device's way.
+  (`agent_hub.automerge.store._hand_over`); every other link waits `constraints_unjudged` (WP-29a).
 
 Scope: the constraints are a workgroup's and its organization's (`hub.wg_merge_constraints` by workgroup with its
 organization, the check by the request's workgroup and organization, the facts by the organization's own kept

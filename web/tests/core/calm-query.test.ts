@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   activeKeys,
+  FRAGMENT_KEYS,
+  QUERY_TEXT_KEY,
   readAddress,
   searchMatches,
   SEARCH_KEY,
@@ -44,6 +46,18 @@ describe('calm query', () => {
     expect(withAddress(searched, { q: null, tab: null, state: '', sort: null })).toEqual({ search: '', hash: '' });
     expect(withAddress({ search: '', hash: '#q=a&part=2' }, { q: '' })).toEqual({ search: '', hash: '#part=2' });
     expect(withAddress({ search: '', hash: '' }, {})).toEqual({ search: '', hash: '' });
+  });
+
+  it('keeps the text of a query of the query language in the fragment beside the search text (WM-11)', () => {
+    expect(QUERY_TEXT_KEY).toBe('query');
+    expect([...FRAGMENT_KEYS]).toEqual([SEARCH_KEY, QUERY_TEXT_KEY]);
+    const address = { search: '?query=in-the-query&state=open', hash: '#query=assignee%20%3D%20Ada&q=x' };
+    expect(readAddress(address, ['query', 'q', 'state'])).toEqual({ query: 'assignee = Ada', q: 'x', state: 'open' });
+    // both texts go to the fragment in one change, every other key to the query; the query of the address keeps none
+    const written = withAddress({ search: '?state=open', hash: '' }, { query: 'title ~ "Büro"', q: 'a', sort: 'name' });
+    expect(written).toEqual({ search: '?state=open&sort=name', hash: '#query=title+%7E+%22B%C3%BCro%22&q=a' });
+    expect(written.search).not.toContain('query');
+    expect(withAddress(written, { query: null })).toEqual({ search: written.search, hash: '#q=a' });
   });
 
   it('lists the keys that have a value, in their order', () => {
