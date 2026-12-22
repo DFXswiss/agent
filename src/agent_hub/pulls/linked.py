@@ -199,11 +199,13 @@ def name(
 _REOPENED: LiteralString = (
     "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
     " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL, repo_id = NULL, number = NULL,"
-    " text_codes = NULL, text_at = NULL, text_mark = NULL WHERE wg_id = %s AND epoch = %s AND tag = %s"
+    " text_codes = NULL, text_at = NULL WHERE wg_id = %s AND epoch = %s AND tag = %s"
 )
 """The link's watch row after a member named another pull request for its tag: open again (`checking`), without
 anything of the old pull request - its conflict, reason, told session, the core pull request a report named
-(`repo_id`, `number`) and the judgement of its text; the row stays (its times and history with it)."""
+(`repo_id`, `number`) and the judgement of its text; the row stays (its times and history with it). Every column it
+clears is watched by the row history (migration `20261222193000_pr_link_pull`), so the old values are kept (E-66);
+`text_mark` only times the next judgement and stays."""
 _INSERT: LiteralString = (
     "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"

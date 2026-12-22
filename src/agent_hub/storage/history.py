@@ -602,7 +602,21 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 WG,
                 ("wg_id", "epoch", "tag"),
-                watched=("state", "conflict_key", "conflict_since", "told_key", "told_at", "told_session_id"),
+                watched=(
+                    "state",
+                    "conflict_key",
+                    "conflict_since",
+                    "told_key",
+                    "told_at",
+                    "told_session_id",
+                    # the columns `agent_hub.pulls.linked` clears (ADR-1316 D-2, migration 20261222193000_pr_link_pull)
+                    "reason",
+                    "conflict_at",
+                    "repo_id",
+                    "number",
+                    "text_codes",
+                    "text_at",
+                ),
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),

@@ -52,6 +52,16 @@ CREATE INDEX pr_link_pull_number ON hub.pr_link_pull (repo, number);
 CREATE TRIGGER pr_link_pull_history AFTER UPDATE OR DELETE ON hub.pr_link_pull
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id,epoch,tag', '', '', '', 'read_at,tried_at');
 
+-- The job of this change clears columns of a link's watch row that the row history did not watch: the settling drops
+-- the device's `reason`, and a member's other number clears `reason`, `conflict_at`, the core pull request a report
+-- named (`repo_id`, `number`) and the judgement of its text (`text_codes`, `text_at`). So that no cleared value is lost
+-- (E-66), the history of `hub.pr_link_watch` watches these columns too (`agent_hub.storage.history`).
+DROP TRIGGER pr_link_watch_history ON hub.pr_link_watch;
+CREATE TRIGGER pr_link_watch_history AFTER UPDATE OR DELETE ON hub.pr_link_watch
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id,epoch,tag', '',
+    'state,conflict_key,conflict_since,told_key,told_at,told_session_id,reason,conflict_at,repo_id,number,text_codes,text_at',
+    '');
+
 REVOKE ALL ON hub.pr_link_pull FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.pr_link_pull TO {writer};
 

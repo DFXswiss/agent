@@ -398,7 +398,16 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
         "SELECT state, conflict_key, conflict_at, reason, told_key, told_at, told_session_id, repo_id, number,"
         " text_codes, text_at, text_mark FROM hub.pr_link_watch WHERE tag = %s"
     )
-    assert ops.desk.rows(watched, OTHER) == [("checking", *([None] * 11))]
+    # every cleared column is watched by the row history, so the old values are kept; `text_mark` only times the
+    # next judgement and stays
+    assert ops.desk.rows(watched, OTHER) == [("checking", *([None] * 10), "a" * 64)]
+    kept = ops.desk.rows(
+        "SELECT r.old_values ->> 'reason', r.old_values ->> 'number' FROM hub.row_history r"
+        " WHERE r.table_name = 'pr_link_watch' AND r.row_key ->> 'tag' = %s ORDER BY r.changed_at DESC, r.xact DESC"
+        " LIMIT 1",
+        OTHER,
+    )
+    assert kept == [("quota", "7")]
     assert open_list(ops)[0] == [544, 614]
     # the read of the new number fails: the link stays open
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
