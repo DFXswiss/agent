@@ -574,6 +574,22 @@ def _limit(keys: Keys, key: str, kind: str, session: str, **columns: Any) -> Non
     )
 
 
+def _refused(keys: Keys, session: str, key: str, at: datetime, effect: str = "deferred") -> None:
+    """A `429` the session's gateway observed on the access `key` at `at`, as the hub judged it (`effect`)."""
+    keys.execute(
+        "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, effect, at,"
+        " received_at) VALUES (%s, %s, 1, %s, %s, %s, '429', %s, %s, %s)",
+        uuid7(),
+        session,
+        keys.org,
+        keys.device.id,
+        key,
+        effect,
+        at,
+        at,
+    )
+
+
 def _log(keys: Keys, session: str) -> list[tuple[Any, ...]]:
     return keys.rows(
         "SELECT seq, trigger, kind, source, chosen, wait, reason, applied, candidates FROM hub.access_decision"
@@ -820,8 +836,14 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     soon = T0 + timedelta(hours=1)
     full = _further(keys, writer, 100)  # used up until LATER
     fable_full = _further(keys, writer, windows=[window("weekly:Fable", 100, format_time(soon))])
-    refusing, refused = _further(keys, writer, 5), _further(keys, writer, 5)
-    foreign = _further(keys, reader, 5)
+    # `throttled` refused this session with a `429` (P1 of 2026-12-22); used up for Fable until later than every other
+    # release, so the waits of the Fable session below stay as they were
+    refusing, refused, throttled, foreign = (
+        _further(keys, writer, 5),
+        _further(keys, writer, 5),
+        _further(keys, writer, windows=[window("weekly:Fable", 100, format_time(LATER))]),
+        _further(keys, reader, 5),
+    )
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
     gone = uuid7()
     _files(
@@ -846,6 +868,7 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     for model in (OPUS, FABLE):
         _limit(keys, refusing, "refused_model", session, model=model, until=LATER)
     _limit(keys, refused, "runner_refused", session)
+    _refused(keys, session, throttled, T0 - timedelta(seconds=30))
     assert _decide(keys, session, T0) == Order("subscription", SHARED, fable_full)
     found = _candidates(keys, session)
     assert {key: item["reason"] for key, item in found.items()} == {
@@ -853,6 +876,7 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
         fable_full: None,
         refusing: "refuses_model",
         refused: "runner_refused",
+        throttled: "rate_limited",
         foreign: "not_eligible",
         gone: "not_released",
         "operator:ignored": "token",
@@ -893,7 +917,7 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     # no known release at all: the session waits on the used-up one until the time of the next try - never no access
     # for a subscription that is only used up (2026-12-14)
     _settings(keys, "subscription")
-    used = [full, fable_full, refusing, refused]
+    used = [full, fable_full, refusing, refused, throttled]
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", used)
     _files(keys, device, _file("unknown", state="exhausted"))
     assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:unknown", T0 + limits.PROBE, False)

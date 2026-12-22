@@ -270,12 +270,14 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       // without a field: the primary mailbox; with `mailbox`: that mailbox, checked in full by its sender
       // (`core/credentials/mailboxes.ts`, KOR-74, ADR-099 section 9); with `subscription_id`: the own mailbox of a
       // further subscription (KOR-73, ADR-100 section 1)
+      // ADR-1892: `owner` names the organization that owns the subscription, only with `subscription_id`
       return (
         !followUp &&
-        keysAre(body, [], ['mailbox', 'subscription_id']) &&
-        Object.keys(body).length <= 1 &&
+        keysAre(body, [], ['mailbox', 'subscription_id', 'owner']) &&
+        Object.keys(body).filter((key) => key !== 'owner').length <= 1 &&
         (body.mailbox === undefined || isRecord(body.mailbox)) &&
-        optionalUuid(body.subscription_id)
+        optionalUuid(body.subscription_id) &&
+        (body.owner === undefined || (isUuid7(body.owner) && body.subscription_id !== undefined))
       );
     case 'telegram.link':
     case 'model.check':
@@ -291,11 +293,15 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.kind === 'anthropic_api_key' || body.kind === 'claude_subscription')
       );
     case 'claude.login':
-      if (followUp) return isLoginFollowUp(body);
+      // ADR-1892: `owner` names the organization that owns the subscription, in the root (with the subscription) and
+      // in every follow-up
+      if (body.owner !== undefined && !isUuid7(body.owner)) return false;
+      if (followUp) return isLoginFollowUp(withoutOwner(body));
       // KOR-69 (ADR-090 section 2): a further subscription, its label and note and, automatic only, the address;
       // KOR-73 (ADR-100 section 5): automatic only, the data of a new account
       return (
-        keysAre(body, ['mode'], ['subscription_id', 'name', 'note', 'email', 'account', 'extended']) &&
+        keysAre(body, ['mode'], ['subscription_id', 'name', 'note', 'email', 'account', 'extended', 'owner']) &&
+        (body.owner === undefined || body.subscription_id !== undefined) &&
         (body.extended === undefined || body.extended === true) &&
         (body.mode === 'manual' || body.mode === 'automatic') &&
         optionalUuid(body.subscription_id) &&
@@ -316,6 +322,11 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
 
 /** A fraction of a picture's width or height. */
 const isFraction = (value: unknown): boolean => typeof value === 'number' && value >= 0 && value <= 1;
+
+/** The body without the organization it names (ADR-1892), which every kind of follow-up may carry. */
+function withoutOwner(body: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'owner'));
+}
 
 /** A follow-up of `claude.login`: the code, a click into the picture of a check for humans, or giving up (KOR-73). */
 function isLoginFollowUp(body: Record<string, unknown>): boolean {

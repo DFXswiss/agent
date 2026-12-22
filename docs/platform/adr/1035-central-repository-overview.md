@@ -97,7 +97,7 @@ ADR-608), and a version of a pull request is new also when only its link tags ch
 Every other device gets an empty list; a device of an organization `403` (as the webhook feed).
 
 The executor reads with the GitHub identity of the entry's workgroup, acting for the admin who added the entry while
-that admin still writes in the workgroup (as the branch keeper acts for the task owner, ADR-636): the workgroup's
+that admin still writes in the workgroup (as the conflict watch reads for the task owner, ADR-636, and the branch keeper did until ADR-1316 P9a): the workgroup's
 default identity, else the organization's, else the admin's own primary record.
 Its token is scoped to the repository
 with read permissions only (`github.read_overview`: pull requests, contents, issues, checks, statuses; ADR-681).

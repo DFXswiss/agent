@@ -115,15 +115,21 @@ describe('the bars of a split', () => {
       [REST, 2],
     ]);
     expect(parts[3]!.values).toEqual([0.25, 0.25]);
-    // the rest belongs to the people only
-    expect(runnerHoursParts(many, 'kind')).toHaveLength(3);
+    // the rest belongs to the people only: the four kinds of ADR-1836, no rest
+    expect(runnerHoursParts(many, 'kind')).toHaveLength(4);
   });
 
   it('lays the parts out per hour, with no series when nothing is known or used', () => {
     const chart = runnerHoursChart(parseRunnerHours(RUNNER_HOURS), 'kind');
     expect(chart.x).toEqual([Date.parse(H1) / 1000, Date.parse(H2) / 1000]);
-    expect(chart.series.map((series) => series.metric)).toEqual(['kind:session', 'kind:workvm', 'kind:ci']);
-    expect(chart.series[1]!.values).toEqual([3600, 1800]);
+    expect(chart.series.map((series) => series.metric)).toEqual([
+      'kind:session',
+      'kind:workvm',
+      'kind:ci',
+      'kind:test_run',
+    ]);
+    // ADR-1836: the ordinary work VMs without the test VM of `test.run`
+    expect(chart.series[1]!.values).toEqual([2700, 1800]);
     expect(runnerHoursChart(parseRunnerHours(PENDING), 'person').series).toEqual([]);
     expect(runnerHoursChart(parseRunnerHours(NOBODY), 'person').series).toEqual([]);
     expect(runnerHoursChart(parseRunnerHours(PARTLY), 'person').series[0]!.values).toEqual([null, 3600]);

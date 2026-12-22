@@ -82,6 +82,13 @@ What exists and what this concept builds on:
   over the task.
   A person sets it in the task's "Pull requests" tab, in the workgroup's pull request view or with the
   agent tool (`pr auto-merge --task <t> --pr <n> on|off|inherit`); a session may only set `off` (the hosted orchestrator sets it for its user, ADR-1528).
+  Amendment of 2026-12-22 (incident: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest session's link was `off`): an `off` holds for the pull request.
+  The hub keeps one link per session's key epoch, so one pull request of one task may have several links, and links of other tasks as well.
+  When any link of a core pull request is set `off`, every link of that pull request counts as `off`: of every session and task, also a link a later session creates (`agent_hub.automerge.store.PULL_OFF`).
+  The strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right before its write and refuses the hub's request with `opt_out` (ADR-1660 section 4, `agent_hub.merging.requests.PULL_OFF`).
+  A person's `on` or `inherit` of one link takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's setting, so `pr auto-merge ... inherit` on the task's newest link frees the pull request again.
+  An `off` of a link of another workgroup stays and keeps holding the pull request.
+  The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the
@@ -398,6 +405,9 @@ The facts themselves are still read by the watching device in this step; that th
 
 The hub builds the facts of a candidate in a core repository itself (`agent_hub.automerge.hubfacts`), with its reader's read-only App (ADR-1137), and keeps them per pull request and head (`hub.core_pull_facts`).
 The reader's writes drive the build: a pull request without a build, a moved head, a change the reader recorded after the build's read, or a build older than five minutes is built again within the reader's next passes, at most five per pass, never on every tick.
+Amendment of 2026-12-22 (#2043): the builds go in the order of `hubfacts._RANK`, and each pass builds up to two of the first ranks before its reconciliation and queued reads, then up to five after them.
+The order: a live merge request; a pull request that may be finished by the reader's own rows (both reviews without defect at its head, no failed check) or was taken out of draft, whose facts are not current; such a one whose facts merely aged; a moved head; any other change; aged facts; and last the aged facts of a pull request that cannot be merged and a build that failed after the last change.
+Before, the least recently built came first, about two builds a minute for 360 open pull requests: a finished pull request waited an hour and more for facts of its current state.
 Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
 The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
 A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.

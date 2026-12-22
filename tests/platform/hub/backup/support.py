@@ -11,6 +11,7 @@ checkpoint. Every table of the export rules then holds at least one row of the s
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -331,6 +332,14 @@ class Estate:
                 " VALUES (%s, %s, %s, 0, %s)",
                 (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
             ),
+            # a used step confirmation of an agent's request, every column filled (ADR-1750 gap G1)
+            (
+                "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
+                " created_at, expires_at, decided_at, outcome, proven_by, used_at)"
+                " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
+                " 'confirmed', 'AAAA', %s)",
+                (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
@@ -530,6 +539,12 @@ class Estate:
                 (core_repo, org, "b" * 40, "c" * 40, now, now),
             ),
             (
+                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1)
+                "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
+                " blockers, rule_version, assessed_at) VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s)",
+                (core_repo, org, "b" * 40, "b" * 40, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),
@@ -667,6 +682,24 @@ class Estate:
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
                 (device.id, wg, now, now, device.id, now, now),
+            ),
+            # the order key and the open numbers of the overview (V57, migration 20261222182519_session_active_order):
+            # a later transition of the session (its `active_at` is no longer its `created_at`), an ended session and an
+            # open one on the running VM, so a restore that derived `active_at` again or counted the VMs wrong differs
+            (
+                "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+                " VALUES (%s, 2, 'idle', %s, %s, %s)",
+                (self.session, now + timedelta(minutes=1), now + timedelta(minutes=1), device.id),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at, ended_at) VALUES (%s, %s, %s, %s, %s, %s, NULL, 0, 'stopped', %s, %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'vm-0000000a', 0, 'working', %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now),
             ),
             (
                 "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -1298,6 +1331,12 @@ class Estate:
                 " SELECT wg_id, '2026-11-21T12:00:00Z', 'ci', 12.25 FROM hub.session WHERE id = %s",
                 (self.session,),
             ),
+            # the same hour per person (migration 20261222135242_runner_usage_person_hour)
+            (
+                "INSERT INTO hub.runner_usage_person_hour (wg_id, ts, owner_id, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
             (
                 "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
                 " SELECT wg_id, '2026-11-21', owner_id, 12.25 FROM hub.session WHERE id = %s",
@@ -1306,6 +1345,12 @@ class Estate:
             (
                 "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0000c1c1', %s, %s)",
                 (self.session, now),
+            ),
+            (
+                # the test VM of one test.run of the session, by the purpose its runner named (ADR-1836)
+                "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)"
+                " VALUES ('wvm-0000e5e5', %s, 'test_run', %s, 2, %s, %s)",
+                (self.session, device.id, now, now),
             ),
             (
                 # the computed costs of the session per UTC hour (ADR-1010 section 4)
@@ -1699,6 +1744,24 @@ class Estate:
                     now,
                 ),
             ),
+            # the link of that involvement row, set `off`, and the row's task link of the core pull request: the setting
+            # row takes that pull request (migration 20261222193551_pr_link_auto_merge_pull), and a restore keeps it
+            (
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (wg, "T" * 42 + "Q", self.task, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+                " VALUES (%s, 1, %s, 'off', '{}', %s, %s)",
+                (wg, "T" * 42 + "Q", self.session, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+                " source, at) VALUES ('01930033-0000-7000-8000-0000000006a0', %s, %s, 7, %s, %s,"
+                " '01930033-0000-7000-8000-0000000006a0', 'pushed', 'operation', %s)",
+                (org, core_repo, self.task, self.session, now),
+            ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (
                 "INSERT INTO hub.attachment_object (id, org_id, wg_id, author_id, state, chunks, size, digest,"
@@ -1733,6 +1796,13 @@ class Estate:
                 (self.task, now),
             ),
             (
+                # the own combination of a review subagent of the second program (ADR-1882), written once
+                "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind,"
+                " model_id, created_at) VALUES (%s, 'codex-app-server', 'openai', 'api_key', 'gpt-5.2-codex', %s)",
+                (self.session, now),
+            ),
+            *self._deploy(now),
+            (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",
                 (device.id, self.task),
             ),
@@ -1745,6 +1815,48 @@ class Estate:
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+
+    def _deploy(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
+        """A deploy target of the workgroup with a proposal of its device and a signature of the writer in its sealed
+        mailbox (ADR-849 sections 3 and 4, migration `20261219165955_deploy_mailbox`); the hub opens none of them."""
+        scene = self.scene
+        writer, wg, org = scene.writer, scene.wg, scene.org
+        target = new_id()
+        key_blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + secrets.token_bytes(32)
+        request = secrets.token_hex(32)
+        fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(key_blob).digest()).decode("ascii").rstrip("=")
+        return [
+            (
+                "INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version,"
+                " epoch, header_text, ct, sig, created_by, created_at, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 1, 'estate-deploy-header', %s, %s, %s, %s, %s, %s)",
+                (
+                    target,
+                    org,
+                    wg,
+                    "ssh-ed25519 " + base64.b64encode(key_blob).decode("ascii"),
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    [UUID(str(writer.id))],
+                    secrets.token_bytes(64),
+                    secrets.token_bytes(64),
+                    writer.id,
+                    now,
+                    writer.id,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint,"
+                " not_after, deployed, by_user, entry, received_at)"
+                " VALUES (%s, 1, %s, %s, %s, 'proposal', %s, NULL, %s, NULL, NULL, '{\"kind\": \"proposal\"}', %s),"
+                " (%s, 2, %s, %s, %s, 'signature', %s, %s, NULL, NULL, %s, '{\"kind\": \"signature\"}', %s)",
+                (
+                    *(target, new_id(), org, wg, request, now + timedelta(hours=1), now),
+                    *(target, new_id(), org, wg, request, fingerprint, writer.id, now),
+                ),
+            ),
+        ]
 
     def _kept(self) -> None:
         """Rule E-66: rows the hub removed or replaced (its archives and its row history), the last contact of the

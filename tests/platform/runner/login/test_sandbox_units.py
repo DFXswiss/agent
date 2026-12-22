@@ -587,8 +587,13 @@ class Flow:
         return None
 
 
-def follow(body: dict[str, Any], *, agent: bool = False) -> Any:
-    return SimpleNamespace(request=SimpleNamespace(body=body, user="agent" if agent else "alice", owner="alice"))
+def follow(body: dict[str, Any], *, agent: bool = False, org: bool = False) -> Any:
+    """A follow-up of the owner `alice` (`agent`: of her agent); with `org` of a login of the organization's
+    subscription (ADR-1892), sent by its admin `alice` (`agent`: by her agent), which acts for the organization."""
+    owner = "org" if org else "alice"
+    return SimpleNamespace(
+        request=SimpleNamespace(body=body, user="agent" if agent else "alice", owner=owner, person=not agent)
+    )
 
 
 def check_human(flow: Flow, box: Scripted, *, extended: bool = True, opts: LoginOptions = FAST) -> list[str]:
@@ -627,6 +632,22 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
         },
         {"step": "verify", "frame": 1},
     ]
+
+
+def test_an_admin_answers_the_check_of_the_organizations_login_and_an_admins_agent_does_not() -> None:
+    """ADR-1892: the login of an organization's subscription acts for the organization (its owner), so the requester
+    is never the owner; the click of an active admin with its own identity (`Incoming.person`) is clicked like the
+    owner's, the click of an admin's agent is refused."""
+    flow = Flow(
+        [
+            follow({"click": {"x": 0.5, "y": 0.5}}, agent=True, org=True),
+            follow({"click": {"x": 0.1, "y": 0.25}}, org=True),
+        ]
+    )
+    box = Scripted([page("challenge"), page("email")], picture=SHOT)
+    assert check_human(flow, box) == ["verified"]
+    assert box.actions == ["click_at 128.0 200.0"]
+    assert any("click_refused" in line for line in flow.lines)
 
 
 @pytest.mark.parametrize(
@@ -1079,27 +1100,34 @@ def test_the_page_recognition_never_reads_the_markers_of_the_double() -> None:
 
 
 def test_consents_sent_by_the_users_agent_are_ignored() -> None:
+    """The consents of a new account count from a person only (`Incoming.person`): the owner, or for the login of an
+    organization's subscription an active admin with its own identity (ADR-1892), never an agent."""
     lines: list[str] = []
     log = SimpleNamespace(write=lines.append, flush=lambda: None)
     config = SimpleNamespace(login_automation=True)
     stored = requests.Stored("a@x.example", (BOX, "a@x.example"))
     account = {"name": "Ada", "consents": ["terms", "age"]}
 
-    def flow(user: str) -> Any:
+    def flow(user: str, owner: str = "alice") -> Any:
         return SimpleNamespace(
             id="req-1",
-            user="alice",
-            request=SimpleNamespace(user=user),
+            user=owner,
+            request=SimpleNamespace(user=user, person=user in ("alice", "admin")),
             context=SimpleNamespace(config=config, log=log),
         )
 
-    async def main() -> tuple[Any, Any]:
+    async def main() -> tuple[Any, Any, Any]:
         wanted = {"account": account}
-        return await requests._plan(flow("agent"), wanted, stored), await requests._plan(flow("alice"), wanted, stored)
+        return (
+            await requests._plan(flow("agent"), wanted, stored),
+            await requests._plan(flow("alice"), wanted, stored),
+            await requests._plan(flow("admin", owner="org"), wanted, stored),
+        )
 
-    by_agent, by_user = asyncio.run(main())
+    by_agent, by_user, by_admin = asyncio.run(main())
     assert by_agent.account == {"name": "Ada"}
     assert by_user.account == account
+    assert by_admin.account == account
     assert lines == ["runner.login consents_ignored request_id=req-1\n"]
 
 

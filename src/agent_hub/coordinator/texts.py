@@ -338,8 +338,8 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
 
 def review2_model(repo: str, base: str | None) -> str | None:
     """The model Review 2 of a pull request into `base` must name now (ADR-1882 as amended by ADR-1932 section 2: the
-    preferred model of the base while its program is accepted and every device the hub gives work takes the decision,
-    else its `review2_model`, `agent_hub.automerge.rules.policy.decide`); None where the policy names
+    preferred model of the base while its program is accepted and every device the hub gives gate work takes the
+    decision, else its `review2_model`, `agent_hub.automerge.rules.policy.decide`); None where the policy names
     none for the base, does not serve the repository, the base is unknown or the policy does not load - the job then
     asks for an explicit model as before."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors

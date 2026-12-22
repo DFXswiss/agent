@@ -22,7 +22,7 @@ from agent_hub.monitoring.rollup import (
     roll_up,
 )
 from agent_hub.registry import JOBS, concat_sequences
-from tests.platform.hub.conftest import FixedClock, HubHarness
+from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness
 from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.orgs.support import new_id
 
@@ -176,6 +176,31 @@ def test_a_cursor_ahead_of_the_clock_goes_back_to_it(hub: HubHarness) -> None:
     assert rollups(hub)[T0][1:3] == (1, 1.0)
 
 
+def test_a_pass_reads_its_samples_in_slices_and_rolls_up_in_chunks(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2074: the pass reads the touched buckets `SLICE_ROWS` received samples at a time, a slice taking every sample
+    received at its end's moment, and rolls them up `CHUNK` buckets per statement; small bounds make a pass of seven
+    samples take four slices (one ending inside three samples of one push) and two chunks, with the rollups of one."""
+    monkeypatch.setattr(rollup, "SLICE_ROWS", 2)
+    monkeypatch.setattr(rollup, "CHUNK", 2)
+    received = datetime.now(UTC) - timedelta(minutes=1)
+    # (seconds after T0, received after `received`): the second slice ends at 2.0 inside the three samples received then
+    for seconds, after in ((0, 0.0), (60, 1.0), (300, 2.0), (360, 2.0), (600, 2.0), (610, 3.0), (620, 4.0)):
+        sample(hub, seconds, cpu_ratio=1.0, received_at=received + timedelta(seconds=after))
+    with hub.pool.connection() as connection:
+        bounds = {"since": rollup.NEVER, "late": LATE_COMMIT_SECONDS}
+        assert len(rollup.touched_buckets(connection, bounds)) == 3
+    result = run(hub)
+    assert result.rolled_up == 3
+    found = rollups(hub)
+    assert [found[T0 + timedelta(seconds=start)][1] for start in (0, 300, 600)] == [2, 2, 3]
+    with hub.pool.connection() as connection:
+        cursor = connection.execute("SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+    assert cursor is not None
+    assert cursor[0] > received + timedelta(seconds=4)
+
+
 def test_a_pass_after_an_outage_catches_up(hub: HubHarness) -> None:
     run(hub)
     # two hours of samples stored while no pass ran (the job's process was down)
@@ -283,9 +308,20 @@ def test_a_lost_cursor_row_is_recreated(hub: HubHarness) -> None:
         assert connection.execute("SELECT count(*) FROM hub.metric_rollup_cursor").fetchone() == (1,)
 
 
-def test_the_jobs_are_registered_and_run(hub: HubHarness) -> None:
+def test_the_jobs_are_registered_and_run(hub: HubHarness, migrated_db: HubDatabase) -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert found["monitoring.rollup"].interval_seconds == 300
     assert found["monitoring.metrics_frames"].interval_seconds == 15
+    assert found["monitoring.session_counts"].interval_seconds == 10
     sample(hub, 0)
     assert jobs.run_rollup(hub.app.state.hub).rolled_up == 1
+    # the fold of the open sessions' counts (V57): a pending delta row goes into the totals
+    wg = new_id()
+    with migrated_db.admin() as admin:
+        admin.execute("INSERT INTO hub.session_open_delta (wg_id, vm_id, sessions) VALUES (%s, '', 2)", (wg,))
+    assert jobs.run_session_counts(hub.app.state.hub) == 1
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.session_open_delta").fetchone() == (0,)
+        assert connection.execute(
+            "SELECT vm_id, sessions FROM hub.session_open_count WHERE wg_id = %s", (wg,)
+        ).fetchall() == [("", 2)]

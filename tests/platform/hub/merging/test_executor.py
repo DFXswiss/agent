@@ -9,6 +9,7 @@ freeze each stop the queued merge before its write."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -901,6 +902,194 @@ def test_a_writer_without_its_token_costs_no_attempt(checkpoints: Checkpoints) -
     writer.merge = Writer().merge  # type: ignore[method-assign]
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[0] == "merged"
+
+
+def test_a_request_without_fresh_facts_waits_for_them_and_merges_once_they_are_built(checkpoints: Checkpoints) -> None:
+    """Incident of 2026-12-22: agent#2035 was finished, and the hub refused three merge requests with
+    `assessment_failed`, blocker `facts` ("The hub has no fresh facts of the head."), until a person merged it by hand.
+    Red on the old state: the first pass refused it. Now it waits without an attempt, is assessed again within
+    seconds once the reader kept fresh facts of its head - only looked at meanwhile, so many passes write one
+    `claimed` and one `requeued` row (Review 1 of #2043) - and merges once the facts are there."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 92, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert run(checkpoints, engine, writer) == 0  # not in the same second: no busy loop
+    for _ in range(3):  # no build yet: looked at, never claimed or assessed again
+        checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert engine.assessed == [ident]
+    engine.refuse = ()  # the reader built the facts of the head
+    built(checkpoints, ident)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert writer.calls == [(ident, HEAD, "squash")]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events == ["queued", "claimed", "requeued", "claimed", "merged"]
+
+
+def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
+    """A build of the request's head kept now (the reader's `hub.core_pull_facts` row of its pull request), its
+    `built_at` the time the build began (`began`, else now) as `hubfacts.build_due` keeps it."""
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
+        " SELECT r.id, m.number, r.org_id, m.head_sha, '{}'::jsonb, %s, %s FROM hub.merge_request m"
+        " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo WHERE m.id = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, built_at = EXCLUDED.built_at",
+        now if began is None else began,
+        now,
+        ident,
+    )
+    assert checkpoints.outbox.desk.rows(
+        "SELECT 1 FROM hub.core_pull_facts f JOIN hub.merge_request m ON m.number = f.number WHERE m.id = %s", ident
+    )
+
+
+def test_a_build_begun_before_the_request_went_back_ends_its_wait(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2043: the reader keeps a build with the time it began, so a build begun while the request was
+    assessed is kept with an earlier `built_at` than the request's return. Red when the wait ended only on a build
+    begun after it: the request waited for the next rebuild. Now fresh facts of its head end the wait, whenever the
+    build began."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 96, engine)
+    began = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.hub.clock.advance(2)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", policy.FACTS_PENDING)
+    engine.refuse = ()
+    built(checkpoints, ident, began)  # kept after the return, begun before it
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
+
+
+def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_row(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2043: a request already waiting for facts that is claimed again - the kept facts looked fresh - and
+    still assessed `facts_pending` goes back to `queued` without an attempt and without a second `requeued` row, due
+    again `FACTS_RECHECK_SECONDS` later."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 97, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    built(checkpoints, ident)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)  # claimed and assessed again: still pending
+    now = checkpoints.outbox.hub.clock()
+    assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert engine.assessed == [ident, ident]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events == ["queued", "claimed", "requeued", "claimed"]
+    [(looked,)] = checkpoints.outbox.desk.rows("SELECT looked_at FROM hub.merge_request WHERE id = %s", ident)
+    assert looked == now - timedelta(seconds=executor.RECHECK_SECONDS - executor.FACTS_RECHECK_SECONDS)
+    assert writer.calls == []
+
+
+@dataclass
+class Waiting(Engine):
+    """The fake decision engine, answering `facts_pending` for the requests of `waiting` only."""
+
+    waiting: set[str] = field(default_factory=set)
+
+    def assess(self, request: policy.Pinned) -> policy.Assessment:
+        if request.id not in self.waiting:
+            return super().assess(request)
+        self.assessed.append(request.id)
+        return policy.Assessment(False, request.head_sha, self.version_now, None, (policy.FACTS_PENDING,))
+
+
+def _two_of_one_base(checkpoints: Checkpoints) -> tuple[Waiting, Writer, str, str]:
+    """An older request of a base that waits for facts (assessed once, back to `queued`) and a younger one of the same
+    base that would pass."""
+    engine, writer = Waiting(), Writer()
+    older = queued(checkpoints, 98, engine)
+    younger = queued(checkpoints, 99, engine)
+    engine.waiting.add(older)
+    run(checkpoints, engine, writer)  # one claim per base and pass: the older one, which goes back to wait
+    assert state(checkpoints, older)[:2] == ("queued", policy.FACTS_PENDING)
+    assert state(checkpoints, younger)[:2] == ("queued", None)
+    return engine, writer, older, younger
+
+
+def test_a_request_waiting_for_facts_holds_back_no_younger_request_of_its_base(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2043: the waiting request is the oldest due one of its base, so each pass looked only at it, and
+    no younger request of the base merged for up to 30 minutes. Red on the old state: the younger one stays queued.
+    Now the pass that only looks at the waiting one takes the younger one and merges it."""
+    engine, writer, older, younger = _two_of_one_base(checkpoints)
+    checkpoints.outbox.hub.clock.advance(jobs.INTERVAL_SECONDS)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, younger) == ("merged", None, 0, "c" * 40)
+    assert state(checkpoints, older)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert writer.calls == [(younger, HEAD, "squash")]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events == ["queued", "queued", "claimed", "requeued", "claimed", "merged"]
+
+
+def test_a_pass_looks_at_no_more_than_its_bound_of_waiting_requests_of_a_base(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`PENDING_PER_BASE` bounds the waiting requests one pass looks at in one base: beyond it the pass ends the base,
+    and the next request of it waits for the next pass."""
+    engine, writer, older, younger = _two_of_one_base(checkpoints)
+    monkeypatch.setattr(executor, "PENDING_PER_BASE", 0)
+    checkpoints.outbox.hub.clock.advance(jobs.INTERVAL_SECONDS)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, younger)[:2] == ("queued", None)  # not taken in this pass
+    assert state(checkpoints, older)[:2] == ("queued", policy.FACTS_PENDING)
+    assert writer.calls == []
+
+
+def test_a_request_waiting_for_facts_whose_head_moves_ends_at_the_next_look(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2043: the reader builds only the new head's facts, so a request that waited for a build of its
+    pinned head would hold the pull request's one live request for 30 minutes. It is claimed at the next look once the
+    reader's row no longer holds its head, and ends `stale_head`; nothing is written."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 94, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", policy.FACTS_PENDING)
+    set_pull(checkpoints, 94, head_sha="f" * 40)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "stale_head")
+    assert writer.calls == []
+
+
+def test_a_request_waiting_for_facts_whose_authority_ends_ends_at_the_next_look(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2043: a hub request that waits for facts while the workgroup's auto-merge switch goes off is claimed
+    at the next look and ends `switch_off`, assessed only once and with nothing written."""
+    engine, writer = Engine(), Writer()
+    switch_on(checkpoints)
+    ident = automatic(checkpoints, 95, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", policy.FACTS_PENDING)
+    switch_on(checkpoints, enabled=False)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "switch_off")
+    assert engine.assessed == [ident]
+    assert writer.calls == []
+
+
+def test_a_request_whose_facts_never_come_ends_after_its_wait(checkpoints: Checkpoints) -> None:
+    """A reader that never builds the facts leaves no request queued for ever: after `FACTS_WAIT_SECONDS` it ends
+    `assessment_failed` with the blocker `facts_pending`, and nothing is written."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 93, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "queued"
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_WAIT_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("refused", "assessment_failed", 0)
+    [blockers] = checkpoints.outbox.desk.rows("SELECT blockers FROM hub.merge_request WHERE id = %s", ident)
+    assert list(blockers[0]) == [policy.FACTS_PENDING]
+    assert writer.calls == []
 
 
 def test_a_look_whose_request_changed_meanwhile_writes_nothing(checkpoints: Checkpoints) -> None:

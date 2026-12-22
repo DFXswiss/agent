@@ -89,6 +89,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
+    # ADR-1516 section 10: a page of every open pull request of the setting's repositories (`every.OPEN_ALL_MAX`)
+    "/v1/orgs/{org}/pulls/open-all": "capped:50",
     # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
     "/v1/orgs/{org}/pulls/open-history": "capped:1440",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
@@ -170,6 +172,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
+    # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
+    "/v1/me/step-confirmations": "capped:50",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -245,6 +249,8 @@ BOUNDS: dict[str, str] = {
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
     "/v1/orgs/{org}/attention": "paged",
+    # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
+    "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
     "/v1/orgs/{org}/main-agents": "paged",

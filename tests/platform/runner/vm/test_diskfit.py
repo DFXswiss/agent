@@ -71,3 +71,21 @@ def test_a_migrated_device_reports_the_container_alone_and_rounding_never_promis
     empty = figures(-5, 0, [])
     assert empty is not None
     assert (empty.container_free_mib, empty.work_free_mib) == (0, 0)
+
+
+def test_the_container_size_is_reported_as_measured_rounded_down() -> None:
+    """ML-21 (FREE-FIGURE.md, ADR-2020 D-2020-15): the container's size from the same read as its free space, rounded
+    down like the free space, so the hub's disk share never relates the room to more than is there; without a read
+    size the key is absent (the hub then serves no free figure)."""
+    found = figures(110 * GIB, None, [], 228 * GIB + 225 * MIB + MIB - 1)
+    assert found is not None
+    assert found.container_size_mib == 228 * 1024 + 225
+    assert found.heartbeat() == {
+        "disk_container_free_mib": 110 * 1024,
+        "disk_container_growth_mib": 0,
+        "disk_container_size_mib": 228 * 1024 + 225,
+    }
+    unread = figures(110 * GIB, None, [])
+    assert unread is not None
+    assert unread.container_size_mib is None
+    assert "disk_container_size_mib" not in unread.heartbeat()

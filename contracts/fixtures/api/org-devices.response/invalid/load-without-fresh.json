@@ -30,7 +30,14 @@
         "score_pct": 63,
         "cpu_pct": 63,
         "memory_pct": 47,
-        "measured_at": "2026-12-08T12:00:00.000Z"
+        "measured_at": "2026-12-08T12:00:00.000Z",
+        "free": null,
+        "free_binding": null,
+        "free_shares": {
+          "cpu": null,
+          "memory": null,
+          "disk": null
+        }
       },
       "session_limit": null,
       "assigned_wgs": [

@@ -38,7 +38,6 @@ import asyncio
 import functools
 import math
 import os
-import pwd
 import shutil
 import subprocess
 import threading
@@ -353,20 +352,34 @@ def boundary_status(
     slots: Sequence[tuple[int, str, int]],
     run: Any = run_command,
     watcher_state: Callable[[], str | None] = firewall.read_state,
+    uids: dict[str, int] | None = None,
 ) -> firewall.Status | None:
     """The device's boundary as the runner account sees it: the watcher's fresh state (`firewall.state_problem`, first
     problem) and the live filter against the rendered anchor (`firewall.check` through `sudo -n`); None when a slot's
-    UID cannot be read or the anchor refuses it (fail-closed)."""
+    UID cannot be read or the anchor refuses it (fail-closed).
+
+    `uids` keeps the slot accounts' UIDs between the checks of one `Boundary`: a UID found there is not read again with
+    `id -u <account>`, a directory lookup each (every minute per slot before; on 2026-12-22 a production runner
+    device's `opendirectoryd` answered none for 13 hours: each read would have run into its time limit, the check
+    would have failed closed and the guard would have torn every work VM down). A check
+    that finds a problem empties it, so the next one reads every UID afresh (an account `workvm install` made again)."""
+    known = {} if uids is None else uids
     found: list[firewall.Slot] = []
     for index, account, port in slots:
-        uid = run(["/usr/bin/id", "-u", account], 10.0)
-        if uid.returncode != 0 or not uid.stdout.strip().isdigit():
-            return None
-        found.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
+        uid = known.get(account)  # read once: another check may empty the shared cache at any moment
+        if uid is None:
+            read = run(["/usr/bin/id", "-u", account], 10.0)
+            if read.returncode != 0 or not read.stdout.strip().isdigit():
+                return None
+            uid = known[account] = int(read.stdout.strip())
+        found.append(firewall.Slot(index=index, account=account, uid=uid, ssh_port=port))
     try:
         status = firewall.check(firewall.sudo_run(run), found, BANDWIDTH_MBIT)
     except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
+        known.clear()
         return None
+    if status.problems:
+        known.clear()
     problem = firewall.state_problem(watcher_state())
     if problem is None:
         return status
@@ -406,6 +419,8 @@ class Boundary:
         self.alerted = False
         self.held = False
         self.down_since: float | None = None
+        self.uids: dict[str, int] = {}
+        """The slot accounts' UIDs from the last checks (`boundary_status`)."""
 
     async def __call__(self) -> bool:
         await self._refresh()
@@ -423,7 +438,7 @@ class Boundary:
         ttl = WATCHER_RECHECK if self.down_since is not None else BOUNDARY_TTL
         if time.monotonic() - self.checked_at < ttl:
             return
-        status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state)
+        status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state, self.uids)
         self.problems = ("unreadable",) if status is None else status.problems
         self.ok, self.internet = not self.problems, status is not None and status.internet
         self.checked_at = now = time.monotonic()
@@ -578,14 +593,29 @@ def installed(slots: Sequence[tuple[int, str, int]]) -> bool:
     return run_command(["/usr/bin/id", "-u", slots[0][1]], 10.0).returncode == 0
 
 
-def installed_slots(slots: Sequence[tuple[int, str, int]]) -> list[tuple[int, str, int]]:
+def _wrapper_text(path: str = accounts.WRAPPER_PATH) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def installed_slots(
+    slots: Sequence[tuple[int, str, int]], wrapper_text: Callable[[], str] = _wrapper_text
+) -> list[tuple[int, str, int]]:
     """The slots whose account exists, from the first one on (HOT-45). The RAM decides how many there could be
     (`accounts.slot_count`), but only `agent-runner workvm install` (root) creates the accounts: a device installed with
     fewer (an older install, less RAM or a larger reserve then) offers those it has instead of failing its boundary
-    check for an account that does not exist, and logs `slots_short` (run `workvm install` again to add the others)."""
+    check for an account that does not exist, and logs `slots_short` (run `workvm install` again to add the others).
+
+    The accounts come from the UID table `workvm install` writes into the slot wrapper (`accounts.wrapper_accounts`),
+    a file read with no directory lookup: on 2026-12-22 a production runner device's directory service answered no
+    lookup for 13 hours, and each `id -u <account>` of the daemon's start ran into its 10 s limit. Only beside a wrapper
+    of an older installation (no table) is each account asked with `id -u`, a subprocess bounded to 10 s."""
+    named = accounts.wrapper_accounts(wrapper_text())
     found: list[tuple[int, str, int]] = []
     for slot in slots:
-        if not installed([slot]):
+        if not (slot[1] in named if named is not None else installed([slot])):
             break
         found.append(slot)
     return found
@@ -598,11 +628,12 @@ def _anchor_text(path: str = firewall.ANCHOR_PATH) -> str:
         return ""
 
 
-def _account_of(uid: int) -> str | None:
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return None
+def _account_of(uid: int, run: Any = run_command) -> str | None:
+    """The name of the account `uid`, asked with `id -un <uid>` in a subprocess bounded to 10 s, never in the runner's
+    own process (a lookup there has no time limit, 2026-12-22); None when it is unknown or no answer came in time."""
+    done = run(["/usr/bin/id", "-un", str(uid)], 10.0)
+    name = done.stdout.strip()
+    return name if done.returncode == 0 and name else None
 
 
 def retired_slots(
@@ -843,8 +874,12 @@ def disk_measured_of(
             for name, gib, base in entries:
                 shared = None if base is None else found.get(base)
                 disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
+        # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
         return diskfit.figures(
-            None if container is None else container[1], work[1] if limited and work is not None else None, disks
+            None if container is None else container[1],
+            work[1] if limited and work is not None else None,
+            disks,
+            None if container is None else container[0],
         )
 
     async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:

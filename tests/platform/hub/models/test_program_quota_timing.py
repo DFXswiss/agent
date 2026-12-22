@@ -6,6 +6,10 @@ program's own step that now reads it (`access.program_step`), a whole decision o
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
 `full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
 inside the request.
+Since the decision of 2026-12-22 (variant B) only a central executor that takes the measurement reads that quota: the
+push of a reading from the polling device while it is none is refused (`binding.family_refused`, nothing stored), timed
+as its own case, and the other cases push from that device named a central executor (`test_program_quota.as_central`:
+the hub's read of the announced feature and runner version runs, only the certificate check is replaced).
 
 The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
@@ -31,11 +35,20 @@ from agent_hub.models import access, limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from agent_hub.usage import binding
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
-from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BOUND, SEEDED, _estate, _slowest
+from tests.platform.hub.models.test_program_limits_timing import (
+    AFTER_ONLY,
+    BOUND,
+    SEEDED,
+    _estate,
+    _slowest,
+    _slowest_prepared,
+)
+from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.quiet import quiet
 
 _READINGS = """
@@ -71,31 +84,54 @@ def _body(keys: Keys, seconds: float, used: float) -> dict[str, Any]:
     }
 
 
+@pytest.fixture
+def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> str:
+    """The writer's pinned session over the volume of `_estate` and the readings of `_READINGS`, before the test's
+    call; the load runs as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the
+    test's own SQL, reported with the test, not hub work."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    with statement_budget.fixture_setup("pinned_estate"):
+        _estate(keys, owner, codex)
+        values = {"now": _now(keys), "device": keys.device.id, "writer": UUID(keys.bill.scene.writer.id)}
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(_READINGS, values)
+        owner.execute("ANALYZE hub.subscription_quota")
+    quiet(migrated_db, *SEEDED, "hub.subscription_quota")  # the seed's checkpoints and autovacuum before the first call
+    return codex
+
+
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    keys: Keys, pinned_estate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    keys.bill.meter.subscribe(keys.bill.scene.writer)
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
-    _estate(keys, owner, codex)
+    codex = pinned_estate
     writer = UUID(keys.bill.scene.writer.id)
     now = _now(keys)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_READINGS, {"now": now, "device": keys.device.id, "writer": writer})
-    owner.execute("ANALYZE hub.subscription_quota")
-    quiet(migrated_db, *SEEDED, "hub.subscription_quota")  # the seed's checkpoints and autovacuum before the first call
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the polling device of the writer
     counter = iter(range(1, 10_000))
+    figures: dict[str, list[float]] = {}
+
+    # decision of 2026-12-22 (variant B): a device that is no central executor is refused (`binding.family_refused` in
+    # both handlers), nothing stored; then the polling device becomes the central executor that reads (`as_central`)
+    def refused() -> None:
+        assert meter.status("quota", _body(keys, -120, 40), meter.low) == ("rejected", "forbidden")
+
+    figures["POST /v1/device/outbox (quota with family, refused: no central executor)"] = _slowest(refused)
+    as_central(keys, monkeypatch, meter.low)
 
     def push() -> None:
         # each push a newer reading below 100 %: the write and the decision after it, never a move of the session
         assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 40), meter.low) == ("ok", None)
 
-    figures = {"POST /v1/device/outbox (quota with family)": _slowest(push)}
+    def announced() -> None:
+        announce(keys, meter.low)  # the executor's runner announces the measurement (outside the measure)
+
+    figures["POST /v1/device/outbox (quota with family)"] = _slowest_prepared(announced, push)
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
         readings: list[Any] = []
@@ -122,7 +158,7 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     with keys.hub.pool.connection() as connection:
         on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
     assert UUID(codex) in on_key, on_key
-    figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest(used_up)
+    figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest_prepared(announced, used_up)
     print(
         "".join(
             f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"

@@ -4,6 +4,7 @@ Status: Accepted (2026-12-16; the owner's change of the automatic placement obje
 Amends [ADR-819](819-one-load-score-per-device.md) sections 4, 7 and 11 and its open decision 3, [ADR-1284](1284-the-least-strained-device-first.md) decision 2 and 3 (the order after the strain), [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 7 (the child's device) and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 4 (the device of a central build).
 Changes the rule [E-71](../KONZEPT.md#e-71) as recorded there on 2026-12-16.
 Since rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) the "required affinity" of a session's work VMs, browser VMs, test runs and CI VMs below and the binding of a child to its parent are implementation gaps (ADR-1774 section 5), not decisions; the text below records the built state.
+The owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14) makes every such binding an open deviation, never a rule, also the preference of a child for its parent's device; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end them.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -41,10 +42,6 @@ Every path of the hub that gives a device work, and what this decision does with
 - Path: a child of a `subagent.request` (`operations.placement.device_for`) and its attempt after a refusal (`sessions.child_retry.device_for`)
   - Now: the parent's device keeps the child while it has room, is not strained and is as little occupied as the best other candidate with room; otherwise the least occupied candidate takes it.
     A child bound to its parent (a test workgroup's shared VM, a dedicated Mac) stays as before.
-  - Amended by [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) (gap V5, rule E-92): the first placement of a child takes the first usable candidate with room in the one order of every candidate (`placement.order`: the strain, then this order).
-    The parent's device is judged like any other, with no tie-break and no check of its own; without a usable eligible device that has room no device is named and the child waits or is denied (`placement.Waits`).
-    The attempt after a refusal takes the same order at its creation; the sweep places it and a child that waited by the scheduler's order (`choose`, which differs from `placement.order` only when every device is strained).
-    Both still leave the parent's device out (its runner starts no child it did not request, an open part of V5).
 - Path: a move of ADR-631 off a short device and the queue moves of ADR-953 and ADR-1284 (`capacity.room.plan`, `pick`)
   - Now: the targets in the occupancy order; the moves themselves and their rules are unchanged.
 - Path: a central image build (`centralbuilds.store.device_for`)

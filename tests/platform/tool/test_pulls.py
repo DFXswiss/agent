@@ -459,10 +459,21 @@ def test_why_no_session_was_told_is_listed_as_the_hub_says(tool: Tool, hub: HubF
         {**shown, "since": 5},
         {**shown, "reason": None},
         {**shown, "basis": 1},
+        {**shown, "reason": "reader", "read": "throttled"},
     ):
         link["untold"] = wrong
         found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
         assert found[5]["untold"] is None, wrong
+    # ADR-1316 P3, D2 of Review 2: the hub's own reason `reader` with its reader's cause, listed as the hub sends it
+    reader = {
+        "since": shown["since"],
+        "basis": "read",
+        "reason": "reader",
+        "read": {"source": "hub", "code": "rate_limited", "status": 403, "remaining": 0},
+    }
+    link["untold"] = reader
+    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert found[5]["untold"] == reader
 
 
 def test_what_a_merge_left_open_is_listed_as_the_hub_says(tool: Tool, hub: HubFake, account: User) -> None:

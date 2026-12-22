@@ -101,8 +101,9 @@ the principal is the **user** (an account), whoever or whatever operates it, wit
 registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
 and "Agent of the user" means only the delegated agent.
 
-A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, a device of the one order of every candidate, its parent's judged like any other (with no device with room it waits without one or its request is denied;
-[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) gap V5), same rights, no keys.
+A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (or a device with room when the parent's device has none or is strained,
+[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, always since [ADR-1284](adr/1284-the-least-strained-device-first.md)), same rights, no keys.
+The preference for its parent's device is today's state, an open deviation of [E-78](KONZEPT.md#e-78) (sharpened 2026-12-22) that ML-17 of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) ends, never a rule.
 A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
 ([§8](#8-reading-across-workgroups)).
@@ -1392,6 +1393,9 @@ bearing on keys).
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
     Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
     The hosted orchestrator's agent tool takes files through its MCP call into a private stage and never opens a path its model names, so the agent's keys stay with the guest's account that holds them.
+    The step confirmation of gap G1 (feature `step_confirmation`) uses the existing passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added.
+    The hub keeps only the SHA-256 of the confirmed request's body, its decisive fields and the reference of the confirming passkey.
+    The decisive fields are the top-level booleans, integers, nulls and UUIDs the person sees, with the defaults the handler fills in, and never text, so no secret.
     No new key, no new key holder.
   - Status: none
   - Section: –
@@ -1425,6 +1429,17 @@ bearing on keys).
     The rule is carried into KM-35; its code is open (KONZEPT part D, row "E-95").
   - Status: carried
   - Section: KM-35
+- Concept: [E-96](KONZEPT.md#e-96)
+  - Bearing on the key model: On the macOS of a runner device runs only a minimal launcher of Lima VMs ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): a rule on what runs on the device, not on keys.
+    The device key of [A25](KONZEPT.md#a-25) point 2 is the launcher's only key: it shows that the launcher is a device of the platform, opens nothing and can be re-issued without loss.
+    A VM creates its own key at its first boot and signs in with a single-use enrollment code (ADR-2020 D-2020-9); a launcher carries no data of a VM and holds no key of a workgroup, a person or a service.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-97](KONZEPT.md#e-97)
+  - Bearing on the key model: Every work VM has one core while the hub says so: a size rule of the hub, no key bearing.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

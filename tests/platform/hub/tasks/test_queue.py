@@ -238,7 +238,10 @@ def test_a_quota_wait_holds_the_prompt_only_while_the_wait_holds(desk: Desk, mon
     until = desk.hub.clock() + timedelta(hours=1)
     desk.transition(session, "suspended", "model_quota_exhausted", wait=(until, False))
     second = follow(desk, task)
-    desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+    # the period counts from the prompt's own `received_at`, which the hub keeps after every earlier event of the same
+    # instant (a microsecond later than the clock here): exactly `UNDELIVERED_AFTER` after it, not after the clock
+    received = desk.rows("SELECT received_at FROM hub.event WHERE id = %s", second)[0][0]
+    desk.hub.clock.advance((received + task_queue.UNDELIVERED_AFTER - desk.hub.clock()).total_seconds())
     desk.online(desk.scene.device)
 
     def reasons() -> list[tuple[str, str]]:

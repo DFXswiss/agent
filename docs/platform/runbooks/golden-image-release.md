@@ -107,6 +107,9 @@ No action needed.
 The runner moves every workgroup VM of an older golden to the newest one as soon as none of its
 sessions works (ADR-093 with addendum HOT-38): idle sessions are paused, the final checkpoints are taken, a VM of the
 newest golden takes over and the sessions continue there from their checkpoints at their next prompt.
+The new VM is left stopped until the first of them resumes, which starts it.
+A VM without paused sessions gets no successor (`vm.golden_retired`, ADR-093 addendum of 2026-12-22): it is deleted,
+and the workgroup's next session start makes its VM.
 A VM whose guest
 is below the runner's minimum (0.3.0) gets no new session once the new golden is ready.
 Pool VMs of the old golden are
@@ -117,11 +120,15 @@ A VM that keeps its old golden says why on the workgroup screen (holds); `agent-
 hand.
 
 To rebuild one VM on the device on purpose (a broken guest, a VM set aside), run `agent-runner vm replace <vm_id>`:
-the daemon pauses its idle sessions, takes the final checkpoints, stops it and makes a fresh VM of the current golden
-within a minute - never while a session on it works (the answer says how many do).
+the daemon pauses its idle sessions, takes the final checkpoints, stops it and deletes it within a minute - never while
+a session on it works (the answer says how many do).
+When paused sessions move, it first makes a fresh VM of the current golden and leaves it stopped until one of them
+resumes there; a VM without paused sessions gets no successor (`vm.golden_retired`), and the workgroup's next session
+start makes its VM.
 Do not move an instance away by
 hand: should it happen anyway, the runner deletes the VM's row at the next failed probe and rebuilds it
 (`vm.instance_missing`, `vm.rebuilt` in the log); the sessions continue from their checkpoints.
+A lost VM without a waiting session is not rebuilt (`vm.rebuild_unneeded`).
 
 From the request until it is carried out the VM takes no new session, so new placements cannot keep it busy.
 To let a
