@@ -24,7 +24,7 @@ import pytest
 import yaml
 
 from agent_doubles.github.repos import User
-from agent_runner.github import label_ci, label_names, pull_update, text_gate
+from agent_runner.github import label_ci, label_names, labeller, pull_update, text_gate
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -821,7 +821,9 @@ def test_the_runner_refuses_nothing_itself(store_dsn: str) -> None:
     github = GitHub()
 
     async def body(env: Env) -> None:
-        result = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["bug", "ci"]})
+        params = {"repo": REPO, "number": 1, "labels": ["bug", "ci"]}
+        # an identity that may label (the pre-check's fact) writes them itself; else the company App (`labeller`)
+        result = await execute(env, "github.update_pull_request", params, data={labeller.MAY_LABEL: True})
         assert result["labels"] == ["bug", "ci"]
         assert github.writes == [("PATCH", f"/repos/{REPO}/issues/1", {"labels": ["bug", "ci"]})]
 

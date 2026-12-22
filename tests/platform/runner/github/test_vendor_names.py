@@ -353,15 +353,12 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
 _NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_][\w.]*)\s*,""")
 VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
-    ("merge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),  # the merge, with its commit title and message
     ("rebase.py", "path"): None,  # the ref of the rebased branch
     ("keeper.py", "ref"): None,  # the ref of the kept branch
     ("device_flow.py", "SIGNING_PATH"): None,  # the account's signing key, titled by the platform
     ("revoke.py", "PATH"): None,  # the revocation of a token
     ("client.py", "url"): None,  # a Git fetch (upload-pack)
     ("watch.py", "TARGET"): None,  # the report of the watched pull requests to the hub (ADR-608), not to GitHub
-    # the auto-merge the hub orders (ADR-695): the merge at exactly the head, with the method and no text of its own
-    ("automerge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),
     ("watch.py", "automerge.SETTLED_TARGET"): None,  # the settled attempts, to the hub (ADR-695 step 8), not to GitHub
     ("budgets.py", "TARGET"): None,  # the report of the GitHub budgets to the hub (ADR-1051), not to GitHub
     ("central_build.py", "REPORTS"): None,  # a central build's report to the hub (ADR-538 section 4c), not to GitHub

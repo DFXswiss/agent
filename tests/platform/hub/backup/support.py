@@ -11,6 +11,7 @@ checkpoint. Every table of the export rules then holds at least one row of the s
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -331,6 +332,14 @@ class Estate:
                 " VALUES (%s, %s, %s, 0, %s)",
                 (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
             ),
+            # a used step confirmation of an agent's request, every column filled (ADR-1750 gap G1)
+            (
+                "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
+                " created_at, expires_at, decided_at, outcome, proven_by, used_at)"
+                " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
+                " 'confirmed', 'AAAA', %s)",
+                (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
@@ -528,6 +537,12 @@ class Estate:
                 " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
                 " %s, %s)",
                 (core_repo, org, "b" * 40, "c" * 40, now, now),
+            ),
+            (
+                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1)
+                "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
+                " blockers, rule_version, assessed_at) VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s)",
+                (core_repo, org, "b" * 40, "b" * 40, now),
             ),
             (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
@@ -1298,6 +1313,12 @@ class Estate:
                 " SELECT wg_id, '2026-11-21T12:00:00Z', 'ci', 12.25 FROM hub.session WHERE id = %s",
                 (self.session,),
             ),
+            # the same hour per person (migration 20261222135242_runner_usage_person_hour)
+            (
+                "INSERT INTO hub.runner_usage_person_hour (wg_id, ts, owner_id, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
             (
                 "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
                 " SELECT wg_id, '2026-11-21', owner_id, 12.25 FROM hub.session WHERE id = %s",
@@ -1306,6 +1327,12 @@ class Estate:
             (
                 "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0000c1c1', %s, %s)",
                 (self.session, now),
+            ),
+            (
+                # the test VM of one test.run of the session, by the purpose its runner named (ADR-1836)
+                "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)"
+                " VALUES ('wvm-0000e5e5', %s, 'test_run', %s, 2, %s, %s)",
+                (self.session, device.id, now, now),
             ),
             (
                 # the computed costs of the session per UTC hour (ADR-1010 section 4)
@@ -1733,6 +1760,13 @@ class Estate:
                 (self.task, now),
             ),
             (
+                # the own combination of a review subagent of the second program (ADR-1882), written once
+                "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind,"
+                " model_id, created_at) VALUES (%s, 'codex-app-server', 'openai', 'api_key', 'gpt-5.2-codex', %s)",
+                (self.session, now),
+            ),
+            *self._deploy(now),
+            (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",
                 (device.id, self.task),
             ),
@@ -1745,6 +1779,48 @@ class Estate:
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+
+    def _deploy(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
+        """A deploy target of the workgroup with a proposal of its device and a signature of the writer in its sealed
+        mailbox (ADR-849 sections 3 and 4, migration `20261219165955_deploy_mailbox`); the hub opens none of them."""
+        scene = self.scene
+        writer, wg, org = scene.writer, scene.wg, scene.org
+        target = new_id()
+        key_blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + secrets.token_bytes(32)
+        request = secrets.token_hex(32)
+        fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(key_blob).digest()).decode("ascii").rstrip("=")
+        return [
+            (
+                "INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version,"
+                " epoch, header_text, ct, sig, created_by, created_at, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 1, 'estate-deploy-header', %s, %s, %s, %s, %s, %s)",
+                (
+                    target,
+                    org,
+                    wg,
+                    "ssh-ed25519 " + base64.b64encode(key_blob).decode("ascii"),
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    [UUID(str(writer.id))],
+                    secrets.token_bytes(64),
+                    secrets.token_bytes(64),
+                    writer.id,
+                    now,
+                    writer.id,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint,"
+                " not_after, deployed, by_user, entry, received_at)"
+                " VALUES (%s, 1, %s, %s, %s, 'proposal', %s, NULL, %s, NULL, NULL, '{\"kind\": \"proposal\"}', %s),"
+                " (%s, 2, %s, %s, %s, 'signature', %s, %s, NULL, NULL, %s, '{\"kind\": \"signature\"}', %s)",
+                (
+                    *(target, new_id(), org, wg, request, now + timedelta(hours=1), now),
+                    *(target, new_id(), org, wg, request, fingerprint, writer.id, now),
+                ),
+            ),
+        ]
 
     def _kept(self) -> None:
         """Rule E-66: rows the hub removed or replaced (its archives and its row history), the last contact of the

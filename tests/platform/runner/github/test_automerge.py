@@ -29,6 +29,7 @@ from agent_runner.github import (
     automerge,
     migration_numbers,
     ops,
+    quota,
     ready_shapes,
     review2_decision,
     review_rule,
@@ -1486,6 +1487,43 @@ def test_the_device_carries_out_no_ready() -> None:
     assert found is not None
     assert "cannot mark the draft ready" in found
     assert "ask a person" in found.lower()
+
+
+def _lanes(merger: Merger) -> list[tuple[tuple[str, str | None], str]]:
+    """Record the caller and the lane of every REST request of the merger's client (`quota.CALLER`, `quota.lane_of`)."""
+    seen: list[tuple[tuple[str, str | None], str]] = []
+    original = merger.client.request
+
+    async def recording(method: str, path: str, **kwargs: Any) -> Any:
+        caller = quota.CALLER.get()
+        seen.append((caller, quota.lane_of(method, caller[0])))
+        return await original(method, path, **kwargs)
+
+    merger.client.request = recording  # type: ignore[method-assign]
+    return seen
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_the_hubs_dispatch_order_reads_in_the_write_lane(monkeypatch: pytest.MonkeyPatch, failing: bool) -> None:
+    """Incident of 2026-12-22: the device carried out the hub's orders under the caller `other`, so their reads of the
+    head were in the read lane, were held for the quota, and the order of the head was lost. Red on the old state: the
+    caller is `("other", None)` and the lane `read`. The caller is the one of the step again after the order, also after
+    a failed read. Only the dispatch is left on the device: the hub marks a draft ready itself (WP-29b of ADR-1932)."""
+    merger = dispatcher(monkeypatch)
+    if failing:
+        merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = GitHubError("unavailable", status=503)
+    seen = _lanes(merger)
+    env: Any = SimpleNamespace(log=lambda _line: None)
+
+    async def body() -> tuple[bool, tuple[str, str | None]]:
+        done = await automerge.dispatch(env, TARGET, ORDER, START)
+        return done, quota.CALLER.get()
+
+    done, after = asyncio.run(body())
+    assert done is not failing
+    assert seen
+    assert seen[0] == ((automerge.DISPATCH_TYPE, TARGET.session_id), "write")
+    assert after == ("other", None)
 
 
 # --- the notice to the task ------------------------------------------------------------------------------------------

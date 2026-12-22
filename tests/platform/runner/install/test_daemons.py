@@ -27,12 +27,19 @@ def test_the_runner_plist(kit: Kit) -> None:
     owner = owner_of(layout)
     assert daemons.runner_plist(kit.system, owner, {"AGENT_RUNNER_HOME": "/h", "PATH": "/override"}) == {
         "Label": "swiss.dfx.agent-runner",
-        "ProgramArguments": [str(payload / "current/libexec/dfx-agent-runner"), "agent_runner", "run"],
+        # ADR-2020 L2: the owner's own session shares the account and counts in the daemon's own process limit
+        "ProgramArguments": [
+            str(payload / "current/libexec/dfx-agent-runner"),
+            "agent_runner",
+            "run",
+            "--account-shared",
+        ],
         "UserName": "alice",
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": "Interactive",
-        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},  # HOT-61: not launchd's 256
+        # ADR-2020 ML-02: no resource limit key, which would also set the machine's `kern.max*` (launchd.plist(5); red
+        # before: HOT-61's `SoftResourceLimits.NumberOfFiles`); the daemon bounds itself (`rlimits.bound_runner`)
         # the owner's home: a command with exactly this environment (`env -i`) finds `~/.lima` as the daemon does
         "EnvironmentVariables": {"PATH": "/override", "HOME": str(owner.home), "AGENT_RUNNER_HOME": "/h"},
         "StandardOutPath": str(log / "runner.out.log"),
@@ -63,6 +70,7 @@ def test_the_maintenance_plist(kit: Kit) -> None:
         ],
         "RunAtLoad": True,
         "StartInterval": 900,
+        # ADR-2020 ML-02: no resource limit key; `maintain` bounds itself (`rlimits.bound_root`)
         "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
         "StandardOutPath": str(payload / "log/maintenance.log"),
         "StandardErrorPath": str(payload / "log/maintenance.log"),

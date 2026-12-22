@@ -580,9 +580,7 @@ class Pipeline:
         request = checks.CheckRequest(
             op_type=op.type,
             params=op.params,
-            session=session,
             settings=current,
-            catalog=env.catalog,
             connected=connected,
             task_commits=frozenset(commits),
         )

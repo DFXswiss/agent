@@ -92,24 +92,33 @@ RAISES: dict[int, Raise] = {
         RULE,
         "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
     ),
+    9: Raise(
+        "ADR-1892",
+        RULE,
+        "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
+    ),
+    10: Raise(
+        "ADR-1316",
+        RULE,
+        "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
+        " request's state from GitHub",
+    ),
     12: Raise("ADR-1939", RULE, "a runner of version 11 decides and writes Ready itself and names no ready_target"),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
 `MINIMUM` whose entry is not `VM`."""
 RESERVED: dict[int, str] = {
-    9: "#1970 (P9b)",
-    10: "#1968",
-    11: "#1965",
+    11: "#1970 (P9b)",
 }
 """Runner versions open pull requests hold below this branch's own (the orchestrator's order of the open raises: #1970
-9, #1968 10, #1965 11, #1939 12, #1966 13), only while the branch is in review: never the minimum, and never a
-version beside its `RAISES` entry. It must be empty when the branch merges. #1939 merges only after #1970, #1968 and
-#1965 have merged (a hard prerequisite, ADR-1939 section 5, "The exception: the merge order of the runner
-versions"): a runner that names 12 without their runner changes
-would claim versions it does not carry out - #1970's handling of a moved target, so a session would be answered
-twice. In the final merge of develop each of them brings its `RAISES` entry, and its entry here is removed
-(`tests/platform/hub/device/test_runner_minimum_vm_only.py` fails while a reserved version has a `RAISES` entry)."""
+11, #1939 12), only while the branch is in review: never a version released on develop, never the minimum, and never a
+version beside its `RAISES` entry. It must be empty when the branch merges. #1939 merges only after #1970 has merged
+(a hard prerequisite, ADR-1939 section 5, "The exception: the merge order of the runner versions"): a runner that names
+12 without its runner change would claim a version it does not carry out - #1970's handling of a moved target, so a
+session would be answered twice. In the final merge of develop #1970 brings its `RAISES` entry, and its entry here is
+removed (`tests/platform/hub/device/test_runner_minimum_vm_only.py` fails while a reserved version has a `RAISES`
+entry)."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
 same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5

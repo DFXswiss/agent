@@ -23,7 +23,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner import vm_size
-from agent_runner.admission import DISK, Admission
+from agent_runner.admission import CI, DISK, Admission, Verdict
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -512,7 +512,12 @@ def test_a_vm_whose_helper_never_answers_is_removed(world: World) -> None:
         world.run(request)
     assert [row["state"] for row in rows(world)] == ["deleting"]  # the sweep deletes it again (KOR-43)
     assert any("delete_failed" in line for line in world.logs)
-    assert world.sleeps[-1] == 0.5
+    # the readiness probes back off to every 2 s (a `limactl shell` each, 2026-12-22): red before, every 0.5 s
+    first = world.sleeps.index(0.5)
+    polls = world.sleeps[first:]
+    assert polls[:3] == [0.5, 1.0, 2.0]
+    assert set(polls[3:]) == {2.0}
+    assert sum(polls) >= manager_module.READY_TIMEOUT
 
 
 def test_the_clone_resolves_through_cloudflare(world: World) -> None:
@@ -3059,37 +3064,63 @@ def test_a_leftover_beyond_the_slot_count_whose_step_failed_is_tried_again(world
 
 def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: World) -> None:
     """`can_start` (the CI controller's `capacity`): no while the device offers no work VM (here: the boundary does
-    not hold) or every slot is taken."""
+    not hold), the admission refuses it or every slot is taken; `start_refusal` names which (the reason a queued CI
+    check shows)."""
 
-    async def body(vms: WorkVms) -> list[bool]:
-        found = [await vms.can_start(4)]
+    async def body(vms: WorkVms) -> list[tuple[bool, str | None]]:
+        async def look() -> tuple[bool, str | None]:
+            return await vms.can_start(4), await vms.start_refusal(4, kind=CI)
+
+        found = [await look()]
         world.boundary = False
-        found.append(await vms.can_start(4))
+        found.append(await look())
         world.boundary = True
+        world.free_mib = 0
+        found.append(await look())  # the admission's own reason
+        world.free_mib = 1_000_000
         await request(vms)
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # both slots taken
-        found.append(await vms.can_start(4))
+        found.append(await look())
         for invalid in (0, 13):
             with pytest.raises(OperationFailed) as caught:
                 await vms.can_start(invalid)
             assert caught.value.code == "vm_size_invalid"
         return found
 
-    assert world.run(body) == [True, False, False]
+    assert world.run(body) == [(True, None), (False, "image"), (False, "memory"), (False, "slot")]
+
+
+def test_a_refusal_of_the_admission_names_its_own_reason_and_never_counts_as_room(world: World) -> None:
+    """`start_refusal` passes the admission's reason on (`cpu`, `turn`, ...: `admission.REASONS`); a refusal that names
+    no reason, or one off that list, is still a refusal - `memory` -, never None (which the CI controller reads as
+    `fits`)."""
+
+    async def body(vms: WorkVms) -> list[tuple[bool, str | None]]:
+        found = []
+        for reason in ("cpu", "turn", None, "made up"):
+
+            async def refused(memory_mib: int, own: Any = None, *, kind: str = "work", why: Any = reason) -> Any:
+                return Verdict(False, why), 1_000_000
+
+            vms._judged = refused  # type: ignore[method-assign]
+            found.append((await vms.can_start(4), await vms.start_refusal(4, kind=CI)))
+        return found
+
+    assert world.run(body) == [(False, "cpu"), (False, "turn"), (False, "memory"), (False, "memory")]
 
 
 def test_a_work_vm_whose_disk_the_device_cannot_hold_does_not_start(world: World) -> None:
     """#1855: a work VM of 4 cores needs 60 GiB of the measured free disk beside what every disk may still take; one GiB
     short it does not start, and without a measurement the hub's judgement stands."""
 
-    async def body(vms: WorkVms) -> list[bool]:
+    async def body(vms: WorkVms) -> list[tuple[bool, str | None]]:
         found = []
         for free in (vm_size.disk_gib(4) - 1, vm_size.disk_gib(4), None):
             world.disk_free_gib = free
-            found.append(await vms.can_start(4))
+            found.append((await vms.can_start(4), await vms.start_refusal(4)))
         return found
 
-    assert world.run(body) == [False, True, True]
+    assert world.run(body) == [(False, DISK), (True, None), (True, None)]
 
 
 def test_a_work_vm_whose_slot_home_is_gone_counts_as_deleted(world: World) -> None:

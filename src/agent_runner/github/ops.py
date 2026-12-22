@@ -23,7 +23,10 @@
   model name of AI (`client.TextRefused`, ADR-657) -> `params_invalid` with the place and the fix, a write the client
   refused because it would take a pull request out of draft without the Ready rule (`client.ReadyRefused`, ADR-1298)
   -> `rights_denied` with `ready_rule=ready_not_permitted` (the executor also writes `ready_refused`, a log line),
-  anything else -> `upstream_error`.
+  anything else -> `upstream_error` with `refused_text`: the request that failed (`GitHubError.call`), GitHub's HTTP
+  status, the error's kind and GitHub's own message, secrets masked (`ci.tail.masked`), printable ASCII, at most 1024
+  characters (the production incident of 2026-12-22: a bare "GitHub refused the request." named neither the call nor
+  the status); the executor writes the same facts as the log line `github_refused`.
 - validators of the GitHub answer fields a result carries (`contracts/ops/objects.json`): an answer that does not fit
   the result contract is `upstream_error`, never passed on.
 """
@@ -35,6 +38,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
+from agent_runner.ci.tail import masked
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.github import app, gitobj, quota, reach
@@ -317,7 +321,44 @@ def _github_failure(error: GitHubError, *, not_found: str) -> OperationFailed:
         return OperationFailed("upstream_error", message=SSO_REQUIRED)
     if error.retryable:
         return OperationFailed("upstream_error", retryable=True, retry_after=error.retry_after)
-    return OperationFailed("upstream_error", message="GitHub refused the request.")
+    return OperationFailed("upstream_error", message=refused_text(error))
+
+
+REFUSED = "GitHub refused the request"
+REFUSED_MAX = 1024
+"""The longest message of an operation error (`contracts/ops/objects.json#/$defs/error`)."""
+
+
+def _printable(text: str) -> str:
+    return "".join(char if " " <= char <= "~" else "?" for char in text)
+
+
+def refused_text(error: GitHubError) -> str:
+    """The message of a GitHub refusal that no other rule names (module docstring): `GitHub refused the request: POST
+    /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): <GitHub's message>.`"""
+    call = _printable(error.call) if error.call else "a request"
+    status = f"HTTP {error.status}" if error.status is not None else "no HTTP status"
+    said = " ".join(_printable(masked(error.message)).split())
+    text = f"{REFUSED}: {call} answered {status} ({error.kind})" + (f": {said}" if said else "")
+    return printable_cut(text if text.endswith(".") else text + ".")
+
+
+def printable_cut(text: str) -> str:
+    """`text` as the contract allows a message: printable ASCII, at most `REFUSED_MAX` characters (cut with `...`)."""
+    text = _printable(text)
+    return text if len(text) <= REFUSED_MAX else text[: REFUSED_MAX - 3] + "..."
+
+
+def refused_line(ctx: OperationContext, error: GitHubError) -> str:
+    """The runner's log line of a refusal that ends as `refused_text`: the operation, its type, the call, the status
+    and the kind; GitHub's message only in the operation's failure."""
+    status = "none" if error.status is None else str(error.status)
+    call = _printable(error.call).replace(" ", "_") if error.call else "none"
+    op_type = getattr(ctx.operation, "type", None) or "none"
+    return (
+        f"runner.github github_refused operation_id={ctx.operation.id} type={op_type} call={call}"
+        f" status={status} kind={error.kind}\n"
+    )
 
 
 Body = Callable[[OperationContext, GitHubClient], Awaitable[dict[str, Any]]]
@@ -340,7 +381,13 @@ def executor(body: Body, *, not_found: str = "not_found") -> Callable[[Operation
                 ready_refused(ctx, "ready_not_permitted")
             if isinstance(error, HubMismatchRefused):  # no access hint: the device itself is misconfigured (ADR-1778)
                 raise failure(error) from None
-            raise _refused(client, ctx, error) or failure(error, not_found=not_found) from None
+            refused = _refused(client, ctx, error)
+            if refused is not None:
+                raise refused from None
+            failed = failure(error, not_found=not_found)
+            if failed.message is not None and failed.message.startswith(REFUSED + ":"):
+                ctx.context.log.write(refused_line(ctx, error))
+            raise failed from None
 
     return run
 

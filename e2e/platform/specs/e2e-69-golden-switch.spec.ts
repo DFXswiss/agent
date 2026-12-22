@@ -6,10 +6,11 @@
 // workgroup each answer one turn on the same VM, with nothing git does not hold; the VM is marked as cloned from an
 // older golden (`POST /runners/runner-1/vm-outdated`) while both sessions are still idle: the VM waits and the
 // workgroup screen says which session holds it since when. Once both are paused the runner makes a VM of the current
-// golden ready, then deletes the old one (`replaced_by` at the hub). A follow-up of each task resumes the SAME session
-// and conversation on the new VM: the earlier turn is in the model's request, the hub row says `workspace_from_git`
-// (the audit `moved: golden`) and the task shows the one line "… git held all of the work …". The hub side holds
-// none of the texts (plaintext scan). Runs on T1. Hooks: orchestrator/routes/golden_switch.py.
+// golden, leaves it stopped and then deletes the old one (`replaced_by` at the hub); the first resume starts the new
+// VM. A follow-up of each task resumes the SAME session and conversation on the new VM: the earlier turn is in the
+// model's request, the hub row says `workspace_from_git` (the audit `moved: golden`) and the task shows the one line
+// "… git held all of the work …". The hub side holds none of the texts (plaintext scan). Runs on T1. Hooks:
+// orchestrator/routes/golden_switch.py.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { auditRows, expectNoPlaintext, runnerStore, sessionState, setIdle } from '../fixtures/guest.ts';
@@ -172,7 +173,8 @@ test('@E2E-69 @R-6.3 @needs-vm a workgroup VM on an older golden moves to the cu
     await expect(row.getByTestId('workgroups.vm-switch.hold')).toHaveCount(2);
 
     // Both sessions pause, their checkpoints are complete, and the VM moves without anyone acting: the new VM of the
-    // current golden runs before the old one is deleted (the hub names the successor).
+    // current golden is made and left stopped before the old one is deleted (the hub names the successor); the first
+    // resume starts it.
     for (const { session } of [alpha, beta]) {
       await expect
         .poll(() => sessionState(orchestrator, session), { timeout: (IDLE_SECONDS + 120) * 1000, intervals: [2000] })

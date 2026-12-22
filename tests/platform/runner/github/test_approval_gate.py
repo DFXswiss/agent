@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 from agent_cli import a38_guard, a38_review, pr_guard_config, readme_only
 from agent_cli.a38_errors import GuardError
 from agent_runner.credentials import identities
-from agent_runner.github import app, approval_gate, approval_policy, events, ops
+from agent_runner.github import app, approval_gate, approval_policy, attribution, events, ops
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 
@@ -564,20 +564,160 @@ def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatc
     assert a38_guard.ATTRIBUTION_PATTERNS_ENV not in os.environ
 
 
-def test_the_patterns_are_the_repositorys_variable_else_the_organizations() -> None:
+def test_the_patterns_are_the_trusted_ones_with_the_repositorys_variable_else_the_organizations() -> None:
     repo_path = f"/repos/{REPO}/actions/variables/{approval_gate.PATTERNS_VARIABLE}"
     org_path = f"/orgs/DFXswiss/actions/variables/{approval_gate.PATTERNS_VARIABLE}"
-    own: Any = FakeClient({("GET", repo_path): {"name": "x", "value": "repo"}, ("GET", org_path): {"value": "org"}})
-    assert asyncio.run(approval_gate.patterns_of(own, REPO)) == "repo"
-    org: Any = FakeClient(
-        {("GET", repo_path): GitHubError("forbidden", status=403), ("GET", org_path): {"value": "org"}}
+    own_value = json.dumps(
+        {"tool_tokens": ["own"], "session_headers": ["Own-Session"], "noreply_emails": ["o@x.example"]}
     )
-    assert asyncio.run(approval_gate.patterns_of(org, REPO)) == "org"
-    none: Any = FakeClient({("GET", org_path): {"value": 3}})
-    assert asyncio.run(approval_gate.patterns_of(none, REPO)) is None
-    down: Any = FakeClient({("GET", repo_path): GitHubError("server_error", status=502, retryable=True)})
-    with pytest.raises(GitHubError):
-        asyncio.run(approval_gate.patterns_of(down, REPO))
+    org_value = json.dumps(
+        {"tool_tokens": ["org"], "session_headers": ["Org-Session"], "noreply_emails": ["g@x.example"]}
+    )
+    absent = GitHubError("not_found", status=404)
+    denied = GitHubError("forbidden", status=403)
+    trusted = attribution.TRUSTED_PATTERNS
+    verified = trusted.version
+
+    def patterns(routes: dict[tuple[str, str], Any], covered: str | None = None) -> attribution.Patterns:
+        fake: Any = FakeClient(routes)
+        return asyncio.run(approval_gate.patterns_of(fake, REPO, covered))
+
+    # the repository's variable wins, as `vars.` in a workflow; the organization's is then not read
+    own = {("GET", repo_path): {"name": "x", "value": own_value}, ("GET", org_path): denied}
+    assert patterns(own) == attribution.merged(own_value)
+    assert patterns({("GET", repo_path): absent, ("GET", org_path): {"value": org_value}}) == attribution.merged(
+        org_value
+    )
+    # both verified absent (404): the trusted patterns alone pass
+    assert patterns({("GET", repo_path): absent, ("GET", org_path): absent}) == trusted
+    # the organization's variable may exist but cannot be read: fail closed without the policy's acknowledgement
+    hidden = {("GET", repo_path): absent, ("GET", org_path): denied}
+    found = patterns(hidden)
+    assert (found.value, found.unverifiable) == (
+        trusted.value,
+        f"{approval_gate.UNVERIFIABLE}: the organization variable {approval_gate.PATTERNS_VARIABLE} answered 403; "
+        "no a38.attribution covers it",
+    )
+    assert found.version != verified
+    acknowledged = patterns(hidden, verified)
+    assert (acknowledged.value, acknowledged.unverifiable) == (trusted.value, "")
+    assert acknowledged.version not in (verified, found.version)  # its own state, never the trusted set's digest
+    stale = patterns(hidden, "0" * 64)  # verified for another trusted set: the question is open again
+    assert stale.unverifiable.endswith("; a38.attribution names another trusted set")
+    # a 401 says nothing about the variable: never covered by the acknowledgement, which is about a 403
+    unauthorized_org = {("GET", repo_path): absent, ("GET", org_path): GitHubError("unauthorized", status=401)}
+    for covered in (verified, "0" * 64):
+        assert patterns(unauthorized_org, covered).unverifiable == (
+            f"{approval_gate.UNVERIFIABLE}: the organization variable {approval_gate.PATTERNS_VARIABLE} answered 401; "
+            "a38.attribution covers a 403 only"
+        )
+    assert patterns(unauthorized_org).unverifiable.endswith("answered 401; no a38.attribution covers it")
+    # the repository's own variable is never covered by an acknowledgement of the organization's
+    for code in (denied, GitHubError("unauthorized", status=401)):
+        found = patterns({("GET", repo_path): code, ("GET", org_path): absent}, verified)
+        assert found.unverifiable.startswith(f"{approval_gate.UNVERIFIABLE}: the repository variable")
+    odd = patterns({("GET", repo_path): absent, ("GET", org_path): {"value": 3}}, verified)
+    assert odd.unverifiable.endswith("answered without a value")
+    # a readable variable is used even with an acknowledgement; an invalid one is handed on as it is
+    assert patterns({("GET", repo_path): {"value": "repo"}}, verified).value == "repo"
+    for transient in (GitHubError("server_error", status=502, retryable=True), GitHubError("rate_limited", status=403)):
+        with pytest.raises(GitHubError):
+            patterns({("GET", repo_path): absent, ("GET", org_path): transient}, verified)
+
+
+def test_an_inline_assessment_scans_with_the_trusted_patterns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
+    seen: list[str | None] = []
+
+    def assess(api: Any, repo: str, number: int, patterns: str | None) -> Any:
+        seen.append(patterns)
+        return (), HEAD
+
+    monkeypatch.setattr(approval_gate, "assess_sync", assess)
+    client: Any = FakeClient(routes_of(pull(), [run("build")]))  # no variable readable
+    found = asyncio.run(
+        approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS, inline=True)
+    )
+    assert seen == [attribution.TRUSTED_PATTERNS.value]
+    assert found.a38_reasons == ()
+    client = FakeClient(routes_of(pull(), [run("build")], [{"context": A38, "state": "success"}]))
+    asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
+    assert seen == [attribution.TRUSTED_PATTERNS.value]  # no assessment of its own, no patterns read
+    assert not [path for _method, path, _ in client.calls if "/actions/variables/" in path]
+    # the organization's variable cannot be read: its reason joins the assessment's, the head is never approved
+    routes = routes_of(pull(), [run("build")])
+    routes[("GET", f"/orgs/DFXswiss/actions/variables/{approval_gate.PATTERNS_VARIABLE}")] = GitHubError(
+        "forbidden", status=403
+    )
+
+    def inline(covered: str | None) -> approval_gate.Facts:
+        fake: Any = FakeClient(routes)
+        return asyncio.run(
+            approval_gate.read_facts(
+                fake,
+                RULE,
+                REPO,
+                5,
+                "agent/approval",
+                accounts=ACCOUNTS,
+                inline=True,
+                guard_removed=True,
+                covered=covered,
+            )
+        )
+
+    found = inline(None)
+    (reason,) = found.a38_reasons
+    assert reason.startswith(approval_gate.UNVERIFIABLE)
+    assert found.report_ok is False
+    assert not approval_gate.evaluate(RULE, found).approve
+    assert approval_gate.evaluate(RULE, inline(attribution.TRUSTED_PATTERNS.version)).approve
+    assert not approval_gate.evaluate(RULE, inline("0" * 64)).approve
+
+
+def _sweep_of(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    """A gate at 10'000 s whose `judge` only records the numbers, and a sweep of `REPO` on a fake client with the
+    open pull requests 5 and 6 and no other route: the judged numbers and the client's calls."""
+    judged: list[int] = []
+
+    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
+        judged.append(number)
+        return approval_gate.Decision(True, (), False, "agent")
+
+    monkeypatch.setattr(approval_gate, "judge", judge)
+    context = round_context()
+    gate = approval_gate.gate_for(context)
+    gate.clock = lambda: 10_000.0
+    routes: dict[tuple[str, str], Any] = {
+        ("GET", f"/repos/{REPO}"): {"default_branch": "develop"},
+        ("ITEMS", f"/repos/{REPO}/pulls"): [listed(5), listed(6)],
+    }
+
+    def sweep() -> tuple[list[int], list[tuple[str, str, Any]]]:
+        judged.clear()
+        fake: Any = FakeClient(routes)
+        asyncio.run(approval_gate.judge_repo(context, fake, POLICY, REPO, numbers=set(), commits=set(), sweep=True))
+        return sorted(judged), fake.calls
+
+    return gate, sweep
+
+
+def test_the_sweep_reads_no_attribution_variable_and_rejudges_after_rejudge_s(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-93: the sweep reads only the list of open pull requests, never a variable, and keeps no version of
+    the patterns; a change of them is noticed at the next judgment an event starts or after `REJUDGE_S`: the sweep
+    judges a head not judged yet, another head, or a verdict older than `REJUDGE_S`, nothing else."""
+    gate, sweep = _sweep_of(monkeypatch)
+    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_900.0)
+    gate.judged[(REPO.lower(), 6)] = (HEAD, 10_000.0 - approval_gate.REJUDGE_S)
+    judged, calls = sweep()
+    assert judged == [6]  # only the verdict older than `REJUDGE_S`; 5 is left within it
+    assert not [path for _method, path, _ in calls if "/actions/variables/" in path]
+    gate.judged[(REPO.lower(), 6)] = (HEAD, 9_950.0)
+    assert sweep()[0] == []  # both judged lately on their head: left until `REJUDGE_S`
+    gate.judged[(REPO.lower(), 5)] = (OTHER, 9_990.0)  # judged lately, but on another head
+    assert sweep()[0] == [5]
+    gate.judged.clear()
+    assert sweep()[0] == [5, 6]  # never judged: judged
 
 
 def test_the_guards_status_counts_only_from_the_guards_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -797,7 +937,7 @@ def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_ch
 ) -> None:
     async def read(client: Any, rule: Any, repo: str, number: int, check: str, **flags: bool) -> approval_gate.Facts:
         # the shipped policy since the hub-only merge: the gate judges A38 itself, no guard status is required
-        assert flags == {"inline": True, "guard_removed": True, "accounts": ACCOUNTS}
+        assert flags == {"inline": True, "guard_removed": True, "accounts": ACCOUNTS, "covered": None}
         return current
 
     released: list[int] = []
